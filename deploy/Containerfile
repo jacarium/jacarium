@@ -100,7 +100,7 @@ LABEL com.jacarium.image=deploy com.jacarium.stage=taskwarrior
 # Caddy is the internet-facing server here), taken 2026-11-13 under the maintainer's explicit exception to the
 # seven-day rule (docs/security/urgent-updates.md). The build asserts the Go version Caddy was built with
 # (GO_VERSION, declared inside the stage: an ARG between stages belongs to the stage before it).
-FROM docker.io/library/golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS caddy
+FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS caddy
 ARG GO_VERSION=1.27.4
 # Caddy 2.11.9 (2026-11-05, the security lane at 2.1 days: FastCGI hardening and the fix of 2.11.8's PHP-index
 # regression - neither used by deploy/Caddyfile; docs/security/urgent-updates.md, 2026-11-07)
