@@ -1757,3 +1757,11 @@ every version taken is older than seven days. The open pull requests, ported by 
 
 `npm audit`: the documented tar exception only (tests/npm-audit-clean.test.mjs passes); `npm audit signatures`
 clean in both npm projects; `npx vite build`, lint and the privacy scan pass.
+
+## 2026-12-03 - the allowed-actions setting now names scorecard-action v2.6.0
+
+The 4.5.4 round moved `.github/workflows/scorecard.yml` to `ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5`
+(v2.6.0, Scorecard v5.7.0 with osv-scanner 2.7.1). The public repository's Actions permissions still named the v2.5.0
+SHA, so the Scorecard run of the 4.5.4 push ended in a startup failure ("action is not allowed"). On 2026-12-03 the
+maintainer changed the setting to the v2.6.0 SHA, as docs/security/github-settings.md describes. A run that fails at
+startup cannot be re-run, so this note goes out as a development snapshot, whose push to main runs Scorecard again.
