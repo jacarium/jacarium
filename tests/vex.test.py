@@ -270,7 +270,7 @@ try:
     check(f'each ignoreUntil is {vex.REVIEW_DAYS} days after its decision (the advisory is reported again after that until it is reviewed)', vex.REVIEW_DAYS == 90 and not late, late)
     check('the reason of each entry names the component and the decision\'s justification', all(by_id[e['id']].get('justification', '') in e['reason'] and e['reason'].split(':')[0].strip() and '@' in e['reason'].split(':')[0] for e in entries if e.get('id') in by_id))
     tar_ids = sorted(e['id'] for e in entries if e['reason'].startswith('tar@'))
-    check('the tar entries are the seventeen advisories decided on 2026-12-02', len(tar_ids) == 17 and 'GHSA-25mm-r35j-6hgm' in tar_ids and 'GHSA-ph3c-p786-j4rp' not in tar_ids, tar_ids)
+    check('the tar entries are the nineteen advisories decided on 2026-12-02 (seventeen, then GHSA-9hmx-4f52-v64x and GHSA-xm6h-2993-3ch9)', len(tar_ids) == 19 and 'GHSA-9hmx-4f52-v64x' in tar_ids and 'GHSA-xm6h-2993-3ch9' in tar_ids and 'GHSA-25mm-r35j-6hgm' in tar_ids and 'GHSA-ph3c-p786-j4rp' not in tar_ids, tar_ids)
     # the rule itself, on synthetic decisions: only not_affected + this release + an npm component the lock holds
     synth = [
         {'id': 'GHSA-aaaa-aaaa-aaaa', 'status': 'not_affected', 'justification': 'vulnerable_code_not_in_execute_path', 'components': ['pkg:npm/tar@7.5.24'], 'impact': 'x "quoted" \\ back', 'decided_by': 'maintainer', 'decided_on': datetime.date(2026, 12, 2)},

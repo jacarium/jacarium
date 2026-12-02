@@ -1765,3 +1765,45 @@ The 4.5.4 round moved `.github/workflows/scorecard.yml` to `ossf/scorecard-actio
 SHA, so the Scorecard run of the 4.5.4 push ended in a startup failure ("action is not allowed"). On 2026-12-03 the
 maintainer changed the setting to the v2.6.0 SHA, as docs/security/github-settings.md describes. A run that fails at
 startup cannot be re-run, so this note goes out as a development snapshot, whose push to main runs Scorecard again.
+
+The first edit of the setting on 2026-12-03 named a mistyped SHA, so the Scorecard run of the development snapshot
+was refused as well; the setting was then corrected to exactly `ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5`,
+and this correction goes out as the next development snapshot to run Scorecard again.
+
+
+## 2026-12-02 - tar: two more advisories (GHSA-9hmx-4f52-v64x, GHSA-xm6h-2993-3ch9), decided like the sixteen; nothing to install
+
+Two more of node-tar's advisories of 2026-11-28 reached GitHub's reviewed database on 2026-12-02 (18:28 and
+18:33 UTC), and the Scan workflow on main fails on them: tar 7.5.24, dev only, package-lock.json (`npm audit`
+high for both; `--omit=dev` 0). Checked at 22:50 UTC.
+
+**No fix to take.** Both are fixed in tar 8.0.0 alone. 7.5.24 is the last 7.x release (the registry lists
+nothing after it; the newest is 8.1.0), and the newest node-gyp (13.1.0) and app-builder-lib (26.18.0) still
+ask for `^7.5` - the reasons of the 2026-12-01 entry stand, tar 8 is not usable by node-gyp. So these are
+decisions, under the maintainer's standing decision of 2026-12-02 for dev-only tar findings.
+
+| id | code path | precondition | reachable? | decision |
+|---|---|---|---|---|
+| GHSA-9hmx-4f52-v64x (CVE-2026-140231) | reading a compressed archive from a file (`x({ file })`, `t({ file })`): each chunk is inflated at once and buffered in a paused entry, and zero-size entries queue without a limit | a crafted compressed archive that stays under the decompression-ratio limit (memory use) | no: the extract() that runs here reads electron-builder's toolset archives, sha256 pinned and checked before extraction | not_affected, cannot be controlled by adversary |
+| GHSA-xm6h-2993-3ch9 (CVE-2026-140230) | async extract: the path reservations build every parent prefix of a link entry's linkpath, which has no depth limit | a crafted archive with a very deep linkpath (heap exhaustion, the process aborts) | no, as above | not_affected, cannot be controlled by adversary |
+
+Both sit on the path the build does use - app-builder-lib's `tar.extract({ file, cwd, strip: 1 })` - so what
+keeps them out is only where the archives come from; that is what `tarProvenanceGuard` checks on every run
+(the entry of the seventeen), and nothing these two need is outside it: no guard change. An honest limit of
+the first one: a legitimate archive that is simply large is inflated the same way; the toolset archives are
+the ones every build already extracts, and their bytes are pinned.
+
+**The documents.** vex/decisions.yaml: the two decisions (`pkg:npm/tar@7.5.24`, releases from 4.5.4,
+`decided_on: 2026-12-02`). From 4.5.4 because package.json on main says 4.5.4 and two things read that
+version: scan.yml builds OSV-Scanner's ignore list from the decisions for it, and build.yml compares the
+committed vex/jacarium-4.5.4.openvex.json with a fresh generation. So that document is regenerated with its
+own timestamp (78 -> 80 statements) and equals a fresh generation again; the copy attached to the v4.5.4
+release is the one of the release and does not have the two statements (tar is in neither product, so the
+weekly rescan of the release's SBOMs does not meet them). vex/jacarium-4.5.3.openvex.json is untouched.
+osv-scanner.toml is regenerated: 20 entries (tar's nineteen, minimatch's one).
+
+**Checked.** scan.yml's own step, with the pinned osv-scanner 2.7.0 (`scan --config <the generated list> -L
+package-lock.json -L jacarium-central/package-lock.json -L requirements.txt:backend/requirements.lock`): with
+the decisions of main it ends 1 on exactly these two ids; with these decisions, no finding and exit 0.
+tests/npm-audit-clean.test.mjs excepts eighteen high findings for tar now, each printed, the guard passing;
+tests/vex.test.py's drift test holds the file and the decisions together.
