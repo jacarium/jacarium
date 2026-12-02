@@ -95,12 +95,13 @@ LABEL com.jacarium.image=deploy com.jacarium.stage=taskwarrior
 # ---------------------------------------------------------------------------
 # Go 1.27.3 (2026-10-20): GO-2026-6809 / CVE-2026-111943, crypto/x509 distrusts the compromised eMudhra
 # intermediates (not reached by this Caddy, which verifies no peer certificate - vex/decisions.yaml); the
-# image is golang:1.27.4-alpine (manifest list of 2026-11-10 18:33 UTC, amd64 and arm64 - the Go 1.27.4 release:
+# image is golang:1.27.4-alpine (manifest list of 2026-11-16 07:23 UTC; its amd64 and arm64 images are the ones of
+# 2026-11-10 18:30 UTC, unchanged - the list only gained entries for other platforms - the Go 1.27.4 release:
 # GO-2026-6859 / CVE-2026-97054, a header race in net/http's HTTP/1 MaxBytesReader that crashes a server, and
 # Caddy is the internet-facing server here), taken 2026-11-13 under the maintainer's explicit exception to the
 # seven-day rule (docs/security/urgent-updates.md). The build asserts the Go version Caddy was built with
 # (GO_VERSION, declared inside the stage: an ARG between stages belongs to the stage before it).
-FROM docker.io/library/golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS caddy
+FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS caddy
 ARG GO_VERSION=1.27.4
 # Caddy 2.11.9 (2026-11-05, the security lane at 2.1 days: FastCGI hardening and the fix of 2.11.8's PHP-index
 # regression - neither used by deploy/Caddyfile; docs/security/urgent-updates.md, 2026-11-07)

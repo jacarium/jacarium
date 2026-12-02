@@ -9,7 +9,8 @@ on 2026-10-26.
 - Settings > Actions > General > Actions permissions: **Allow jacarium, and select non-jacarium, actions and
   reusable workflows**, with **Allow actions created by GitHub** ticked (covers `actions/*` and
   `github/codeql-action`) and, under "Allow specified actions and reusable workflows", exactly one pattern:
-  `ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e` (the SHA the workflow pins; use
+  `ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5` (the SHA the workflow pins, v2.6.0: change
+  this setting together with the pin in `.github/workflows/scorecard.yml`, or the workflow is refused; use
   `ossf/scorecard-action@*` only if the SHA form is refused). Nothing from the Marketplace.
 - Workflow permissions: **Read repository contents and packages permissions** (the default `GITHUB_TOKEN` is
   read-only; every job declares what it needs), and "Allow GitHub Actions to create and approve pull requests"

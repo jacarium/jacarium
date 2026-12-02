@@ -217,7 +217,7 @@ async function prepare(args) {
 }
 
 /**
- * The release's VEX document, vex/jacarium-<version>.openvex.json, from the reviewed decisions
+ * The release's VEX document, vex/jacarium-<version>.openvex.json, and osv-scanner.toml, from the reviewed decisions
  * (scripts/vex.py, PyYAML from the backend venv when there is one): committed with the release, attested by
  * the release workflow, which also checks it against a fresh generation. A repository without the script (the
  * tests' throwaway repositories) writes none.
@@ -227,7 +227,10 @@ function writeVex(repo, version) {
   if (!fs.existsSync(script)) return;
   const venv = path.join(repo, 'backend', 'venv', 'bin', 'python');
   const python = fs.existsSync(venv) ? venv : 'python3';
-  const r = spawnSync(python, [script, '--version', version], { cwd: repo, encoding: 'utf8' });
+  // osv-scanner.toml beside package-lock.json (what OSV-Scanner and OpenSSF Scorecard read) follows the same
+  // decisions and the version: regenerated here so that the release commit carries the two together
+  const lock = fs.existsSync(path.join(repo, 'package-lock.json')) ? ['--osv-lock-config', path.join(repo, 'osv-scanner.toml')] : [];
+  const r = spawnSync(python, [script, '--version', version, ...lock], { cwd: repo, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`the VEX document could not be written (${python} scripts/vex.py --version ${version}): ${(r.stderr || r.stdout || '').trim().split('\n').slice(-3).join(' | ')}`);
   console.error(r.stdout.trim());
 }

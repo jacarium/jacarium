@@ -15,5 +15,4 @@
 # exceptions. A line can be removed once its version is older than 7 days.
 fastembed==0.9.1  # maintainer decision: the first fastembed that allows pillow 13 (GHSA-8g5g-8vmr-9782 and four more); uploaded 2026-10-24, added 2026-10-26
 brotli==1.2.1  # PYSEC-2026-4322 / GHSA-9v8h-qqgm-4m35; uploaded 2026-10-22, added 2026-10-26
-certifi==2026.10.19  # GHSA-6q48-6c7w-9gw2 / PYSEC-2026-4320; uploaded 2026-10-20, added 2026-10-26
 pyasn1==0.6.5  # GHSA-2qm8-x737-gmw5, GHSA-9m75-vc3g-4x39, GHSA-fm9c-5rcf-2q5p, GHSA-mm57-4v3p-rchx; uploaded 2026-10-27, added 2026-10-31

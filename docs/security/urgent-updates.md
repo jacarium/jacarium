@@ -1633,3 +1633,127 @@ image - Grype 0.121.0, database built 2026-12-02 06:27 UTC, `--vex vex/jacarium-
 --ignore-states not-fixed,wont-fix --fail-on high` - passes on both: no High or Critical; json-glib is no longer
 reported; what remains is libmodulemd 2.13.0-2.el9 (CVE-2026-92822 / 92823 / 92824, Medium, fixed in
 2.13.0-3.el9_9), which does not gate. tests/container_reproducible.test.py and tests/vex.test.py pass.
+
+
+## 2026-12-02 - osv-scanner.toml: the not_affected decisions in the form OpenSSF Scorecard reads; generated, never edited
+
+Nothing is installed here. After 4.5.3, OpenSSF Scorecard's Vulnerabilities check on the public repository
+reports "17 existing vulnerabilities detected": the seventeen tar advisories decided `not_affected` above.
+Scorecard runs OSV-Scanner over the repository's lock files and does not read OpenVEX, so the decisions never
+reach it. They do now, through the one file OSV-Scanner loads by itself.
+
+**What was verified in the sources** (not assumed):
+
+- .github/workflows/scorecard.yml pins `ossf/scorecard-action@fa7117db...` (v2.5.0), whose go.mod requires
+  `github.com/ossf/scorecard/v5 v5.6.0` and `github.com/google/osv-scanner/v2 v2.5.1`.
+- Scorecard v5.6.0, `checks/raw/vulnerabilities.go`: the check passes `RepoClient.LocalPath()` - the checkout
+  of the repository - to `ListUnfixedVulnerabilities`; `clients/osv.go`: that calls `osvscanner.DoScan` with
+  `DirectoryPaths: [localPath]`, `Recursive: true` and no `ConfigOverridePath`, and takes the ids from the
+  results DoScan returns.
+- osv-scanner v2.5.1, `pkg/osvscanner/osvscanner.go`: with no override, `finalizeScanResult` filters the results
+  with the config manager; `pkg/osvscanner/filter.go`: per scanned source, `configManager.Get(source path)`, and
+  a vulnerability is dropped when `ShouldIgnore` matches its id or any alias; `internal/config/manager.go`:
+  `Get` loads `osv-scanner.toml` from the directory of the scanned file; `internal/config/config.go`: an
+  `[[IgnoredVulns]]` entry has `id`, `ignoreUntil` and `reason`, and is ignored only while `ignoreUntil` is in
+  the future (or unset).
+- So a committed `osv-scanner.toml` beside package-lock.json is honoured by the Scorecard version we run. The
+  file is per directory: it speaks for the root package-lock.json, not for jacarium-central/ or backend/.
+- The public repository gets it without a change: scripts/export-source.sh exports every file git tracks, the
+  dot-paths aside, and scripts/publish-release.sh exports with it.
+
+**Shown with the scanner itself** (osv-scanner 2.5.1 - the version Scorecard embeds, its digest as GitHub
+reports it - and 2.7.0, the one .github/tools.env pins, its sha256 as pinned; in a container over an export of
+the tracked tree, scanned recursively with no `--config`): without the file, 17 findings, every one tar 7.5.24
+in package-lock.json - Scorecard's seventeen; with it, those seventeen are filtered ("Loaded filter from
+.../osv-scanner.toml", each id with its reason) and nothing else changes; with transitive resolution off, as
+Scorecard runs it, the scan then ends with no finding and exit 0. (With the command line's default resolution,
+both runs also list eight advisories it derives from the unpinned backend/requirements.txt - versions the lock
+does not install, which Scorecard does not report; the file neither adds nor hides them.)
+
+**How the file is made and kept in step.** `scripts/vex.py --osv-lock-config osv-scanner.toml` (`npm run vex --
+--version <version> --osv-lock-config osv-scanner.toml`) writes one `[[IgnoredVulns]]` entry for each decision
+in vex/decisions.yaml that is `not_affected`, speaks for the version, and names an npm component at a version
+package-lock.json resolves. The last condition binds the ignore to the build that was reviewed: when the lock
+moves tar to another version the entry is gone on the next generation, and the advisory is reported again if
+it still applies. The reason is the component, the decision's justification and the start of its impact
+statement; `ignoreUntil` is 90 days after `decided_on` (or `reviewed_on`, when a later review is recorded in
+the decision) - past it the scanners report the advisory again until someone looks. Only advisories with a
+decision are named; the file has no package-wide rule, and the test refuses one. Today: 18 entries - the
+seventeen tar advisories (until 2027-03-02) and minimatch's GHSA-g3hv-75wg-m249 for the 3.1.5 / 5.1.9 copies
+(decided 2026-11-03, until 2027-02-01).
+
+tests/vex.test.py fails when the file and the decisions differ in either direction: the committed text must
+equal a fresh generation for package.json's version; every entry needs its decision; every such decision needs
+its entry; each entry has an id, a reason and an ignoreUntil and nothing else. scripts/release.cjs regenerates
+the file with the release's VEX document, because the version decides which decisions apply. After a change to
+vex/decisions.yaml or to an npm version a decision names: run the command above and commit the result.
+
+**What it does not change.** The release gates are as they were: tests/npm-audit-clean.test.mjs reads `npm
+audit` and its own guarded exceptions, the Grype gate reads the OpenVEX document, and scan.yml's lock-file scan
+keeps its own generated ignore list (`--config`, all three lock files). The file only stops a scanner that
+cannot read OpenVEX from re-reporting what is already decided, with the reason next to each id.
+
+## 2026-12-02 - the Dependabot round for 4.5.4: ordinary updates past the seven days; chart.js and the base image wait
+
+Checked at 09:30 UTC (the seven-day line: 2026-11-25 09:30 UTC). Nothing here went through the security lane:
+every version taken is older than seven days. The open pull requests, ported by hand:
+
+**Taken.**
+- npm, the root group (#58), installed under `min-release-age=7`: **dompurify 3.4.17 -> 3.5.0** (2026-11-22, the
+  same publishing account as 3.4.17), marked 18.2.0 -> 18.3.0 (2026-11-24, provenance), prettier 3.9.10 -> 3.10.1
+  (2026-11-12), @types/react 19.3.0 -> 19.3.2 (2026-11-25 08:36 UTC), eslint-plugin-react-refresh 0.5.7 -> 0.5.8
+  (2026-11-15, provenance). dompurify's notes name sanitizer bypasses with `SAFE_FOR_TEMPLATES` and `IN_PLACE`
+  and two behaviour changes (`IN_PLACE` throws; a DOM node given as input loses some elements). OSV lists no
+  advisory id for dompurify yet (asked for 3.4.17 and 3.5.0). The app uses none of the three: its twelve call
+  sites (src/utils/interactiveMarkdown.js, latexBlocks.js, mermaidDiagrams.js, updateNotes.js and five
+  components) all pass strings, with the default configuration or an allow-list - so the fixed paths were not
+  reachable here, and no VEX statement is needed. The preview, sanitize, export and mermaid tests pass on
+  3.5.0 with marked 18.3.0, the byte-equality ones among them (preview-incremental, preview-html-document,
+  export-slices).
+- npm, jacarium-central (#50): lib0 0.2.117 -> 0.2.120 (2026-11-09, the same publisher; no install script,
+  the same single dependency).
+- pip (#22, #24-27), re-locked with backend/lock-requirements.sh under the cooldown (releases up to
+  2026-11-25): boto3 1.44.3 with botocore 1.44.11 and s3transfer 0.19.3; **flask-socketio 5.7.2, which requires
+  python-socketio >= 5.18.0** - so the direct pin python-socketio moves 5.16.2 -> 5.18.1 with python-engineio
+  4.15.1 (the pull request alone does not resolve); google-auth 2.62.2; selenium 4.52.0, which requires
+  certifi >= 2026.10.23 - so certifi moves to 2026.11.20 and its line leaves cooldown-exceptions.txt (2026.10.19
+  is 43 days old; the file says a line can go after seven); **lancedb 0.41.0** with lance-namespace 0.13.0 and
+  its urllib3 client. scripts/verify-pypi-release.py over the twelve: no change of publisher or provenance
+  (google-auth, selenium, certifi and lancedb publish attestations, from the same publishers as before; the rest
+  publish none, as before), every digest matches; its flags are the version ranges between siblings (boto3 /
+  botocore, flask-socketio / python-socketio, lance-namespace / its client), more network calls in network
+  code (engineio's servers, google-auth's transports), google-auth dropping its optional `rsa` extra, and
+  lancedb publishing an sdist for the first time (maturin).
+  lancedb 0.41.0 no longer trusts embedding settings stored in a table's metadata. backend/vector_db.py never
+  stores any: it embeds with fastembed itself and creates `document_chunks` from plain rows, so nothing has to
+  be allowed (`allow_remote_code` / `allow_endpoint` are not used). Checked both ways: the RAG and index tests
+  pass, and a table written by 0.40.0 (a throwaway environment) opens under 0.41.0 with no metadata, and
+  searches, filters, adds, deletes and updates.
+- GitHub Actions, pinned by SHA: github/codeql-action 4.39.3 -> 4.39.4 (#53-55; released 2026-11-20, the tag's
+  commit `1bd86f2fdb4b86187fa4059f16f31a3202acc9ea`, a verified commit) and ossf/scorecard-action 2.5.0 -> 2.6.0
+  (#56; 2026-11-19, `23f22cd43608bae7a1f1fa2603d7314dee9538a5`, a verified tag and commit). 2.6.0 runs Scorecard
+  v5.7.0, whose Vulnerabilities check moves to osv-scanner 2.7.1; its notes say nothing about how
+  osv-scanner.toml is read. **The repository's "allowed actions" setting names the scorecard-action SHA**
+  (docs/security/github-settings.md, updated): it has to change with the pin.
+- golang:1.27.4-alpine, the manifest list `sha256:70bd7dde...b280` (#52; pushed 2026-11-16): its linux/amd64 and
+  linux/arm64 images are the ones of the list pinned before (`ea30e256...` and `e8e55b7b...`, pushed 2026-11-10);
+  the list gained two entries for other platforms. Nothing this build uses changes.
+
+**Not taken.**
+- **chart.js 4.6.2** (in #58; 2026-11-23): the registry's record says the release has a provenance attestation,
+  and `https://registry.npmjs.org/-/npm/v1/attestations/chart.js@4.6.2` answers 404 (4.6.1's answers 200), so
+  `npm audit signatures` fails with it installed. Held at 4.6.1 (with @kurkle/color 0.3.4) until the
+  attestation can be read; it fixes no advisory.
+- **The base image** (#49). The tag in the pull request, `9.9-1796160851`, does not exist in the registry; the
+  build is `ubi9-minimal:9.9-1796160797` (the bare tag `1796160851` is the same build; manifest list
+  `sha256:8f9823218c47955ba8bb32eb9840a3c0ee5c95a026f301cc96d041afa9fec411`, as the catalog lists it), pushed
+  **2026-12-01 22:40 UTC - half a day old**. Against the pinned 9.9-1796072640 its 109 packages differ in two:
+  json-glib 1.6.6-1.el9_9.1 (RHSA-2026:104787) and libmodulemd 2.13.0-3.el9_9 (RHSA-2026:106120). It would empty
+  SECURITY_LANE_EVRS and make a libmodulemd entry unnecessary. Two days old on **2026-12-03 22:40 UTC** (the
+  lane: it fixes both errata), seven days on **2026-12-08 22:40 UTC**. Its image signature was not verified
+  here (no cosign on this machine). deploy/Containerfile's base and lane lines are unchanged.
+- libmodulemd 2.13.0-3.el9_9 through SECURITY_LANE_EVRS: its erratum is two days old on 2026-12-03 17:06 UTC,
+  after this check.
+
+`npm audit`: the documented tar exception only (tests/npm-audit-clean.test.mjs passes); `npm audit signatures`
+clean in both npm projects; `npx vite build`, lint and the privacy scan pass.

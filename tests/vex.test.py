@@ -234,6 +234,66 @@ try:
     check('deploy/Containerfile runs on ubi9-minimal pinned by digest, has xz-libs at or past 5.2.5-8.el9_8.1 (raised, or carried by the base) and checks that python3 3.9, python3-urllib3, brotli and dnf are absent',
           re.search(r'^FROM registry\.access\.redhat\.com/ubi9-minimal:9\.(?:8|9)-\d+@sha256:[0-9a-f]{64}\n', containerfile, re.M) is not None and 'ubi9/python-314:' not in containerfile
           and xz_fixed and 'rpm -q python3 python3-libs python3-urllib3 python3-pip libbrotli brotli brotli-devel dnf nodejs npm' in containerfile)
+
+    # 5. the committed osv-scanner.toml (what OSV-Scanner loads by itself beside package-lock.json - OpenSSF
+    #    Scorecard's Vulnerabilities check): generated, never edited, and bound to the decisions and the lock
+    import datetime
+    import tomllib
+    pkg_version = json.load(open(os.path.join(REPO, 'package.json'), encoding='utf-8'))['version']
+    lock_file = os.path.join(REPO, 'package-lock.json')
+    packages = vex.lock_packages(lock_file)
+    committed_path = os.path.join(REPO, 'osv-scanner.toml')
+    committed = open(committed_path, encoding='utf-8').read() if os.path.exists(committed_path) else ''
+    fresh = vex.osv_lock_config(decisions, pkg_version, packages)
+    check(f'osv-scanner.toml is exactly what scripts/vex.py --osv-lock-config writes for {pkg_version} (run: npm run vex -- --version {pkg_version} --osv-lock-config osv-scanner.toml)', committed == fresh,
+          [ln for ln in fresh.splitlines() if ln.startswith('id = ') and ln not in committed][:5] + [ln for ln in committed.splitlines() if ln.startswith('id = ') and ln not in fresh][:5])
+    toml = tomllib.loads(committed) if committed else {}
+    entries = toml.get('IgnoredVulns') or []
+    check('osv-scanner.toml holds IgnoredVulns alone - no PackageOverrides, no package ignored as a whole, no other setting', set(toml) == {'IgnoredVulns'} and len(entries) > 0, sorted(toml))
+    by_id = {}
+    for d in decisions:
+        if d['status'] == 'not_affected' and vex.applies(d, pkg_version):
+            by_id.setdefault(d['id'], d)
+    held = lambda d: [c for c in d.get('components') or [] if (m := re.match(r'^pkg:npm/(.+)@([^@]+)$', c)) and (m.group(1), m.group(2)) in packages]  # noqa: E731
+    stray = [e.get('id') for e in entries if e.get('id') not in by_id or not held(by_id[e['id']])]
+    check('every entry of osv-scanner.toml has a not_affected decision for this release that names an npm component at the version package-lock.json resolves', not stray, stray)
+    missing = [i for i, d in by_id.items() if held(d) and i not in {e.get('id') for e in entries}]
+    check('every not_affected decision whose npm component is in package-lock.json has its entry', not missing, missing)
+    check('each id is listed once', len({e.get('id') for e in entries}) == len(entries), len(entries))
+    bad = [e.get('id') for e in entries if set(e) != {'id', 'ignoreUntil', 'reason'} or not str(e.get('reason') or '').strip() or not isinstance(e.get('ignoreUntil'), datetime.datetime)]
+    check('each entry has an id, a reason and an ignoreUntil, nothing else', not bad, bad)
+    def review_date(d):
+        since = d.get('reviewed_on') or d['decided_on']
+        since = since if isinstance(since, datetime.date) else datetime.date.fromisoformat(str(since)[:10])
+        return since + datetime.timedelta(days=vex.REVIEW_DAYS)
+    late = [e['id'] for e in entries if e.get('id') in by_id and e['ignoreUntil'].date() != review_date(by_id[e['id']])]
+    check(f'each ignoreUntil is {vex.REVIEW_DAYS} days after its decision (the advisory is reported again after that until it is reviewed)', vex.REVIEW_DAYS == 90 and not late, late)
+    check('the reason of each entry names the component and the decision\'s justification', all(by_id[e['id']].get('justification', '') in e['reason'] and e['reason'].split(':')[0].strip() and '@' in e['reason'].split(':')[0] for e in entries if e.get('id') in by_id))
+    tar_ids = sorted(e['id'] for e in entries if e['reason'].startswith('tar@'))
+    check('the tar entries are the seventeen advisories decided on 2026-12-02', len(tar_ids) == 17 and 'GHSA-25mm-r35j-6hgm' in tar_ids and 'GHSA-ph3c-p786-j4rp' not in tar_ids, tar_ids)
+    # the rule itself, on synthetic decisions: only not_affected + this release + an npm component the lock holds
+    synth = [
+        {'id': 'GHSA-aaaa-aaaa-aaaa', 'status': 'not_affected', 'justification': 'vulnerable_code_not_in_execute_path', 'components': ['pkg:npm/tar@7.5.24'], 'impact': 'x "quoted" \\ back', 'decided_by': 'maintainer', 'decided_on': datetime.date(2026, 12, 2)},
+        {'id': 'GHSA-bbbb-bbbb-bbbb', 'status': 'not_affected', 'justification': 'vulnerable_code_not_in_execute_path', 'components': ['pkg:npm/tar@7.5.23'], 'impact': 'another version', 'decided_by': 'maintainer', 'decided_on': datetime.date(2026, 12, 2)},
+        {'id': 'GHSA-cccc-cccc-cccc', 'status': 'affected', 'components': ['pkg:npm/tar@7.5.24'], 'action': 'upgrade', 'decided_by': 'maintainer', 'decided_on': datetime.date(2026, 12, 2)},
+        {'id': 'GHSA-dddd-dddd-dddd', 'status': 'fixed', 'components': ['pkg:npm/tar@7.5.24'], 'notes': 'fixed', 'decided_by': 'maintainer', 'decided_on': datetime.date(2026, 12, 2)},
+        {'id': 'GHSA-eeee-eeee-eeee', 'status': 'not_affected', 'justification': 'component_not_present', 'components': ['pkg:pypi/tar@7.5.24', 'pkg:rpm/redhat/tar@7.5.24'], 'impact': 'not npm', 'decided_by': 'maintainer', 'decided_on': datetime.date(2026, 12, 2)},
+        {'id': 'GHSA-ffff-ffff-ffff', 'status': 'not_affected', 'justification': 'vulnerable_code_not_in_execute_path', 'versions': ['<4.0.0'], 'components': ['pkg:npm/tar@7.5.24'], 'impact': 'older releases only', 'decided_by': 'maintainer', 'decided_on': datetime.date(2026, 12, 2)},
+        {'id': 'GHSA-gggg-gggg-gggg', 'status': 'not_affected', 'justification': 'vulnerable_code_not_in_execute_path', 'components': ['pkg:npm/%40scope%2Fpkg@1.0.0'], 'impact': 'scoped', 'reviewed_on': datetime.date(2027, 1, 1), 'decided_by': 'maintainer', 'decided_on': datetime.date(2026, 12, 2)},
+    ]
+    st = tomllib.loads(vex.osv_lock_config(synth, '4.5.3', {('tar', '7.5.24'), ('@scope/pkg', '1.0.0')}))
+    got = {e['id']: e for e in st.get('IgnoredVulns', [])}
+    check('the rule: a decision is written only when it is not_affected, speaks for the release and names an npm component at the locked version (another version, affected, fixed, another ecosystem and another release are left out)', sorted(got) == ['GHSA-aaaa-aaaa-aaaa', 'GHSA-gggg-gggg-gggg'], sorted(got))
+    check('the rule: quotes and backslashes in a reason survive as TOML, a scoped package is matched, and reviewed_on moves the review date', got.get('GHSA-aaaa-aaaa-aaaa', {}).get('reason', '').endswith('x "quoted" \\ back') and got.get('GHSA-gggg-gggg-gggg', {}).get('reason', '').startswith('@scope/pkg@1.0.0:') and str(got.get('GHSA-gggg-gggg-gggg', {}).get('ignoreUntil', ''))[:10] == '2027-04-01' and str(got.get('GHSA-aaaa-aaaa-aaaa', {}).get('ignoreUntil', ''))[:10] == '2027-03-02', got)
+    check('the rule: with nothing to ignore the file has no entry (never a blanket rule)', 'IgnoredVulns' not in tomllib.loads(vex.osv_lock_config(synth[1:6], '4.5.3', {('tar', '7.5.24')})))
+    # the command line writes the same file
+    out_toml = os.path.join(WORK, 'osv-scanner.toml')
+    r = subprocess.run([sys.executable, os.path.join(REPO, 'scripts', 'vex.py'), '--version', pkg_version, '--out', os.path.join(WORK, 'x.json'), '--osv-lock-config', out_toml], capture_output=True, text=True)
+    check('scripts/vex.py --osv-lock-config writes that file', r.returncode == 0 and os.path.exists(out_toml) and open(out_toml, encoding='utf-8').read() == fresh, (r.returncode, r.stdout[-200:], r.stderr[-200:]))
+    release = open(os.path.join(REPO, 'scripts', 'release.cjs'), encoding='utf-8').read()
+    check('scripts/release.cjs regenerates osv-scanner.toml with the release\'s VEX document (the version decides which decisions apply)', "'--osv-lock-config'" in release and "'osv-scanner.toml'" in release)
+    export = open(os.path.join(REPO, 'scripts', 'export-source.sh'), encoding='utf-8').read()
+    check('the public export carries it: a tracked file at the root that is not a dot-file (export-source.sh exports what git tracks, dot-paths aside)', 'git archive' in export and not os.path.basename(committed_path).startswith('.') and subprocess.run(['git', '-C', REPO, 'ls-files', '--error-unmatch', 'osv-scanner.toml'], capture_output=True).returncode == 0)
 finally:
     shutil.rmtree(WORK, ignore_errors=True)
 
