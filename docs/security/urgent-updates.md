@@ -1052,3 +1052,584 @@ Not taken: #41, the digest-only bump of node:26.13.0 (superseded by 26.13.1).
 mode") gets a not_affected statement for the desktop product with the component Syft reports for the Linux
 installers, `pkg:generic/python@3.14.10`; .github/scripts/apply-vex.py matches a statement by id and package
 whatever the product, so the weekly SBOM rescan drops the finding.
+
+## 2026-11-30 - Electron 45.4.1 and the base image ubi9-minimal 9.9-1795198179, both through the ordinary lane; the security lane's list is empty again
+
+Nothing here is past the seven-day rule; recorded because the Electron line and the base image are tracked here.
+
+**Electron 45.3.3 -> 45.4.1** through the normal install (`npm install --save-exact electron@45.4.1`, .npmrc
+min-release-age=7 untouched): published 2026-11-19 02:04 UTC, past the seven-day rule since 2026-11-26 02:04
+UTC (11.9 days old). Over 45.3.3 it is 45.3.4 (one fix: right-clicked elements leaked after removal, #55503)
+and "Backported fixes from upstream ANGLE, Chromium, Dawn, FFmpeg, PDFium and V8" (#55907, 83 cherry-picks, no
+advisory named; some twenty of the patches are memory-safety fixes by their own text - use-after-free,
+out-of-bounds reads). No breaking change: the type definitions gain documentation for the single-instance
+lock and one read-only extension property (`dynamicId`); the runtime reports the same Chromium 156.0.8078.100
+and Node 24.22.3. Publisher electron-nightly (as 45.3.3), two registry signatures, no provenance (Electron
+publishes none); `npm audit signatures` ok, `npm audit` 0 vulnerabilities (all, and --omit=dev); the tarball
+keeps its nine files, three changed (checksums.json, electron.d.ts, package.json). Lockfile: electron's own
+entry and the root pin alone. The spell-check dictionaries follow (`--repin` at the default seven days;
+docs/security/spellcheck-dictionaries.md): a new zip digest (`08f7917d…`), every file inside byte for byte
+the 45.3.3 pin's. **Not 45.5.0** (Chromium 156.0.8078.109; published 2026-11-24 20:36:15 UTC): inside its seven
+days until 2026-12-01 20:36:15 UTC, and no advisory puts it in the security lane - Electron's published
+advisories (the four of 2026-11-30 included) are all patched by 45.1.0 or earlier.
+
+**Base image ubi9-minimal 9.9-1794467051 -> 9.9-1795198179** (created 2026-11-20 19:11 UTC, past the
+seven-day rule since 2026-11-27 19:11 UTC; manifest-list digest
+`sha256:08d4c70f1baf6537a0728656cf7942d561e74a35916509d205b6519861266352`, the digest Red Hat's catalogue lists
+for the tag and the one the local store holds). Over the previous base it changes six packages and nothing
+else (Red Hat's catalogue, the two rpm manifests compared): krb5-libs 1.21.1-10.el9_9.2 (RHSA-2026:99715), rpm
+and rpm-libs 4.16.1.3-43.el9_9 (RHSA-2026:99593), curl-minimal and libcurl-minimal 7.76.1-44.el9_9.1
+(RHSA-2026:100686) - the five builds the security lane had raised past the old base on 2026-11-22 - and
+systemd-libs 252-79.el9_9 -> 252-79.el9_9.1. Checked inside the image: the five by exact build with `rpm -q`,
+each signed by Red Hat's release key (199e2f91fd431d51), 107 packages. `SECURITY_LANE_EVRS` is therefore empty
+again; the five builds stay asserted by exact build at build time (`LANE_BASE_EVRS`: `rpm -q`, nothing
+installed), next to the `UTIL_LINUX_MIN` floor. **Not 9.9-1796072640** (created 2026-11-30 21:43 UTC, an hour
+old when checked): it adds sqlite-libs 3.34.1-12.el9_9 over this one; past the seven-day rule on 2026-12-07
+21:43 UTC. Red Hat's security data names no RHEL 9 erratum for the sqlite CVEs reported against the image yet
+(CVE-2026-119586 / 119379 / 119373: "Affected", no fix listed on 2026-11-30), so nothing puts that sqlite build
+in the security lane today.
+
+**Rechecked, nothing to take:** Python 3.14.11 is not released (python.org and actions/python-versions both
+end at 3.14.10); Node.js 26.13.1 (2026-11-10) is the newest 26.x; Go 1.27.4 the newest 1.27; Caddy 2.11.9 the
+newest release; OSV over backend/requirements.lock (112 packages): no finding; `npm audit`: 0 vulnerabilities.
+
+
+## 2026-12-01 - base image ubi9-minimal 9.9-1796072640 under the maintainer's explicit exception to the seven-day rule, for sqlite (RHSA-2026:104830)
+
+**Base image 9.9-1795198179 -> 9.9-1796072640** (created 2026-11-30 21:43 UTC, a few hours old at the change;
+manifest-list digest `sha256:6b3eee1cd23c2a045648e963546a733110a5d53f190bce03157eff172d633892`, amd64
+`sha256:2b68f424ef1766718f30b35a6b12e12b258a12b003eb6798f931bec8620a70eb`, arm64
+`sha256:93e9f6b2286cb214bbc381ca84d6ecbef43f23de9801be3417e0ff2840cac397`). The maintainer's explicit
+exception to the seven-day rule, 2026-12-01, to carry **sqlite-libs 3.34.1-12.el9_9** (RHSA-2026:104830 of
+2026-11-30: CVE-2026-119586, CVE-2026-119379, CVE-2026-119373, all Important, among the nine its changelog
+names) in 4.5.3. The security lane was tried first (the maintainer's exception to its two-day floor): the
+x86_64 UBI repositories served the build on 2026-12-01, the aarch64 ones did not ("No package matches"), so
+the lane could not raise it on both architectures and the base that carries it was taken instead. Checked in
+both architecture variants: 109 packages, every one signed by Red Hat's release key (199e2f91fd431d51);
+against 9.9-1795198179 the package list differs in sqlite-libs alone (3.34.1-11.el9_8 -> 3.34.1-12.el9_9),
+nothing added or removed. `SECURITY_LANE_EVRS` stays empty; `LANE_BASE_EVRS` asserts the sqlite build next to
+the krb5, rpm and curl ones. vex/decisions.yaml: the three CVEs fixed from 4.5.3; the not_affected statement
+for CVE-2026-119586 covers the releases before it.
+
+
+## 2026-12-01 - Electron 45.5.0 through the ordinary lane (Chromium 156.0.8078.109)
+
+Nothing here is past the seven-day rule; recorded because the Electron line is tracked here.
+
+**Electron 45.4.1 -> 45.5.0** through the normal install (`npm install --save-exact electron@45.5.0`, .npmrc
+min-release-age=7 untouched): published 2026-11-24 20:36:15 UTC, past the seven-day rule since 2026-12-01
+20:36:15 UTC and installed at 20:47 UTC (an attempt at 14:06 UTC the same day was refused by npm, ETARGET, and
+left alone). Over 45.4.1: Chromium 156.0.8078.100 -> 156.0.8078.109 (#55883; 103 commits upstream, no advisory
+named; some are memory-safety fixes by their own titles - a use-after-free in MediaPermissionDispatcher and one
+in WidgetInputHandlerImpl::DispatchEvent, mDNS response parsing bounded by the datagram length, re-entrancy in
+P2PSocketManager and in CommitNavigation); four fixes (a renderer crash in `AudioParam.cancelAndHoldAtTime()`,
+#55921; a renderer crash with `webFrame.setSpellCheckProvider`, #56031; `dialog.showMessageBox()` omitting
+`response` with an aborted `signal`, #55967; the `prefers-contrast` media query ignoring the system's
+setting, #55986); one addition (`prefersAnimatedImagesStartPaused` in
+`systemPreferences.getAnimationSettings()`, #56021). No breaking change: of these the app uses
+`dialog.showMessageBox` alone, without a signal. The runtime reports Chromium 156.0.8078.109 and Node 24.22.3
+(read from the installed binary; Node unchanged). Publisher electron-nightly (as 45.4.1), two registry
+signatures, no provenance (Electron publishes none); `npm audit signatures` ok (837 packages); the tarball
+keeps its nine files, three changed (checksums.json, electron.d.ts - the new property alone - and
+package.json). Lockfile: electron's own entry and the root pin alone. The spell-check dictionaries follow
+(`--repin` at the default seven days; docs/security/spellcheck-dictionaries.md): a new zip digest
+(`5b7c058d…`), every file inside byte for byte the 45.4.1 pin's. 45.5.0 is the newest 45.x (npm's `45-x-y`
+and `latest`). No advisory puts it in the security lane: Electron's published advisories are all patched by
+45.1.0 or earlier.
+
+**Not part of this change:** `npm audit` reports advisories published on 2026-12-01 against packages this
+change does not touch - cross-spawn 7.0.6 (GHSA-ghv9-86vm-4v8m, critical, command injection on Windows when
+spawning batch files; fixed in 7.1.0), minimatch 11.0.3 (GHSA-cf2h-pxjq-68xw, high; GHSA-c859-jr93-m5j4 and
+GHSA-hqmv-qgp3-jx75; fixed in 11.0.8) and ws 8.21.0 (GHSA-37g9-w4hg-h9qr, high; fixed in 8.23.0) - 12 findings
+with the development dependencies, 3 without (ws under socket.io-client). They are the same on main and wait
+for their own decision under the security lane.
+
+
+## 2026-12-01 - minimatch 11.0.8, ws 8.23.0, engine.io 6.6.13: the advisories of 2026-12-01, through the ordinary lane
+
+Nothing here is past the seven-day rule (every version below is at least eight days old and came in under
+`.npmrc`'s min-release-age=7, untouched in both trees); recorded because the minimatch override is the security
+lane's of 2026-11-03 and because each closes an advisory `npm audit` began to report on 2026-12-01.
+
+**minimatch 11.0.3 -> 11.0.8** (dev only: ESLint, @eslint/config-array, electron-builder's app-builder-lib and
+@electron/universal). GHSA-cf2h-pxjq-68xw (high; quadratic compile time for long wildcard patterns, 11.0.0 to
+11.0.6), GHSA-c859-jr93-m5j4 (medium; `minimatch.escape()`, 7.4.0 to 11.0.7) and GHSA-hqmv-qgp3-jx75 (medium; the
+global pattern cache, 11.0.3 to 11.0.7), all published 2026-12-01 about 18:00 UTC, all fixed by 11.0.8. Published
+2026-11-11 09:50 UTC (20 days old) by GitHub Actions through npm Trusted Publishing with a SLSA v1 provenance
+attestation (11.0.3 was pushed by `isaacs` himself, without one). The override keeps its targeted key and an
+exact value: `"minimatch@>=9.0.0": "11.0.8"`; the 3.1.5 and 5.1.9 copies glob 7, dir-compare and filelist read
+stay. With it comes its dependency `@isaacs/nonrecursive-glob-match` 1.0.3 -> 1.1.0 (2026-11-05, 26 days old,
+publisher `isaacs` as before, no dependencies), which 11.0.8 asks for (`^1.1.0`); its `engines` drops Node 18.
+Not 11.0.9 (2026-11-16, also past seven days): no advisory names it, and the override stays on the version an
+advisory asks for.
+
+**ws 8.21.0 -> 8.23.0 in the root** (GHSA-37g9-w4hg-h9qr, high, published 2026-12-01 18:12 UTC: memory
+exhaustion through unbounded automatic pong responses; 8.0.0 to 8.22.x). Published 2026-11-12 21:39 UTC (19
+days old) by `lpinca`, as 8.21.0; no provenance before or after; no dependencies. socket.io-client 4.8.4 is the
+newest release and engine.io-client's newest (6.6.8, 2026-11-10) still asks for `ws ~8.21.0`, so no update of a
+parent brings the fix: the override is scoped to that parent, `"engine.io-client": { "ws": "^8.23.0" }` (the
+range engine.io 6.6.13 and socket.io-adapter 2.5.9 themselves moved to; under min-release-age=7 it resolves to
+8.23.0 - 8.23.1 is four days old). To be removed when engine.io-client asks for a fixed ws itself. Where ws
+runs: nowhere in the app - src/utils/cloudWebSocket.js and src/hooks/useSSHSession.js are renderer code, and
+Vite bundles engine.io-client's browser transports (the platform's WebSocket); ws is the Node transport, in the
+packaged node_modules because socket.io-client is a dependency. The tests that drive jacarium-central from Node
+use it.
+
+**jacarium-central: engine.io 6.6.11 -> 6.6.13, socket.io-adapter 2.5.8 -> 2.5.9, ws 8.21.3 -> 8.23.0**, with
+`npm update engine.io socket.io-adapter ws` (no override, package.json unchanged; socket.io stays 4.8.4, the
+newest). GHSA-v775-f652-7rv6 (high, published 2026-12-01 02:56 UTC: a denial of service through an unhandled
+upgrade error; fixed in engine.io 6.6.12) and GHSA-37g9-w4hg-h9qr (ws, above) - here ws is the server's own
+WebSocket transport, so both are in shipped code (the container image). engine.io 6.6.13: 2026-11-23 11:54 UTC
+(8 days old); socket.io-adapter 2.5.9: 2026-11-23 12:09 UTC (8 days old); both published by GitHub Actions
+through Trusted Publishing with SLSA v1 provenance, as the versions they replace. **6.6.13 and not 6.6.12**
+(2026-11-19): 6.6.12 fixes the engine.io advisory but still pins `ws ~8.21.0`; 6.6.13 is the release that asks
+for `ws ^8.23.0`, and it is what the range resolves to under the seven-day rule. Lockfile: those three entries
+alone.
+
+After: `npm audit --omit=dev` 0 vulnerabilities in the root and `npm audit` 0 (all, and --omit=dev) in
+jacarium-central; `npm audit signatures` ok in both. The root's whole tree keeps one finding until the next
+entry: cross-spawn (GHSA-ghv9-86vm-4v8m). tests/npm-audit-clean.test.mjs pins the override's new value and
+gains lock guards for ws (8.23.0 or later in both locks) and engine.io (6.6.12 or later).
+
+
+## 2026-12-01 - cross-spawn@7.1.0 through the security lane (GHSA-ghv9-86vm-4v8m); 7.1.2 is the maintainer's decision
+
+Reason: GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh
+
+- cross-spawn@7.1.0: installed 7.0.6 -> 7.1.0, 3.1 days old, publisher satazor, signatures 2, provenance none, files 5 changed / 0 added / 0 removed
+
+Checks after the install: .npmrc still min-release-age=7; lockfile: 1 entry changed, all the named packages' own, integrity = registry; npm audit: 0 vulnerabilities; npm audit signatures: ok; test-only packages reinstalled (playwright-core@1.65.1), lockfile untouched
+
+**Why the lane.** GHSA-ghv9-86vm-4v8m (CVE-2026-137199; critical in GitHub's database, published there 2026-12-01
+02:58 UTC; the project's own advisory of 2026-11-28 rates it high): command injection on Windows when
+cross-spawn runs a batch file through cmd.exe - arguments could break out of their quotes for every batch file
+outside `node_modules/.bin`. 7.1.0 also fixes GHSA-m6qr-m48x-3xhh (medium: backslashes before a double quote
+split arguments, since 7.0.4). Dev only here: ESLint, electron-builder's builder-util and @electron/rebuild's
+@malept/cross-spawn-promise are the three users (`npm ls --omit=dev cross-spawn` is empty), and every one of
+them asks for `^7.0.x`, so the override is the plain key at the exact version, `"cross-spawn": "7.1.0"`: one
+copy in the tree. `npm run deps:urgent -- cross-spawn@7.1.0 --reason "GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh"`,
+no red flag, no `--force`.
+
+**The package.** Published 2026-11-28 18:48 UTC by `satazor`, the account that published 7.0.6 on 2024-11-18;
+registry signatures present; no provenance before or after; the dependencies unchanged (path-key,
+shebang-command, which); no install script. The release tag, the release notes and the repository advisory on
+github.com/moxystudio/node-cross-spawn are the same author's. After two years without a release the account
+published nine versions in eleven hours (7.1.0, 6.0.7, 6.0.8, 7.1.1, 7.1.2, 6.0.9, 6.0.10, 8.0.0), which is
+why the diff below was read line by line and not only scanned.
+
+**The diff, 7.0.6 -> 7.1.0** (five files; README.md apart): `lib/parse.js` - on Windows a command that resolves
+to a `.bat` / `.cmd` (after trailing dots and spaces are stripped, as Windows does) gets the batch escaping
+instead of the `node_modules/.bin` special case, double quotes are removed from the command name, and cmd.exe
+is started with `/d /e:on /v:off /s /c`; `lib/util/escape.js` - a linear loop replaces the two backtracking
+regular expressions, `%` is neutralised as `%%cd:~,%`, a CR or LF in a command or argument throws a TypeError,
+and `batchCommand` / `batchArgument` are added; `lib/util/readShebang.js` - the file descriptor is closed in a
+`finally`; `package.json` - the version, the test tooling (devDependencies, jest and lint-staged
+configuration), `files` excluding the tests. No new require, no network, file write, eval or exec, no new
+`process.env` read (`comspec` was there), nothing outside the Windows branch but the descriptor fix. On macOS
+and Linux `parseNonShell` returns before any of it.
+
+**Not taken, and why it is the maintainer's decision: 7.1.1 and 7.1.2.** 7.1.1 (2026-11-28 23:09 UTC) fixes a
+second injection in the same code, GHSA-w3gc-668g-rf8f (CVE-2026-137197, high in the project's advisory; not in
+GitHub's reviewed database on 2026-12-01, so `npm audit` does not report it yet): 7.1.0 escapes for a batch
+file only when it recognises one, and a command written with double quotes or a space could reach a batch file
+unrecognised. 7.1.2 (2026-11-29 03:57 UTC, 2.7 days old - inside the lane's two days) fixes a regression of
+7.1.0: a batch file found through PATH by its name saw the current directory in `%~dp0` (upstream #203, Gradle's
+wrapper; `npm.cmd` locates its own files the same way), which matters to the Windows build, where builder-util
+spawns through cross-spawn. The lane's dry run for 7.1.2 stops on one red flag: its package.json gains
+`"prepare": "husky"` (7.1.1 and 7.1.2; 7.1.0 has none). npm runs `prepare` in the author's checkout and for git
+dependencies, not for a registry install, husky is a devDependency that is not installed here, and install
+scripts are blocked in this tree besides - but a new install script is outside what the lane admits on its own,
+and passing it is `--force`. The 7.0.6 -> 7.1.2 code was read as well: 7.1.0's changes plus always-quoted
+command names, the batch file run by its resolved path, and `lib/util/resolveCommand.js` reading the child's
+PATHEXT; nothing beyond the fix there either. So 7.1.0 closes what `npm audit` reports and stands alone in its
+commit; moving the override to 7.1.2 (`npm run deps:urgent -- cross-spawn@7.1.2 --reason "GHSA-w3gc-668g-rf8f"
+--force`, or the ordinary lane from 2026-12-06 03:57 UTC) is open, and until then the Windows build runs on a
+version with a known regression for batch files found through PATH.
+
+
+## 2026-12-01 - cross-spawn@7.1.2 through the security lane with `--force` (the maintainer's approval, for the `prepare` flag alone)
+
+Reason: GHSA-w3gc-668g-rf8f (7.1.1), Windows regression from 7.1.0 (upstream #203)
+
+- cross-spawn@7.1.2: installed 7.1.0 -> 7.1.2, 2.7 days old, publisher satazor, signatures 1, provenance none, files 5 changed / 0 added / 0 removed; FLAGS: cross-spawn@7.1.2: new or changed install script (prepare: + "husky")
+
+Checks after the install: .npmrc still min-release-age=7; lockfile: 1 entry changed, all the named packages' own, integrity = registry; npm audit: 0 vulnerabilities; npm audit signatures: ok; test-only packages reinstalled (playwright-core@1.65.1), lockfile untouched
+
+**The force.** The lane's one red flag is the new `"prepare": "husky"` in cross-spawn's package.json (7.1.1 and
+7.1.2; 7.1.0 has none); the dry run showed that flag and no other, so `--force` passed nothing else: the age (2.7
+days, over the lane's two), the publisher (`satazor`, as 7.1.0 and 7.0.6), the registry signature, the
+dependencies (unchanged) and the lockfile check went through as they stand. The maintainer approved the force
+for this flag on 2026-12-02 (local date; the install ran 2026-12-01 21:38 UTC) - the approval reached this
+change as the coordinating session's instruction, the entry of the same day above having put the decision to
+the maintainer. Why the flag is inert here:
+
+- npm runs a dependency's `prepare` in the author's own checkout and for git dependencies, not for a tarball
+  from the registry;
+- husky is cross-spawn's devDependency and is not installed: no `node_modules/husky`, no `husky` entry in
+  package-lock.json, no `.husky` directory in the repository or in the package, `core.hooksPath` unset;
+- install scripts are blocked in this tree all the same (npm's allowScripts): after a clean `npm ci` the
+  blocked list is the three packages it was before (electron-winstaller, esbuild, fsevents), and cross-spawn's
+  lock entry carries no `hasInstallScript`;
+- the tarball has the files it had (index.js, lib/enoent.js, lib/parse.js, lib/util/escape.js, readShebang.js,
+  resolveCommand.js, LICENSE, README.md, package.json).
+
+**Why 7.1.2.** 7.1.1 fixes GHSA-w3gc-668g-rf8f (CVE-2026-137197, high in the project's advisory; not yet in
+GitHub's reviewed database, so `npm audit` was silent about it): 7.1.0 escaped for a batch file only when it
+recognised one, and a command written with double quotes or a space could reach one unrecognised. 7.1.2 fixes
+7.1.0's regression for batch files found through PATH, which saw the current directory in `%~dp0` (upstream
+#203) - the Windows build spawns through cross-spawn (builder-util).
+
+**The diff, read in full** (7.0.6 -> 7.1.2 on 2026-12-01 before 7.1.0 was taken, and 7.1.0 -> 7.1.2 again for
+this install; README.md apart): `lib/parse.js` - double quotes are removed from the command name, a batch file
+is run by its resolved path (normalised) and recognised also when cmd.exe would find it after stripping
+trailing dots and spaces; `lib/util/escape.js` - a command run through cmd.exe is always quoted (so `spawn('npm
+install')` is ENOENT on Windows, as elsewhere: the arguments go in `args`); `lib/util/resolveCommand.js` - the
+lookup uses the child environment's PATHEXT; `package.json` - the version and the `prepare` script. No new
+require, no network, file write, eval or exec, no new dependency. The three users here (ESLint, builder-util,
+@malept/cross-spawn-promise) pass the program and its arguments separately. Nothing of it runs on macOS or
+Linux, where `parseNonShell` returns first; the Windows behaviour is not exercised by any test that runs here.
+
+The override is the exact version, `"cross-spawn": "7.1.2"`; lockfile: cross-spawn's entry alone.
+tests/npm-audit-clean.test.mjs guards it (7.1.1 or later, dev only, no husky in the lock).
+
+**Not part of this change:** `npm audit` reports tar 7.5.23 since 2026-12-01 (GHSA-25mm-r35j-6hgm, high,
+published 19:27 UTC: `UnpackSync` never completes after a failing entry; tar 7.5.22 up to 8.0.0, fixed in
+8.0.0 - a major). Dev only (electron-builder's app-builder-lib and node-gyp under @electron/rebuild; `npm audit
+--omit=dev` is 0), the same on main before this change, and seen by `npm audit` before and after the install
+(the lane script's own audit line above answered 0 in between). tests/npm-audit-clean.test.mjs fails on it
+until it is decided.
+
+
+## 2026-12-01 - tar (GHSA-25mm-r35j-6hgm): nothing taken; tar 8 fails the lane and breaks node-gyp, the decision is the maintainer's
+
+`npm audit` reports tar 7.5.23 since 2026-12-01 19:27 UTC (GHSA-25mm-r35j-6hgm, CVE-2026-140252, high in GitHub's
+database, medium in the project's own advisory; 7.5.22 up to 8.0.0, fixed in 8.0.0): the stream of a synchronous
+extraction (`tar.x({ sync: true })` without `file`, or `new UnpackSync()`) never ends after an entry fails.
+Dev only: `app-builder-lib` 26.18.0 (`^7.5.7`) and `node-gyp` 12.4.0 (`^7.5.4`, under @electron/rebuild) share
+the one copy; `npm audit --omit=dev` is 0 and jacarium-central has no tar. tests/npm-audit-clean.test.mjs fails
+on it (nothing high or critical anywhere in the tree). Checked at 21:40 UTC; nothing was installed and no file
+but this one changed.
+
+**The versions.** tar 8.0 is a new API ("Migration from version 7"), published 2026-11-28 03:49 UTC, with
+8.0.1 and 8.0.2 the same day (8.0.2 at 06:01 UTC, 3.7 days old), 8.0.3 on 2026-11-30 06:33 UTC (1.6 days: under
+the lane's two days until 2026-12-02 06:33 UTC) and 8.0.4 on 2026-11-30 17:41 UTC (1.2 days: until 2026-12-02
+17:41 UTC). All by GitHub Actions through Trusted Publishing with SLSA v1 provenance from
+github.com/isaacs/node-tar's release.yml, as 7.5.23. No 7.x release carries the fix (7.5.24, 2026-11-26, is in
+the advisory's range), and the newest node-gyp (13.1.0) and app-builder-lib (26.18.0) still ask for `^7.5`.
+
+**The lane does not pass without `--force`.** `npm run deps:urgent -- tar@8.0.2 --reason GHSA-25mm-r35j-6hgm
+--dry-run`: the publisher, the signature, the provenance and the age are in order; 12 red flags - the five
+dependencies are gone (@isaacs/fs-minipass, chownr, minipass, minizlib, yallist: 8.0 has none) and the new
+`dist/*/server/index*.js` bundles use fs and `process.env`. 156 files changed, 132 added, 48 removed: a rewrite,
+not a fix that can be read as a diff. 8.0.0 and 8.0.1 are the same rewrite. `engines` moves from Node 18 to 22
+(the builds here run Node 26.13.1, .nvmrc).
+
+**tar 8 against the two callers** (their code read, and their call shapes run against the installed 7.5.23 and
+against 8.0.2 unpacked from the registry tarball into a scratch directory, integrity equal to the registry's,
+not installed):
+
+- app-builder-lib `targets/archive.js`: `create({ file, portable, cwd, prefix }, [dir])` - works on 8.0.2 (only
+  the `tar.*` targets reach it; ours are dmg, zip, AppImage, deb, nsis and portable);
+- app-builder-lib `util/electronGet.js`: `extract({ file, cwd, strip: 1 })` - works on 8.0.2, same files out;
+- node-gyp `lib/install.js`, a local tarball: `extract({ file, strip: 1, filter, onwarn, cwd })` - works;
+- node-gyp `lib/install.js`, the download: `pipeline(res.body, new ShaSum(...), tar.extract({ strip: 1, cwd,
+  filter, onwarn }))` - **broken on 8.0.2, silently**: 8.0 removed the Node.js streams, `extract()` without
+  `file` returns a promise, the pipeline settles without an error and nothing is extracted (7.5.23: a stream,
+  every file out). That is how node-gyp fetches the Node / Electron headers for a native rebuild.
+
+No native module is in the production tree (no `binding.gyp`, nothing node-gyp builds), so @electron/rebuild has
+nothing to rebuild and node-gyp does not run in our build today; with tar 8 it would fail the day one is added.
+No packaging run was made with tar 8: installing it needs the force.
+
+**Is the advisory's code reached?** No. None of the three files that require tar passes `sync`, constructs
+`UnpackSync` or calls `tar.x`: every call is the asynchronous API, two of them file-based. The archives are the
+ones electron-builder and node-gyp download themselves (Electron and tool archives, the headers), not user
+input.
+
+**What else is coming.** github.com/isaacs/node-tar published some thirty advisories of its own on 2026-11-28
+(low and medium: symlink containment on extraction, PAX header handling, memory and CPU exhaustion), most with
+`< 8.0.0` as the range and 8.0.0 as the only fix; GHSA-25mm-r35j-6hgm is the first of them in GitHub's reviewed
+database, where its severity became high. Two are fixed after 8.0.2: GHSA-qm2x-gh7j-rqqf (low, 8.0.3) and
+GHSA-5mp5-f8vr-fwgg (low, 8.0.4). So an older 7.x is no answer either - 7.5.21 (2026-07-21) is outside this
+advisory's range and no reviewed advisory names it today, but most of the thirty cover it - and whatever is
+decided for this id will be asked again for the others as they are reviewed.
+
+**The options, none taken here:**
+
+1. An exception in the gate for tar while it is dev-only and its callers stay on the asynchronous API: a
+   `not_affected` decision in vex/decisions.yaml (vulnerable code not in the execute path) and a change to
+   tests/npm-audit-clean.test.mjs, whose rule today fails a high finding in a dev-only package whatever the VEX
+   says (the VEX mark is printed, not applied). Keeps the tree as it is; needs the rule changed, and a guard
+   that the callers still do not use `sync`.
+2. tar 8.0.4 through the lane with `--force` (from 2026-12-02 17:41 UTC for the two days; the rewrite's red
+   flags are the force), as an override for both parents: `npm audit` 0 and the other advisories closed with
+   it, app-builder-lib's calls work, node-gyp's header download is broken until node-gyp supports tar 8.
+   Needs a packaging run on all three platforms first.
+3. tar 8 under app-builder-lib alone and 7.x left under node-gyp: the audit still names node-gyp's copy, so it
+   needs option 1 as well.
+4. Wait for node-gyp and electron-builder to move to tar 8, with option 1 until then.
+
+
+## 2026-12-02 - tar (GHSA-25mm-r35j-6hgm): the documented exception, the maintainer's decision; nothing installed
+
+The maintainer chose option 1 of the entry above on 2026-12-02: tar stays 7.5.23, the advisory gets a
+`not_affected` decision, and the audit gate lets it pass under conditions it checks itself. No dependency or
+lock file changed; `npm audit` keeps reporting the finding (1 high, dev only; `--omit=dev` 0).
+
+**The decision** (vex/decisions.yaml): GHSA-25mm-r35j-6hgm / CVE-2026-140252, `not_affected`,
+`vulnerable_code_not_in_execute_path`, component `pkg:npm/tar@7.5.23`, releases from 4.5.3, decided by the
+maintainer on 2026-12-02. vex/jacarium-4.5.3.openvex.json is regenerated with it (62 statements); the documents
+of the releases already published are not rewritten (4.5.2's still equals a fresh generation, which the build
+workflow compares), so the lock-file scan on GitHub keeps naming tar until the version in package.json is 4.5.3.
+
+**The gate** (tests/npm-audit-clean.test.mjs, tests/helpers/audit-exceptions.mjs). A High or Critical finding
+passes only when all three hold, and is printed as `EXCEPTED` with its decision and the files the guard read:
+
+1. it is dev-only - the `--omit=dev` audit does not name it. A finding in the shipped tree is never excepted,
+   decision or not;
+2. vex/decisions.yaml has a `not_affected` decision for that exact advisory id (or an alias) whose `components`
+   name the package at every installed version (`pkg:npm/tar@7.5.23`): another advisory, another package or
+   another version fails as before;
+3. the package's code guard passes. For tar it reads the installed code: the only files under node_modules that
+   load tar are the three reviewed ones (app-builder-lib's `out/targets/archive.js` and
+   `out/util/electronGet.js`, node-gyp's `lib/install.js`), they load it as a plain `require('tar')` binding and
+   use `extract` and `create` alone, nothing passes `sync: true`, names `UnpackSync` or a `*Sync` command, and
+   every `extract()` has a `file` option - node-gyp's one piped download inside `pipeline()` aside.
+
+Anything else fails exactly as before; npm's totals are no longer zero while an exception stands, so the gate
+checks instead that every High / Critical entry of the report leads only to excepted advisories. The test proves
+the refusals offline: a dev finding without a decision, a decision without a guard, a failing guard, another
+version, another advisory of the same package, an `affected` decision and a shipped finding with a decision all
+fail; a synthetic caller with `sync: true`, `UnpackSync`, `tar.x(`, a second file-less `extract()`, a new file
+that requires or imports tar, or no caller at all turns the guard red. So an electron-builder or node-gyp
+release that starts using the synchronous path, or a new tool that brings its own use of tar, fails the gate
+until it is read.
+
+**Adding one of the tar advisories still to come** (some thirty are published by the project, most with 8.0.0
+as the only fix): a new decision block in vex/decisions.yaml - the id as `npm audit` prints it, its aliases,
+`status: not_affected`, the justification, `components: [pkg:npm/tar@<the installed version>]`, the impact
+written for that advisory, `decided_by` and `decided_on` - then `npm run vex -- --version <next release>` with
+`--now` set to the committed document's timestamp. No code changes, provided the guard's checks are also the
+reason that advisory does not apply. Most of the others are about what a hostile archive does on extraction
+(links, PAX headers, memory); for those the reason is the origin of the archives (downloaded by the tools
+themselves, not user input), which the guard does not check and the impact statement has to argue - if the
+reason needs something the guard does not look at, extend the guard first. Each is the maintainer's decision,
+like this one; a finding in the shipped tree cannot be decided this way at all.
+
+**To be removed.** The exception is a stopgap for a dependency that cannot be updated yet. When app-builder-lib
+(electron-builder) and node-gyp accept tar 8 - re-check with every electron-builder or node-gyp update: their
+`dependencies.tar`, and node-gyp's `lib/install.js` no longer piping into `tar.extract()` - move the tree to a
+fixed tar, then delete the tar decision(s), `GUARDS.tar` and `TAR_CALLERS`, and the 4.5.3-onward statements go
+with them. The guard says so itself if tar's callers disappear ("remove the decision and this guard"). A tar
+7.x other than 7.5.23 in the lock (7.5.24 is in the advisory's range too) fails the gate until the decision's
+components are extended, after the callers are read again.
+
+
+## 2026-12-02 - tar: the seventeen follow-up advisories, each decided on its own code path; the guard now checks where the archives come from
+
+The node-tar advisories announced in the entry of 2026-12-01 reached GitHub's reviewed database on 2026-12-02
+(00:50 to 01:45 UTC): `npm audit` names seventeen more for tar 7.5.23, sixteen high and one moderate (the project
+itself rates them medium), all dev only (`--omit=dev` 0). Under the maintainer's standing decision of 2026-12-02
+- the documented exception for dev-only tar findings until electron-builder and node-gyp accept tar 8 - each
+got its own analysis and its own decision in vex/decisions.yaml. Nothing was installed; tar stays 7.5.23.
+
+**What tar is given in a build** (read in app-builder-lib 26.18.0, dmg-builder 26.18.0, @electron/get 5.0.0,
+@electron/rebuild 4.2.1, node-gyp 12.4.0):
+
+- app-builder-lib calls `tar.extract()` in one function, `extractArchive()`, called from one place,
+  `downloadAndExtract()`, on the archive it has just fetched or taken from its archive cache. Electron itself is
+  a zip and goes another way; tar sees electron-builder's own toolset archives (`*.tar.gz`: dmgbuild, 7zip,
+  icons, the AppImage and Linux tools, the NSIS bundle; `*.tar.xz` / `.tar.7z` after 7za). Every one of those
+  downloads passes `checksums`: sha256 values written in electron-builder's source, which package-lock.json
+  pins by integrity. @electron/get checks the file against them before it returns it (`validateArtifact`), a
+  cached archive is checked again, and a checksum in another format is checked by `verifyDownloadedArchive`
+  before the extraction. So the bytes tar parses are the bytes electron-builder's authors hashed: a mirror
+  (`ELECTRON_BUILDER_BINARIES_MIRROR` and its variants) changes the URL, not the checksum.
+- The routes without a pinned checksum exist and are not taken here: `build.electronDownload` (a configured
+  Electron source; `isVerifyChecksum: false` switches the check off), `nsis.customNsisBinary` /
+  `customNsisResources` (the checksum is the configuration's own), and the Proton / libui frameworks, whose
+  Node.js download takes its checksum from the server it downloads from. package.json sets none of them.
+- `tar.create()` runs for `tar.*` targets only; ours are dmg, zip, AppImage, deb, nsis and portable.
+- **node-gyp's checksum is no argument, and is not used as one.** `lib/install.js` hashes the headers tarball
+  while it is being extracted and compares the hash afterwards, against a SHASUMS256.txt from the same server:
+  a crafted tarball would be parsed before anything is compared. What holds is that node-gyp does not run:
+  @electron/rebuild calls it for modules that have a `binding.gyp`, nothing in the packaged tree has one, and
+  the configuration sets neither `nodeGypRebuild` nor `buildDependenciesFromSource`.
+
+**The guard checks exactly that, on every run** (tests/helpers/audit-exceptions.mjs, `tarProvenanceGuard`, next
+to the caller guard of the first entry; a tar decision needs both): the five versions above are the installed
+ones; `tar.extract()` only inside `extractArchive()`, that called once, inside `downloadAndExtract()`, after the
+verification and the cache check; checksums switched off only in the one reviewed expression; @electron/get
+still validating; every `downloadBuilderToolset()` and `getBinFromUrl()` call in node_modules passing a
+checksum; no custom-location download outside the NSIS options; package.json without `electronDownload`, custom
+NSIS archives, another framework, `nodeGypRebuild`, `buildDependenciesFromSource` or a `tar.*` target; no
+`binding.gyp` (or `gypfile`) in any package the lock does not mark dev, nor in the project; `engines.node` at
+22.15 or later. The test takes each of these away in a copy of the installed code and sees the guard fail
+(fifteen cases). An update of electron-builder or node-gyp therefore turns the gate red until the download
+code is read again and `TAR_REVIEWED_VERSIONS` is moved - meant so.
+
+**The advisories.** "Crafted archive" = an archive whose bytes an attacker chose. Reachable = can that happen
+in our build.
+
+| id | code path | precondition | reachable? | decision |
+|---|---|---|---|---|
+| GHSA-mhqm-9wj8-w7r4 | extract: symlink target check is lexical (`s1 -> .`, `s2 -> s1/../x`) | crafted archive with symlinks; a consumer that follows the link | no: pinned-checksum toolset archives only | not_affected, cannot be controlled by adversary |
+| GHSA-jmj2-9c5q-vw73 | extract: linkpath checked against the wrong base for an entry `x/.` (7.5.5+) | crafted archive | no, as above | not_affected, as above |
+| GHSA-hqgx-p3r3-2cfg | extract on POSIX: backslash in a symlink target | crafted archive; consumer reads through the link | no, as above | not_affected, as above |
+| GHSA-gvrf-jx37-rjv5 | extract: `..` after an in-archive symlink | crafted archive | no, as above | not_affected, as above |
+| GHSA-6wwr-g865-f46r | extract: nested symlink target (7.5.22+) | crafted archive | no, as above | not_affected, as above |
+| GHSA-4pf9-5fpx-xmr6 | extract: chain of in-archive symlinks (7.5.5+) | crafted archive | no, as above | not_affected, as above |
+| GHSA-3wwj-8j6r-q339 | extract: link through another link, then `..` (7.5.5+) | crafted archive | no, as above | not_affected, as above |
+| GHSA-98v3-7xjr-fg83 | async extract: path reservations deadlock when a linkpath is an ancestor of its path (7.5.22+) | crafted archive (a hang) | no, as above | not_affected, as above |
+| GHSA-wpwg-r92p-fjjh | names: a NUL followed by a line terminator survives | crafted archive (a crash, or a name differential) | no, as above | not_affected, as above |
+| GHSA-rgjp-p5j7-w36x | PAX records split at newlines, not by length (7.5.0+) | crafted archive, or a file name with a newline in archived material | no: archives as above; `create()` not reached | not_affected, as above |
+| GHSA-qv2w-fc3h-pm27 | parser: PAX size applied to meta entries (framing differs from other tools) | crafted archive, plus an inspection step with another tool | no: archives as above; nothing inspects with one tool and extracts with another | not_affected, as above |
+| GHSA-p96f-8xj2-g85p (moderate) | parser: consecutive PAX headers hide an entry | crafted archive | no, as above (a dev-only moderate does not fail the gate; decided for the scanners) | not_affected, as above |
+| GHSA-mpg7-vg3p-wc3m | PAX: a newline in a value forges records (path) | crafted archive, or attacker-chosen file names in archived material | no: archives as above; `create()` not reached | not_affected, as above |
+| GHSA-ffhw-4r4q-5cwv | `tar.Parser` / `tar.list()`: a global PAX linkpath on every entry | a consumer of Parser / list that trusts `entry.linkpath`; `extract()` is not affected | no: neither caller uses Parser or list (the caller guard allows extract and create alone) | not_affected, not in execute path |
+| GHSA-7c32-79xj-j3jp | async extract: unbounded path-reservation bookkeeping (fixed in 8.0.2) | crafted archive (memory / CPU) | no, pinned-checksum archives | not_affected, cannot be controlled by adversary |
+| GHSA-72fp-85cc-g945 | compression sniffing constructs a zstd decompressor (7.5.22+) | a Node.js without zstd in zlib (before 22.15 / 23.8) and a file starting with the zstd magic | no: the builds run Node.js 26 (engines >=24, checked); archives as above | not_affected, not in execute path |
+| GHSA-ph3c-p786-j4rp | PAX `size=Infinity` accepted (entries lost; re-packing throws) | crafted archive | no, as above; nothing re-packs | not_affected, cannot be controlled by adversary - **fixed in tar 7.5.24** |
+
+None was left undecided. Two remarks the table does not carry:
+
+- **GHSA-ph3c-p786-j4rp has a fix inside the callers' ranges**: tar 7.5.24 (2026-11-26 17:40 UTC; past the
+  seven-day rule on 2026-12-03 17:40 UTC, in the security lane now). The exception is honest - it needs a crafted
+  archive like the rest - but a fix is better than a decision. Taking 7.5.24 is a separate change: every tar
+  decision names `pkg:npm/tar@7.5.23`, so all eighteen move to 7.5.24 with it (the gate fails on another version
+  until they do), this one is deleted, and the callers are read against 7.5.24.
+- **What the argument does not cover**: a compromise of electron-builder itself (its npm package carries the
+  checksums; whoever can change them can run code in the build without tar's help), and a developer's own
+  machine with `ELECTRON_BUILDER_*` settings is covered only as far as those cannot switch the checksums off -
+  they cannot, in the versions read.
+
+**The documents.** vex/decisions.yaml: seventeen decisions (`pkg:npm/tar@7.5.23`, releases from 4.5.3,
+`decided_on: 2026-12-02`, under the standing decision); vex/jacarium-4.5.3.openvex.json regenerated (79
+statements). `tests/npm-audit-clean.test.mjs` prints each excepted finding and one line for the guard with the
+callers and the facts it found. To remove with the first tar entry, once app-builder-lib and node-gyp accept
+tar 8.
+
+
+## 2026-12-02 - tar@7.5.24 through the security lane (GHSA-ph3c-p786-j4rp fixed); the sixteen other tar decisions move to 7.5.24
+
+Reason: GHSA-ph3c-p786-j4rp
+
+- tar@7.5.24: installed 7.5.23 -> 7.5.24, 5.4 days old, publisher GitHub Actions, signatures 1, provenance https://github.com/isaacs/node-tar refs/tags/v7.5.24, files 11 changed / 0 added / 0 removed
+
+Checks after the install: .npmrc still min-release-age=7; lockfile: 1 entry changed, all the named packages' own, integrity = registry; npm audit: 6 vulnerabilities; npm audit signatures: ok; test-only packages reinstalled (playwright-core@1.65.1), lockfile untouched
+
+**Why.** GHSA-ph3c-p786-j4rp (CVE-2026-140242, high in GitHub's database: a PAX `size=Infinity` is accepted,
+the entries after it are lost and re-packing throws) is the one tar advisory with a fix in the 7.x line, and a
+fix is better than the decision the entry above gave it. `npm run deps:urgent -- tar@7.5.24 --reason
+GHSA-ph3c-p786-j4rp`: no red flag, no `--force`. (The script ends with exit 1 because its closing `npm audit`
+is not 0 - the 6 it counts are tar's remaining advisories and the packages above tar; see below.)
+
+**The package.** Published 2026-11-26 17:40 UTC (5.4 days old) by GitHub Actions through Trusted Publishing,
+as 7.5.23, with SLSA provenance from github.com/isaacs/node-tar's release.yml at refs/tags/v7.5.24; registry
+signature present; no dependency change, no install script. **The diff, read:** `dist/commonjs/pax.js` and
+`dist/esm/pax.js` - a PAX `size` must be a string of plain digits and a safe integer, otherwise the record is
+ignored (before: anything `>= 0`, which `Infinity` is); the two minified bundles and the maps rebuilt from
+that; package.json's version. Eleven files changed, none added or removed. `extract()` and `create()` are not
+touched: the call shapes of app-builder-lib and node-gyp give the same result on the installed 7.5.24 as on
+7.5.23 (create with a file, extract with a file and `strip: 1`, node-gyp's filtered extract and its piped
+download).
+
+**The lock.** One copy of tar serves both parents (app-builder-lib `^7.5.7`, node-gyp `^7.5.4`), and it is
+7.5.24: package.json gains the exact override `"tar": "7.5.24"` (a plain update would be refused until
+2026-12-03 17:40 UTC, when 7.5.24 is seven days old; the override can go then, or stay as the pin the decisions
+name). Lockfile: tar's entry alone, integrity equal to the registry's. .npmrc still min-release-age=7.
+
+**The decisions.** The decision for GHSA-ph3c-p786-j4rp is deleted. The other seventeen tar decisions
+(GHSA-25mm-r35j-6hgm and the sixteen of the entry above) move from `pkg:npm/tar@7.5.23` to
+`pkg:npm/tar@7.5.24`, after checking that each advisory's range still reaches 7.5.24 - `npm audit` names all
+seventeen for it (fifteen with `< 8.0.0`, one `< 8.0.2`, one moderate `< 8.0.0`) and no longer names
+GHSA-ph3c-p786-j4rp - and that the diff changes nothing their reasons rest on (it narrows what the PAX parser
+accepts; the callers, the archives' origin and the configuration are what they were). vex/jacarium-4.5.3
+.openvex.json is regenerated: 78 statements, seventeen for tar 7.5.24.
+
+After: `npm audit` 6 high - tar with its sixteen excepted high advisories (and the moderate one), and
+app-builder-lib, dmg-builder, electron-builder, electron-builder-squirrel-windows and node-gyp, which npm counts
+because they depend on tar; `npm audit --omit=dev` 0. tests/npm-audit-clean.test.mjs passes, prints the sixteen
+exceptions, and guards the fix (tar 7.5.24 or later in the lock, dev only, an exact override).
+
+
+## 2026-12-02 - json-glib (CVE-2026-120194) and libmodulemd: nothing taken, both errata are under the lane's two days
+
+The 4.5.3 release gate (Grype 0.121.0, the database of 2026-12-02) fails on both architectures on **json-glib
+1.6.6-1.el9** (CVE-2026-120194, High; fixed in 1.6.6-1.el9_9.1) and lists libmodulemd 2.13.0-2.el9
+(CVE-2026-92824 / CVE-2026-92823, Medium, not gating; fixed in 2.13.0-3.el9_9). Checked at 08:10 UTC;
+deploy/Containerfile is unchanged and no VEX decision is written.
+
+**The errata** (`scripts/verify-rpm-update.sh --advisory ...`, the CSAF documents):
+
+- **RHSA-2026:104787**, json-glib, Important, CVE-2026-120194, released **2026-12-01 05:21:43 UTC - 1.1 days
+  old**; two days old on **2026-12-03 05:21:43 UTC**. The one red flag of the verifier. Otherwise in order:
+  json-glib-1.6.6-1.el9_9.1 is among the erratum's fixed packages, `microdnf upgrade` in the pinned base
+  installs exactly that build, signed by Red Hat's release key (199e2f91fd431d51), vendor Red Hat, built
+  2026-11-26.
+- **RHSA-2026:106120**, libmodulemd, Moderate, CVE-2026-92822 / 92823 / 92824, released **2026-12-01 17:06:05
+  UTC - 0.6 days old**; two days old on **2026-12-03 17:06:05 UTC**. The same single red flag;
+  libmodulemd-2.13.0-3.el9_9 installs, same key, built 2026-11-10.
+- Both builds are served for both architectures: `microdnf repoquery` inside the pinned base
+  (9.9-1796072640), linux/arm64 and linux/amd64, lists json-glib-1.6.6-1.el9_9.1 and
+  libmodulemd-2.13.0-3.el9_9 for aarch64 and for x86_64. So from the times above the lane can raise both with
+  `SECURITY_LANE_EVRS="json-glib-1.6.6-1.el9_9.1 libmodulemd-2.13.0-3.el9_9"` and no force.
+
+**Is the json-glib flaw reachable in the image?** No, as far as the image itself shows (the 4.5.3 builds of
+both architectures inspected). CVE-2026-120194 is an endless loop in `json_path_query()` for a JSONPath slice
+with a negative step; Red Hat's statement: an attacker has to supply the JSONPath expression, and
+"applications that only use fixed, application-defined JSONPath expressions are not exposed".
+
+- The only thing that links libjson-glib is `librhsm.so.0` (Red Hat's subscription library), which only
+  libdnf and `/usr/bin/microdnf` link. librhsm calls `json_path_query` with one expression compiled into it,
+  `$.products[*].content[*]` - fixed, no slice, not input.
+- microdnf runs while the image is built (the install and lane lines of deploy/Containerfile) and never
+  after: the entrypoint runs no package tool, the backend and the central server never start one, the
+  container runs as uid 1001.
+- The GObject typelib (`Json-1.0.typelib`) is in the image, but there is no PyGObject and nothing in the
+  application imports `gi`; Python, Node.js, Caddy, ssh and Taskwarrior do not load json-glib.
+
+The same holds for libmodulemd: libdnf (so microdnf, at build time, on Red Hat's own repository metadata)
+and the `modulemd-validator` tool are its only users; the flaws need crafted module metadata.
+
+**The options:**
+
+1. Wait: json-glib through the lane from 2026-12-03 05:21:43 UTC, and libmodulemd with it from 17:06:05 UTC
+   the same day (or json-glib alone at 05:21 - libmodulemd is not gating).
+2. The maintainer's explicit exception to the two days for json-glib (as for sqlite on 2026-12-01): the build
+   is Red Hat's, signed, served on both architectures; only its age is short.
+3. A `not_affected` decision for CVE-2026-120194 (vulnerable code not in the execute path: the one
+   `json_path_query` call takes a fixed expression, in a library only the build-time package manager loads)
+   for 4.5.3, and the package raised in the next release. The maintainer's decision; not written here.
+
+
+## 2026-12-02 - json-glib 1.6.6-1.el9_9.1 through the lane under the maintainer's explicit exception to the two-day floor (RHSA-2026:104787)
+
+**The exception.** The maintainer's explicit exception to the lane's two-day floor, 2026-12-02, for json-glib
+1.6.6-1.el9_9.1 alone (RHSA-2026:104787, Important, CVE-2026-120194), so that 4.5.3 carries the fix and its
+release gate passes without a decision about reachability. The erratum was released 2026-12-01 05:21:43 UTC and
+was 1.1 days old at the change (two days on 2026-12-03 05:21:43 UTC). libmodulemd (RHSA-2026:106120, Moderate,
+not gating) is not part of the exception: it waits for the lane's two days or the next base image.
+
+**The checks** (`scripts/verify-rpm-update.sh --advisory RHSA-2026:104787 json-glib-1.6.6-1.el9_9.1`, 08:40 UTC):
+one red flag, the age - what the exception is for. Everything else holds: the build is in the erratum's fixed
+list (aarch64, x86_64 and the other architectures); `microdnf upgrade json-glib` in the pinned base
+(9.9-1796072640) installs exactly 1.6.6-1.el9_9.1; signed RSA/SHA256 by Red Hat's release key
+(199e2f91fd431d51), vendor Red Hat, Inc., built 2026-11-26, source json-glib-1.6.6-1.el9_9.1.src.rpm; the
+repositories serve it for x86_64 and aarch64 (`microdnf repoquery` in both variants of the base, the entry
+above).
+
+**The change.** deploy/Containerfile: `SECURITY_LANE_EVRS="json-glib-1.6.6-1.el9_9.1"` - the lane's own
+mechanism, so microdnf upgrades to exactly that build and `rpm -q` asserts it; the exception is in the comment
+above the line. Nothing else is raised: the base has json-glib 1.6.6-1.el9, and the upgrade touches that
+package alone. `LANE_BASE_EVRS` and `UTIL_LINUX_MIN` are unchanged. The list is to be emptied again by the base
+image that carries the build (json-glib then moves to `LANE_BASE_EVRS`, like the earlier lane builds).
+
+**Built and scanned** (`podman build --no-cache --platform linux/arm64 | linux/amd64 --format docker -f
+deploy/Containerfile`, 2026-12-02): in both builds microdnf replaces json-glib 1.6.6-1.el9 with
+1.6.6-1.el9_9.1 from ubi-9-baseos-rpms and nothing else, the `rpm -q` assert passes, and `rpm -q json-glib` in
+the finished image answers json-glib-1.6.6-1.el9_9.1 (aarch64 and x86_64). The release gate on each saved
+image - Grype 0.121.0, database built 2026-12-02 06:27 UTC, `--vex vex/jacarium-4.5.3.openvex.json
+--ignore-states not-fixed,wont-fix --fail-on high` - passes on both: no High or Critical; json-glib is no longer
+reported; what remains is libmodulemd 2.13.0-2.el9 (CVE-2026-92822 / 92823 / 92824, Medium, fixed in
+2.13.0-3.el9_9), which does not gate. tests/container_reproducible.test.py and tests/vex.test.py pass.

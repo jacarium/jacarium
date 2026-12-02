@@ -62,7 +62,7 @@ LABEL com.jacarium.image=deploy com.jacarium.stage=ui
 # same ubi9-minimal the runtime stage uses, with the toolchain from the UBI
 # repos (tar for the tarball: minimal does not carry it).
 # ---------------------------------------------------------------------------
-FROM registry.access.redhat.com/ubi9-minimal:9.9-1794467051@sha256:baafce2d34783a28b4a472779f304e97e00f9d35c99553bc53b068b14344d9a9 AS taskwarrior
+FROM registry.access.redhat.com/ubi9-minimal:9.9-1796072640@sha256:6b3eee1cd23c2a045648e963546a733110a5d53f190bce03157eff172d633892 AS taskwarrior
 RUN microdnf -y --setopt=install_weak_deps=0 --nodocs install tar gzip gcc-c++ cmake make libuuid-devel \
  && microdnf clean all
 WORKDIR /build
@@ -166,17 +166,21 @@ RUN printf '%s\n' 'package main' '' 'import (' '	caddycmd "github.com/caddyserve
  && test "$(/usr/bin/caddy build-info | grep -E "^dep\s+go.opentelemetry.io/otel(/[a-z/]+)?\s" | grep -cvE "\s(${OTEL_VERSION}|${OTEL_LOG_EXPORTERS_VERSION}|${OTEL_PROMETHEUS_VERSION})\s")" = 0
 
 # ---------------------------------------------------------------------------
-# Runtime - ubi9-minimal 9.9-1794467051 (2026-11-12 09:29 UTC, RHEL 9.9, the
-# newest 9.9 build; pinned by its manifest-list digest, amd64 and arm64; taken
-# 2026-11-13 under the maintainer's explicit exception to the seven-day rule -
+# Runtime - ubi9-minimal 9.9-1796072640 (2026-11-30 21:43 UTC, RHEL 9.9; pinned
+# by its manifest-list digest, amd64 and arm64; taken on 2026-12-01 under the
+# maintainer exception to the 7-day rule, 2026-12-01, for RHSA-2026:104830 -
+# sqlite-libs 3.34.1-12.el9_9, which the aarch64 UBI repositories did not serve
+# yet, so the security lane could not raise it on both architectures; over
+# 9.9-1795198179 it changes that one package and nothing else -
 # docs/security/urgent-updates.md). It carries glibc 2.34-290.el9_9, the
 # util-linux libraries 2.37.4-28.el9_9.1, libgcc / libstdc++ 11.5.0-17.el9_9
-# (RHSA-2026:98640 / 99632), curl 7.76.1-43.el9, systemd-libs 252-79.el9_9,
+# (RHSA-2026:98640 / 99632), systemd-libs 252-79.el9_9.1,
 # xz-libs 5.2.5-8.el9_9.1, libxml2 2.9.13-18.el9_9.1, openssl-libs 3.5.9-1.el9_9
-# and ca-certificates 2026.2.92 (CVE-2026-114406); sqlite-libs stays
-# 3.34.1-11.el9_8 (the CVE-2026-119586 not_affected statement still names it)
-# and krb5-libs 1.21.1-10.el9_8.1 and rpm 4.16.1.3-40.el9; those two and curl
-# are raised by the security lane below (RHSA-2026:99715 / 99593 / 100686). 109 RPMs,
+# and ca-certificates 2026.2.92 (CVE-2026-114406), and the three builds the
+# security lane had raised past the previous base: krb5-libs 1.21.1-10.el9_9.2
+# (RHSA-2026:99715), rpm / rpm-libs 4.16.1.3-43.el9_9 (RHSA-2026:99593) and
+# curl-minimal / libcurl-minimal 7.76.1-44.el9_9.1 (RHSA-2026:100686), and
+# sqlite-libs 3.34.1-12.el9_9 (RHSA-2026:104830: CVE-2026-119586 / 119379 / 119373). 109 RPMs,
 # without the system Python 3.9, dnf, python3-urllib3, brotli and the s2i
 # tooling that ubi9/python-314 carried and nothing in the image ran - the
 # packages the scanners kept reporting. Red Hat's Python 3.14 (python3.14:
@@ -187,11 +191,11 @@ RUN printf '%s\n' 'package main' '' 'import (' '	caddycmd "github.com/caddyserve
 # base-image bump (no blanket update in the build: the image stays
 # reproducible from the pinned digest); a package raised past the base by the
 # security lane is pinned by name and exact build in SECURITY_LANE_EVRS below
-# (this base carries the glibc and util-linux builds the lane had verified,
-# 2.34-290.el9_9 and 2.37.4-28.el9_9.1; krb5-libs and rpm are raised past it
-# since 2026-11-22 - docs/security/urgent-updates.md).
+# (json-glib since 2026-12-02; the base carries every other build the lane had
+# verified - glibc 2.34-290.el9_9, util-linux 2.37.4-28.el9_9.1, krb5-libs,
+# rpm and curl - docs/security/urgent-updates.md).
 # ---------------------------------------------------------------------------
-FROM registry.access.redhat.com/ubi9-minimal:9.9-1794467051@sha256:baafce2d34783a28b4a472779f304e97e00f9d35c99553bc53b068b14344d9a9
+FROM registry.access.redhat.com/ubi9-minimal:9.9-1796072640@sha256:6b3eee1cd23c2a045648e963546a733110a5d53f190bce03157eff172d633892
 LABEL org.opencontainers.image.title="Jacarium" \
       org.opencontainers.image.description="Jacarium UI + backend behind Caddy (HTTPS)" \
       org.opencontainers.image.url="https://jacarium.com"
@@ -217,16 +221,25 @@ LABEL org.opencontainers.image.title="Jacarium" \
 # whatever the repositories' newest is, and when the repositories stop serving it the build fails here, in one
 # place, with the name of the missing build - never silently with a newer, unvetted one (UBI's move from RHEL
 # 9.8 to 9.9 on 2026-11-11 dropped glibc 2.34-284.el9_8.4 and failed the 4.4.0 build that way). The
-# 9.9-1794467051 base carries the glibc 2.34-290.el9_9 and util-linux 2.37.4-28.el9_9.1 builds the lane
-# verified; raised past it (2026-11-22): krb5-libs 1.21.1-10.el9_9.2 (RHSA-2026:99715) and rpm / rpm-libs
-# 4.16.1.3-43.el9_9 (RHSA-2026:99593), verified with scripts/verify-rpm-update.sh once the UBI repositories
-# served them, and curl-minimal / libcurl-minimal 7.76.1-44.el9_9.1 (RHSA-2026:100686 of 2026-11-20, 2.1 days
-# old at the change, four High CVEs among its fourteen). A base that carries them (9.9-1795198179 does) empties the list again; it is past
-# the one-week rule for base images on 2026-11-27. The packages installed by name float with the base's repositories on
+# list is empty with the 9.9-1796072640 base (2026-12-01), as it was with 9.9-1795198179: it carries the builds the lane had raised past
+# 9.9-1794467051 on 2026-11-22 - krb5-libs 1.21.1-10.el9_9.2 (RHSA-2026:99715), rpm / rpm-libs
+# 4.16.1.3-43.el9_9 (RHSA-2026:99593), curl-minimal / libcurl-minimal 7.76.1-44.el9_9.1 (RHSA-2026:100686) -
+# as it carries glibc 2.34-290.el9_9 and the util-linux libraries 2.37.4-28.el9_9.1; LANE_BASE_EVRS asserts
+# them by exact build, so a base that lost one fails the build by name. The packages installed by name float with the base's repositories on
 # purpose: they are what the base ships (no lane decision behind them), and a repository move must not break
 # the build; two builds of the same commit against the same repositories still agree
 # (tests/container_reproducible.test.py).
-ARG SECURITY_LANE_EVRS="krb5-libs-1.21.1-10.el9_9.2 rpm-4.16.1.3-43.el9_9 rpm-libs-4.16.1.3-43.el9_9 curl-minimal-7.76.1-44.el9_9.1 libcurl-minimal-7.76.1-44.el9_9.1"
+#
+# In the list since 2026-12-02: json-glib 1.6.6-1.el9_9.1 (RHSA-2026:104787, Important, CVE-2026-120194 - an
+# endless loop in json_path_query() for a JSONPath slice with a negative step; the base has 1.6.6-1.el9).
+# The maintainer's explicit exception to the lane's two-day floor, 2026-12-02: the erratum was released
+# 2026-12-01 05:21 UTC, 1.1 days before; everything else the lane asks for holds (Red Hat's build, signed by
+# the release key, in the erratum's fixed list, served for x86_64 and aarch64). In the image json-glib is
+# loaded by librhsm alone, under microdnf at build time. To be emptied again by the base that carries it.
+ARG SECURITY_LANE_EVRS="json-glib-1.6.6-1.el9_9.1"
+# The lane's builds that the base now carries: asserted, never installed (rpm -q fails the build by name when the
+# base in use does not have exactly these).
+ARG LANE_BASE_EVRS="krb5-libs-1.21.1-10.el9_9.2 rpm-4.16.1.3-43.el9_9 rpm-libs-4.16.1.3-43.el9_9 curl-minimal-7.76.1-44.el9_9.1 libcurl-minimal-7.76.1-44.el9_9.1 sqlite-libs-3.34.1-12.el9_9"
 # util-linux, util-linux-core and libfdisk are not in the base: openssh-clients pulls them in from the
 # repositories (its dependency chain), where they can only be as new as the base's util-linux libraries or newer
 # (util-linux requires its libraries at the same build). UTIL_LINUX_MIN is the floor the lane verified
@@ -239,6 +252,7 @@ ARG UTIL_LINUX_MIN=2.37.4-28.el9_9.1
 RUN microdnf -y --setopt=install_weak_deps=0 --nodocs install python3.14 python3.14-pip-wheel openssh-clients sshpass openssl libatomic \
  && { [ -z "${SECURITY_LANE_EVRS}" ] || microdnf -y --setopt=install_weak_deps=0 --nodocs upgrade ${SECURITY_LANE_EVRS}; } \
  && { [ -z "${SECURITY_LANE_EVRS}" ] || rpm -q ${SECURITY_LANE_EVRS}; } \
+ && { [ -z "${LANE_BASE_EVRS}" ] || rpm -q ${LANE_BASE_EVRS}; } \
  && ul="$(rpm -q --qf '%{VERSION}-%{RELEASE}' util-linux)" && test "$(rpm --eval "%{lua:print(rpm.vercmp('${ul}', '${UTIL_LINUX_MIN}'))}")" -ge 0 \
  && chmod u-s /usr/bin/mount /usr/bin/umount && test ! -u /usr/bin/mount && test ! -u /usr/bin/umount \
  && test "$(rpm -q python3 python3-libs python3-urllib3 python3-pip libbrotli brotli brotli-devel dnf nodejs npm 2>&1 | grep -vc 'is not installed')" = 0 \

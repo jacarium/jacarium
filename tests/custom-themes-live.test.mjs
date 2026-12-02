@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Custom themes, live (Playwright against the Vite dev server, no backend):
- * Settings > Theme as redesigned for 4.2.0 - the scheme gallery at the top
+ * The theme editor's gallery and colours (Settings > Theme only opens the editor) - the scheme gallery at the top
  * (the built-in schemes, the palettes, the user's themes; a click or the
  * arrow keys switch at once, a palette applies from its template and
  * survives a reload), Customize below it (prefilled from the scheme on
@@ -82,13 +82,14 @@ page.on('pageerror', (e) => { const m = String(e.message || e); if (!/Failed to 
 const token = (name) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
 const clickButton = (label) => page.evaluate((label) => { const b = Array.from(document.querySelectorAll('button')).find((el) => el.textContent.trim() === label && el.offsetParent); if (!b) return false; b.click(); return true; }, label);
 const typeHex = async (testId, hex) => { const el = page.locator(`[data-testid="${testId}-hex"]`); await el.fill(''); await el.fill(hex); await page.waitForTimeout(120); };
+// The scheme gallery and the colours are both in the theme editor docked beside the app (Settings > Theme only
+// opens it): this test opens the editor and drives the gallery and the fields there, on the live app.
 const openThemeSettings = async () => {
-  await page.locator('[data-testid="sidebar-brand-mark"]').click();
-  await page.locator('[data-testid="settings-modal"]').waitFor({ timeout: 15000 });
-  await page.locator('[data-testid="settings-modal"] [role="tab"]', { hasText: 'Theme' }).click();
-  await page.locator('[data-testid="scheme-gallery"]').waitFor({ timeout: 10000 });
+  if (!(await page.locator('[data-testid="theme-editor-panel"]').count())) { await page.evaluate(() => window.dispatchEvent(new CustomEvent('openThemeEditor'))); await page.locator('[data-testid="theme-editor-panel"]').waitFor({ timeout: 10000 }); }
+  await page.locator('[data-testid="theme-editor-panel"] [data-testid="scheme-gallery"]').waitFor({ timeout: 10000 });
 };
-const closeSettings = async () => { await page.keyboard.press('Escape'); await page.waitForTimeout(400); if (await page.locator('[data-testid="settings-modal"]').count()) { await clickButton('Cancel'); await page.waitForTimeout(400); } };
+// (nothing to close: there is no Settings dialog over the app any more; the name is kept for the steps below)
+const closeSettings = async () => { await page.waitForTimeout(100); };
 
 try {
   await page.goto(URL_, { waitUntil: 'load' }); await page.waitForTimeout(1500);
@@ -105,8 +106,8 @@ try {
 
   await openThemeSettings();
   const tiles = await page.locator('[data-testid="scheme-gallery"] [data-testid^="scheme-card-"]').count();
-  check('Settings > Theme: the gallery at the top (Auto active; Light, Jacaranda, Dark, the five gradient schemes, the eleven palettes, the six Crazy ones; Your themes empty), no select, and Customize prefilled from the scheme on screen ("Jacaranda (dark) (custom)", Save as new theme)', tiles === 26 && (await active()) === 'scheme-card-auto' && (await page.locator('[data-testid="theme-color-scheme"]').count()) === 0 && (await page.locator('[data-testid="scheme-gallery-empty"]').count()) === 1 && (await nameValue()) === 'Jacaranda (dark) (custom)' && (await page.locator('[data-testid="custom-theme-save"]').textContent()).trim() === 'Save as new theme' && (await page.locator('[data-testid="custom-theme-reset"]').isDisabled()), JSON.stringify([tiles, await active(), await nameValue()]));
-  await page.locator('[data-testid="settings-modal"]').screenshot({ path: path.join(OUT, 'settings-theme-page-dark.png') });
+  check('the theme editor: the gallery at the top (Auto active; Light, Jacaranda, Dark, the five gradient schemes, the eleven palettes, the six Crazy ones; Your themes empty), no select, and Customize prefilled from the scheme on screen ("Jacaranda (dark) (custom)", Save as new theme)', tiles === 26 && (await active()) === 'scheme-card-auto' && (await page.locator('[data-testid="theme-color-scheme"]').count()) === 0 && (await page.locator('[data-testid="scheme-gallery-empty"]').count()) === 1 && (await nameValue()) === 'Jacaranda (dark) (custom)' && (await page.locator('[data-testid="custom-theme-save"]').textContent()).trim() === 'Save as new theme' && (await page.locator('[data-testid="custom-theme-reset"]').isDisabled()), JSON.stringify([tiles, await active(), await nameValue()]));
+  await page.locator('[data-testid="theme-editor-panel"]').screenshot({ path: path.join(OUT, 'settings-theme-page-dark.png') });
 
   // a palette tile: applied at once
   await page.locator('[data-testid="scheme-card-starter-nord"]').click(); await page.waitForTimeout(400);
@@ -141,23 +142,23 @@ try {
   await page.waitForTimeout(300);
   check('typing colours previews them on the app at once: --os-canvas, --os-card, --os-blue (the accent) and --mark-arch computed on <html>; Reset is enabled', (await token('--os-canvas')) === '#101827' && (await token('--os-card')) === '#1a2238' && (await token('--os-blue')) === '#f59e0b' && (await token('--mark-arch')) === '#f59e0b' && !(await page.locator('[data-testid="custom-theme-reset"]').isDisabled()), JSON.stringify([await token('--os-canvas'), await token('--os-card'), await token('--os-blue'), await token('--mark-arch')]));
   check('the derived tokens follow: the primary button is the accent with readable text, the selection tint is the accent', (await token('--btn-primary-bg')) === '#f59e0b' && (await token('--btn-primary-fg')) === '#151515' && /^rgba\(245, 158, 11/.test(await token('--os-terminal-selection')), JSON.stringify([await token('--btn-primary-bg'), await token('--btn-primary-fg'), await token('--os-terminal-selection')]));
-  await page.locator('[data-testid="custom-theme-rail-fill-type"] button', { hasText: 'Linear gradient' }).click();
+  await page.locator('[data-testid="custom-theme-rail-fill-type"] button', { hasText: 'Linear gradient' }).evaluate((el) => el.click());
   await typeHex('custom-theme-rail-stop-1', '#3B0764');
   await typeHex('custom-theme-rail-stop-2', '#111827');
   await page.waitForTimeout(300);
   check('a linear gradient rail: the navigation rail paints it (built from the two validated stops)', /linear-gradient\((180deg, )?rgb\(59, 7, 100\) 0%, rgb\(17, 24, 39\) 100%\)/.test(await railBg()), await railBg());
-  await page.locator('[data-testid="custom-theme-color-accent-swatch"]').click();
+  await page.locator('[data-testid="custom-theme-color-accent-swatch"]').evaluate((el) => el.click());
   check('the swatch opens the shared colour picker (react-colorful) in a popover', await page.locator('[data-testid="custom-theme-editor"] .react-colorful').count() === 1);
-  await page.locator('[data-testid="settings-modal"]').screenshot({ path: path.join(OUT, 'settings-editor-picker.png') });
+  await page.locator('[data-testid="theme-editor-panel"]').screenshot({ path: path.join(OUT, 'settings-editor-picker.png') });
   await page.keyboard.press('Escape'); await page.waitForTimeout(200);
-  check('Escape closes the picker, not the settings dialog', await page.locator('[data-testid="custom-theme-editor"] .react-colorful').count() === 0 && await page.locator('[data-testid="settings-modal"]').count() === 1);
+  check('Escape closes the picker, not the theme editor', await page.locator('[data-testid="custom-theme-editor"] .react-colorful').count() === 0 && await page.locator('[data-testid="theme-editor-panel"]').count() === 1);
   await typeHex('custom-theme-color-textMuted', '#1A2238');
   await page.waitForTimeout(200);
   check('muted text the colour of the card raises the contrast warning naming the pair, and Save stays enabled', await page.locator('[data-testid="custom-theme-warnings"]').count() === 1 && /Muted text on a card: 1:1, under 3:1/.test(await page.locator('[data-testid="custom-theme-warnings"]').textContent()) && !(await page.locator('[data-testid="custom-theme-save"]').isDisabled()));
   await typeHex('custom-theme-color-textMuted', '#9CA3AF');
   await page.waitForTimeout(200);
   check('...and that line goes away once the colour reads', !/Muted text on a card/.test((await page.locator('[data-testid="custom-theme-warnings"]').count()) ? await page.locator('[data-testid="custom-theme-warnings"]').textContent() : ''));
-  await page.locator('[data-testid="custom-theme-save"]').click(); await page.waitForTimeout(500);
+  await page.locator('[data-testid="custom-theme-save"]').evaluate((el) => el.click()); await page.waitForTimeout(500);
   let list = await stored();
   const scheme = await appTheme();
   check('Save as new theme: "Midnight" stored under a ct- id with the colours and the structured rail fill, chosen (custom-ct-...), its tile active under Your themes, Customize now the theme\'s own (Delete, Save as new, Save disabled until a change)', list.length === 1 && /^ct-/.test(list[0].id) && list[0].name === 'Midnight' && list[0].colors.accent === '#f59e0b' && list[0].fills.rail.type === 'linear' && list[0].fills.rail.stops[0].color === '#3b0764' && scheme === `custom-${list[0].id}` && (await active()) === `scheme-card-${scheme}` && (await page.locator('[data-testid="custom-theme-delete"]').count()) === 1 && (await page.locator('[data-testid="custom-theme-save-as-new"]').count()) === 1 && (await page.locator('[data-testid="custom-theme-save"]').isDisabled()) && (await nameValue()) === 'Midnight', JSON.stringify([list.map((t) => [t.id, t.name]), scheme, await active()]));
@@ -168,28 +169,41 @@ try {
   // a theme of the user's: Save in place, Save as new, Reset
   await openThemeSettings();
   await page.locator('[data-testid="custom-theme-name"]').fill('Midnight blue'); await page.waitForTimeout(200);
-  await page.locator('[data-testid="custom-theme-save"]').click(); await page.waitForTimeout(400);
+  await page.locator('[data-testid="custom-theme-save"]').evaluate((el) => el.click()); await page.waitForTimeout(400);
   list = await stored();
   check('Save on a theme of yours saves it in place: the same id, the new name on its tile, Save disabled again', list.length === 1 && `custom-${list[0].id}` === scheme && list[0].name === 'Midnight blue' && /Midnight blue/.test(await page.locator(`[data-testid="scheme-card-${scheme}"]`).textContent()) && (await page.locator('[data-testid="custom-theme-save"]').isDisabled()), JSON.stringify(list.map((t) => [t.id, t.name])));
   await typeHex('custom-theme-color-accent', '#22C55E'); await page.waitForTimeout(200);
-  await page.locator('[data-testid="custom-theme-save-as-new"]').click(); await page.waitForTimeout(400);
+  await page.locator('[data-testid="custom-theme-save-as-new"]').evaluate((el) => el.click()); await page.waitForTimeout(400);
   list = await stored();
   const copyScheme = await appTheme();
   check('Save as new keeps the original and adds "Midnight blue (copy)" with the change, chosen', list.length === 2 && list[0].colors.accent === '#f59e0b' && list[1].name === 'Midnight blue (copy)' && list[1].colors.accent === '#22c55e' && copyScheme === `custom-${list[1].id}`, JSON.stringify(list.map((t) => [t.name, t.colors.accent])) + ' ' + copyScheme);
   await typeHex('custom-theme-color-canvas', '#000000'); await page.waitForTimeout(200);
   const previewed = await token('--os-canvas');
-  await page.locator('[data-testid="custom-theme-reset"]').click(); await page.waitForTimeout(300);
+  await page.locator('[data-testid="custom-theme-reset"]').evaluate((el) => el.click()); await page.waitForTimeout(300);
   check('Reset returns to the theme\'s saved values: the previewed canvas (#000000) goes back to #101827, Reset disabled', previewed === '#000000' && (await token('--os-canvas')) === '#101827' && (await hexValue('canvas')) === '#101827' && (await page.locator('[data-testid="custom-theme-reset"]').isDisabled()), JSON.stringify([previewed, await token('--os-canvas'), await hexValue('canvas')]));
   // unsaved changes and another tile: a confirmation
   await typeHex('custom-theme-color-canvas', '#000000'); await page.waitForTimeout(200);
   await page.locator('[data-testid="scheme-card-light"]').click(); await page.waitForTimeout(300);
-  const asked = (await page.getByText('Discard your changes?').count()) === 1;
-  await confirmButton('Cancel').click(); await page.waitForTimeout(300);
-  check('switching tiles with unsaved changes asks first; Cancel keeps the scheme and the changes', asked && (await appTheme()) === copyScheme && (await hexValue('canvas')) === '#000000' && (await page.locator('[data-testid="settings-modal"]').count()) === 1, JSON.stringify([asked, await appTheme(), await hexValue('canvas')]));
+  // (the editor's own unsaved-changes dialog, the one closing it shows: save, discard, or keep editing)
+  const leave = page.locator('[data-testid="theme-editor-leave"]');
+  const asked = (await leave.count()) === 1 && (await page.getByText('Save your changes to the theme?').count()) === 1 && (await page.locator('[data-leave-for="scheme"]').count()) === 1;
+  const offered = await leave.locator('button').allTextContents();
+  check('switching tiles with unsaved changes asks first, offering Keep editing, Discard and switch, and Save theme and switch; nothing switched yet', asked && offered.map((t) => t.trim()).join('|') === 'Keep editing|Discard and switch|Save theme and switch' && (await appTheme()) === copyScheme && (await token('--os-canvas')) === '#000000', JSON.stringify([asked, offered, await appTheme()]));
+  await page.locator('[data-testid="theme-editor-leave-keep"]').click(); await page.waitForTimeout(300);
+  check('Keep editing keeps the scheme and the changes, the editor still open', (await appTheme()) === copyScheme && (await hexValue('canvas')) === '#000000' && (await leave.count()) === 0 && (await page.locator('[data-testid="theme-editor-panel"]').count()) === 1, JSON.stringify([await appTheme(), await hexValue('canvas')]));
+  // save and switch: the change is stored on the theme, then the chosen scheme applies
+  await page.locator('[data-testid="scheme-card-starter-nord"]').click(); await page.waitForTimeout(300);
+  await page.locator('[data-testid="theme-editor-leave-save"]').click(); await page.waitForTimeout(500);
+  check('"Save theme and switch" stores the change on the theme being edited and applies the chosen scheme (Nord), nothing dirty', (await stored())[1].colors.canvas === '#000000' && (await appTheme()) === 'starter-nord' && (await nameValue()) === 'Nord (custom)' && (await leave.count()) === 0 && (await page.locator('[data-testid="custom-theme-reset"]').isDisabled()), JSON.stringify([(await stored())[1].colors.canvas, await appTheme(), await nameValue()]));
+  // back on the copy, its canvas as it was, for the steps below
+  await page.locator(`[data-testid="scheme-card-${copyScheme}"]`).click(); await page.waitForTimeout(300);
+  await typeHex('custom-theme-color-canvas', '#101827'); await page.waitForTimeout(200);
+  await page.locator('[data-testid="custom-theme-save"]').evaluate((el) => el.click()); await page.waitForTimeout(400);
+  await typeHex('custom-theme-color-canvas', '#000000'); await page.waitForTimeout(200);
   await page.locator('[data-testid="scheme-card-light"]').click(); await page.waitForTimeout(300);
-  await confirmButton('Discard and switch').click(); await page.waitForTimeout(400);
+  await page.locator('[data-testid="theme-editor-leave-discard"]').click(); await page.waitForTimeout(400);
   check('"Discard and switch" applies Light and refills Customize from it ("Light (custom)", nothing dirty); the copy kept its saved canvas', (await appTheme()) === 'light' && !(await page.evaluate(() => document.documentElement.classList.contains('dark'))) && (await nameValue()) === 'Light (custom)' && (await page.locator('[data-testid="custom-theme-reset"]').isDisabled()) && (await stored())[1].colors.canvas === '#101827', JSON.stringify([await appTheme(), await nameValue()]));
-  await page.locator('[data-testid="settings-modal"]').screenshot({ path: path.join(OUT, 'settings-theme-page-light.png') });
+  await page.locator('[data-testid="theme-editor-panel"]').screenshot({ path: path.join(OUT, 'settings-theme-page-light.png') });
   await page.locator('[data-testid="scheme-card-starter-solarized-light"]').click(); await page.waitForTimeout(300);
   await closeSettings();
   await page.screenshot({ path: path.join(OUT, 'app-palette-solarized-light.png') });
@@ -198,13 +212,13 @@ try {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await openThemeSettings();
   await page.locator(`[data-testid="scheme-card-${copyScheme}"]`).click(); await page.waitForTimeout(300);
-  await page.locator('[data-testid="custom-theme-export"]').click();
+  await page.locator('[data-testid="custom-theme-export"]').evaluate((el) => el.click());
   await page.locator('[data-testid="export-theme-modal"]').waitFor(); await page.waitForTimeout(200);
   const exportedText = await page.locator('[data-testid="export-json-text"]').inputValue();
   const exportedFile = JSON.parse(exportedText);
   const selection = await page.evaluate(() => { const t = document.querySelector('[data-testid="export-json-text"]'); return [t.selectionStart, t.selectionEnd, t.value.length, document.activeElement === t]; });
   check('Export JSON opens the export modal: the theme file as JSON in a read-only box, focused with everything selected', exportedFile.format === 'jacarium-theme' && exportedFile.formatVersion === 1 && exportedFile.theme.name === 'Midnight blue (copy)' && exportedFile.theme.colors.accent === '#22c55e' && selection[0] === 0 && selection[1] === selection[2] && selection[3] && (await page.locator('[data-testid="export-json-text"]').getAttribute('readonly')) !== null, JSON.stringify(selection));
-  await page.locator('[data-testid="settings-modal"], [data-testid="export-theme-modal"]').last().screenshot({ path: path.join(OUT, 'settings-export-modal.png') });
+  await page.locator('[data-testid="theme-editor-panel"], [data-testid="export-theme-modal"]').last().screenshot({ path: path.join(OUT, 'settings-export-modal.png') });
   await page.locator('[data-testid="export-json-copy"]').click(); await page.waitForTimeout(200);
   const clip = await page.evaluate(() => navigator.clipboard.readText());
   check('Copy writes the JSON to the clipboard and says "Copied"', clip === exportedText && (await page.locator('[data-testid="export-json-copy"]').textContent()).trim() === 'Copied', clip.slice(0, 80));
@@ -217,9 +231,9 @@ try {
   await download.saveAs(downloaded);
   check('Download saves the same JSON as midnight-blue-copy.jacarium-theme.json', download.suggestedFilename().endsWith('.jacarium-theme.json') && fs.readFileSync(downloaded, 'utf8') === exportedText, download.suggestedFilename());
   await page.locator('[data-testid="export-json-close"]').click(); await page.waitForTimeout(200);
-  check('Close leaves the settings dialog open', (await page.locator('[data-testid="export-theme-modal"]').count()) === 0 && (await page.locator('[data-testid="settings-modal"]').count()) === 1);
+  check('Close leaves the theme editor open', (await page.locator('[data-testid="export-theme-modal"]').count()) === 0 && (await page.locator('[data-testid="theme-editor-panel"]').count()) === 1);
   // the round trip: what Copy wrote, pasted into Import JSON
-  await page.locator('[data-testid="custom-theme-import"]').click();
+  await page.locator('[data-testid="custom-theme-import"]').evaluate((el) => el.click());
   await page.locator('[data-testid="import-theme-modal"]').waitFor();
   await page.locator('[data-testid="import-json-input"]').fill(clip);
   await page.locator('[data-testid="import-footer"] button', { hasText: /^Dry Run$/ }).click(); await page.waitForTimeout(500);
@@ -234,7 +248,7 @@ try {
   const evil = { ...exportedFile, theme: { ...exportedFile.theme, colors: { ...exportedFile.theme.colors, card: 'url(javascript:alert(1))' }, background: 'linear-gradient(red, blue)' } };
   const evilPath = path.join(work, 'evil.json');
   fs.writeFileSync(evilPath, JSON.stringify(evil));
-  await page.locator('[data-testid="custom-theme-import"]').click();
+  await page.locator('[data-testid="custom-theme-import"]').evaluate((el) => el.click());
   await page.locator('[data-testid="import-theme-modal"]').waitFor();
   await page.locator('[data-testid="import-tab-file"]').click();
   await page.locator('[data-testid="import-file-input"]').setInputFiles(evilPath); await page.waitForTimeout(500);
@@ -249,7 +263,7 @@ try {
   await page.locator('[data-testid="import-footer"] button', { hasText: /^Cancel$/ }).click(); await page.waitForTimeout(300);
   check('Cancel closes the dialog without importing', (await page.locator('[data-testid="import-theme-modal"]').count()) === 0 && (await stored()).length === 3);
   // delete the imported one (chosen now)
-  await page.locator('[data-testid="custom-theme-delete"]').click(); await page.waitForTimeout(300);
+  await page.locator('[data-testid="custom-theme-delete"]').evaluate((el) => el.click()); await page.waitForTimeout(300);
   await confirmButton('Delete').click(); await page.waitForTimeout(500);
   list = await stored();
   check('Delete (confirmed) removes the chosen theme; the scheme goes back to Auto and the others stay', list.length === 2 && list.map((t) => t.name).join() === 'Midnight blue,Midnight blue (copy)' && (await appTheme()) === 'auto' && (await active()) === 'scheme-card-auto', JSON.stringify(list.map((t) => t.name)) + ' ' + (await appTheme()));

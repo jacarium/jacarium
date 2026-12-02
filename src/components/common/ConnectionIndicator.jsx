@@ -13,7 +13,9 @@ import { connectionState } from '../../utils/connectionState';
  * not - no link (desktop) or no session (browser), the server unreachable,
  * the browser without a network, the session or device token expired - and
  * the tooltip says which. A version mismatch that pauses synchronisation is
- * its own state ("update required"). While a cycle runs the icon spins, and
+ * its own state ("update required"). A document over the server's record
+ * size is another ("too large"): the connection is fine and the rest is in
+ * sync - the tooltip names the document and the limit. While a cycle runs the icon spins, and
  * a count shows the changes waiting to be sent; a click synchronises now.
  *
  * Nothing here is a setting: the state is derived from the sync engine, the
@@ -38,6 +40,7 @@ const TONE = {
   online: 'text-(--chart-good)',
   syncing: 'text-os-text-secondary',
   pending: 'text-os-text-secondary',
+  'too-large': 'text-(--chart-warn)',
   offline: 'text-(--chart-warn)',
   'update-required': 'text-(--chart-bad)',
 };
@@ -54,6 +57,8 @@ export default function ConnectionIndicator() {
     <>
       <Icon size={14} className={state === 'syncing' ? 'animate-spin' : ''} aria-hidden="true" />
       {sync.pending > 0 && state !== 'syncing' && <span>{sync.pending}</span>}
+      {/* documents over the server's record size: connected (the cloud), with what is not synchronised said */}
+      {state === 'too-large' && <span data-testid="connection-too-large">{`${sync.tooLarge} too large`}</span>}
     </>
   );
   const common = { title, 'aria-label': title, 'data-testid': 'connection-indicator', 'data-state': state, 'data-reason': reason || undefined, className };

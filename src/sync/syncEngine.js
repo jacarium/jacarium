@@ -51,6 +51,18 @@ import { isDesktopApp } from '../utils/platform';
 const PUSH_DEBOUNCE_MS = 1500;
 const PULL_INTERVAL_MS = 30000;
 const PUSH_BATCH = 200;
+/**
+ * The largest record the home server stores (backend/sync_store.py MAX_BODY_BYTES: its body as JSON). A row
+ * over it is not sent: the server would refuse it every time, after this device had written its megabytes out
+ * and uploaded them - on every cycle, for good (a 55 MB document did exactly that, every 30 seconds and after
+ * every edit). It stays on this device, marked in its sync state (`tooLarge`: its size) and named by the
+ * status; everything else goes on synchronising. A later change to the row has it looked at again.
+ * The server says its own limit when it refuses a record (RECORD_TOO_LARGE): that one is then used.
+ */
+export const MAX_RECORD_BYTES = 16 * 1024 * 1024;
+/** One push request carries about this much at most (the rows over it wait for the next request of the same cycle). */
+export const PUSH_REQUEST_BYTES = 24 * 1024 * 1024;
+let recordLimit = MAX_RECORD_BYTES;
 const META_SEQ = 'seq';
 const META_DEVICE = 'device';
 const META_FIRST_SYNC = 'firstSyncAt';
@@ -67,6 +79,8 @@ const status = {
   lastError: null,
   lastErrorStatus: null,   // the HTTP status behind lastError (401: the session/link is gone), else null
   pending: 0,
+  tooLarge: 0,        // rows kept on this device only: over the server's record size (tooLargeItems names them)
+  tooLargeItems: [],  // [{ collection, key, title, bytes, limit }] - the first few
   conflicts: 0,
   serverSkewMs: 0,
   snapshotCount: 0,
@@ -630,10 +644,13 @@ export async function push() {
   let total = 0;
   let conflicts = 0;
   for (let batch = 0; batch < 50; batch++) {
-    const dirty = await db.table(STATE).where('dirty').equals(1).limit(PUSH_BATCH).toArray();
+    // (a row marked too large is not looked at again until it changes: the tracker's next mark of it is a new entry)
+    const dirty = await db.table(STATE).where('dirty').equals(1).and((entry) => !entry.tooLarge).limit(PUSH_BATCH).toArray();
     if (!dirty.length) break;
     const changes = [];
     const rowsByIndex = [];
+    let requestBytes = 0;
+    let held = false;   // rows left for the next request of this cycle (the request's size)
     for (const entry of dirty) {
       const spec = specOf(entry.collection);
       if (!spec) { await db.table(STATE).delete(stateKey(entry.collection, entry.key)); continue; }
@@ -649,12 +666,21 @@ export async function push() {
         rowsByIndex.push(entry);
         continue;
       }
+      // its size, without writing it out: the characters of its text fields (its JSON is never shorter)
+      const rough = roughBytes(row);
+      if (rough > recordLimit) { await markTooLarge(entry, rough, recordLimit); continue; }
+      if (changes.length && requestBytes + rough > PUSH_REQUEST_BYTES) { held = true; break; }
       const body = await encodeBody(entry.collection, row);
+      // (a row near the limit is measured exactly: escapes and blobs as data URLs make its JSON longer than its text)
+      const exact = rough > recordLimit / 4 || (spec.blobFields || []).length ? JSON.stringify(body).length : rough;
+      if (exact > recordLimit) { await markTooLarge(entry, exact, recordLimit); continue; }
+      if (changes.length && requestBytes + exact > PUSH_REQUEST_BYTES) { held = true; break; }
+      requestBytes += exact;
       const updatedAt = toMillis(spec.timestamp(row)) ?? entry.updatedAt ?? Date.now();
       changes.push({ collection: entry.collection, key: entry.key, baseRev: entry.rev || 0, updatedAt, deleted: false, body });
       rowsByIndex.push(entry);
     }
-    if (!changes.length) break;
+    if (!changes.length) { if (held || dirty.length === PUSH_BATCH) continue; break; }
     const generation = await getMeta(META_GENERATION);
     let answer;
     try {
@@ -686,24 +712,55 @@ export async function push() {
         } });
         // after a lost conflict the row carries the winner: nothing of ours remains to push
         await putState(change.collection, change.key, { rev: result.winner.rev, seq: result.winner.seq, dirty: 0, deleted: result.winner.deleted ? 1 : 0 });
+      } else if (result.code === 'RECORD_TOO_LARGE' || result.error === 'record is too large') {
+        // the server's own word on it (its limit may be another than this build's, and it counts the JSON it
+        // writes): not an error of the synchronisation - this record stays here, the rest goes on
+        if (Number.isFinite(result.limit) && result.limit > 0) recordLimit = result.limit;
+        await markTooLarge(rowsByIndex[i], Number.isFinite(result.size) ? result.size : JSON.stringify(change.body || null).length, recordLimit);
       } else {
         console.error(`[Sync] ${change.collection}/${change.key}: ${result.error || result.status}`);
         setStatus({ lastError: result.error || result.status });
       }
     }
-    if (dirty.length < PUSH_BATCH) break;
+    if (dirty.length < PUSH_BATCH && !held) break;
   }
-  setStatus({ lastPushAt: Date.now(), pending: await countPending() });
+  setStatus({ lastPushAt: Date.now(), ...(await countStates()) });
   return { pushed: total, conflicts };
 }
 
-async function countPending() {
+// the characters of a row's text (and the bytes of its blobs, as the data URLs they travel as): what its JSON is at least
+function roughBytes(row) {
+  let n = 0;
+  for (const value of Object.values(row)) {
+    if (typeof value === 'string') n += value.length;
+    else if (typeof Blob !== 'undefined' && value instanceof Blob) n += Math.ceil(value.size * 4 / 3);
+  }
+  return n;
+}
+
+// a row over the server's record size: kept here, marked, not sent (its entry stays "dirty": it has not reached the server)
+async function markTooLarge(entry, bytes, limit) {
+  console.warn(`[Sync] ${entry.collection}/${entry.key} is too large to synchronise (${Math.round(bytes / 1048576 * 10) / 10} MB; the server's limit is ${Math.round(limit / 1048576)} MB): kept on this device`);
+  await putState(entry.collection, entry.key, { tooLarge: bytes, tooLargeLimit: limit });
+}
+
+// what waits to be sent, and what cannot be: { pending, tooLarge, tooLargeItems }
+async function countStates() {
   try {
-    return await db.table(STATE).where('dirty').equals(1).count();
+    const dirty = await db.table(STATE).where('dirty').equals(1).toArray();
+    const blocked = dirty.filter((entry) => entry.tooLarge);
+    const tooLargeItems = [];
+    for (const entry of blocked.slice(0, 5)) {
+      let title = null;
+      try { const row = await findLocal(entry.collection, entry.key); title = row && typeof row.title === 'string' ? row.title : (row && typeof row.name === 'string' ? row.name : null); } catch { title = null; }
+      tooLargeItems.push({ collection: entry.collection, key: entry.key, title, bytes: entry.tooLarge, limit: entry.tooLargeLimit || recordLimit });
+    }
+    return { pending: dirty.length - blocked.length, tooLarge: blocked.length, tooLargeItems };
   } catch {
-    return 0;
+    return { pending: 0, tooLarge: 0, tooLargeItems: [] };
   }
 }
+
 
 // ---------------------------------------------------------------------------
 // the cycle and its triggers
@@ -719,7 +776,7 @@ async function cycle({ pullFirst = true } = {}) {
       let verdict = { ok: true };
       try { verdict = await gate(); } catch (error) { verdict = { ok: false, reason: error.message, transient: true }; }
       if (!verdict.ok) {
-        setStatus({ syncing: false, paused: verdict.transient ? null : verdict.reason, lastError: verdict.transient ? verdict.reason : null, lastErrorStatus: null, pending: await countPending() });
+        setStatus({ syncing: false, paused: verdict.transient ? null : verdict.reason, lastError: verdict.transient ? verdict.reason : null, lastErrorStatus: null, ...(await countStates()) });
         running = null;
         const waiters = pullWaiters;
         pullWaiters = [];
@@ -737,7 +794,7 @@ async function cycle({ pullFirst = true } = {}) {
       console.error('[Sync] cycle failed:', error);
       setStatus({ lastError: error.message, lastErrorStatus: error.status || null });
     } finally {
-      setStatus({ syncing: false, pending: await countPending() });
+      setStatus({ syncing: false, ...(await countStates()) });
       running = null;
       const waiters = pullWaiters;
       pullWaiters = [];
@@ -811,7 +868,7 @@ export async function startSync(options = {}) {
   try { await queueUnsyncedRows(); } catch (error) { console.error('[Sync] queueing existing records failed:', error); }
   unsubscribeSignal = changeSignal.subscribe(() => scheduleFlush());
   started = true;
-  setStatus({ enabled: true, pending: await countPending(), snapshotCount: await db.table('_syncSnapshots').count().catch(() => 0) });
+  setStatus({ enabled: true, ...(await countStates()), snapshotCount: await db.table('_syncSnapshots').count().catch(() => 0) });
   if (typeof window !== 'undefined' && options.listen !== false) {
     window.addEventListener('focus', onVisible);
     window.addEventListener('online', onVisible);
@@ -867,5 +924,5 @@ export function __resetSyncForTests() {
   transport = null;
   running = null;
   pullWaiters = [];
-  Object.assign(status, { enabled: false, syncing: false, lastPullAt: null, lastPushAt: null, lastError: null, lastErrorStatus: null, pending: 0, conflicts: 0, serverSkewMs: 0, snapshotCount: 0, generation: null, paused: null });
+  Object.assign(status, { enabled: false, syncing: false, lastPullAt: null, lastPushAt: null, lastError: null, lastErrorStatus: null, pending: 0, tooLarge: 0, tooLargeItems: [], conflicts: 0, serverSkewMs: 0, snapshotCount: 0, generation: null, paused: null });
 }

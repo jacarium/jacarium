@@ -133,7 +133,7 @@ const measure = (page) => page.evaluate(() => {
   const labels = Array.from(document.querySelectorAll('.sc-editor-cm .cm-code-info')).map((e) => e.textContent);
   return {
     editorBg: base.backgroundColor, editorFont: base.fontFamily,
-    blockBg: bs && bs.backgroundColor, blockFont: bs && bs.fontFamily, blockShadow: bs && bs.boxShadow,
+    blockBg: bs && bs.backgroundImage, blockFont: bs && bs.fontFamily,   // (the left edge and the code background are one painted layer: a hard-stop gradient of the two theme colours)
     blockLines: document.querySelectorAll('.sc-editor-cm .cm-line.cm-code-block').length,
     fenceColor: fence && getComputedStyle(fence).color, fenceOpacity: fence && getComputedStyle(fence).opacity,
     labels, labelBg: info && getComputedStyle(info).backgroundColor, labelRadius: info && getComputedStyle(info).borderRadius, inlineRadius: inline && getComputedStyle(inline).borderRadius, firstRadius: first && getComputedStyle(first).borderTopLeftRadius,
@@ -148,7 +148,7 @@ try {
     const { context, page, errors } = await open(theme);
     const m = await measure(page);
     results[theme] = m;
-    check(`${theme}: the block lines have the code background, different from the editor's, the code font and a left edge`, m.blockLines >= 16 && m.blockBg && m.blockBg !== m.editorBg && /mono|Mono|Red Hat Mono/.test(m.blockFont) && m.blockShadow !== 'none', JSON.stringify(m));
+    check(`${theme}: the block lines have the code background, different from the editor's, the code font and a left edge`, m.blockLines >= 16 && /^linear-gradient\(/.test(m.blockBg || '') && (m.blockBg.match(/rgba?\([^)]*\)|color\([^)]*\)/g) || []).length >= 2 && !m.blockBg.includes(m.editorBg) && /mono|Mono|Red Hat Mono/.test(m.blockFont), JSON.stringify(m));
     check(`${theme}: the fence lines are dimmed and the languages show as labels (python, bash, yaml)`, m.fenceOpacity && Number(m.fenceOpacity) < 1 && m.labels.join() === 'python,bash,yaml', JSON.stringify(m.labels));
     check(`${theme}: the label is a small square badge (background, no rounding), inline code and the block are square, and inline code has its mark in the code font`, m.labelBg && m.labelBg !== 'rgba(0, 0, 0, 0)' && m.labelRadius === '0px' && m.inlineRadius === '0px' && (m.firstRadius == null || m.firstRadius === '0px') && m.inlineBg && m.inlineBg !== 'rgba(0, 0, 0, 0)' && /mono|Mono/.test(m.inlineFont), JSON.stringify(m));
     check(`${theme}: the block below the viewport (the json fence) is not decorated until scrolled to`, !m.labels.includes('json'));

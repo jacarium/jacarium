@@ -124,12 +124,15 @@ try {
       await page.locator('[data-testid="settings-modal"] .sc-rail-tab', { hasText: 'General' }).click(); await sleep(250);
       const gen = await probe();
       check(`${mode} + ${kind}: the danger button's text is the palette's danger colour (--btn-danger-fg)`, !!gen.danger && gen.danger === gen.tokens.dangerFg, JSON.stringify([gen.danger, gen.tokens.dangerFg]));
-      await page.locator('[data-testid="settings-modal"] .sc-rail-tab', { hasText: 'Theme' }).click(); await sleep(300);
-      const th = await probe();
-      check(`${mode} + ${kind}: the theme gallery's accent swatch keeps the real theme colour (it depicts a theme, it does not paint the UI)`, !!th.swatch && /#0066CC|rgb\(0, 102, 204\)/i.test(th.swatch), th.swatch);
+      // the theme gallery is in the theme editor docked beside the app (Settings > Theme only opens it)
       if (kind === 'tritanopia' && mode === 'dark') await shot('blue-weak-settings');
       if (kind === 'protanopia' && mode === 'dark') await shot('red-weak-settings');
       await closeSettings();
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('openThemeEditor')));
+      await page.locator('[data-testid="theme-editor-panel"] [data-testid="scheme-gallery"]').waitFor({ timeout: 10000 });
+      const th = await probe();
+      await page.locator('[data-testid="theme-editor-cancel"]').click(); await sleep(300);
+      check(`${mode} + ${kind}: the theme gallery's accent swatch keeps the real theme colour (it depicts a theme, it does not paint the UI)`, !!th.swatch && /#0066CC|rgb\(0, 102, 204\)/i.test(th.swatch), th.swatch);
       if (mode === 'dark' && (kind === 'tritanopia' || kind === 'protanopia')) {
         const tag = kind === 'tritanopia' ? 'blue-weak' : 'red-weak';
         for (const [label, name] of [['Tasks', 'tasks'], ['Kanban', 'kanban'], ['Calendars', 'calendars'], ['Diagnostics', 'diagnostics']]) { await goTo(label); await shot(`${tag}-${name}`); }

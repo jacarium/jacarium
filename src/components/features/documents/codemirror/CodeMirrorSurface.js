@@ -41,6 +41,10 @@ import { spellcheckSkip } from './spellcheckSkip';
 import { docLinkChips } from './docLinkChips';
 import { codeBlocks } from './codeBlocks';
 import { codeColours } from './codeColours';
+import { sectionPath } from './sectionPath';
+
+/** The height of the editor's "current section" line, in rem: it follows the Interface text size like the toolbar. */
+export const SECTION_LINE_REM = 1.75;
 
 /** A change made through `.value =` (a document switch, a toolbar insert): not typed, so no onChange. */
 export const externalChange = Annotation.define();
@@ -132,6 +136,16 @@ export class CodeMirrorSurface {
     this._spellcheckValue = !!spellcheck;
     this._yjs = null;
     this._valueCache = { doc: null, text: '' };
+    // the "current section" line (sectionPath.js): off until the owner asks for it (setSectionLine); the chain of
+    // headings above the first visible line goes to handlers.onSectionPath whenever it changes
+    this._sectionLineOn = false;
+    this._sectionPath = sectionPath({
+      // (not for a document too tall for CodeMirror's real-height rendering - isHugeDocument above: one more
+      // measure per scroll there and the scroll position walks back, as with the drawn selection)
+      enabled: () => this._sectionLineOn && !this._hugeDocument,
+      barHeight: () => this.sectionLineHeight(),
+      onChange: (chain) => this.handlers.onSectionPath?.(chain),
+    });
 
     const self = this;
     const domHandlers = EditorView.domEventHandlers({
@@ -201,6 +215,7 @@ export class CodeMirrorSurface {
       this._readOnly.of(readOnlyExtension(this._readOnlyValue)),
       this._collab.of(localHistory()),
       this._docLinks.of(docLinkChips(this._docLinkResolver)),
+      this._sectionPath,
       keymap.of(defaultKeymap),
     ];
     this.view = new EditorView({ parent, state: EditorState.create({ doc, extensions: this._extensions() }) });
@@ -279,6 +294,16 @@ export class CodeMirrorSurface {
     if (block.bottom - height < 6 && block.to < view.state.doc.length) block = view.lineBlockAtHeight(block.bottom + 1);
     return view.state.doc.lineAt(Math.min(block.from, view.state.doc.length)).number;
   }
+  /** Where the top of the scroller is in the document: the line number plus the fraction of that line scrolled out (12.5: half of line 12). */
+  topLinePosition() {
+    const view = this.view;
+    const height = Math.max(0, view.scrollDOM.scrollTop - view.documentPadding.top);
+    const block = view.lineBlockAtHeight(height);
+    const number = view.state.doc.lineAt(Math.min(block.from, view.state.doc.length)).number;
+    return number + (block.height > 0 ? Math.min(0.999, Math.max(0, (height - block.top) / block.height)) : 0);
+  }
+  /** The document's line count. */
+  get lineCount() { return this.view.state.doc.lines; }
   /** Scroll so that line `n` (1-based, clamped) is at the top; the selection stays where it is. */
   scrollToLine(n) {
     const doc = this.view.state.doc;
@@ -387,6 +412,24 @@ export class CodeMirrorSurface {
     if (!this._yjs) return;
     this._yjs = null;
     this.view.dispatch({ effects: this._collab.reconfigure(localHistory()) });
+  }
+
+  // ---- the "current section" line (DocumentEditor's SectionLine, sectionPath.js)
+  /** Its height in px right now (SECTION_LINE_REM of the root font size: the Interface text size). */
+  sectionLineHeight() {
+    const root = this.view.dom.ownerDocument.documentElement;
+    return SECTION_LINE_REM * (parseFloat(getComputedStyle(root).fontSize) || 16);
+  }
+  /** Switch the reporting of the section on or off (the setting, the layout); the chain is reported again. */
+  setSectionLine(on) {
+    this._sectionLineOn = !!on;
+    this.view.plugin(this._sectionPath)?.refresh();
+  }
+  /** Scroll so that the heading starting at `from` is the first line under the section line; the selection stays. */
+  scrollToHeading(from) {
+    const view = this.view;
+    const block = view.lineBlockAt(Math.max(0, Math.min(view.state.doc.length, from)));
+    view.scrollDOM.scrollTop = Math.max(0, block.top + view.documentPadding.top - this.sectionLineHeight());
   }
 
   // ---- undo / redo: the local history, or the Y.UndoManager of a bound document (what Cmd/Ctrl+Z runs)

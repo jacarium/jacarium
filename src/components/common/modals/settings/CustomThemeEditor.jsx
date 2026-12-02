@@ -1,12 +1,12 @@
 /**
- * The custom theme editor (Settings > Theme > Customize): the name,
+ * The colours of a theme (the theme editor's Colours section): the name,
  * the base, the seasonal logos' variant, the colours in their groups (the
  * shared colour picker, src/components/ui/ColorPickerInput.jsx), the rail's
  * fill (a colour, a linear or a radial gradient with two or three stops),
- * the contrast warnings and a preview card with the mark. Every change goes
- * up through onChange as a draft theme (src/utils/customThemes.js); the
- * Theme panel previews a changed draft on the whole app, so
- * the preview card is the app itself in miniature.
+ * the contrast warnings and the logo's preview. Every change goes up through
+ * onChange as a draft theme (src/utils/customThemes.js); the theme editor
+ * (src/components/theme/ThemeEditorPanel.jsx) previews a changed draft on the
+ * whole app, beside which it is docked.
  */
 import { useState } from 'react';
 import { Button, Field, Note, NumberInput, Segmented, Select, TextInput } from './ui';
@@ -58,14 +58,18 @@ function FillEditor({ value, onChange }) {
   );
 }
 
-export default function CustomThemeEditor({ theme, onChange, nameError = '', footer = null }) {
+export default function CustomThemeEditor({ theme, onChange, nameError = '', compact = false }) {
+  // compact: one column (the docked panel, a phone's sheet); else the columns follow the window
+  const cols2 = compact ? 'grid gap-3' : 'grid gap-3 sm:grid-cols-2';
+  const cols3 = compact ? 'grid gap-3' : 'grid gap-3 sm:grid-cols-2 lg:grid-cols-3';
+  const wide = compact ? '' : 'sm:col-span-2 lg:col-span-3';
   const [decoration, setDecoration] = useState('none');
   const warnings = contrastWarnings(theme).filter((w) => w.ratio < w.min);
   const setColor = (key, value) => onChange({ ...theme, colors: { ...theme.colors, [key]: value || null } });
   const fillOk = validateFill(theme.fills?.rail).ok;
   return (
     <div className="space-y-4" data-testid="custom-theme-editor">
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className={cols2}>
         <Field label="Name" error={nameError}>
           <TextInput value={theme.name} onChange={(e) => onChange({ ...theme, name: e.target.value })} maxLength={MAX_THEME_NAME_LENGTH} data-testid="custom-theme-name" aria-label="Theme name" />
         </Field>
@@ -76,14 +80,14 @@ export default function CustomThemeEditor({ theme, onChange, nameError = '', foo
       {GROUPS.map((group) => (
         <div key={group}>
           <p className="text-xs font-medium text-os-text-primary mb-2">{group}</p>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className={cols3}>
             {COLOR_FIELDS.filter((f) => f.group === group).map((f) => (
               <Field key={f.key} label={f.label} hint={f.hint}>
                 <ColorPickerInput value={theme.colors[f.key] || ''} onChange={(v) => setColor(f.key, v)} label={f.label} allowEmpty={!!f.optional} testId={`custom-theme-color-${f.key}`} />
               </Field>
             ))}
             {group === 'Navigation' && (
-              <Field label="Rail" hint="a colour, or a gradient as the themed sidebars paint it" className="sm:col-span-2 lg:col-span-3" error={fillOk ? '' : 'the fill is not complete'}>
+              <Field label="Rail" hint="a colour, or a gradient as the themed sidebars paint it" className={wide} error={fillOk ? '' : 'the fill is not complete'}>
                 <FillEditor value={theme.fills?.rail} onChange={(rail) => onChange({ ...theme, fills: { ...theme.fills, rail } })} />
               </Field>
             )}
@@ -95,9 +99,12 @@ export default function CustomThemeEditor({ theme, onChange, nameError = '', foo
           </div>
         </div>
       ))}
+      {/* The logo on the rail's fill, with a celebration's decoration to try (the one thing the live app does not
+          show on an ordinary day). The miniature of the app that stood here is gone: the app itself is the preview
+          now, beside the editor, and the sample dialog shows the dialog, button, field and menu colours. */}
       <div>
         <div className="flex items-center justify-between gap-3 mb-2 flex-wrap">
-          <p className="text-xs font-medium text-os-text-primary">Preview</p>
+          <p className="text-xs font-medium text-os-text-primary">Logo preview</p>
           <label className="flex items-center gap-2 text-xs text-os-text-secondary">Decoration
             <Select size="sm" value={decoration} onChange={(e) => setDecoration(e.target.value)} data-testid="custom-theme-preview-decoration">
               <option value="none">None</option>
@@ -105,30 +112,10 @@ export default function CustomThemeEditor({ theme, onChange, nameError = '', foo
             </Select>
           </label>
         </div>
-        <div className="rounded-sm border border-os-border overflow-hidden flex" data-testid="custom-theme-preview">
-          <div className="w-14 shrink-0 flex flex-col items-center py-3 gap-2" style={{ background: fillToCss(theme.fills?.rail) || 'var(--os-rail)' }}>
-            <BrandMark size={36} tone="dark" decoration={decoration} />
-            <span className="w-7 h-7 rounded-sm bg-os-rail-active" aria-hidden="true" />
-            <span className="w-7 h-7 rounded-sm" style={{ background: 'var(--os-rail-hover)' }} aria-hidden="true" />
-          </div>
-          <div className="flex-1 min-w-0 bg-os-canvas p-3 space-y-3">
-            <div className="bg-os-card border border-os-border rounded-sm p-3 space-y-2">
-              <p className="text-sm text-os-text-primary">Text on a card, with <a href="#preview" onClick={(e) => e.preventDefault()} style={{ color: 'var(--link)' }}>a link</a></p>
-              <p className="text-xs text-os-text-secondary">Secondary text - a label or a hint</p>
-              <p className="text-xs text-os-text-muted">Muted text - a timestamp, a count</p>
-              <div className="flex gap-2 flex-wrap">
-                <Button size="sm" variant="primary">Primary</Button>
-                <Button size="sm">Secondary</Button>
-                <Button size="sm" variant="danger">Danger</Button>
-              </div>
-              <div className="flex gap-2 flex-wrap text-xs">
-                <span className="px-1.5 rounded-sm" style={{ background: 'var(--chart-good)', color: '#fff' }}>success</span>
-                <span className="px-1.5 rounded-sm" style={{ background: 'var(--chart-warn)', color: '#151515' }}>warning</span>
-                <span className="px-1.5 rounded-sm" style={{ background: 'var(--chart-bad)', color: '#fff' }}>danger</span>
-              </div>
-              <pre className="text-xs rounded-sm p-2 font-mono" style={{ background: 'var(--os-code-bg)', color: 'var(--os-text-primary)' }}>{'$ oc get nodes\nnode-1  Ready'}</pre>
-            </div>
-          </div>
+        <div className="rounded-sm border border-os-border overflow-hidden flex items-center gap-2 px-3 py-2" style={{ background: fillToCss(theme.fills?.rail) || 'var(--os-rail)' }} data-testid="custom-theme-preview">
+          <BrandMark size={36} tone="dark" decoration={decoration} />
+          <span className="w-7 h-7 rounded-sm bg-os-rail-active" aria-hidden="true" />
+          <span className="w-7 h-7 rounded-sm" style={{ background: 'var(--os-rail-hover)' }} aria-hidden="true" />
         </div>
       </div>
       {warnings.length > 0 && (
@@ -139,7 +126,6 @@ export default function CustomThemeEditor({ theme, onChange, nameError = '', foo
           </ul>
         </Note>
       )}
-      {footer}
     </div>
   );
 }

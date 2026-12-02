@@ -97,13 +97,24 @@ const openDeleteDialog = async () => {
   return (await page.locator(DIALOG).count()) > 0;
 };
 const closeDialog = async () => { const cancel = page.locator(`${DIALOG} button`, { hasText: /^Cancel$/ }).first(); if (await cancel.count()) await cancel.click(); else await page.keyboard.press('Escape'); await sleep(300); };
+// (the theme editor is the panel docked beside the app; its gallery and its colours are both there: a colour
+// changed and then another scheme picked raises the editor's unsaved-changes dialog)
+const DISCARD = '[data-testid="theme-editor-leave"]';
 const openDiscardDialog = async () => {
-  await openSettings('Theme');
+  await closeSettings();
+  if (!(await page.locator('[data-testid="theme-editor-panel"]').count())) { await page.evaluate(() => window.dispatchEvent(new CustomEvent('openThemeEditor'))); await page.locator('[data-testid="theme-editor-panel"]').waitFor({ timeout: 10000 }); }
   const name = page.locator('[data-testid="custom-theme-color-canvas-hex"]').first();   // a colour change makes the draft dirty (a name alone does not)
-  if (!(await name.count())) { lastSeen = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="settings-modal"] [data-testid]')).map((e) => e.getAttribute('data-testid')).filter((t) => /theme|custom/.test(t)).join(' | ')); return false; }
+  if (!(await name.count())) { lastSeen = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="theme-editor-panel"] [data-testid]')).map((e) => e.getAttribute('data-testid')).filter((t) => /theme|custom/.test(t)).join(' | ')); return false; }
   await name.fill('#123456'); await sleep(300);
   await page.locator('[data-testid="scheme-card-light"]').click(); await sleep(400);
-  return (await page.locator(DIALOG).count()) > 0;
+  return (await page.locator(DISCARD).count()) > 0;
+};
+// keep editing, then Cancel the editor: the app is as it was (no panel beside it for the next dialog)
+const closeDiscardDialog = async () => {
+  const keep = page.locator('[data-testid="theme-editor-leave-keep"]');
+  if (await keep.count()) { await keep.click(); await sleep(300); }
+  const cancel = page.locator('[data-testid="theme-editor-cancel"]');
+  if (await cancel.count()) { await cancel.click(); await sleep(400); }
 };
 
 try {
@@ -125,10 +136,10 @@ try {
   check('the delete dialog: its message is a reading block, its buttons Cancel and Delete', !!deleteBase && deleteBase.text.some((t) => t.reading) && deleteBase.buttons.length >= 2, JSON.stringify(deleteBase));
   await closeDialog();
   const discardOpened = await openDiscardDialog();
-  check('the discard dialog opens from Settings > Theme (Customize changes, then another scheme)', discardOpened, lastSeen);
-  const discardBase = discardOpened ? await probe(DIALOG) : null;
-  if (discardOpened) await closeDialog();
-  await closeSettings();
+  check('the unsaved-changes dialog opens from the theme editor (a colour changed, then another scheme picked)', discardOpened, lastSeen);
+  const discardBase = discardOpened ? await probe(DISCARD) : null;
+  check('... its message is a reading block, its buttons Keep editing, Discard and switch, Save', !!discardBase && discardBase.text.some((t) => t.reading) && discardBase.buttons.length === 3, JSON.stringify(discardBase));
+  await closeDiscardDialog();
 
   // ---- the reading options on, at 150 % and 200 % with the interface scaled
   for (const scale of [150, 200]) {
@@ -144,9 +155,9 @@ try {
     await closeDialog();
     if (discardBase) {
       check(`${scale} %: the discard dialog opens`, await openDiscardDialog());
-      const g = await probe(DIALOG);
+      const g = await probe(DISCARD);
       check(`${scale} %: the discard dialog's message reads at ${LH} x and is capped; its buttons keep their heights (times the scale); inside the viewport`, !!g && readingOk(g) && buttonsSame(discardBase.buttons, g.buttons, scale / 100).length === 0 && inView(g), JSON.stringify({ g, diff: g && buttonsSame(discardBase.buttons, g.buttons, scale / 100) }));
-      await closeDialog(); await closeSettings();
+      await closeDiscardDialog();
     }
   }
   await resetAids(); await sleep(300);

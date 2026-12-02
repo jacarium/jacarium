@@ -94,9 +94,9 @@ check('the attribute survives the sanitiser and sits on top-level blocks only (n
 console.log('\n--- 2. without the option ---');
 check('no data-source-line without sourceLines (the PDF export, every other caller)', !plain.innerHTML.includes('data-source-line'));
 const pdfNative = read('src/utils/pdfExportNative.js');
-check('the native PDF exporter renders without source lines', /processInteractiveMarkdown\(doc\.content \|\| '', \{ resolveDocLink \}\)/.test(pdfNative) && !/sourceLines/.test(pdfNative));
+check('the native PDF exporter renders without source lines', /processInteractiveMarkdown\(source, \{ resolveDocLink \}\)/.test(pdfNative) && /renderDocumentInSlices\(source, \{ container, resolveDocLink,/.test(pdfNative) && !/sourceLines/.test(pdfNative));
 const editor = read('src/components/features/documents/DocumentEditor.jsx');
-check('the editor\'s preview render asks for them', /processInteractiveMarkdown\(text, \{ resolveDocLink, sourceLines: true \}\)/.test(editor));
+check('the editor\'s preview render asks for them: it renders through the preview renderer, whose blocks carry the line and whose whole-document fallback asks for sourceLines; the whole render kept for a huge document (when the virtual preview is switched off for it) asks for them too', /renderer\.render\(text, \{ resolveDocLink, html: false, lazyFrom: performanceSettings\(\)\.virtualFromBlocks \}\)/.test(editor) && /hugePreview\(text\)\.huge\) return processInteractiveMarkdown\(text, \{ resolveDocLink, sourceLines: true \}\);/.test(editor) && /processInteractiveMarkdown\(markdownText, \{ resolveDocLink, sourceLines: true \}\)/.test(read('src/utils/interactiveMarkdown.js')));
 
 console.log('\n--- 3. the place helpers ---');
 const container = document.createElement('div');

@@ -89,6 +89,8 @@ export const ACTIONS = [
   { id: 'editor.insertLink', label: 'Insert link', group: 'editor', scope: 'editor', owner: 'renderer', defaults: same(null) },
   { id: 'editor.indent', label: 'Indent list item', group: 'editor', scope: 'editor', owner: 'renderer', rebindable: false, defaults: same('Tab') },
   { id: 'editor.outdent', label: 'Outdent list item', group: 'editor', scope: 'editor', owner: 'renderer', rebindable: false, defaults: same('Shift+Tab') },
+  // (in the preview of a long document: the whole document, though only the pages near the view are in the DOM - the preview's own key handler asks for it)
+  { id: 'editor.previewSelectAll', label: 'Select all in the preview', group: 'editor', scope: 'editor', owner: 'renderer', rebindable: false, defaults: same('Mod+KeyA') },
   // --- Workflow canvas ---
   { id: 'workflow.undo', label: 'Undo', group: 'workflow', scope: 'workflow-canvas', owner: 'renderer', defaults: same('Mod+KeyZ') },
   { id: 'workflow.redo', label: 'Redo', group: 'workflow', scope: 'workflow-canvas', owner: 'renderer', defaults: same('Mod+Shift+KeyZ'), aliases: { mac: [], other: ['Mod+KeyY'] } },
@@ -117,9 +119,12 @@ export const ACTIONS = [
   { id: 'reading.showSidebar', label: 'Show sidebar / sections', group: 'reading', scope: 'global', owner: 'renderer', defaults: same('Mod+Alt+BracketLeft') },
   { id: 'reading.showPanels', label: 'Show navigation (pages and panels)', group: 'reading', scope: 'global', owner: 'renderer', defaults: same('Mod+Alt+BracketRight') },
   // text size, everywhere; unassigned: Mod+Equal / Mod+Minus / Mod+Digit0 belong to the desktop's zoom
-  { id: 'reading.textLarger', label: 'Increase text size', group: 'reading', scope: 'global', owner: 'renderer', defaults: same(null) },
-  { id: 'reading.textSmaller', label: 'Decrease text size', group: 'reading', scope: 'global', owner: 'renderer', defaults: same(null) },
-  { id: 'reading.textReset', label: 'Reset text size', group: 'reading', scope: 'global', owner: 'renderer', defaults: same(null) },
+  { id: 'reading.textLarger', label: 'Increase document text size', group: 'reading', scope: 'global', owner: 'renderer', defaults: same(null) },
+  { id: 'reading.textSmaller', label: 'Decrease document text size', group: 'reading', scope: 'global', owner: 'renderer', defaults: same(null) },
+  { id: 'reading.textReset', label: 'Reset document text size', group: 'reading', scope: 'global', owner: 'renderer', defaults: same(null) },
+  { id: 'reading.interfaceLarger', label: 'Increase interface size', group: 'reading', scope: 'global', owner: 'renderer', defaults: same(null) },
+  { id: 'reading.interfaceSmaller', label: 'Decrease interface size', group: 'reading', scope: 'global', owner: 'renderer', defaults: same(null) },
+  { id: 'reading.interfaceReset', label: 'Reset interface size', group: 'reading', scope: 'global', owner: 'renderer', defaults: same(null) },
   // the accessibility profiles (Settings > Accessibility), unassigned
   { id: 'reading.profileNext', label: 'Next accessibility profile', group: 'reading', scope: 'global', owner: 'renderer', defaults: same(null) },
   { id: 'reading.profilePrev', label: 'Previous accessibility profile', group: 'reading', scope: 'global', owner: 'renderer', defaults: same(null) },

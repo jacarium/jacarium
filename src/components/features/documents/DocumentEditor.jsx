@@ -6,13 +6,14 @@ import ToolbarMenu from './ToolbarMenu';
 import { useToolbarMenu, useRovingToolbar } from '../../../hooks/toolbarMenu';
 import { useMobile } from '../../../contexts/MobileContext';
 import { formatShortcut } from '../../../utils/shortcuts';
-import { useShortcut, useShortcutHint, useShortcutLabel } from '../../../shortcuts/useShortcut';
+import { eventIsAction, useShortcut, useShortcutHint, useShortcutLabel } from '../../../shortcuts/useShortcut';
 import { hasChordModifier } from '../../../shortcuts/registry';
 import { BUILTIN_COMMANDS, matchesSlashQuery, slashQueryAt, isInsideCode } from '../../../utils/slashCommands';
 import { createDocLinkResolver, docLinkContextAt, searchDocuments, docLinkDirective } from '../../../utils/docLinks';
 import { useCaretPopupPosition } from './useCaretPopup.js';
-import { previewBlockForLine, previewTopVisibleLine, scrollPreviewToBlock } from '../../../utils/previewPlace';
+import { previewBlockForLine, previewLineAtOffset, previewOffsetForLine, settleScroll } from '../../../utils/previewPlace';
 import { placeKeyFor, rememberPlace, rememberedPlace } from '../../../utils/documentPlaces';
+import { hasLiveListeners, notifyLiveScroll, notifyLiveText, readLiveCaretLine, readLiveTopLine, registerLiveSource, reportSideRenderCost, forgetSideRenderCost, subscribeLive } from '../../../utils/sidePreview';
 
 // The GitHub-style callouts the preview renders (src/utils/interactiveMarkdown.js),
 // each with its lucide icon (the same drawings the preview paints), for the
@@ -78,21 +79,67 @@ function lineBounds(text, start, end) {
   if (lineEnd < 0) lineEnd = text.length;
   return [lineStart, lineEnd];
 }
-import { processInteractiveMarkdown, extractDocumentHeadings } from '../../../utils/interactiveMarkdown';
+import { processInteractiveMarkdown, createPreviewRenderer, extractDocumentHeadings } from '../../../utils/interactiveMarkdown';
 import {
-  findMermaidTargets, renderMermaidDiagrams, mermaidThemeForApp, MERMAID_PENDING_SELECTOR,
+  findMermaidTargets, renderMermaidDiagrams, mermaidThemeForApp, MERMAID_PENDING_SELECTOR, MERMAID_STALE_ATTR,
   serializeDiagramSvg, diagramExportFilename,
 } from '../../../utils/mermaidDiagrams';
 import { findLatexTargets, renderLatexBlocks, LATEX_PENDING_SELECTOR } from '../../../utils/latexBlocks';
 import { streamAiReply, truncationMessage, CONTINUE_PROMPT } from '../../../utils/aiStream';
 import { chunkPreviewBlocks, previewRenderDelay, hugePreview } from '../../../utils/previewChunks';
+import { patchPreview, patchPreviewBlocks } from '../../../utils/previewPatch';
 import { useDeferredPreview } from '../../../hooks/useDeferredPreview';
+import { usePerformanceSettings } from '../../../hooks/usePerformanceSettings';
+import { performanceSettings } from '../../../utils/performanceSettings';
+import '../../../utils/previewLexClient';   // the preview's lexer worker: a long document's first render goes by its block index
+import { dropVirtualPreview, fillVirtualLine, isVirtualPreview, updateVirtualPreview } from '../../../utils/previewVirtual';
+import { copyVirtualSelection, selectWholePreview } from '../../../utils/previewCopy';
+import { blockLineOf, clearPreviewFind, lineOfOffset, markPreviewFind, offsetOfLine } from '../../../utils/previewFind';
 import { Note } from '../../ui/primitives';
+
+// One block-by-block renderer per preview (src/utils/interactiveMarkdown.js createPreviewRenderer): a preview is
+// known by its [[doc:...]] resolver - each editor has its own, new whenever the documents' titles change, which
+// is also when the cached HTML (it carries those titles) must go. The renderer remembers what every block of
+// its document rendered to, so a re-render with one block changed parses and sanitises that block only.
+const previewRenderers = new WeakMap();
+const sharedPreviewRenderer = createPreviewRenderer();   // a preview without a resolver
+const lastPreviewRender = new WeakMap();                 // renderer -> { html, blocks, ms } of its last render
+function previewRendererFor(resolveDocLink) {
+  if (!resolveDocLink) return sharedPreviewRenderer;
+  let renderer = previewRenderers.get(resolveDocLink);
+  if (!renderer) { renderer = createPreviewRenderer(); previewRenderers.set(resolveDocLink, renderer); }
+  return renderer;
+}
+
+// A huge document (hugePreview) goes through the renderer too - its preview is virtual like any long one's.
+// false: rendered whole, as it was before the virtual preview.
+const VIRTUAL_HUGE = true;
 
 /** The preview HTML of a document's text (module-level; the editor binds the [[doc:...]] resolver with useCallback for useDeferredPreview). */
 function renderPreviewHtml(text, resolveDocLink = null) {
+  if (!text) return '<p class="text-os-text-muted">No content to preview</p>';
   // sourceLines: every top-level block carries its source line, for the reader's place across Editor <-> Preview
-  return text ? processInteractiveMarkdown(text, { resolveDocLink, sourceLines: true }) : '<p class="text-os-text-muted">No content to preview</p>';
+  // A huge document (hugePreview: rendered after its indicator, src/hooks/useDeferredPreview.js) is rendered whole,
+  // as it always was: block by block its first render costs about a third more (opening a 900,000-line preview:
+  // 12 s whole, 15 s block by block) and its updates, a fifth of a second each, reach into the typing. Until its
+  // preview holds only the blocks on screen, whole it stays - and nothing is measured for it, so its side preview
+  // keeps the long pause (sidePreviewSchedule).
+  if (!VIRTUAL_HUGE && hugePreview(text).huge) return processInteractiveMarkdown(text, { resolveDocLink, sourceLines: true });
+  const renderer = previewRendererFor(resolveDocLink);
+  const started = performance.now();
+  // (html: false - the blocks are what the preview is patched from; the string is only this render's name)
+  // lazyFrom: a long document's blocks are made when the virtual preview shows them (src/utils/previewVirtual.js)
+  const result = renderer.render(text, { resolveDocLink, html: false, lazyFrom: performanceSettings().virtualFromBlocks });
+  // (the same text asked again - React renders twice in development - is the renderer's same answer: what the
+  // first render measured stays)
+  const known = lastPreviewRender.get(renderer);
+  if (!known || known.html !== result.html) lastPreviewRender.set(renderer, { html: result.html, blocks: result.blocks, lazy: !!result.lazy, renderer, ms: performance.now() - started, cold: !renderer.stats.whole && (renderer.stats.sanitized > renderer.stats.blocks / 2 || (!!result.lazy && renderer.stats.first)) });
+  return result.html;
+}
+/** What the renderer of this preview knows about `html`, when it is its last render: { blocks, ms, cold } (else null). */
+function previewRenderOf(resolveDocLink, html) {
+  const last = lastPreviewRender.get(previewRendererFor(resolveDocLink));
+  return last && last.html === html ? last : null;
 }
 
 const CLOSED_DOC_LINK_MENU = Object.freeze({ visible: false, position: { x: 0, y: 0 }, query: '', start: 0, end: 0, closed: false, selectedIndex: 0 });
@@ -114,8 +161,10 @@ import MediaLibraryModal from '../../common/modals/MediaLibraryModal';
 import { useLocalStorage } from '../../../hooks/useLocalStorage';
 import { takePendingEditorFocus, takePendingEditorJump, DOCUMENT_JUMP_EVENT } from '../../../utils/openDocument';
 import { lineStartOffset } from '../../../utils/findInFiles';
-import { isSpellcheckEnabled, SPELLCHECK_CHANGED_EVENT, browserOwnsSpelling, leavesMenuToBrowser, takeBrowserMenuPress } from '../../../utils/editorSurface';
+import { isSpellcheckEnabled, SPELLCHECK_CHANGED_EVENT, isSectionLineEnabled, SECTION_LINE_CHANGED_EVENT, browserOwnsSpelling, leavesMenuToBrowser, takeBrowserMenuPress } from '../../../utils/editorSurface';
 import CodeMirrorEditor from './codemirror/CodeMirrorEditor';
+import SectionLine from './SectionLine';
+import { useZenMode } from '../../common/ReadingAidsSurface';
 import { wordAtPointer } from '../../../utils/editorWords';
 import NoticeBanner, { NoticeBannerAction } from '../../common/NoticeBanner';
 import { MENU_ICONS } from '../../common/menus/menuIcons';
@@ -143,6 +192,15 @@ import { MENU_ICONS } from '../../common/menus/menuIcons';
  * - /task command for Quick Tasks (create a TaskWarrior task)
  * - Collaborative cursors for cloud documents
  */
+/**
+ * The source line at the top of a preview: inside a long block (a listing, a table) the line the top edge is
+ * at - by the block's share of lines (src/utils/previewPlace.js previewLineAtOffset) - not the block's first.
+ */
+function previewTopLine(container) {
+  const line = previewLineAtOffset(container);
+  return line == null ? null : Math.max(1, Math.floor(line));
+}
+
 /**
  * The editor's view place from a document's remembered place (src/utils/documentPlaces.js): the preview opens at
  * the remembered line's block, the editor (when it mounts anew) at that line with the selection as it was; none
@@ -180,7 +238,15 @@ export default function DocumentEditor({
   // id, stableId, title, category) - the preview's link titles, the editor's
   // chips and the "Link to document" picker read it (src/utils/docLinks.js)
   linkableDocuments = [],
+  // The side preview (src/utils/sidePreview.js, SidePreviewPane): the id of the document this instance previews
+  // in the OTHER pane. It is then a preview and nothing else - always in Preview, no toolbar, never a live
+  // (Yjs) editor - fed the text of the editor showing that document through `content`, and its view follows
+  // that editor's scrolling. Its own `documentId` is the preview tab's id, not the document's, so everything
+  // addressed to the document (Preview from a menu, a jump to a line, "Add as AI Context", the remembered
+  // place) reaches the editor and not this view.
+  sidePreviewOf = null,
 }) {
+  const sidePreview = sidePreviewOf != null;
   // console.log('=== DocumentEditor component rendered ===');
   // console.log('DocumentEditor props - documentId:', documentId, 'document.inCloud:', document?.inCloud, 'content.length:', content.length);
 
@@ -195,8 +261,27 @@ export default function DocumentEditor({
     window.addEventListener(SPELLCHECK_CHANGED_EVENT, onSpellcheck);
     return () => window.removeEventListener(SPELLCHECK_CHANGED_EVENT, onSpellcheck);
   }, []);
+  // The "current section" line: the heading path of the section the top of the editor's view is in, laid over
+  // the top of the text (SectionLine; the chain comes from the editor's syntax tree, codemirror/sectionPath.js).
+  // Settings > Editor switches it (open editors follow at once); not in the phone layout (the screen is short
+  // and the line's targets are small for a finger) and not in zen mode (nothing but the text).
+  const [sectionLineOn, setSectionLineOn] = useState(isSectionLineEnabled);
+  useEffect(() => {
+    const onSectionLine = () => setSectionLineOn(isSectionLineEnabled());
+    window.addEventListener(SECTION_LINE_CHANGED_EVENT, onSectionLine);
+    return () => window.removeEventListener(SECTION_LINE_CHANGED_EVENT, onSectionLine);
+  }, []);
+  const zenMode = useZenMode();
+  const [section, setSection] = useState({ chain: [], inset: 0 });
   const textareaRef = useRef(null);
   const previewRef = useRef(null);
+  const handleSectionPath = useCallback((chain) => {
+    // (the line stops short of the editor's vertical scrollbar)
+    const s = textareaRef.current;
+    const inset = s && s.isCodeMirror ? Math.max(0, s.scrollDOM.offsetWidth - s.scrollDOM.clientWidth) : 0;
+    setSection({ chain, inset });
+  }, []);
+  const goToHeading = useCallback((heading) => { const s = textareaRef.current; if (s && s.isCodeMirror) s.scrollToHeading(heading.from); }, []);
   const slashMenuRef = useRef(null);
   const quickAIInputRef = useRef(null);
   const quickAIResponseRef = useRef(null);
@@ -247,25 +332,29 @@ export default function DocumentEditor({
     if (!container) return;
     try {
       place.previewScrollTop = container.scrollTop;
-      const line = previewTopVisibleLine(container);
+      const line = previewTopLine(container);
       place.toEditor = { ...(place.toEditor || { selection: null, cursorVisible: false }), line };
       rememberPlace(placeKeyRef.current, { line, previewScrollTop: container.scrollTop });
     } catch { /* no place to keep */ }
   }, []);
   // the place follows the reader through the preview: the top block's line and the offset on every scroll
   const previewScrollFrameRef = useRef(null);
+  const previewFindMarkRef = useRef(null);   // marks the Find bar's current match in the preview again (null: the bar is closed)
+  const previewTextRef = useRef({ text: '', lines: 0 });   // the text the preview shows and its line count (what the Find bar searches there)
   const handlePreviewScroll = useCallback((e) => {
     const container = e.currentTarget;
     if (previewScrollFrameRef.current !== null) return;
     previewScrollFrameRef.current = requestAnimationFrame(() => {
       previewScrollFrameRef.current = null;
-      try { rememberPlace(placeKeyRef.current, { line: previewTopVisibleLine(container), previewScrollTop: container.scrollTop }); } catch { /* gone */ }
+      try { rememberPlace(placeKeyRef.current, { line: previewTopLine(container), previewScrollTop: container.scrollTop }); } catch { /* gone */ }
+      // the Find bar's marks: pages are filled as the view moves, the query is marked in them too
+      if (previewFindMarkRef.current) previewFindMarkRef.current();
     });
   }, []);
   // Global override: when on, every document renders in preview mode regardless
   // of its own per-document sessionStorage entry (cycled via the preview button).
   const [previewAllDocuments, setPreviewAllDocuments] = useLocalStorage('previewAllDocuments', false);
-  const isPreviewActive = previewMode || previewAllDocuments;
+  const isPreviewActive = sidePreview || previewMode || previewAllDocuments;
 
   // Slash command menu state for templates
   const [slashMenu, setSlashMenu] = useState({
@@ -292,7 +381,12 @@ export default function DocumentEditor({
     if (!docLinkMenu.visible || !docLinkMenuRef.current) return;
     docLinkMenuRef.current.querySelector(`[data-doc-link-entry]:nth-child(${docLinkMenu.selectedIndex + 1})`)?.scrollIntoView({ block: 'nearest' });
   }, [docLinkMenu.selectedIndex, docLinkMenu.visible]);
-  const renderPreview = useCallback((text) => renderPreviewHtml(text, docLinkResolver), [docLinkResolver]);
+  // (Settings > Performance: when a number changes, what was rendered with the old one is rendered again)
+  const perf = usePerformanceSettings();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `perf` stands for what renderPreviewHtml reads (the settings in use): a change of it is a new render
+  const renderPreview = useCallback((text) => renderPreviewHtml(text, docLinkResolver), [docLinkResolver, perf]);
+  // before a long document's first render: its lexer pass in the worker (createPreviewRenderer().prepare)
+  const preparePreview = useCallback((text) => previewRendererFor(docLinkResolver).prepare(text, { resolveDocLink: docLinkResolver }), [docLinkResolver]);
 
   // Quick AI state
   const [showQuickAI, setShowQuickAI] = useState(false);
@@ -343,12 +437,22 @@ export default function DocumentEditor({
   const insertMenu = useToolbarMenu();
   const moreMenu = useToolbarMenu();
   const { isMobile } = useMobile();
+  const showSectionLine = sectionLineOn && !isMobile && !zenMode;
   const [caretBlock, setCaretBlock] = useState({ heading: 0, list: null });
   const syncCaretBlock = useCallback(() => {
     const textarea = textareaRef.current;
     if (!textarea) return;
-    const [lineStart, lineEnd] = lineBounds(textarea.value, textarea.selectionStart, textarea.selectionStart);
-    const next = describeLine(textarea.value.slice(lineStart, lineEnd));
+    // (the caret's line from the editor's own lines: cutting it out of the whole text made the engine lay a long
+    // document's text out on every keystroke - see handleContentInput)
+    let caretText;
+    if (textarea.isCodeMirror && textarea.view) {
+      const doc = textarea.view.state.doc;
+      caretText = doc.lineAt(Math.max(0, Math.min(textarea.selectionStart, doc.length))).text;
+    } else {
+      const [lineStart, lineEnd] = lineBounds(textarea.value, textarea.selectionStart, textarea.selectionStart);
+      caretText = textarea.value.slice(lineStart, lineEnd);
+    }
+    const next = describeLine(caretText);
     setCaretBlock((prev) => (prev.heading === next.heading && prev.list === next.list ? prev : next));
   }, []);
 
@@ -691,6 +795,29 @@ export default function DocumentEditor({
     bumpVersion();
     return () => ytext.unobserve(bumpVersion);
   }, [yjsEnabled, yjs.ytext]);
+
+  // The live source of this document's side previews (src/utils/sidePreview.js): the text as the ordinary
+  // preview reads it (the Y.Text of a live document, else the content prop) and the line at the top of the
+  // view, both read only when a preview asks; a change is announced, never rendered here. Without a preview
+  // open the announcement finds no listener, so typing pays nothing for the feature.
+  const liveTextRef = useRef(null);
+  const liveIdRef = useRef(null);
+  useEffect(() => {
+    liveTextRef.current = () => (yjsEnabled && yjs.ytext ? (yjs.ytext.toString() || content) : content);
+    liveIdRef.current = sidePreview ? null : (documentId ?? null);
+  });
+  useEffect(() => {
+    if (sidePreview || documentId == null) return undefined;
+    return registerLiveSource(documentId, {
+      readText: () => (liveTextRef.current ? liveTextRef.current() : null),
+      readTopLine: () => { const s = textareaRef.current; return s && s.isCodeMirror ? s.topVisibleLine() : null; },
+      // the caret's line while the editor is being typed in (null when it does not have the focus)
+      readCaretLine: () => { const s = textareaRef.current; return s && s.isCodeMirror && s.hasFocus ? s.view.state.doc.lineAt(s.selectionStart).number : null; },
+    });
+  }, [documentId, sidePreview]);
+  useEffect(() => {
+    if (!sidePreview && documentId != null) notifyLiveText(documentId);
+  }, [documentId, sidePreview, content, yjsContentVersion, yjsEnabled, yjs.ytext]);
 
   // Listen for toggle preview mode event (from context menu)
   useEffect(() => {
@@ -1396,9 +1523,16 @@ export default function DocumentEditor({
 
     const cursorPos = textarea.selectionStart;
     const value = e.target.value;
+    // The caret's line up to the caret, from the editor's own lines - not cut out of the whole text: the text of
+    // a long document is a string the engine has only just put together, and the first look INTO it (an index
+    // search for the line's start) made it lay all of it out - 32 ms of every keystroke in a 100 MB document,
+    // to read one line.
+    const caretLine = textarea.isCodeMirror && textarea.view ? textarea.view.state.doc.lineAt(Math.max(0, Math.min(cursorPos, textarea.view.state.doc.length))) : null;
+    const lineText = caretLine ? caretLine.text.slice(0, cursorPos - caretLine.from) : value.slice(value.lastIndexOf('\n', cursorPos - 1) + 1, cursorPos);
     // a document link being typed ("[[doc:" on the caret's line, unclosed, or
     // a title-form directive around the caret): the picker, not the slash popup
-    const docLinkContext = docLinkContextAt(value, cursorPos, { isInsideCode });
+    // (docLinkContextAt answers null without "[[doc:" before the caret on its line: asked only when it is there)
+    const docLinkContext = lineText.includes('[[doc:') ? docLinkContextAt(value, cursorPos, { isInsideCode }) : null;
     if (docLinkContext) {
       if (slashMenu.visible) setSlashMenu(prev => ({ ...prev, visible: false }));
       openDocLinkMenu(textarea, cursorPos, docLinkContext);
@@ -1408,7 +1542,6 @@ export default function DocumentEditor({
     // the caret's line first (cheap on any document); the whole text before
     // the caret only when a command is being typed (slashQueryAt looks for
     // an open code fence above)
-    const lineText = value.slice(value.lastIndexOf('\n', cursorPos - 1) + 1, cursorPos);
     const textBeforeCursor = /(?:^|\s)\/\w*$/.test(lineText) ? value.substring(0, cursorPos) : lineText;
     const query = slashQueryAt(textBeforeCursor);
     const matching = query != null && templates.some((t) => matchesSlashQuery(t, query));
@@ -1435,7 +1568,8 @@ export default function DocumentEditor({
   const openFind = (withReplace) => {
     const isEditable = !locked && isOwner && !(document?.inCloud && !isOnline) && !serverCopyUnavailable;
     setShowSearchReplace(true);
-    setShowReplace(withReplace && isEditable);
+    // (in the preview the bar finds; replacing is the editor's)
+    setShowReplace(withReplace && isEditable && !isPreviewActive);
     setTimeout(() => searchInputRef.current?.focus(), 0);
   };
 
@@ -1908,10 +2042,62 @@ export default function DocumentEditor({
     downloadBlob(new Blob([markup], { type: 'image/svg+xml' }), diagramExportFilename(document?.title, index));
   };
 
+  // Keys in the preview. The Find chord opens the Find bar (the dispatcher's 'editor' scope is the editor's
+  // surface; here the bar finds in the preview). Cmd/Ctrl+A in a long document's preview selects the document -
+  // its preview, whatever of it is in the DOM (the copy is built from the blocks: src/utils/previewCopy.js) -
+  // not the window.
+  const handlePreviewKeyDown = (e) => {
+    if (e.defaultPrevented) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;   // a field of the document: its own keys
+    if (eventIsAction(e, 'editor.find')) {
+      e.preventDefault();
+      e.stopPropagation();
+      openFind(false);
+      return;
+    }
+    if (isVirtualPreview(e.currentTarget) && eventIsAction(e, 'editor.previewSelectAll')) {
+      e.preventDefault();
+      selectWholePreview(e.currentTarget);
+    }
+  };
+  // Copy from a long document's preview: a selection that runs through pages whose blocks are not in the DOM
+  // is copied whole (src/utils/previewCopy.js); any other copy is the browser's, as it was.
+  const handlePreviewCopy = (e) => {
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (!isVirtualPreview(e.currentTarget)) return;
+    copyVirtualSelection(e.currentTarget, e);
+  };
+
   const handlePreviewClick = (e) => {
     // a link to another document ([[doc:...]]): open it in a tab through the
     // page's own open-document path (what the tabs and the search use); a
     // "not found" / ambiguous link is an inert span and never gets here
+    // a link to a heading of this document (the table of contents) in a long preview: the heading's page may
+    // not hold its blocks yet - the preview goes to the heading's source line (the pages there are filled as it
+    // arrives) instead of leaving it to the browser, which would find no element with that id
+    const anchor = e.target.closest('a[href^="#"]');
+    if (anchor && isVirtualPreview(e.currentTarget)) {
+      const container = e.currentTarget;
+      let id = anchor.getAttribute('href').slice(1);
+      try { id = decodeURIComponent(id); } catch { /* as written */ }
+      const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id.replace(/"/g, '\\"');
+      const last = lastPreviewRender.get(previewRendererFor(docLinkResolver));
+      const line = id && last && last.renderer ? last.renderer.headingLine(id) : null;
+      if (line != null) {
+        e.preventDefault();
+        fillVirtualLine(container, line);
+        settleScroll(container, () => {
+          if (previewRef.current !== container) return null;
+          fillVirtualLine(container, line);
+          const target = container.querySelector(`[id="${escaped}"]`);
+          return target ? Math.min(Math.max(0, container.scrollHeight - container.clientHeight), target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop) : previewOffsetForLine(container, line);
+        });
+        return;
+      }
+    }
+
     const docLink = e.target.closest('a[data-doc-link]');
     if (docLink) {
       e.preventDefault();
@@ -2229,6 +2415,7 @@ export default function DocumentEditor({
   // authoritative source for what is actually rendered; ytext is the fallback
   // before the ref mounts.
   const getSearchContent = () => {
+    if (isPreviewActive) return previewTextRef.current.text;   // what the preview shows
     if (!yjsEnabled) return content;
     if (textareaRef.current) return textareaRef.current.value;
     if (yjs.ytext && yjs.isReady && !serverCopyUnavailable) return yjs.ytext.toString();
@@ -2237,8 +2424,44 @@ export default function DocumentEditor({
 
   // Search and Replace handlers
   // Centre a match in the view (the match marks themselves are decorations: the effect below)
+  // A match of the Find bar in the preview (src/utils/previewFind.js): the preview goes to the match's source
+  // line - a long document's page there is filled as it arrives - and the match is marked in the rendered text.
+  const showPreviewMatch = (match, { scroll = true } = {}) => {
+    const container = previewRef.current;
+    if (!container || !match) return;
+    const text = getSearchContent();
+    const line = lineOfOffset(text, match.start);
+    const query = text.slice(match.start, match.end);
+    const mark = () => {
+      if (previewRef.current !== container || !query) return;
+      // which occurrence in its block: the matches of the source between the block's first line and this one
+      const blockLine = blockLineOf(container, line);
+      let ordinal = 0;
+      if (blockLine != null) {
+        const from = offsetOfLine(text, blockLine);
+        const before = caseSensitive ? text.slice(from, match.start) : text.slice(from, match.start).toLowerCase();
+        const needle = caseSensitive ? query : query.toLowerCase();
+        for (let i = before.indexOf(needle); i !== -1; i = before.indexOf(needle, i + needle.length)) ordinal += 1;
+      }
+      markPreviewFind(container, { query, caseSensitive, line, ordinal });
+    };
+    previewFindMarkRef.current = mark;
+    if (scroll) {
+      const lines = previewTextRef.current.lines;
+      settleScroll(container, () => {
+        if (previewRef.current !== container) return null;
+        if (isVirtualPreview(container)) fillVirtualLine(container, line);
+        return Math.max(0, previewOffsetForLine(container, line, lines) - container.clientHeight / 3);
+      });
+    }
+    mark();
+    requestAnimationFrame(() => requestAnimationFrame(mark));
+    setTimeout(mark, 300);
+  };
   const scrollToMatch = (match) => {
-    if (!textareaRef.current || !match) return;
+    if (!match) return;
+    if (isPreviewActive) { showPreviewMatch(match); return; }
+    if (!textareaRef.current) return;
     textareaRef.current.scrollToPos(match.start, { center: true });
   };
   // Keep the jump-to-line effect's ref pointed at the latest scrollToMatch
@@ -2389,8 +2612,11 @@ export default function DocumentEditor({
     setSearchMatches([]);
     setCurrentMatchIndex(-1);
     lastMatchSignatureRef.current = '';
+    previewFindMarkRef.current = null;
+    clearPreviewFind();
 
-    textareaRef.current?.focus({ preventScroll: true });
+    if (isPreviewActive) previewRef.current?.focus({ preventScroll: true });
+    else textareaRef.current?.focus({ preventScroll: true });
   };
 
   // Update search when case sensitivity changes
@@ -2419,10 +2645,13 @@ export default function DocumentEditor({
   }, [content, yjsContentVersion]);
 
   // Handle ESC key to close search panel
+  // (through a ref: closing puts the focus back where the bar was opened from, the editor or the preview - as it is then)
+  const closeSearchRef = useRef(null);
+  useEffect(() => { closeSearchRef.current = handleCloseSearch; });
   useEffect(() => {
     const handleEscKey = (e) => {
       if (e.key === 'Escape' && showSearchReplace) {
-        handleCloseSearch();
+        if (closeSearchRef.current) closeSearchRef.current();
       }
     };
 
@@ -2452,11 +2681,39 @@ export default function DocumentEditor({
     if (surface && surface.isCodeMirror) {
       // the place follows the reader through the editor: the top line and the offset on every scroll
       let frame = null;
+      // A side preview of this document follows the view (one way: the preview never scrolls the editor): told
+      // which line is at the top, with its fraction. After a far jump CodeMirror first places the view by its
+      // estimate of the lines' heights and corrects it once they are measured - without another scroll event -
+      // so the line is looked at again over the next frames and told again when it turned out to be another.
+      let told = null;
+      let recheck = null;
+      let rechecks = 0;
+      const tell = () => {
+        const liveId = liveIdRef.current;
+        if (liveId == null || !hasLiveListeners(liveId)) return;
+        try {
+          const position = surface.topLinePosition();
+          const atEnd = surface.scrollTop + surface.clientHeight >= surface.scrollHeight - 2;
+          if (told && Math.abs(told.position - position) < 0.02 && told.atEnd === atEnd) return;
+          told = { position, atEnd };
+          notifyLiveScroll(liveId, position, atEnd, surface.lineCount);
+        } catch { /* gone */ }
+      };
+      const settle = () => {
+        recheck = null;
+        tell();
+        rechecks += 1;
+        if (rechecks < 8 && surface.view && surface.view.dom.isConnected) recheck = requestAnimationFrame(settle);
+      };
       surface.addEventListener('scroll', () => {
         if (frame !== null) return;
         frame = requestAnimationFrame(() => {
           frame = null;
           try { rememberPlace(placeKeyRef.current, { line: surface.topVisibleLine(), editorScrollTop: surface.scrollTop }); } catch { /* gone */ }
+          told = null;
+          tell();
+          rechecks = 0;
+          if (recheck === null && liveIdRef.current != null && hasLiveListeners(liveIdRef.current)) recheck = requestAnimationFrame(settle);
         });
       });
     }
@@ -2735,10 +2992,28 @@ export default function DocumentEditor({
   // A huge document (src/utils/previewChunks.js HUGE_PREVIEW_LINES / _CHARS) renders after the
   // "Rendering preview of N lines..." state below has been painted (src/hooks/useDeferredPreview.js);
   // every other document renders here, synchronously, as it always did.
-  const previewSize = useMemo(() => (isPreviewActive ? hugePreview(previewSource) : { huge: false, lines: 0 }), [isPreviewActive, previewSource]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `perf`: hugePreview reads the thresholds in use
+  const previewSize = useMemo(() => (isPreviewActive ? hugePreview(previewSource) : { huge: false, lines: 0 }), [isPreviewActive, previewSource, perf]);
+  useLayoutEffect(() => { previewTextRef.current = { text: previewSource, lines: previewSize.lines }; }, [previewSource, previewSize]);
+  // A long document (INDEX_FROM_CHARS and more) opens the same way, once: its first render waits for the worker's
+  // block index, the indicator showing meanwhile and the window answering; from then on it renders here,
+  // synchronously, like any other (an update lexes only what changed).
+  const [indexedFor, setIndexedFor] = useState(null);   // the document whose preview has had its first render in this opening
+  const awaitsIndex = isPreviewActive && !previewSize.huge && perf.backgroundThread && previewSource.length >= perf.backgroundFromChars && indexedFor !== documentId;
+  // (an index that did not hold was dropped: render again - the renderer lexes the text itself now)
+  const [indexEpoch, setIndexEpoch] = useState(0);
+  useEffect(() => {
+    if (!isPreviewActive) return undefined;
+    return previewRendererFor(docLinkResolver).onBroken(() => setIndexEpoch((n) => n + 1));
+  }, [isPreviewActive, docLinkResolver]);
   const { html: deferredPreviewHtml, pending: previewPending } = useDeferredPreview({
-    active: isPreviewActive, source: previewSource, huge: previewSize.huge, documentKey: documentId, render: renderPreview, version: previewVersion,
+    active: isPreviewActive, source: previewSource, huge: previewSize.huge || awaitsIndex, documentKey: documentId, render: renderPreview, prepare: preparePreview, version: previewVersion + indexEpoch,
   });
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the first render of this opening has landed: later ones are synchronous
+    if (awaitsIndex && deferredPreviewHtml != null && !previewPending) setIndexedFor(documentId);
+    else if (!isPreviewActive && indexedFor !== null) setIndexedFor(null);
+  }, [awaitsIndex, deferredPreviewHtml, previewPending, isPreviewActive, indexedFor, documentId]);
   const previewHtml = deferredPreviewHtml ?? '';
 
   // React re-applies dangerouslySetInnerHTML whenever the {__html} OBJECT
@@ -2755,6 +3030,43 @@ export default function DocumentEditor({
   // .mermaid-diagram-output svg { max-width: 100% }) and never needed a
   // rebuild.
   const previewInnerHtml = useMemo(() => ({ __html: previewHtml }), [previewHtml]);
+  // The HTML goes into the preview element here, block by block (src/utils/previewPatch.js), not through
+  // dangerouslySetInnerHTML: a block that did not change keeps its node - a rendered diagram its SVG element,
+  // a field what was typed into it - and a diagram being typed in keeps showing its last good render until the
+  // new one is ready. Declared before every other layout effect that reads the preview's DOM (the chunking,
+  // the reader's place), and run before the browser paints, as React's own assignment was.
+  // The renderer's own blocks when it has them for this HTML (createPreviewRenderer: no HTML is parsed or compared
+  // for a block that did not change), else the HTML as one string (a document it could not split, a huge one).
+  useLayoutEffect(() => {
+    if (!isPreviewActive || !previewRef.current) return;
+    const html = previewInnerHtml.__html;
+    const rendered = previewRenderOf(docLinkResolver, html);
+    const started = performance.now();
+    // a long document: only the pages near the view hold their blocks (src/utils/previewVirtual.js)
+    if (rendered && rendered.blocks && rendered.lazy) updateVirtualPreview(previewRef.current, rendered.blocks, { lines: previewSize.lines });
+    else {
+      if (isVirtualPreview(previewRef.current)) dropVirtualPreview(previewRef.current);
+      if (rendered && rendered.blocks) patchPreviewBlocks(previewRef.current, rendered.blocks);
+      else patchPreview(previewRef.current, html);
+    }
+    // what this update cost sets the side preview's pace (src/utils/sidePreview.js sidePreviewSchedule); the
+    // first fill of a preview - every block new - says nothing about the updates that follow
+    if (sidePreview && rendered && !rendered.cold) reportSideRenderCost(sidePreviewOf, rendered.ms + (performance.now() - started));
+    // (not the renderer's - a document rendered whole because it is huge, or grown huge: what was measured of it before no longer holds)
+    else if (sidePreview && !rendered) forgetSideRenderCost(sidePreviewOf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the HTML is the trigger; the resolver and the side-preview id are read as they are then
+  }, [isPreviewActive, previewInnerHtml]);
+
+  // The Find bar in the preview: its current match is marked again whenever the preview's content or the match
+  // changes (the marks are ranges over the text nodes - a patched block has new ones), and gone when the bar is.
+  useLayoutEffect(() => {
+    if (!isPreviewActive) return undefined;
+    const match = showSearchReplace && currentMatchIndex >= 0 ? searchMatches[currentMatchIndex] : null;
+    if (!match) { previewFindMarkRef.current = null; clearPreviewFind(); return undefined; }
+    showPreviewMatch(match, { scroll: false });
+    return () => { previewFindMarkRef.current = null; clearPreviewFind(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the match and the preview's content are the triggers
+  }, [isPreviewActive, showSearchReplace, searchMatches, currentMatchIndex, previewInnerHtml]);
 
   // A big document's preview: its top-level blocks grouped into chunks the
   // browser lays out and paints only near the viewport
@@ -2783,28 +3095,108 @@ export default function DocumentEditor({
     if (!saved && previewRef.current) previewRef.current.scrollTop = 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on the switch only; the view mode is read as it is then
   }, [documentId, placeKey]);
+  // A side preview opens where the editor is: the line at the top of the editor showing the document becomes
+  // the place the effect below applies (declared before it, so the first HTML already lands there).
+  useLayoutEffect(() => {
+    if (!sidePreview) return;
+    const line = readLiveTopLine(sidePreviewOf);
+    if (line != null) viewPlaceRef.current.toPreview = line;
+  }, [sidePreview, sidePreviewOf]);
+  // ... and follows it from then on, continuously: the editor says which line is at its top and how much of that
+  // line is scrolled out; the preview goes to the same share of the same block (previewOffsetForLine: linear
+  // between the blocks' starts), so it glides through a long listing instead of standing still until the next
+  // block arrives. The preview's end when the editor is at its end. Each frame it covers half of what is left
+  // (at once when motion is reduced), so a jump in the editor - a click in the section line, a search - is a
+  // short glide, and it gives way at once when the reader scrolls the preview themselves (a wheel, a touch, a
+  // key). One direction only - this view never moves the editor - so nothing can loop.
+  const sideScrollRef = useRef(null);
+  useEffect(() => {
+    if (!sidePreview) return undefined;
+    let frame = null;
+    // (the Reduce motion switch decides - it follows the system when set to, and Off wins over it: src/utils/readingAids.js)
+    const reduced = () => window.document.documentElement.classList.contains('ra-reduce-motion');
+    // (the goal is asked again every frame until the view has stood on it a few frames: a long preview is laid
+    // out only near the viewport, so a far place is an estimate until the view arrives - previewPlace.js)
+    const step = () => {
+      frame = null;
+      const container = previewRef.current;
+      const target = sideScrollRef.current;
+      if (!container || !target) return;
+      const end = Math.max(0, container.scrollHeight - container.clientHeight);
+      const goal = target.atEnd ? end : previewOffsetForLine(container, target.line, target.lines);
+      const left = goal - container.scrollTop;
+      if (Math.abs(left) < 1.5) {
+        if (left !== 0) container.scrollTop = goal;
+        target.steady = (target.steady || 0) + 1;
+        if (target.steady >= 3) { if (sideScrollRef.current === target) sideScrollRef.current = null; return; }
+      } else {
+        target.steady = 0;
+        container.scrollTop = reduced() ? goal : container.scrollTop + left / 2;
+      }
+      frame = requestAnimationFrame(step);
+    };
+    const off = subscribeLive(sidePreviewOf, (event) => {
+      if (event.type !== 'scroll') return;
+      sideScrollRef.current = { line: event.line, atEnd: event.atEnd, lines: event.lines, steady: 0 };
+      if (frame === null) frame = requestAnimationFrame(step);
+    });
+    // (a re-render of the preview restarts this effect: a glide under way goes on)
+    if (sideScrollRef.current) frame = requestAnimationFrame(step);
+    // the reader takes over: whatever was still to be covered is dropped
+    const yieldToReader = () => { sideScrollRef.current = null; };
+    const container = previewRef.current;
+    const mine = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    if (container) for (const type of mine) container.addEventListener(type, yieldToReader, { passive: true });
+    return () => {
+      off();
+      if (frame !== null) cancelAnimationFrame(frame);
+      if (container) for (const type of mine) container.removeEventListener(type, yieldToReader);
+    };
+  }, [sidePreview, sidePreviewOf, previewInnerHtml]);
   useLayoutEffect(() => {
     if (!isPreviewActive || !previewRef.current) return;
     chunkPreviewBlocks(previewRef.current);
-    // the reader's place: the block of the line that was at the top of the
-    // editor (the nearest preceding one), else the preview's own last offset
+    // the reader's place: where the line that was at the top of the editor is in the preview - its block's
+    // start, or inside a long block the line's share of it (previewOffsetForLine) - else the preview's own
+    // last offset
     const place = viewPlaceRef.current;
     if (place.toPreview != null) {
       const container = previewRef.current;
-      const block = place.toPreview > 1 ? previewBlockForLine(container, place.toPreview) : null;   // line 1: the top itself
-      const top = place.toPreview <= 1;
+      const line = place.toPreview;
+      const mapped = line > 1 && !!previewBlockForLine(container, line);   // line 1: the top itself
       place.toPreview = null;
-      if (top) {
+      if (line <= 1) {
         container.scrollTop = 0;
-      } else if (block) {
-        scrollPreviewToBlock(container, block);
-        // once more after the paint: the chunks' estimated sizes become real ones and the block may have moved
-        requestAnimationFrame(() => { if (previewRef.current === container && container.isConnected) scrollPreviewToBlock(container, block); });
+      } else if (mapped) {
+        // (asked again over the next frames: the chunks' estimated sizes become real ones as the view arrives)
+        settleScroll(container, () => (previewRef.current === container ? previewOffsetForLine(container, line) : null));
       } else if (place.previewScrollTop > 0) {
         container.scrollTop = place.previewScrollTop;
       }
     }
   }, [isPreviewActive, previewInnerHtml]);
+  // ... and while the document is typed in, the block being typed stays in view: a re-render (not the first one,
+  // which opens at the editor's top line) reveals the block of the caret's line when it is outside the view -
+  // text typed at the end of a long document makes the preview longer, and must not end up below its fold. The
+  // least movement that shows it; nothing moves while the editor is not the one with the focus.
+  const sideRenderedRef = useRef(null);
+  useLayoutEffect(() => {
+    if (!sidePreview) return;
+    const container = previewRef.current;
+    if (!container) return;
+    // (by the HTML it was run for, not by a count: React's StrictMode runs a mount's effects twice)
+    const first = sideRenderedRef.current === null || sideRenderedRef.current === previewInnerHtml;
+    sideRenderedRef.current = previewInnerHtml;
+    if (first) return;
+    const line = readLiveCaretLine(sidePreviewOf);
+    if (line == null) return;
+    const block = previewBlockForLine(container, line);
+    if (!block) return;
+    const box = container.getBoundingClientRect();
+    const rect = block.getBoundingClientRect();
+    if (rect.top < box.top) container.scrollTop += rect.top - box.top;
+    else if (rect.bottom > box.bottom) container.scrollTop += Math.min(rect.bottom - box.bottom, rect.top - box.top);
+  }, [sidePreview, sidePreviewOf, previewInnerHtml]);
 
   // Mermaid theme follows the app's light/dark state. ThemeContext toggles a
   // `dark` class on <html>; watch it (only while the preview is open) so a
@@ -2845,7 +3237,12 @@ export default function DocumentEditor({
         console.error('[DocumentEditor] Mermaid rendering failed:', err);
       });
     };
-    run();
+    // A diagram being typed in (its block marked stale by the patch above) is drawn once the typing pauses:
+    // every change of the HTML ends this effect and starts it again, so the timer runs out only after the last
+    // one. Until then the block shows its last good diagram; an error shows only if the pause finds the source
+    // invalid. Everything else - the preview just opened, a theme change - is drawn at once.
+    if (findMermaidTargets(container, mermaidTheme).some((el) => el.hasAttribute(MERMAID_STALE_ATTR))) scheduled = setTimeout(run, performanceSettings().diagramDelayMs);
+    else run();
     const observer = new MutationObserver(() => {
       if (!scheduled && container.querySelector(MERMAID_PENDING_SELECTOR)) {
         scheduled = setTimeout(run, 0);
@@ -2964,7 +3361,7 @@ export default function DocumentEditor({
           WAI-ARIA menus (ToolbarMenu). On the phone the strip is seven
           controls wide so nothing scrolls: Bold, Italic, Heading, List,
           Link, More (the rest), the toggle. */}
-      <div
+      {!sidePreview && <div
         ref={attachToolbar}
         onKeyDown={onToolbarKeyDown}
         onFocus={onToolbarFocus}
@@ -3074,7 +3471,7 @@ export default function DocumentEditor({
           )}
         </button>
 
-      </div>
+      </div>}
 
       {/* Offline banner for shared documents (shared NoticeBanner strip) */}
       {document?.inCloud && !isOnline && (
@@ -3132,14 +3529,18 @@ export default function DocumentEditor({
             </Note>
           </div>
         ) : isPreviewActive ? (
+          // key: this element's children are put in by patchPreview, not by React - React must never reuse it
+          // for the indicator above or the editor below (it would keep the preview's blocks inside them)
           <div
+            key="markdown-preview"
             ref={previewRef}
             onClick={handlePreviewClick}
+            onKeyDown={handlePreviewKeyDown}
+            onCopy={handlePreviewCopy}
             onContextMenu={handlePreviewContextMenu}
             onScroll={handlePreviewScroll}
             className="markdown-preview h-full px-6 py-4 overflow-y-auto bg-os-card"
             tabIndex={0}
-            dangerouslySetInnerHTML={previewInnerHtml}
           />
         ) : (
           <div className="h-full overflow-hidden flex">
@@ -3151,10 +3552,13 @@ export default function DocumentEditor({
                 Auto-typing...
               </div>
             )}
+            {showSectionLine && <SectionLine chain={section.chain} inset={section.inset} onGo={goToHeading} />}
             <CodeMirrorEditor
               value={yjsEnabled ? undefined : content}
               defaultValue={content}
               yjs={yjsBinding}
+              sectionLine={showSectionLine}
+              onSectionPath={handleSectionPath}
               onSurface={onSurface}
               onChange={handleContentChange}
               onContextMenu={handleTextSelectionContextMenu}

@@ -4,7 +4,9 @@
  * network state and whether this is the desktop app. Pure, so it is unit-tested
  * directly:
  *
- *   state   'online' | 'syncing' | 'pending' | 'offline' | 'update-required'
+ *   state   'online' | 'syncing' | 'pending' | 'too-large' | 'offline' | 'update-required'
+ *           ('too-large': connected and in sync, except for documents over the server's record size - they are
+ *           kept on this device only, and the tooltip names them)
  *   reason  for 'offline': 'no-network' | 'not-linked' | 'signed-out' | 'auth' | 'unreachable'
  *   title   the tooltip, saying why
  */
@@ -32,6 +34,16 @@ export function connectionState({ sync, versionCheck = null, networkOnline = tru
     }
     const detail = sync.lastError || versionCheck?.message || '';
     return { state: 'offline', reason: 'unreachable', title: `Home server unreachable - ${KEPT_LOCALLY}${detail ? ` (${detail}; click to retry)` : ' (click to retry)'}` };
+  }
+  if (sync.tooLarge > 0) {
+    // connected, and everything else in sync: these are not sent at all
+    const items = Array.isArray(sync.tooLargeItems) ? sync.tooLargeItems : [];
+    const mb = (bytes) => `${Math.round(bytes / 1048576 * 10) / 10} MB`;
+    const limit = items.length && items[0].limit ? ` (the limit is ${Math.round(items[0].limit / 1048576)} MB)` : '';
+    const names = items.map((item) => `"${item.title || item.key}"${item.bytes ? ` ${mb(item.bytes)}` : ''}`).join(', ');
+    const more = sync.tooLarge > items.length ? ` and ${sync.tooLarge - items.length} more` : '';
+    const waiting = sync.pending > 0 ? `; ${sync.pending} other change(s) waiting to be sent (click to send now)` : '; everything else is in sync';
+    return { state: 'too-large', reason: 'too-large', title: `Connected - ${sync.tooLarge === 1 ? '1 document is' : `${sync.tooLarge} documents are`} too large to synchronise${limit}: ${names}${more}. Kept on this device only${waiting}` };
   }
   if (sync.pending > 0) {
     return { state: 'pending', reason: null, title: `${sync.pending} change(s) waiting to be sent to your home server (click to send now)` };

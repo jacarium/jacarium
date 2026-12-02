@@ -17,7 +17,7 @@
  * recognise (tests/settings-visual-audit.test.mjs, tests/ui-primitives.test.mjs).
  */
 import { useEffect, useRef } from 'react';
-import { AlertTriangle, Info, Send } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, Info, Send } from 'lucide-react';
 
 /* ------------------------------------------------------------------ */
 /* Fields                                                              */
@@ -204,6 +204,26 @@ export function SectionHeading({ title, actions = null, className = '' }) {
       <h3 className="sc-section-title text-xs font-text font-semibold text-os-text-primary uppercase tracking-wide truncate min-w-0">{title}</h3>
       {actions}
     </div>
+  );
+}
+
+/**
+ * A section that folds: its heading is a button (aria-expanded, aria-controls) with a chevron; the content
+ * stays mounted while folded (hidden), so what was typed or picked in it is kept. Controlled: `open` and
+ * `onToggle(next)`. `id` names the content region; `summary` is a short note shown beside the title while folded.
+ */
+export function Collapsible({ id, title, open, onToggle, summary = null, children, testId, className = '' }) {
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <section className={`sc-collapsible ${className}`} data-testid={testId} data-open={open ? 'true' : 'false'}>
+      <button type="button" aria-expanded={!!open} aria-controls={id} onClick={() => onToggle && onToggle(!open)} data-testid={testId ? `${testId}-toggle` : undefined}
+        className="w-full flex items-center gap-2 py-1.5 border-b border-os-border text-left rounded-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-os-blue/40">
+        <Chevron size={14} className="shrink-0 text-os-text-muted" aria-hidden="true" />
+        <span className="sc-section-title text-xs font-text font-semibold text-os-text-primary uppercase tracking-wide truncate min-w-0">{title}</span>
+        {!open && summary && <span className="ml-auto text-xs text-os-text-muted truncate min-w-0">{summary}</span>}
+      </button>
+      <div id={id} role="region" aria-label={title} hidden={!open} className="pt-3 space-y-3">{children}</div>
+    </section>
   );
 }
 

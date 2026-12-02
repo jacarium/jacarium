@@ -1,4 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
+import { useDragUnlessEditing } from '../../../hooks/useDragUnlessEditing';
+
 /**
  * The sidebar list row every page uses (Documents and Kanban through
  * ItemList, the Workflows list and the template sidebars directly): a
@@ -9,9 +11,18 @@
  * heavier weight shifts them, visibly so with Linux font hinting). It is a <div>, so the
  * base rule that rounds every <button> does not reach it; `as` renders
  * another element when needed and `rounded-none` keeps it square anyway.
+ *
+ * A draggable row stops being draggable while a text field inside it is
+ * edited - an inline rename - so pressing and dragging in the field selects
+ * text instead of dragging the row (src/hooks/useDragUnlessEditing.js: the
+ * `draggable` attribute itself goes off, which Safari needs). Every list
+ * built on this row gets that; a row that is not draggable is untouched.
  */
-export function ListRow({ as: Tag = 'div', className = '', children, ...props }) {
-  return <Tag className={`sc-row rounded-none ${className}`} {...props}>{children}</Tag>;
+export function ListRow({ as: Tag = 'div', className = '', children, draggable, ...props }) {
+  const drag = useDragUnlessEditing(draggable);
+  // (the handlers only when the row can be dragged at all)
+  const guard = draggable ? drag.handlers : null;
+  return <Tag className={`sc-row rounded-none ${className}`} draggable={draggable === undefined ? undefined : drag.draggable} {...props} {...guard}>{children}</Tag>;
 }
 
 /** ItemList's default row classes for a row drawn outside ItemList, by state. */

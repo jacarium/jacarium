@@ -1,11 +1,12 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button, ButtonRow, Field, Note, RangeInput, Section, Segmented, Select, Toggle } from './ui';
 import ReadingAidsSurface, { useReadingAids, useZenMode } from '../../ReadingAidsSurface';
 import ProfileGallery from './ProfileGallery';
+import TextSizeControls from '../../TextSizeControls';
 import { applyProfile, profileState } from '../../../../utils/readingAidProfiles';
 import {
   CODE_FONTS, COLOR_VISIONS, LETTER_SPACING_MAX, LINE_HEIGHTS, LINE_WIDTHS, PARAGRAPH_SPACINGS, READING_FONTS, RULER_LINES,
-  SATURATION_MIN, SCOPE_LABELS, TEXT_SCALES, TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP, WORD_SPACING_MAX, applyAppReadingAids, isDefaultReadingAids, resetReadingAids, saveReadingAids, snapTextScale, zenMode,
+  SATURATION_MIN, SCOPE_LABELS, WORD_SPACING_MAX, isDefaultReadingAids, resetReadingAids, saveReadingAids, zenMode,
 } from '../../../../utils/readingAids';
 
 const LINE_HEIGHT_LABELS = { 0: 'Default', 1.8: 'Relaxed (1.8)', 2: 'Loose (2.0)', 2.4: 'Airy (2.4)' };
@@ -37,19 +38,6 @@ export default function AccessibilitySettings() {
   const zen = useZenMode();
   const [sampleOpen, setSampleOpen] = useState(true);
   const set = (patch) => saveReadingAids(patch);
-  // the text-size slider: live while it moves (one application per animation frame, straight onto <html>), stored
-  // when it is released or a key is let go (and after a short pause, should no release come)
-  const [scaleDraft, setScaleDraft] = useState(null);
-  const scaleRaf = useRef(0);
-  const scaleTimer = useRef(0);
-  const commitScale = (v) => { clearTimeout(scaleTimer.current); setScaleDraft(null); set({ textScale: v }); };
-  const previewScale = (v) => {
-    setScaleDraft(v);
-    if (!scaleRaf.current) scaleRaf.current = requestAnimationFrame(() => { scaleRaf.current = 0; applyAppReadingAids({ ...settings, textScale: v }); });
-    clearTimeout(scaleTimer.current);
-    scaleTimer.current = setTimeout(() => commitScale(v), 400);
-  };
-  const textScale = scaleDraft ?? settings.textScale;
   const asDefault = isDefaultReadingAids(settings);
   return (
     <Section title="Accessibility" description="Reading aids for the whole app, on this device. They change how things are shown here, never the content: documents, exports, sync and other readers see everything as it is." testId="accessibility-section">
@@ -112,15 +100,8 @@ export default function AccessibilitySettings() {
             </Select>
           </Field>
         </div>
-        <Field label="Text size" hint="Scales the reading text - documents, chat, descriptions, reports - and their code and logs with it, in their own fonts. Separate from the desktop app's zoom (⌘+ / ⌘− / ⌘0), which scales the whole window; the two multiply." htmlFor="ra-text-scale">
-          <RangeInput id="ra-text-scale" min={TEXT_SCALE_MIN} max={TEXT_SCALE_MAX} step={TEXT_SCALE_STEP} pageStep={25} value={textScale} onChange={(v) => previewScale(snapTextScale(v))} onCommit={(v) => commitScale(snapTextScale(v))} format={(v) => `${Number.isInteger(v) ? v : v.toFixed(1)} %`} marks={TEXT_SCALES.map((v) => ({ value: v, label: v === 100 ? 'Default' : `${v} %` }))} testId="ra-text-scale" />
-          {textScale !== 100 && (
-            <ButtonRow align="start" className="mt-1">
-              <Button size="sm" variant="ghost" onClick={() => commitScale(100)} data-testid="ra-text-scale-reset">Back to 100 %</Button>
-            </ButtonRow>
-          )}
-        </Field>
-        <Toggle label="Scale the interface too" hint="Buttons, menus, tabs, the sidebars and the rail follow the text size (the reading text then takes its size from them). Off, only the reading text grows and the controls stay where they are." checked={settings.scaleChrome} disabled={settings.textScale === 100} onChange={(scaleChrome) => set({ scaleChrome })} testId="ra-scale-chrome" />
+        {/* the interface's size and the documents' size, each its own slider (the theme editor's Text section shows the same two) */}
+        <TextSizeControls />
         <Toggle label="Reading ruler" hint="A band that follows the line you're reading - under the pointer, or the caret in the editor; with the text focused, ↑ and ↓ move it. Mask dims the rest." checked={settings.ruler} onChange={(ruler) => set({ ruler })} testId="ra-ruler" />
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Band height">

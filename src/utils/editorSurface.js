@@ -17,6 +17,23 @@ const storage = () => {
   try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; }
 };
 
+/**
+ * The editor's "current section" line (the heading path of the section the top of the view is in, above the
+ * text): Settings > Editor, on unless switched off - so it is on for everyone who never touched it. Per device
+ * and followed live by the open editors, exactly like the spelling switch.
+ */
+export const SECTION_LINE_SETTING = 'documentsSectionLine';
+export const SECTION_LINE_CHANGED_EVENT = 'documentsSectionLineChanged';
+
+export function isSectionLineEnabled() {
+  return storage()?.getItem(SECTION_LINE_SETTING) !== 'false';
+}
+
+export function setSectionLineEnabled(on) {
+  try { storage()?.setItem(SECTION_LINE_SETTING, on ? 'true' : 'false'); } catch { /* storage unavailable: the choice lasts the session */ }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new CustomEvent(SECTION_LINE_CHANGED_EVENT));
+}
+
 /** Spell checking in the editor: on unless switched off. */
 export function isSpellcheckEnabled() {
   return storage()?.getItem(SPELLCHECK_SETTING) !== 'false';

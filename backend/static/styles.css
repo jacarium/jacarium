@@ -779,6 +779,8 @@
 #diagnostics-content .lv-files-panel .log-file-item:hover { background: var(--os-card-secondary); }
 #diagnostics-content .lv-files-panel .log-file-item > div { flex: 1 1 auto; min-width: 0; }
 #diagnostics-content .lv-files-name { font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a name whose end tells the entries apart (a pod log: namespace / pod / container / file) wraps instead of being cut */
+#diagnostics-content .lv-files-name.lv-files-name-wrap { white-space: normal; overflow-wrap: anywhere; }
 #diagnostics-content .lv-files-size { font-size: 12px; color: var(--os-text-secondary); }
 #diagnostics-content .lv-calendar { min-width: 280px; padding: 12px; }
 #diagnostics-content .lv-range-note { margin: 6px 0 10px; font-size: 12px; color: var(--os-text-secondary); }

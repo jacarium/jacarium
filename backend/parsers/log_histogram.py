@@ -179,6 +179,36 @@ def _open(path):
     return open(path, 'rb')
 
 
+def _partial_streams_before(f, pos):
+    """The streams (stdout, stderr) of a container log whose last line before byte `pos` is a PARTIAL one (CRI flag
+    P: the next line of that stream goes on with it). The file's position is left at `pos`. A work item that starts
+    mid-file asks this, so a byte range counts what a whole read would. It looks back over max_line_bytes: the
+    pieces of a cut line follow each other closely, with at most a few lines of the other stream between them."""
+    open_streams = set()
+    if pos <= 0:
+        return open_streams
+    back = min(pos, LIMITS['max_line_bytes'])
+    f.seek(pos - back)
+    data = f.read(back)
+    f.seek(pos)
+    lines = data.split(b'\n')
+    if lines and lines[-1] == b'':
+        lines.pop()
+    if back < pos and lines:
+        lines.pop(0)              # the window starts inside this line
+    seen = set()
+    for raw in reversed(lines):
+        m = CONTAINER_LINE.match(raw.decode('utf-8', 'replace').rstrip('\r'))
+        if m is None or m.group(4) in seen:
+            continue
+        seen.add(m.group(4))
+        if m.group(5) == 'P':
+            open_streams.add(m.group(4))
+        if len(seen) == 2:
+            break
+    return open_streams
+
+
 def scan_item(item):
     """One work item's pass (run in a worker process or inline): {index, start, lines, matched, outside, undated,
     overflow, span: [first, last minute] | None, link, templates: {key: [count, {minute: n}, first_minute, first_offset,
@@ -200,6 +230,9 @@ def scan_item(item):
             f.seek(start - 1)
             f.readline()          # the line that straddles the range's start belongs to the range before
         offset = f.tell()
+        # a container log's line the runtime cut (CRI flag P) goes on in the next line of its stream: that next line
+        # is the same message, not another one - it is not counted (the Log Viewer joins them into one entry)
+        partial = _partial_streams_before(f, offset) if (kind == 'container' and start) else set()
         readline = f.readline
         max_raw = LIMITS['max_line_bytes']
         while True:
@@ -216,6 +249,15 @@ def scan_item(item):
             minute = None
             msg = None
             m = container_re(line) if kind == 'container' else None
+            if m is not None:
+                stream = m.group(4)   # stdout and stderr are cut and joined each on their own: their lines interleave
+                goes_on = stream in partial
+                if m.group(5) == 'P':
+                    partial.add(stream)
+                else:
+                    partial.discard(stream)
+                if goes_on:
+                    continue
             if m is not None:
                 mk = line[:16]
                 minute = memo.get(mk)

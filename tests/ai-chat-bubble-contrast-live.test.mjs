@@ -69,13 +69,13 @@ const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (e) => { const m = String(e.message || e); if (!/Failed to fetch|\/api\//.test(m)) errors.push(m); });
 const dismiss = async () => { for (let i = 0; i < 6; i++) { const b = page.getByRole('button', { name: /^Got it!$/ }); if (await b.count()) { await b.first().click().catch(() => {}); break; } await sleep(300); } await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' }); };
+// the scheme gallery is in the theme editor docked beside the app (Settings > Theme only opens it)
 const openThemeSettings = async () => {
-  await page.locator('[data-testid="sidebar-brand-mark"]').click();
-  await page.locator('[data-testid="settings-modal"]').waitFor({ timeout: 15000 });
-  await page.locator('[data-testid="settings-modal"] [role="tab"]', { hasText: 'Theme' }).click();
-  await page.locator('[data-testid="scheme-gallery"]').waitFor({ timeout: 10000 });
+  if (!(await page.locator('[data-testid="theme-editor-panel"]').count())) await page.evaluate(() => window.dispatchEvent(new CustomEvent('openThemeEditor')));
+  await page.locator('[data-testid="theme-editor-panel"] [data-testid="scheme-gallery"]').waitFor({ timeout: 10000 });
 };
-const closeSettings = async () => { await page.keyboard.press('Escape'); await sleep(300); };
+// (the editor closed again: the colours are measured on the app at its full width)
+const closeSettings = async () => { const close = page.locator('[data-testid="theme-editor-cancel"]'); if (await close.count()) await close.click(); await sleep(300); };
 // the computed colours of both bubbles: text, link, inline code, the bubble's opaque background (walking up), the link's underline and wrapping
 const probe = () => page.evaluate(() => {
   const bubbles = Array.from(document.querySelectorAll('.ai-chat-message'));

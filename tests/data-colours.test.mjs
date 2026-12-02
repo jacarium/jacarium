@@ -61,7 +61,7 @@ check('nothing else writes --dc', (css.match(/--dc:/g) || []).length === 1, (css
 // the sweep: an inline colour paint whose value is data (an identifier or member) goes through paint()
 const PROPS = 'backgroundColor|background|borderColor|borderLeftColor|borderTopColor|borderRightColor|borderBottomColor|color|fill|stroke|outlineColor|caretColor';
 const DEPICT = new Set([ // depict a theme or draw a fixed picture rather than paint data: allowed to use literal colours
-  'src/components/common/modals/settings/SchemeGallery.jsx', 'src/components/common/modals/settings/ProfileGallery.jsx', 'src/components/common/modals/settings/CustomThemeEditor.jsx',
+  'src/components/theme/SchemeGallery.jsx', 'src/components/common/modals/settings/ProfileGallery.jsx', 'src/components/common/modals/settings/CustomThemeEditor.jsx',
   'src/components/workflow/edges/ExecutionEdge.jsx', 'src/components/game-shared/ScoreGraph.jsx', 'src/components/common/NotificationHistoryPanel.jsx',
 ]);
 const files = [];

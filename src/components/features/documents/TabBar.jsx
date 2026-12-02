@@ -30,6 +30,11 @@ import { usePopupPosition } from '../../../hooks/usePopupPosition.js';
  *   bar becomes the page header (MobilePageHeader) naming the active tab,
  *   with the "N open" menu in its right slot and the sidebar button on the
  *   left; `pageTitle` is what the header says while nothing is open
+ * - A tab with `previewOf` (a document id) is that document's side preview
+ *   (src/utils/sidePreview.js): told apart by its "Preview" line under the
+ *   title and its "Preview of ..." tooltip - no icon (the eye is the
+ *   toolbar's Preview button and nothing else) - and not draggable: it
+ *   belongs to the pane opposite its document
  */
 export default function TabBar({
   tabs = [],
@@ -333,6 +338,7 @@ export default function TabBar({
         const isDragging = draggedTab?.tab.id === tab.id;
         const isDragOver = dragOverIndex === index;
         const isCloudDoc = tab.inCloud === true;
+        const isPreview = tab.previewOf != null;
 
         return (
           <div
@@ -340,7 +346,9 @@ export default function TabBar({
             data-testid="document-tab"
             data-tab-id={tab.id}
             data-active={isActive ? 'true' : 'false'}
-            draggable
+            data-preview-of={isPreview ? String(tab.previewOf) : undefined}
+            title={isPreview ? `Preview of ${tab.title || 'Untitled'}` : undefined}
+            draggable={!isPreview}
             onDragStart={(e) => handleDragStart(tab, index, e)}
             onDragEnd={handleDragEnd}
             onDragOver={(e) => handleDragOver(index, e)}

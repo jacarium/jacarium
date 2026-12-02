@@ -14,7 +14,7 @@ token in a later phase).
 from flask import Blueprint, jsonify, request
 import time
 
-from sync_store import SyncStore
+from sync_store import MAX_BODY_BYTES, SyncStore
 from user_context import accounts_mode, current_user
 
 sync_api = Blueprint('sync_api', __name__)
@@ -42,11 +42,21 @@ def sync_status():
     return jsonify({'enabled': True, 'now': time.time() * 1000.0, **counts, **revisions})
 
 
+# the largest push request read at all (see sync_push)
+MAX_PUSH_BYTES = 64 * 1024 * 1024
+
+
 @sync_api.route('/api/sync/push', methods=['POST'])
 def sync_push():
     store = _store()
     if store is None:
         return jsonify({'error': 'Synchronisation is not available here'}), 404
+    # A push is read into memory whole, and turned into Python objects several times its size: one of hundreds of
+    # megabytes can take a small server (a Raspberry Pi) down. Refused by its declared length, before it is read.
+    # A client of this version sends 24 MB a request at most (src/sync/syncEngine.js PUSH_REQUEST_BYTES).
+    if request.content_length is not None and request.content_length > MAX_PUSH_BYTES:
+        store.close()
+        return jsonify({'error': 'push is too large', 'code': 'PUSH_TOO_LARGE', 'limit': MAX_PUSH_BYTES, 'recordLimit': MAX_BODY_BYTES}), 413
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or not isinstance(body.get('changes'), list):
         store.close()

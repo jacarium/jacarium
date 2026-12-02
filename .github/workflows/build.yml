@@ -126,9 +126,26 @@ jobs:
 
       - name: Build
         env:
-          # no Apple signing identity yet: build unsigned instead of searching for one
+          # no Apple Developer ID yet: never search a keychain for a signing identity. The macOS app is
+          # ad-hoc signed instead (package.json mac.identity null + the afterPack hook
+          # scripts/mac-adhoc-sign.cjs: codesign --sign -, no certificate, no keychain, no network)
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: ./rebuild.sh --no-container --platform "${{ matrix.platform }}" --format "${{ matrix.format }}"
+
+      # Without a whole-bundle signature macOS calls a downloaded copy "damaged" (4.5.2 and before: only
+      # the linker's signature on Electron's executable). The app under dist-electron and the copy inside
+      # the dmg must verify (codesign --verify --deep --strict), with sealed resources, a bound Info.plist,
+      # the appId as identifier and a valid signature on every nested binary. Gatekeeper still rejects an
+      # ad-hoc signature (no Developer ID, no notarisation): its verdict is printed, not required.
+      - name: The macOS app carries a valid ad-hoc signature (the app and the dmg's copy)
+        if: matrix.platform == 'mac'
+        run: |
+          node scripts/mac-adhoc-sign.cjs verify dist-electron/mac*/Jacarium.app dist-electron/*.dmg
+          node tests/macos-codesign.test.mjs
+          for app in dist-electron/mac*/Jacarium.app; do
+            codesign -dv --verbose=2 "$app"
+            spctl --assess --type execute --verbose=4 "$app" || echo "Gatekeeper rejects the ad-hoc signature, as expected without a Developer ID"
+          done
 
       # The Python inside the installers is the pinned one: the frozen backend prints the version it
       # carries (backend/app_standalone.py --runtime-version). Syft does not see the macOS build's Python,

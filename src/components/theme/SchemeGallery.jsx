@@ -1,5 +1,5 @@
 /**
- * The colour scheme picker of Settings > Theme: every scheme as a tile (the
+ * The colour scheme picker of the theme editor (ThemeEditorPanel.jsx): every scheme as a tile (the
  * mark in its logo colours on its rail, the swatch strip: rail, background,
  * card, accent, text) in three groups - the app's built-in schemes (Auto,
  * Light, Jacaranda, Dark, the gradient themes), the palettes
@@ -10,10 +10,10 @@
  */
 import { useRef } from 'react';
 import { Check } from 'lucide-react';
-import BrandMark from '../../../../brand/BrandMark';
-import { DARK_THEMES, GRADIENT_THEMES } from '../../../../contexts/ThemeContext';
-import { THEME_STARTERS, schemeModel, starterSchemeId } from '../../../../utils/themeStarters';
-import { fillToCss, themeSchemeId } from '../../../../utils/customThemes';
+import BrandMark from '../../brand/BrandMark';
+import { DARK_THEMES, GRADIENT_THEMES } from '../../contexts/ThemeContext';
+import { THEME_STARTERS, schemeModel, starterSchemeId } from '../../utils/themeStarters';
+import { fillToCss, themeSchemeId } from '../../utils/customThemes';
 
 function Strip({ theme }) {
   const c = theme.colors;
@@ -56,7 +56,8 @@ export function SchemeTile({ id, name, theme, active, tabIndex, onSelect, hint, 
   );
 }
 
-export default function SchemeGallery({ theme, customThemes, onSelect, systemDark = true }) {
+/** `compact`: two columns whatever the window's width (the docked panel, a phone's sheet). */
+export default function SchemeGallery({ theme, customThemes, onSelect, systemDark = true, compact = false }) {
   const refs = useRef([]);
   const builtIn = [
     { id: 'auto', name: 'Auto (System)', hint: 'follows the system: Jacaranda in the dark, Light otherwise' },
@@ -91,9 +92,9 @@ export default function SchemeGallery({ theme, customThemes, onSelect, systemDar
         <div key={title}>
           <p className="text-xs font-medium text-os-text-primary mb-2">{title}</p>
           {list.length === 0 ? (
-            <p className="text-xs text-os-text-muted" data-testid="scheme-gallery-empty">Save a customised scheme below and it appears here.</p>
+            <p className="text-xs text-os-text-muted" data-testid="scheme-gallery-empty">None yet: change a scheme's colours under Colours and save it, or import a theme file.</p>
           ) : (
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div className={compact ? 'grid gap-2 grid-cols-2' : 'grid gap-2 sm:grid-cols-2 lg:grid-cols-3'}>
               {list.map((s) => { index += 1; const i = index; return (
                 <SchemeTile key={s.id} id={s.id} name={s.name} theme={s.theme} hint={s.hint} active={i === activeIndex} tabIndex={i === activeIndex ? 0 : -1} onSelect={onSelect} innerRef={(el) => { refs.current[i] = el; }} />
               ); })}

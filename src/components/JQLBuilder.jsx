@@ -1,3 +1,4 @@
+import ThemeEditorPanel from './theme/ThemeEditorPanel';
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import ErrorBoundary from './common/ErrorBoundary';
 import { useShortcut } from '../shortcuts/useShortcut';
@@ -68,7 +69,7 @@ import { ForcedDrawerScope } from './mobile/MobileDrawer';
 import { useAppReadingAids, useZenMode } from './common/ReadingAidsSurface';
 import ZenGoTo, { ZEN_SHOW_PANELS_EVENT } from './common/ZenGoTo';
 import { ZEN_SHOW_SIDEBAR_EVENT } from './ResizableSidebar';
-import { ZEN_CHANGED_EVENT, loadReadingAids, reducesMotion, saveReadingAids, stepTextScale, zenMode } from '../utils/readingAids';
+import { ZEN_CHANGED_EVENT, loadReadingAids, reducesMotion, saveReadingAids, stepTextScale, stepInterfaceScale, zenMode } from '../utils/readingAids';
 import { cycleProfile } from '../utils/readingAidProfiles';
 import ReadingRuler from './common/ReadingRuler';
 import useHiddenImages from '../hooks/useHiddenImages';
@@ -182,6 +183,10 @@ export default function JQLBuilder({ standalone }) {
   useShortcut('reading.textLarger', () => { saveReadingAids({ textScale: stepTextScale(loadReadingAids(), 1) }); return true; });
   useShortcut('reading.textSmaller', () => { saveReadingAids({ textScale: stepTextScale(loadReadingAids(), -1) }); return true; });
   useShortcut('reading.textReset', () => { saveReadingAids({ textScale: 100 }); return true; });
+  // the interface's own size (menus, tabs, sidebars, buttons): the same three, on the other slider
+  useShortcut('reading.interfaceLarger', () => { saveReadingAids({ interfaceScale: stepInterfaceScale(loadReadingAids(), 1) }); return true; });
+  useShortcut('reading.interfaceSmaller', () => { saveReadingAids({ interfaceScale: stepInterfaceScale(loadReadingAids(), -1) }); return true; });
+  useShortcut('reading.interfaceReset', () => { saveReadingAids({ interfaceScale: 100 }); return true; });
   // the accessibility profiles: next / previous card, wrapping around
   useShortcut('reading.profileNext', () => { cycleProfile(1); return true; });
   useShortcut('reading.profilePrev', () => { cycleProfile(-1); return true; });
@@ -1343,8 +1348,11 @@ export default function JQLBuilder({ standalone }) {
   // which the desktop ignores), and Settings hosted here since the rail
   // that normally owns it is not rendered.
   return (
-    <div className="min-h-screen bg-os-masthead font-text text-os-text-primary">
+    <div className="sc-app-root min-h-screen bg-os-masthead font-text text-os-text-primary">
       {readingAids.ruler && <ReadingRuler lines={readingAids.rulerLines} mode={readingAids.rulerMode} />}
+      {/* The theme editor, docked beside the app (Settings > Theme > Open theme editor opens it; the scheme gallery is in it); mounted here, where the
+          app's root is on the desktop and on a phone alike */}
+      <ThemeEditorPanel />
       <div className={isMobile ? 'sc-mobile-root flex flex-col h-screen overflow-hidden' : 'flex h-screen'}>
 
         {/* Compact Sidebar - hidden in standalone mode and in the phone layout */}

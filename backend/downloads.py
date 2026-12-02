@@ -160,9 +160,10 @@ def page():
                           'Node.js 20+ with npm, Python 3.14 with venv, and the AppImage tooling electron-builder fetches. Then:</p>'
                           f'<pre><code>tar xzf {e(src["name"])}\ncd {e(folder)}\n./rebuild.sh                      # Linux AppImage, built in a container\n./rebuild.sh --format deb         # or a .deb; --help lists the options\n./rebuild.sh --no-container --platform mac   # on a Mac: a dmg</code></pre>'
                           '<p class="muted">The archive is <code>git archive</code> of the release tag: the committed files only, nothing local.</p>')
-    mac_note = ('<h2>Opening the macOS build the first time</h2><p>The build is not signed with an Apple developer certificate, so macOS warns the first time. '
-                'Open the .dmg, drag Jacarium to Applications, then <strong>right-click (Control-click) the app and choose Open</strong>, and confirm. '
-                'If macOS says the app is damaged or cannot be checked, run <code>xattr -dr com.apple.quarantine "/Applications/Jacarium.app"</code> once in Terminal. '
+    mac_note = ('<h2>Opening the macOS build the first time</h2><p>The build is not signed with an Apple developer certificate (since 4.5.3 it carries an ad-hoc signature, which seals the app but names no developer), so macOS warns the first time. '
+                'Open the .dmg, drag Jacarium to Applications and open it: macOS says Apple could not verify it. Click Done, then open <strong>System Settings &gt; Privacy &amp; Security and click Open Anyway</strong> next to Jacarium, and confirm. '
+                'On macOS 14 and earlier, right-click (Control-click) the app and choose Open instead. '
+                'If macOS says the app is damaged (builds before 4.5.3), or to skip these steps, run <code>xattr -dr com.apple.quarantine "/Applications/Jacarium.app"</code> once in Terminal. '
                 'Compare the SHA-256 (<code>shasum -a 256 &lt;file&gt;</code>) with the value above.</p>') if any(f['platform'] == 'macOS' for f in pub['files']) else ''
     body = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jacarium - desktop app downloads</title>

@@ -1,13 +1,13 @@
 {
   "_comment": "The Hunspell dictionaries the desktop app ships for its spell checker on Windows and Linux (electron/spellcheck.cjs), pinned to the exact Electron release in package-lock.json: they come from that release's hunspell_dictionaries.zip, which scripts/fetch-spellcheck-dictionaries.mjs downloads at build time and checks against the sha256 recorded here (the zip, then every file taken out of it); the app checks the files again before it copies them into the profile. macOS uses the system spell checker and ships none of this. `node scripts/fetch-spellcheck-dictionaries.mjs --repin` rewrites this file for a new Electron release (after the 7-day cooldown of the dependency policy). Provenance: docs/security/spellcheck-dictionaries.md.",
-  "electron": "45.3.3",
+  "electron": "45.5.0",
   "asset": {
     "name": "hunspell_dictionaries.zip",
-    "url": "https://github.com/electron/electron/releases/download/v45.3.3/hunspell_dictionaries.zip",
-    "release": "https://github.com/electron/electron/releases/tag/v45.3.3",
-    "sha256": "a0e5ec0a460e0a23b22186748ae9c48df2cfd259222e470cc79210ee8fc6a8ce",
+    "url": "https://github.com/electron/electron/releases/download/v45.5.0/hunspell_dictionaries.zip",
+    "release": "https://github.com/electron/electron/releases/tag/v45.5.0",
+    "sha256": "5b7c058d65edb2444c76cedc7f6e09a9507806d585cbe021eb0865459293a285",
     "size": 34144925,
-    "createdAt": "2026-11-14T19:39:55Z"
+    "createdAt": "2026-11-24T18:59:59Z"
   },
   "dictionaries": [
     {

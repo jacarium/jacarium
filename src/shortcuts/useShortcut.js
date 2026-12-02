@@ -107,4 +107,12 @@ export function useShortcutHint(actionId) {
   return label ? ` (${label})` : '';
 }
 
+/** Is this key event the chord bound to `actionId` on this device? (For a handler outside the dispatcher's scopes: the Find bar opened from the preview.) */
+export function eventIsAction(e, actionId) {
+  if (!e || e.isComposing || isRecording()) return false;
+  const platform = platformOf(detectOs());
+  const chord = chordFromEvent(e, platform);
+  return !!chord && actionsForChord(chord, getBindings(), platform).some((action) => action.id === actionId);
+}
+
 export { isMacOs };

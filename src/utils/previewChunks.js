@@ -38,6 +38,9 @@
  * as a render takes, and a small document still updates at once.
  */
 
+import { performanceSettings } from './performanceSettings.js';
+import { commonPrefix, commonSuffix } from './textDiff.js';
+
 /** Top-level blocks per chunk. */
 export const CHUNK_SIZE = 100;
 /** A preview with fewer top-level blocks than this is left as it is. */
@@ -90,8 +93,31 @@ export const HUGE_PREVIEW_CHARS = 20000000;
  */
 export function hugePreview(text) {
   const s = typeof text === 'string' ? text : '';
-  const lines = countLines(s);
-  return { huge: s.length > HUGE_PREVIEW_CHARS || lines > HUGE_PREVIEW_LINES, lines };
+  const lines = countLinesNear(s);
+  // (Settings > Performance "Large document mode starts at"; HUGE_PREVIEW_LINES / _CHARS are the defaults)
+  const p = performanceSettings();
+  return { huge: s.length > p.largeDocumentChars || lines > p.largeDocumentLines, lines };
+}
+
+// The line count of a long text that is the last one counted with an edit in it (a preview re-rendered on every
+// keystroke): the last count, minus the newlines of what the edit took out, plus those of what it put in -
+// the two texts' common start and end are found without reading them (src/utils/textDiff.js). Counting 48 MB
+// again took 30 ms of every keystroke.
+let counted = null;   // { text, lines } of the last long text
+const NEAR_MIN_CHARS = 200000;
+function countLinesNear(s) {
+  if (s.length < NEAR_MIN_CHARS) return countLines(s);
+  if (counted && counted.text === s) return counted.lines;
+  let lines;
+  if (counted && Math.abs(counted.text.length - s.length) < s.length / 2) {
+    const old = counted.text;
+    const prefix = commonPrefix(old, s);
+    const suffix = commonSuffix(old, s, prefix);
+    if (prefix + suffix > s.length / 2) lines = counted.lines - (countLines(old.slice(prefix, old.length - suffix)) - 1) + (countLines(s.slice(prefix, s.length - suffix)) - 1);
+  }
+  if (lines === undefined) lines = countLines(s);
+  counted = { text: s, lines };
+  return lines;
 }
 
 /** The number of lines of `s` (1 for an empty string). */
@@ -105,5 +131,5 @@ export function countLines(s) {
 export function previewRenderDelay(chars) {
   const n = Number(chars) || 0;
   if (n <= 200000) return 0;
-  return Math.min(2000, Math.round(n / 2000));
+  return Math.min(performanceSettings().remoteDelayMaxMs, Math.round(n / 2000));
 }

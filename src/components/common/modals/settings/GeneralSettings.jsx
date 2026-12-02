@@ -760,7 +760,7 @@ export default function GeneralSettings({ remoteServer = null, runScope = null, 
       <SyncSection />
       <OpenTabsSection />
 
-      {/* The colour scheme and the UI scale are Settings > Theme (ThemeSettings.jsx); the status-bar switch is Settings > Debug (DebugSettings.jsx). */}
+      {/* The colour scheme is chosen in the theme editor (Settings > Theme opens it: ThemeSettings.jsx, ThemeEditorPanel.jsx); the status-bar switch is Settings > Debug (DebugSettings.jsx). */}
 
       {/* Database and What's New: File > Database and Help > What's New in the
           desktop app's menu; offered here as well so a browser (no menu) has

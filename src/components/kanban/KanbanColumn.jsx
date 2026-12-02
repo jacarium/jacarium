@@ -1,3 +1,4 @@
+import { useDragUnlessEditing } from '../../hooks/useDragUnlessEditing';
 import { useState } from 'react';
 import { paint } from '../../utils/dataColour';
 import { Plus, GripVertical, Trash2 } from 'lucide-react';
@@ -42,6 +43,8 @@ export default function KanbanColumn({
   isReadOnly = false
 }) {
   const [isEditingTitle, setIsEditingTitle] = useState(false);
+  // the header drags the column - not while its title is being renamed (text selection in the field)
+  const headerDrag = useDragUnlessEditing(!isReadOnly && !isEditingTitle);
   const [showColorPicker, setShowColorPicker] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
@@ -91,7 +94,8 @@ export default function KanbanColumn({
       {/* Column Header */}
       <div
         className={`sc-kanban-column-header flex items-center justify-between p-4 border-b border-os-border ${!isReadOnly ?'cursor-grab active:cursor-grabbing':''}`}
-        draggable={!isReadOnly}
+        draggable={headerDrag.draggable}
+        {...(!isReadOnly ? headerDrag.handlers : null)}
         onDragStart={!isReadOnly ? handleColumnDragStart : undefined}
         onDragEnd={!isReadOnly ? handleColumnDragEnd : undefined}
       >

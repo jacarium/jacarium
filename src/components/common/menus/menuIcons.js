@@ -7,6 +7,7 @@ import {
   CalendarPlus,
   Clipboard,
   Clock,
+  Columns2,
   Cloud,
   CloudOff,
   CloudUpload,
@@ -99,6 +100,8 @@ export const MENU_ICONS = {
   sortByTitle: ArrowDownAZ,
   sortByCloud: Cloud,
   preview: Eye,
+  // a document's preview in the other pane of the split view
+  previewSide: Columns2,
   lock: Lock,
   unlock: Unlock,
   aiContext: Bot,

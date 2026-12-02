@@ -497,9 +497,10 @@ says so when nothing is published. The source code goes with them:
 (committed files only), listed under "Source code" with the Linux build
 steps (`tar xzf ...; cd jacarium-<version>; ./rebuild.sh` - podman
 or docker for the container build, or Node.js 20+, Python 3.14 and venv
-with `--no-container`). The macOS build is unsigned: the page
-explains the first-open steps (right-click > Open, or `xattr -dr
-com.apple.quarantine`). Downloads need no sign-in (an installer is public
+with `--no-container`). The macOS build has no Apple Developer ID
+(ad-hoc signed since 4.5.3): the page explains the first-open steps
+(System Settings > Privacy & Security > Open Anyway, or `xattr -dr
+com.apple.quarantine`; [DESKTOP.md](DESKTOP.md#opening-the-app-on-macos)). Downloads need no sign-in (an installer is public
 by nature; the service is on your LAN behind your proxy); names are
 checked strictly, there is no directory listing.
 

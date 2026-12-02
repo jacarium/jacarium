@@ -300,7 +300,7 @@
               {% if log.checked or (checked_type and log.type == checked_type) %}checked{% endif %}
             />
             <div class="flex-1 min-w-0">
-              <div class="lv-files-name" title="{{ log.name }}">{{ log.name }}</div>
+              <div class="lv-files-name{% if log.wrap_name %} lv-files-name-wrap{% endif %}" title="{{ log.name }}">{{ log.name }}</div>
               <div class="lv-files-size">{{ (log.size / 1024 / 1024) | round(2) }} MB</div>
             </div>
           </label>

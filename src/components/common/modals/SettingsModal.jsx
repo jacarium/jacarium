@@ -3,7 +3,6 @@ import { getBackendUrl, apiFetch } from '../../../utils/backendUrl';
 import BaseModal from './BaseModal';
 import { AlertCircle } from 'lucide-react';
 import { useNotifications } from '../../../contexts/NotificationContext';
-import { useTheme } from '../../../contexts/ThemeContext';
 import { getMachineId } from '../../../utils/cloudDocuments';
 
 // Import category components
@@ -50,7 +49,6 @@ export default function SettingsModal({
   onShowWhatsNew = null,
 }) {
   const { addNotification } = useNotifications();
-  const { theme, setTheme } = useTheme();
   const [settings, setSettings] = useState({
     // JIRA
     JIRA_EMAIL: '',
@@ -503,7 +501,7 @@ export default function SettingsModal({
               {activeTab === 'editor' && <EditorSettings />}
               {activeTab === 'accessibility' && <AccessibilitySettings />}
               {activeTab === 'theme' && (
-                <ThemeSettings theme={theme} setTheme={setTheme} />
+                <ThemeSettings onOpenEditor={onClose} />
               )}
               {activeTab === 'performance' && <PerformanceSettings />}
               {activeTab === 'debug' && (

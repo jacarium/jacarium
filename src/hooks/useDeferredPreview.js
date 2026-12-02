@@ -33,13 +33,14 @@
  * @param {boolean} args.huge       the document is above the threshold
  * @param {string|number} args.documentKey  identifies the document
  * @param {(source: string) => string} args.render
+ * @param {(source: string) => Promise<unknown>} [args.prepare]  awaited before the first render of an opening
  * @param {number} [args.version]   bumps when `source` changed without the string identity changing (Yjs)
  * @returns {{ html: string | null, pending: boolean }}
  *   html: what to show (null while pending with nothing rendered yet)
  */
 import { useEffect, useMemo, useState } from 'react';
 
-export function useDeferredPreview({ active, source, huge, documentKey, render, version = 0 }) {
+export function useDeferredPreview({ active, source, huge, documentKey, render, prepare = null, version = 0 }) {
   // the ordinary document: as before, synchronous, in render
   // (version is a deliberate cache-buster: a Y.Text's string can repeat while its content moved on)
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -58,15 +59,21 @@ export function useDeferredPreview({ active, source, huge, documentKey, render, 
     let cancelled = false;
     let timer = null;
     // one painted frame, then a macrotask: the indicator is on screen before the work starts
+    // (prepare: what can be done for the first render off the main thread - the lexer's pass in its worker -
+    // awaited before the render; a later version of the document within the opening needs none)
+    const first = !(deferred && deferred.session === session && deferred.key === documentKey);
     const frame = requestAnimationFrame(() => {
-      timer = setTimeout(() => {
+      timer = setTimeout(async () => {
+        if (cancelled) return;
+        if (prepare && first) { try { await prepare(source); } catch { /* the render does it all */ } }
         if (cancelled) return;
         const html = render(source);
         if (!cancelled) setDeferred({ session, key: documentKey, html });
       }, 0);
     });
     return () => { cancelled = true; cancelAnimationFrame(frame); if (timer !== null) clearTimeout(timer); };
-  }, [active, huge, source, documentKey, render, version, session]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `deferred` is read for whether this opening has rendered yet, not to run again when it has
+  }, [active, huge, source, documentKey, render, prepare, version, session]);
 
   if (!active) return { html: null, pending: false };
   if (!huge) return { html: direct, pending: false };

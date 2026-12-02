@@ -74,6 +74,14 @@ export const TEXT_SCALE_MIN = 90;    // %
 export const TEXT_SCALE_MAX = 200;
 export const TEXT_SCALE_STEP = 5;    // the slider's and the shortcuts' step; a stored value may sit between steps (an older stop such as 112.5)
 export const TEXT_SCALES = Object.freeze([100, 125, 150, 175, 200]);   // the slider's tick marks; 100: today's sizes
+// The interface's own size (menus, tabs, sidebars, toolbars, buttons, dialogs, icons: the root rem), independent of
+// the reading text's. The slider runs 80 - 150 %; a stored value may be larger (an older "Scale the interface too" at
+// a text size above 150 % is kept as it was until the slider is moved).
+export const INTERFACE_SCALE_MIN = 80;    // %
+export const INTERFACE_SCALE_MAX = 150;
+export const INTERFACE_SCALE_STORED_MAX = 200;
+export const INTERFACE_SCALE_STEP = 5;
+export const INTERFACE_SCALES = Object.freeze([80, 100, 125, 150]);
 export const LETTER_SPACING_MAX = 0.2;   // em
 export const WORD_SPACING_MAX = 0.6;     // em
 export const SATURATION_MIN = 20;        // %
@@ -91,8 +99,8 @@ export const DEFAULT_READING_AIDS = Object.freeze({
   ruler: false,
   rulerLines: 1,
   rulerMode: 'highlight',
-  textScale: 100,
-  scaleChrome: false,
+  textScale: 100,        // documents and the other reading text
+  interfaceScale: 100,   // the interface
   hideImages: false,
   highlightLinks: false,
   highContrast: false,
@@ -105,7 +113,7 @@ export const DEFAULT_READING_AIDS = Object.freeze({
 /** Where each option applies: 'app' (everywhere), 'reading' (reading text everywhere), 'documents' (the editor and Preview). */
 export const OPTION_SCOPE = Object.freeze({
   highContrast: 'app', colorVision: 'app', saturation: 'app', greyscale: 'app', highlightLinks: 'app', hideImages: 'app', reduceMotion: 'app',
-  font: 'reading', codeFont: 'reading', letterSpacing: 'reading', wordSpacing: 'reading', lineHeight: 'reading', paragraphSpacing: 'reading', ruler: 'reading', rulerLines: 'reading', rulerMode: 'reading', textScale: 'reading', scaleChrome: 'app',
+  font: 'reading', codeFont: 'reading', letterSpacing: 'reading', wordSpacing: 'reading', lineHeight: 'reading', paragraphSpacing: 'reading', ruler: 'reading', rulerLines: 'reading', rulerMode: 'reading', textScale: 'reading', interfaceScale: 'app',
   lineWidth: 'reading', textAlign: 'reading',
 });
 export const SCOPE_LABELS = Object.freeze({
@@ -134,7 +142,11 @@ export function normalizeReadingAids(input) {
     rulerLines: oneOf(Number(s.rulerLines), RULER_LINES, d.rulerLines),
     rulerMode: oneOf(s.rulerMode, RULER_MODES, d.rulerMode),
     textScale: Math.round(num(s.textScale, TEXT_SCALE_MIN, TEXT_SCALE_MAX, d.textScale) * 10) / 10,
-    scaleChrome: bool(s.scaleChrome, d.scaleChrome),
+    // settings from before the two sizes had one size and "Scale the interface too" (scaleChrome): on, the interface
+    // had the text's size; off, it stayed at 100 %. Read that way, nobody's screen changes on upgrade.
+    interfaceScale: Math.round((s.interfaceScale !== undefined
+      ? num(s.interfaceScale, INTERFACE_SCALE_MIN, INTERFACE_SCALE_STORED_MAX, d.interfaceScale)
+      : (bool(s.scaleChrome, false) ? num(s.textScale, INTERFACE_SCALE_MIN, INTERFACE_SCALE_STORED_MAX, d.interfaceScale) : d.interfaceScale)) * 10) / 10,
     hideImages: bool(s.hideImages, d.hideImages),
     highlightLinks: bool(s.highlightLinks, d.highlightLinks),
     highContrast: bool(s.highContrast, d.highContrast),
@@ -165,7 +177,11 @@ export function loadReadingAids(store = storage()) {
 
 /** Merge `patch` into the stored settings; only the differences from the defaults are written; the change is announced. */
 export function saveReadingAids(patch, store = storage()) {
-  const next = normalizeReadingAids({ ...loadReadingAids(store), ...(patch || {}) });
+  const current = loadReadingAids(store);
+  const p = { ...(patch || {}) };
+  // a caller from before the two sizes: "scale the interface too" on means the interface takes the text's size, off 100 %
+  if (p.scaleChrome !== undefined && p.interfaceScale === undefined) p.interfaceScale = p.scaleChrome ? (p.textScale !== undefined ? p.textScale : current.textScale) : 100;
+  const next = normalizeReadingAids({ ...current, ...p });
   const diff = {};
   for (const k of Object.keys(DEFAULT_READING_AIDS)) if (next[k] !== DEFAULT_READING_AIDS[k]) diff[k] = next[k];
   try {
@@ -212,6 +228,7 @@ export function readingAidsVars(settings, scope = 'all') {
   }
   if (inScope('rulerLines', scope) && s.ruler) vars['--ra-ruler-lines'] = String(s.rulerLines);
   if (inScope('textScale', scope) && s.textScale !== 100) vars['--ra-text-scale'] = String(s.textScale / 100);
+  if (inScope('interfaceScale', scope) && s.interfaceScale !== 100) vars['--ra-ui-scale'] = String(s.interfaceScale / 100);   // src/index.css: the root rem
   return vars;
 }
 
@@ -245,7 +262,7 @@ export function readingAidsClasses(settings, scope = 'all', { systemReducedMotio
   if (scope === 'app' || scope === 'all') {
     out.push('ra-app');
     if (s.ruler) out.push('ra-ruler', `ra-ruler-${s.rulerMode}`);
-    if (s.scaleChrome && s.textScale !== 100) out.push('ra-scale-chrome');
+    if (s.interfaceScale !== 100) out.push('ra-scale-chrome');   // the root rem is scaled (--ra-ui-scale)
     if (s.hideImages) out.push('ra-hide-images');
     if (s.highlightLinks) out.push('ra-links');
     if (s.highContrast) out.push('ra-high-contrast');
@@ -283,6 +300,18 @@ export function applyAppReadingAids(settings, root = typeof document !== 'undefi
 export function snapTextScale(value) {
   const v = num(value, TEXT_SCALE_MIN, TEXT_SCALE_MAX, 100);
   return Math.min(TEXT_SCALE_MAX, Math.max(TEXT_SCALE_MIN, Math.round(v / TEXT_SCALE_STEP) * TEXT_SCALE_STEP));
+}
+
+/** An interface size on the slider's grid, inside the slider's range. */
+export function snapInterfaceScale(value) {
+  const v = num(value, INTERFACE_SCALE_MIN, INTERFACE_SCALE_MAX, 100);
+  return Math.min(INTERFACE_SCALE_MAX, Math.max(INTERFACE_SCALE_MIN, Math.round(v / INTERFACE_SCALE_STEP) * INTERFACE_SCALE_STEP));
+}
+
+/** The interface size one step (5 %) up (`direction` 1) or down (-1) from `settings`, clamped to the slider's range. */
+export function stepInterfaceScale(settings, direction) {
+  const s = normalizeReadingAids(settings);
+  return snapInterfaceScale(Math.min(s.interfaceScale, INTERFACE_SCALE_MAX) + (direction > 0 ? INTERFACE_SCALE_STEP : -INTERFACE_SCALE_STEP));
 }
 
 /** The text size one step (5 %) up (`direction` 1) or down (-1) from `settings`, on the step grid, clamped to the ends. */

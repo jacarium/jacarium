@@ -34,7 +34,7 @@ export const PROFILES = Object.freeze([
   },
   {
     id: 'lowVision', name: 'Low vision', description: 'Text at 150 % with the interface scaled too, high contrast, Atkinson Hyperlegible (and its Mono for code), links underlined.',
-    settings: { textScale: 150, scaleChrome: true, highContrast: true, highlightLinks: true, font: 'atkinson', codeFont: 'atkinsonMono' }, preview: { kind: 'contrast', font: '"Atkinson Hyperlegible", "Red Hat Text", sans-serif' },
+    settings: { textScale: 150, interfaceScale: 150, highContrast: true, highlightLinks: true, font: 'atkinson', codeFont: 'atkinsonMono' }, preview: { kind: 'contrast', font: '"Atkinson Hyperlegible", "Red Hat Text", sans-serif' },
   },
   {
     id: 'focus', name: 'Focus', description: 'A three-line mask ruler, colours toned down to 60 %, images hidden, motion reduced, a 70-character column. Zen mode (Settings > Shortcuts) hides the chrome as well.',

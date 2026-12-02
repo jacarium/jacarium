@@ -14,6 +14,7 @@
  * page breaks, ToC numbers, bands and page numbers are the main process's
  * job.
  */
+import { CHUNK_CLASS } from './previewChunks';
 import { downloadBlob } from './exportHelpers';
 import { BUNDLED_FONT_CSS, isBundledFamily, describeBundledFonts } from './bundledFonts';
 
@@ -28,6 +29,8 @@ export const PDF_PAGE_SIZES = {
   Legal: { label: 'US Legal', widthPt: 612, heightPt: 1008 },
 };
 export const PDF_MARGIN_PT = 32;
+/** A document of at least this many characters (about 4,000 lines) is rendered for the export a slice at a time. */
+export const PDF_SLICED_FROM_CHARS = 200000;
 const PT_PER_PX = 0.75;
 export const PDF_OPTIONS_STORAGE_KEY = 'pdfExportOptions';
 export const DEFAULT_PDF_OPTIONS = { pageSize: 'A4', landscape: false };
@@ -266,7 +269,7 @@ export async function exportDocumentToPDFNative(doc, { report, filename, signal 
   };
   if (signal?.aborted) throw abortError();
 
-  const { processInteractiveMarkdown, resolveAttachmentImages } = await import('./interactiveMarkdown');
+  const { processInteractiveMarkdown, resolveAttachmentImages, renderDocumentInSlices, outerHtmlInSlices } = await import('./interactiveMarkdown');
   const { renderMermaidDiagrams } = await import('./mermaidDiagrams');
   const { renderLatexBlocks } = await import('./latexBlocks');
 
@@ -278,13 +281,32 @@ export async function exportDocumentToPDFNative(doc, { report, filename, signal 
   const container = document.createElement('div');
   container.className = 'markdown-preview pdf-export-root';
   container.style.cssText = `box-sizing: border-box; width: ${contentWidthPx}px; background-color: #ffffff;`;
-  container.innerHTML = processInteractiveMarkdown(doc.content || '', { resolveDocLink });
+  // A long document is rendered and appended a slice at a time (renderDocumentInSlices: the same HTML), the
+  // window answering in between - typing in another pane, the Cancel button; a short one, or one that cannot
+  // be rendered block by block, in one go as before. While it is here its blocks stand in the preview's chunks
+  // (index.css .md-chunk: nothing off screen is laid out); the HTML handed to the print engine has none.
+  const source = doc.content || '';
+  const sliced = source.length >= PDF_SLICED_FROM_CHARS;
+  let filled = false;
+  if (sliced) {
+    shell.appendChild(container);
+    document.body.appendChild(shell);
+    try {
+      filled = await renderDocumentInSlices(source, { container, resolveDocLink, signal, chunkClass: CHUNK_CLASS, onProgress: (current, total) => report({ step: 1, steps: STEPS, label: 'Rendering preview', current, total }) });
+    } catch (error) {
+      shell.remove();
+      throw error.name === 'AbortError' ? abortError() : error;
+    }
+  }
+  if (!filled) container.innerHTML = processInteractiveMarkdown(source, { resolveDocLink });
   // a folded callout (> [!NOTE]-) prints open: nothing of the document is hidden on paper
   for (const folded of container.querySelectorAll('details.md-callout')) folded.open = true;
   // a link to another document: its current title, as text
   flattenDocLinksForPdf(container);
-  shell.appendChild(container);
-  document.body.appendChild(shell);
+  if (!sliced) {
+    shell.appendChild(container);
+    document.body.appendChild(shell);
+  }
 
   let unsubscribe = null;
   try {
@@ -323,11 +345,17 @@ export async function exportDocumentToPDFNative(doc, { report, filename, signal 
     const jobId = (window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
     const styles = await collectExportStylesWithFonts(document);
     report({ step: 3, steps: STEPS, label: 'Laying out pages', indeterminate: true, log: `Fonts embedded from the app's bundle: ${styles.fonts.bundled}${styles.fonts.otherInlined ? `; ${styles.fonts.otherInlined} other face(s) inlined` : ''}${styles.fonts.otherDropped ? `; ${styles.fonts.otherDropped} other face(s) could not be read and fall back` : ''}` });
+    let bodyHtml;
+    try {
+      bodyHtml = filled ? await outerHtmlInSlices(container, { signal, unwrapClass: CHUNK_CLASS }) : container.outerHTML;
+    } catch (error) {
+      throw error.name === 'AbortError' ? abortError() : error;
+    }
     const payload = {
       jobId,
       title: doc.title || 'Untitled',
       css: styles.css,
-      bodyHtml: container.outerHTML,
+      bodyHtml,
       headerHtml,
       footerHtml,
       hasToc,

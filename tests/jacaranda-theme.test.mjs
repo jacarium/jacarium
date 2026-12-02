@@ -67,7 +67,7 @@ check("ThemeContext exports DARK_THEMES with 'dark' = Jacaranda (dark) and 'dark
 check("'dark-neutral' adds the .dark class", /if \(themeMode === 'dark-neutral'\) actualTheme = 'dark';/.test(ctx));
 check('the neutral dark and the gradient themes set data-dark-variant="neutral"; Jacaranda and Auto remove it', /themeMode === 'dark-neutral' \|\| isGradientTheme\)\) \{\s*document\.documentElement\.setAttribute\('data-dark-variant', 'neutral'\);\s*\} else \{\s*document\.documentElement\.removeAttribute\('data-dark-variant'\);/.test(ctx));
 // the Color Scheme control lives in Settings > Theme (ThemeSettings.jsx) since it moved out of General
-const general = read('src/components/common/modals/settings/SchemeGallery.jsx');   // the scheme gallery (the Theme page's one picker since 4.2.0)
+const general = read('src/components/theme/SchemeGallery.jsx');   // the scheme gallery (the Theme page's one picker since 4.2.0)
 check('the scheme gallery offers Auto, Light, the dark themes and the gradient themes', /\{ id: 'auto', name: 'Auto \(System\)'/.test(general) && /\{ id: 'light', name: 'Light' \}/.test(general) && /Object\.entries\(DARK_THEMES\)\.map/.test(general) && /Object\.entries\(GRADIENT_THEMES\)\.map/.test(general));
 
 // ---- the rail ----

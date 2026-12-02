@@ -139,7 +139,7 @@ root = render(`See [[doc:${A}]] and [[doc:${B}]] and [[doc:nope]].`);
 const flattened = flattenDocLinksForPdf(root);
 check('flattenDocLinksForPdf: the links become plain spans with the title, the "not found" span stays', flattened === 2 && links(root).length === 0 && root.querySelectorAll('span.doc-link-pdf').length === 2 && root.querySelector('span.doc-link-pdf').textContent === 'Day 1 - Real World DevSecOps Pipeline' && missing(root).length === 1, root.innerHTML);
 const pdfNative = read('src/utils/pdfExportNative.js');
-check('the native exporter renders with the resolver and flattens the links before layout', /processInteractiveMarkdown\(doc\.content \|\| '', \{ resolveDocLink \}\)/.test(pdfNative) && pdfNative.lastIndexOf('flattenDocLinksForPdf(container)') > pdfNative.indexOf("container.innerHTML = processInteractiveMarkdown") && pdfNative.lastIndexOf('flattenDocLinksForPdf(container)') < pdfNative.indexOf('await resolveAttachmentImages(container)'));
+check('the native exporter renders with the resolver and flattens the links before layout', /processInteractiveMarkdown\(source, \{ resolveDocLink \}\)/.test(pdfNative) && /renderDocumentInSlices\(source, \{ container, resolveDocLink,/.test(pdfNative) && pdfNative.lastIndexOf('flattenDocLinksForPdf(container)') > pdfNative.indexOf("container.innerHTML = processInteractiveMarkdown") && pdfNative.lastIndexOf('flattenDocLinksForPdf(container)') < pdfNative.indexOf('await resolveAttachmentImages(container)'));
 const importExport = read('src/hooks/useImportExport.js');
 check('useImportExport builds the resolver from the documents metadata and hands it to the exporter', /createDocLinkResolver\(await getDocumentsMetadata\(\)\)/.test(importExport) && /exportDocumentToPDFNative\(freshDoc, \{[^}]*resolveDocLink/.test(importExport));
 
@@ -150,7 +150,8 @@ const editor = read('src/components/features/documents/DocumentEditor.jsx');
 check('DocumentEditor maps doclink to the prompt, offers Insert > Link to document, renders the picker and opens a clicked link through onOpenDocumentById', /doclink: insertDocLinkPrompt/.test(editor) && /label: 'Link to document', onSelect: insertDocLinkPrompt/.test(editor) && /data-testid="doc-link-menu"/.test(editor) && /closest\('a\[data-doc-link\]'\)/.test(editor) && /onOpenDocumentById\(id\)/.test(editor));
 check('the preview renders with the resolver built from linkableDocuments, and the editor surface gets it for the chips', /createDocLinkResolver\(linkableDocuments\)/.test(editor) && /renderPreviewHtml\(text, docLinkResolver\)/.test(editor) && /docLinkResolver=\{docLinkResolver\}/.test(editor));
 const page = read('src/components/DocumentsPage.jsx');
-check('DocumentsPage hands the documents list and the open-by-id path to both editors', (page.match(/linkableDocuments=\{documents\}/g) || []).length === 2 && (page.match(/onOpenDocumentById=\{openDocumentById\}/g) || []).length === 2);
+// (three: the left editor, the right editor, and the side preview - a document's preview in the other pane, src/utils/sidePreview.js)
+check('DocumentsPage hands the documents list and the open-by-id path to both editors and to the side preview', (page.match(/linkableDocuments=\{documents\}/g) || []).length === 3 && (page.match(/onOpenDocumentById=\{openDocumentById\}/g) || []).length === 3);
 const skip = read('src/components/features/documents/codemirror/spellcheckSkip.js');
 check('the spell-check skip list covers the directive', /\\\[\\\[doc:/.test(skip));
 const im = read('src/utils/interactiveMarkdown.js');

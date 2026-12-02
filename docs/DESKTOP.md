@@ -9,7 +9,7 @@ lock file); Settings > About > Version shows the Electron, Chromium and
 Node.js versions the running app has. Electron supports only its latest
 three major versions, so a major that has fallen out of that window gets no
 more security fixes: since 3.9.0 the app is built on **Electron 45**
-(45.3.3: Chromium 156, Node.js 24.22.3), because 42 left the window when
+(45.5.0: Chromium 156, Node.js 24.22.3), because 42 left the window when
 45.0.0 was released on 2026-10-21. The desktop build stays on Electron's own
 Node 24 (no Electron ships Node 26 yet). What that means for the platforms:
 macOS 13 (Ventura) or later (Electron 44 dropped macOS 12), 64-bit Windows
@@ -19,6 +19,48 @@ its release is seven days old, like every other dependency (the security
 lane applies when it fixes a published advisory); the spell-checking
 dictionaries are re-pinned to the same release's asset
 ([docs/security/spellcheck-dictionaries.md](security/spellcheck-dictionaries.md)).
+
+## Opening the app on macOS
+
+The macOS app is not signed with an Apple Developer ID and not notarized:
+both need a paid Apple Developer account, which the project does not have
+yet. Since 4.5.3 the whole app is **ad-hoc signed** instead - a signature
+without a certificate that seals the bundle (every file in it is covered,
+so macOS can tell an intact copy from a changed one) but does not say who
+made it. What you see after downloading the dmg and dragging Jacarium to
+Applications:
+
+1. The first time you open it, macOS says **"Jacarium" Not Opened - Apple
+   could not verify "Jacarium" is free of malware...** Click **Done** (not
+   Move to Trash).
+2. Open **System Settings > Privacy & Security**, scroll to Security, and
+   click **Open Anyway** next to the line about Jacarium; confirm with your
+   password or Touch ID. From then on that copy opens normally.
+
+Or, in Terminal, remove the download mark from the app yourself:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Jacarium.app
+```
+
+Either is needed once for each version you install: a new download is a
+new, unverified file to macOS. Before you do it, you can check that the
+download is the one the project built - `SHA256SUMS.txt` and
+`gh attestation verify <file> --repo jacarium/jacarium`, as under
+[Updates](#updates) - and that the app is intact:
+
+```bash
+codesign --verify --deep --strict --verbose=2 /Applications/Jacarium.app
+```
+
+4.5.2 and earlier carried no signature over the bundle at all; on recent
+macOS a downloaded copy of those was reported as **"Jacarium" is damaged
+and can't be opened**, with no Open Anyway. For those versions the `xattr`
+command above is the way in - or install 4.5.3 or later.
+
+Signing with a Developer ID and notarization - which make the app open
+without any of this, and are what an app needs to update itself - are
+planned for when the project has an Apple Developer account.
 
 ## Profiles (desktop)
 

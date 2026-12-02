@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { isDesktopApp } from '../../../../utils/platform';
-import { isSpellcheckEnabled, setSpellcheckEnabled } from '../../../../utils/editorSurface';
+import { isSectionLineEnabled, isSpellcheckEnabled, setSectionLineEnabled, setSpellcheckEnabled } from '../../../../utils/editorSurface';
 import { downloadBlob } from '../../../../utils/exportHelpers';
 import { CUSTOM_WORDS_FILENAME, customWordsText, formatCustomWordsResult, mergeCustomWords, parseCustomWordsText } from '../../../../utils/customWords';
 import { Button, ButtonRow, Checkbox, Field, Note, Section, Toggle } from './ui';
@@ -33,6 +33,9 @@ export default function EditorSettings() {
     return () => { cancelled = true; };
   }, [api]);
   const changeSpellcheck = (on) => { setSpellcheckEnabled(on); setSpellcheck(on); };
+  // the "current section" line above the text (open editors follow at once)
+  const [sectionLine, setSectionLine] = useState(() => isSectionLineEnabled());
+  const changeSectionLine = (on) => { setSectionLineEnabled(on); setSectionLine(on); };
   const toggleLanguage = async (code, on) => {
     const next = on ? [...new Set([...(languages.selected || []), code])] : (languages.selected || []).filter((c) => c !== code);
     const result = await api.setLanguages(next).catch((e) => ({ ok: false, reason: e.message }));
@@ -62,6 +65,8 @@ export default function EditorSettings() {
   };
   return (
     <Section title="Editor" testId="editor-section">
+      <Toggle label="Show current section" checked={sectionLine} onChange={changeSectionLine} testId="editor-section-line-toggle"
+        hint="Show the heading path of the section you are in above the text. Click a heading in it to go there." />
       <Toggle label="Check spelling" checked={spellcheck} onChange={changeSpellcheck} testId="editor-spellcheck-toggle"
         hint={desktop
           ? 'Misspelled words are underlined as you type; right-click one for suggestions and "Add to dictionary". Code blocks, inline code, links and the [[toc]]-style directives are not checked.'

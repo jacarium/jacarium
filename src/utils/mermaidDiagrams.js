@@ -36,9 +36,27 @@ import DOMPurify from 'dompurify';
  * call (the preview's MutationObserver, a theme change) never double-renders
  * the same element; an aborted call resets its unfinished elements to
  * "pending" so the next call picks them up.
+ *
+ * A diagram that already shows something is drawn again WITHOUT leaving its
+ * state - a theme change, or a source that changed while the preview is live
+ * (data-mermaid-stale, set by src/utils/previewPatch.js when the block's
+ * source was edited): it keeps showing what it shows (its source stays
+ * hidden, no placeholder, no change of height) until the new SVG is ready,
+ * and that replaces the old one in a single step. It is claimed with
+ * data-mermaid-updating instead of "rendering"; an aborted call takes the
+ * claim back.
  */
 
 export const MERMAID_PENDING_SELECTOR = '.mermaid-diagram[data-mermaid="pending"]';
+/** On a diagram block whose source changed since it was last drawn (or that appeared while the preview is live). */
+export const MERMAID_STALE_ATTR = 'data-mermaid-stale';
+const UPDATING_ATTR = 'data-mermaid-updating';
+/**
+ * How long the preview waits after the last change before drawing a diagram that is being typed in: mermaid is
+ * not run on every keystroke, and a source that is invalid for a moment (half a line typed) never replaces the
+ * last good diagram with an error - the error shows only when the typing has paused on an invalid source.
+ */
+export const MERMAID_EDIT_DELAY = 400;
 
 /** Mermaid font stack: system fonts only, so nothing is fetched offline. */
 export const DEFAULT_MERMAID_FONT = '"trebuchet ms", verdana, arial, sans-serif';
@@ -141,6 +159,8 @@ function applySvg(el, theme, svg) {
   el.insertBefore(out, el.firstChild);
   el.setAttribute('data-mermaid', 'rendered');
   el.setAttribute('data-mermaid-theme', theme);
+  el.removeAttribute(MERMAID_STALE_ATTR);
+  el.removeAttribute(UPDATING_ATTR);
   // Runs on the live DOM every time a dark render is inserted (fresh or from
   // the cache), so the cache keeps holding mermaid's own output per theme and
   // a light render is never post-processed.
@@ -384,19 +404,26 @@ function applyError(el, theme, error) {
   el.insertBefore(box, el.firstChild);
   el.setAttribute('data-mermaid', 'error');
   el.setAttribute('data-mermaid-theme', theme);
+  el.removeAttribute(MERMAID_STALE_ATTR);
+  el.removeAttribute(UPDATING_ATTR);
 }
 
 /**
  * Placeholders that renderMermaidDiagrams(container, { theme }) would touch:
  * every pending one, plus already-rendered ones drawn with a different theme
  * (a theme toggle re-renders those). Errors are theme-independent and are
- * left alone until the source changes.
+ * left alone until the source changes - which is the third kind: a block
+ * marked stale (its source was edited while the preview is live), whatever
+ * it shows. One already being drawn again (data-mermaid-updating) is not a
+ * target.
  */
 export function findMermaidTargets(container, theme = mermaidThemeForApp()) {
   if (!container) return [];
   return Array.from(container.querySelectorAll('.mermaid-diagram')).filter((el) => {
+    if (el.hasAttribute(UPDATING_ATTR)) return false;
     const state = el.getAttribute('data-mermaid');
     if (state === 'pending') return true;
+    if (el.hasAttribute(MERMAID_STALE_ATTR) && (state === 'rendered' || state === 'error')) return true;
     return state === 'rendered' && el.getAttribute('data-mermaid-theme') !== theme;
   });
 }
@@ -431,11 +458,17 @@ export async function renderMermaidDiagrams(container, options = {}) {
   if (!targets.length) return result;
 
   // Claim the targets synchronously (see the state machine note above)
+  // (a block that shows a diagram or an error keeps showing it while it is drawn again: claimed by attribute,
+  // its state - and with it what is on screen - untouched until the result is applied)
   const pendingOwned = new Set(targets);
-  for (const el of targets) el.setAttribute('data-mermaid', 'rendering');
+  for (const el of targets) {
+    if (el.getAttribute('data-mermaid') === 'pending') el.setAttribute('data-mermaid', 'rendering');
+    else el.setAttribute(UPDATING_ATTR, '1');
+  }
   const releaseUnfinished = () => {
     for (const el of pendingOwned) {
       if (el.getAttribute('data-mermaid') === 'rendering') el.setAttribute('data-mermaid', 'pending');
+      el.removeAttribute(UPDATING_ATTR);
     }
     pendingOwned.clear();
   };

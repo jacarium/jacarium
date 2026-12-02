@@ -12,6 +12,13 @@ import TemplateSidebar from './features/documents/TemplateSidebar';
 import DocumentSidebar from './features/documents/DocumentSidebar';
 import DocumentEditor from './features/documents/DocumentEditor';
 import TabBar from './features/documents/TabBar';
+import SidePreviewPane from './features/documents/SidePreviewPane';
+import { useSplitPanesAvailable } from '../hooks/useSplitPanes';
+import { ContextMenuItem } from './common/menus/ContextMenu';
+import {
+  SIDE_PREVIEWS_KEY, activeSidePreview, closeSidePreview, emptySidePreviews, isPreviewTabId, normalizeSidePreviews,
+  openSidePreview, otherPane, previewTabId, pruneSidePreviews, showPaneEditor,
+} from '../utils/sidePreview';
 import ReadingAidsSurface, { useZenMode } from './common/ReadingAidsSurface';
 import FindInFilesWindow from './features/documents/FindInFilesWindow';
 import DocumentTemplateModal from './features/documents/DocumentTemplateModal';
@@ -194,6 +201,64 @@ export default function DocumentsPage({
     openTabs: [],
   }, 400);
 
+  // Side previews (src/utils/sidePreview.js): a document's live preview as a tab of the OTHER pane, opened from
+  // the tab's context menu ("Preview in Right Pane" / "Preview in Left Pane"). They are their own tabs, kept
+  // apart from the panes' document tabs (openTabs / rightPane.openTabs hold documents only, and the left ones
+  // follow the account's devices): a pane with a preview is shown beside the other whatever splitViewEnabled
+  // says, and a preview goes when its document stops being a tab of the opposite pane. Persisted, so a reload
+  // brings the previews back with their documents' tabs. The phone layout has no panes: nothing is shown there
+  // (and nothing is forgotten: the stored previews are left as they are).
+  const [storedSidePreviews, setStoredSidePreviews] = useLocalStorage(SIDE_PREVIEWS_KEY, emptySidePreviews());
+  const splitPanesAvailable = useSplitPanesAvailable();
+  const [sidePreviewFocus, setSidePreviewFocus] = useState({ pane: null, token: 0 });
+  const leftTabIds = useMemo(() => openTabs.map((t) => t.id), [openTabs]);
+  const rightPaneTabs = rightPane.openTabs;
+  const rightTabIds = useMemo(() => rightPaneTabs.map((t) => t.id), [rightPaneTabs]);
+  const sidePreviews = useMemo(
+    () => (isMobile ? emptySidePreviews() : pruneSidePreviews(normalizeSidePreviews(storedSidePreviews), { left: leftTabIds, right: rightTabIds })),
+    [isMobile, storedSidePreviews, leftTabIds, rightTabIds],
+  );
+  const updateSidePreviews = (change) => setStoredSidePreviews((prev) => change(normalizeSidePreviews(prev)));
+  // a preview whose document is no longer a tab of the opposite pane (closed, deleted, moved over) is closed for good
+  useEffect(() => {
+    if (isMobile) return;
+    setStoredSidePreviews((prev) => {
+      const whole = normalizeSidePreviews(prev);
+      const pruned = pruneSidePreviews(whole, { left: leftTabIds, right: rightTabIds });
+      return pruned === whole ? prev : pruned;
+    });
+  }, [isMobile, leftTabIds, rightTabIds, setStoredSidePreviews]);
+  const leftPaneDocumentId = currentDocument?.id ?? null;
+  const rightPaneDocumentId = rightPane.currentDocument?.id ?? null;
+  // what each pane shows instead of its editor: a preview's document id, or null (the editor)
+  const leftSidePreview = activeSidePreview(sidePreviews.left, { documentTabs: openTabs.length, paneDocumentId: leftPaneDocumentId });
+  const rightSidePreview = activeSidePreview(sidePreviews.right, { documentTabs: rightPaneTabs.length, paneDocumentId: rightPaneDocumentId });
+  const hasSidePreviews = sidePreviews.left.ids.length > 0 || sidePreviews.right.ids.length > 0;
+  // a pane whose editor moved on to another document shows that document: the preview it covered is a tab again
+  const leftPreviewCovered = sidePreviews.left.active != null && leftSidePreview == null;
+  const rightPreviewCovered = sidePreviews.right.active != null && rightSidePreview == null;
+  useEffect(() => {
+    if (!leftPreviewCovered && !rightPreviewCovered) return;
+    setStoredSidePreviews((prev) => {
+      let next = normalizeSidePreviews(prev);
+      if (leftPreviewCovered) next = showPaneEditor(next, 'left');
+      if (rightPreviewCovered) next = showPaneEditor(next, 'right');
+      return next;
+    });
+  }, [leftPreviewCovered, rightPreviewCovered, setStoredSidePreviews]);
+  // the tab strips: the pane's documents, then its previews (named after their document's tab, which follows a rename)
+  const sidePreviewTabs = (pane) => {
+    const sourceTabs = pane === 'left' ? rightPaneTabs : openTabs;
+    return sidePreviews[pane].ids.map((id) => {
+      const source = sourceTabs.find((t) => t.id === id);
+      return { id: previewTabId(id), previewOf: id, title: source?.title || 'Untitled', category: 'Preview', inCloud: source?.inCloud };
+    });
+  };
+  const leftStripTabs = sidePreviews.left.ids.length ? [...openTabs, ...sidePreviewTabs('left')] : openTabs;
+  const rightStripTabs = sidePreviews.right.ids.length ? [...rightPaneTabs, ...sidePreviewTabs('right')] : rightPaneTabs;
+  // the split is on when the user split the view, and whenever a preview needs its pane
+  const splitActive = splitViewEnabled || hasSidePreviews;
+
   // Session persistence
   const [innerSidebarVisible, setInnerSidebarVisible] = useLocalStorage('innerSidebarVisible', true);
 
@@ -224,6 +289,33 @@ export default function DocumentsPage({
   const rightAutoSaveTimerRef = useRef(null);
   const lastSavedRef = useRef({ title: '', content: '', category: '' });
   const lastSavedRightRef = useRef({ title: '', content: '', category: '' });
+  // The right pane's text was typed into since this page mounted. Until then what the pane holds is only what
+  // was restored from localStorage, and the stored document may replace it; from then on it may hold text the
+  // autosave has not written yet (see rightPaneHasUnsavedEdits).
+  const rightPaneEditedRef = useRef(false);
+  const editRightPane = (patch) => {
+    rightPaneEditedRef.current = true;
+    setRightPane(prev => ({ ...prev, ...patch }));
+  };
+  // Does the right pane hold edits that are not in the stored document yet - typed inside the autosave's
+  // second, or while a save is still in flight (lastSavedRightRef moves only once a save has landed)? Such text
+  // must never be replaced by a re-read of the stored copy.
+  const rightPaneHasUnsavedEdits = (pane) => rightPaneEditedRef.current && !!pane && (
+    pane.title !== lastSavedRightRef.current.title
+    || pane.content !== lastSavedRightRef.current.content
+    || pane.category !== lastSavedRightRef.current.category
+  );
+
+  // The left pane's title, text and category as they are now. The cloud-sync handlers are bound when a
+  // document is opened, not on every keystroke: read through this ref they see what was typed since.
+  const leftPaneTextRef = useRef({ title: '', content: '', category: 'General' });
+  // Does the left pane hold edits the autosave has not written yet (lastSavedRef moves once a save has landed)?
+  // Such text must never be replaced by a copy that arrived from another device.
+  const leftPaneHasUnsavedEdits = () => (
+    leftPaneTextRef.current.title !== lastSavedRef.current.title
+    || leftPaneTextRef.current.content !== lastSavedRef.current.content
+    || leftPaneTextRef.current.category !== lastSavedRef.current.category
+  );
 
   // Track handled props to prevent duplicates
   const lastSelectedDocumentIdRef = useRef(null);
@@ -259,6 +351,10 @@ export default function DocumentsPage({
   useEffect(() => {
     rightPaneRef.current = rightPane;
   }, [rightPane]);
+
+  useEffect(() => {
+    leftPaneTextRef.current = { title, content, category };
+  }, [title, content, category]);
 
   // Listen to WebSocket connection status
   useEffect(() => {
@@ -303,7 +399,7 @@ export default function DocumentsPage({
   const dismissSyncNotice = () => { if (syncNoticeTimer.current) clearTimeout(syncNoticeTimer.current); setSyncNotice(null); };
   const openDocumentById = async (id) => {
     const doc = await getDocument(id);
-    if (doc) { dismissSyncNotice(); await handleSelectDocument(doc); }
+    if (doc) { dismissSyncNotice(); await selectDocumentInFront(doc); }
   };
   // The editor's live title/content for the sync refresh below (an effect
   // registered once must not read stale state)
@@ -532,19 +628,18 @@ export default function DocumentsPage({
             // Only update editor content if this document is CURRENTLY VISIBLE AND ACTIVE
             // We ONLY check currentDoc.id - if it's null, we don't update content
             // This prevents using stale persisted state to switch tabs unexpectedly
-            const isCurrentlyVisible = currentDoc?.id === updatedDoc.id;
+            // (the pane as it is NOW: the reads above took a moment, and the editor may have moved on to
+            // another document meanwhile - that one must not be replaced by this update)
+            const isCurrentlyVisible = currentDoc?.id === updatedDoc.id && currentDocumentRef.current?.id === updatedDoc.id;
 
             if (isCurrentlyVisible) {
-              // Check if there are unsaved local changes
-              const hasUnsavedChanges =
-                title !== lastSavedRef.current.title ||
-                content !== lastSavedRef.current.content ||
-                category !== lastSavedRef.current.category;
-
-              if (hasUnsavedChanges) {
+              // Unsaved local changes: what the pane holds now, not what it held when this handler was bound
+              // (the document's opening) - text typed since, inside the autosave's second, counts
+              if (leftPaneHasUnsavedEdits()) {
                 console.log('[DocumentsPage] Document has unsaved local changes - keeping local version');
                 // Update metadata but keep the content
-                setCurrentDocument(prev => ({ ...prev, ...updatedDoc, title, content, category }));
+                const live = leftPaneTextRef.current;
+                setCurrentDocument(prev => ({ ...prev, ...updatedDoc, title: live.title, content: live.content, category: live.category }));
               } else {
                 console.log('[DocumentsPage] Document is currently active - updating content:', updatedDoc.title);
                 setCurrentDocument(updatedDoc);
@@ -571,18 +666,14 @@ export default function DocumentsPage({
       // This handles edge cases where document is open but not in a tab
       if (currentDoc?.id && !currentDocWasUpdated && tabs.length === 0) {
         console.log('[DocumentsPage] No tabs open - refreshing current document as fallback');
-        const updatedDoc = freshDocs.get(currentDoc.id);
+        const updatedDoc = currentDocumentRef.current?.id === currentDoc.id ? freshDocs.get(currentDoc.id) : null;
         if (updatedDoc) {
-          // Check if there are unsaved local changes
-          const hasUnsavedChanges =
-            title !== lastSavedRef.current.title ||
-            content !== lastSavedRef.current.content ||
-            category !== lastSavedRef.current.category;
-
-          if (hasUnsavedChanges) {
+          // Unsaved local changes, as the pane is now (see the open tab's branch above)
+          if (leftPaneHasUnsavedEdits()) {
             console.log('[DocumentsPage] Document has unsaved local changes - keeping local version');
             // Update metadata but keep the content
-            setCurrentDocument(prev => ({ ...prev, ...updatedDoc, title, content, category }));
+            const live = leftPaneTextRef.current;
+            setCurrentDocument(prev => ({ ...prev, ...updatedDoc, title: live.title, content: live.content, category: live.category }));
           } else {
             setCurrentDocument(updatedDoc);
             setTitle(updatedDoc.title);
@@ -640,13 +731,16 @@ export default function DocumentsPage({
       }
       // Refresh right pane document if open, not deleted, and affected
       else if (rPane?.currentDocument?.id) {
-        const updatedDoc = freshDocs.get(rPane.currentDocument.id);
+        // (the pane as it is now, after the reads above: what was typed meanwhile counts, and a pane that
+        // moved on to another document is left alone)
+        const paneNow = rightPaneRef.current;
+        const updatedDoc = paneNow?.currentDocument?.id === rPane.currentDocument.id ? freshDocs.get(rPane.currentDocument.id) : null;
         if (updatedDoc) {
           // Check if there are unsaved local changes in right pane
           const hasUnsavedChanges =
-            rPane.title !== lastSavedRightRef.current.title ||
-            rPane.content !== lastSavedRightRef.current.content ||
-            rPane.category !== lastSavedRightRef.current.category;
+            paneNow.title !== lastSavedRightRef.current.title ||
+            paneNow.content !== lastSavedRightRef.current.content ||
+            paneNow.category !== lastSavedRightRef.current.category;
 
           if (hasUnsavedChanges) {
             console.log('[DocumentsPage] Right pane has unsaved local changes - keeping local version');
@@ -828,12 +922,23 @@ export default function DocumentsPage({
         } else if (rightPane.currentDocument) {
           // Reload right pane document. The documents list is metadata-only,
           // so fetch the full body for the editor.
+          // This effect runs on EVERY refresh of the list (a rename, a lock, a sync, an import, a tab opened
+          // from another device), not only when the page loads: the stored copy may replace the pane's text
+          // only while the pane holds nothing newer. Text typed and not saved yet stays - checked on the pane
+          // as it is when the read comes back, so what was typed during the read counts too - and so does a
+          // pane that moved on to another document meanwhile. The autosave then writes that text as usual.
           const docMeta = documents.find(d => d.id === rightPane.currentDocument.id);
-          if (docMeta) {
+          if (docMeta && !rightPaneHasUnsavedEdits(rightPaneRef.current)) {
             (async () => {
               const doc = await getDocument(docMeta.id);
-              if (doc) {
-                setRightPane(prev => ({
+              const pane = rightPaneRef.current;
+              if (doc && pane?.currentDocument?.id === doc.id && !rightPaneHasUnsavedEdits(pane)) {
+                lastSavedRightRef.current = {
+                  title: doc.title,
+                  content: doc.content || '',
+                  category: doc.category || 'General'
+                };
+                setRightPane(prev => (prev.currentDocument?.id !== doc.id ? prev : {
                   ...prev,
                   currentDocument: doc,
                   title: doc.title,
@@ -856,7 +961,7 @@ export default function DocumentsPage({
     if (selectedDocumentId) {
       // Always open the document when selectedDocumentId changes
       lastSelectedDocumentIdRef.current = selectedDocumentId;
-      handleSelectDocument({ id: selectedDocumentId });
+      selectDocumentInFront({ id: selectedDocumentId });
     } else {
       // Reset the ref when selectedDocumentId is cleared
       lastSelectedDocumentIdRef.current = null;
@@ -1736,6 +1841,8 @@ export default function DocumentsPage({
   // broadcast to the showing editor instead of left in the pending store.
   async function handleOpenFindResult(docId, line, range) {
     const alreadyActive = currentDocument?.id === docId;
+    // the match is shown in the editor: it comes in front of a side preview covering it
+    updateSidePreviews((state) => showPaneEditor(state, 'left'));
     if (!alreadyActive) {
       await handleSelectDocument({ id: docId });
     }
@@ -1745,6 +1852,8 @@ export default function DocumentsPage({
   // Move document to right pane
   async function handleOpenInRightPane(doc) {
     if (!doc || !doc.id) return;
+    // opened on purpose: the right pane shows its editor, not a side preview in front of it
+    updateSidePreviews((state) => showPaneEditor(state, 'right'));
 
     // Save right pane document before switching
     if (rightPane.currentDocument && rightPane.currentDocument.id !== doc.id) {
@@ -1803,6 +1912,76 @@ export default function DocumentsPage({
   function handleTabClick(tab) {
     handleSelectDocument({ id: tab.id });
   }
+
+  // A document opened on purpose (the sidebar, a link, a search result): the left pane shows its editor, also
+  // when that document is already the one behind a side preview there
+  function selectDocumentInFront(doc) {
+    updateSidePreviews((state) => showPaneEditor(state, 'left'));
+    return handleSelectDocument(doc);
+  }
+
+  // ---- side previews: the panes' tab strips hold document tabs and preview tabs; these route each to its own ----
+  const paneDocumentId = (pane) => (pane === 'left' ? leftPaneDocumentId : rightPaneDocumentId);
+  const handlePaneTabClick = (pane, tab) => {
+    if (!tab) return undefined;
+    if (tab.previewOf != null) {
+      updateSidePreviews((state) => openSidePreview(state, pane, tab.previewOf, paneDocumentId(pane)));
+      return undefined;
+    }
+    updateSidePreviews((state) => showPaneEditor(state, pane));
+    return pane === 'left' ? handleTabClick(tab) : handleRightTabClick(tab);
+  };
+  const handlePaneTabClose = (pane, tabId) => {
+    if (isPreviewTabId(tabId)) {
+      const id = sidePreviews[pane].ids.find((x) => previewTabId(x) === tabId);
+      if (id != null) updateSidePreviews((state) => closeSidePreview(state, pane, id));
+      return;
+    }
+    if (pane === 'left') handleTabClose(tabId); else handleRightTabClose(tabId);
+  };
+  // the preview tabs sit after the documents and stay there: only document tabs are reordered or moved across
+  const handlePaneTabReorder = (pane, fromIndex, toIndex) => {
+    const count = pane === 'left' ? openTabs.length : rightPaneTabs.length;
+    if (fromIndex >= count) return;
+    const target = Math.min(toIndex, count - 1);
+    if (target === fromIndex) return;
+    if (pane === 'left') handleTabReorder(fromIndex, target); else handleRightTabReorder(fromIndex, target);
+  };
+  const handlePaneTabDrop = (tabId, fromPane, toIndex) => {
+    if (isPreviewTabId(tabId)) return;
+    const count = fromPane === 'left' ? rightPaneTabs.length : openTabs.length;
+    handleTabDrop(tabId, fromPane, Math.min(toIndex, count));
+  };
+  // "Preview in Right Pane" / "Preview in Left Pane": the document's preview as a tab of the other pane. Already
+  // there: it is shown and takes the focus, never a second tab. The other pane's own tabs are not touched.
+  function handlePreviewInOtherPane() {
+    const id = tabContextMenuTarget;
+    const from = tabContextMenuPane;
+    setShowTabContextMenu(false);
+    setTabContextMenuTarget(null);
+    setTabContextMenuPane(null);
+    if (id == null || !from || isPreviewTabId(id) || !splitPanesAvailable) return;
+    const to = otherPane(from);
+    const already = sidePreviews[to].ids.some((x) => x === id);
+    updateSidePreviews((state) => openSidePreview(state, to, id, paneDocumentId(to)));
+    // a preview that was already there takes the focus; a new one leaves it where it is - in the editor being typed in
+    if (already) setSidePreviewFocus((prev) => ({ pane: to, token: prev.token + 1 }));
+  }
+  const loadSidePreviewText = async (id) => (await getDocument(id))?.content || '';
+  const sidePreviewPane = (pane, id) => (
+    <ReadingAidsSurface className="flex-1 flex flex-col min-h-0 overflow-hidden" testId={`reading-aids-surface-preview-${pane}`}>
+      <SidePreviewPane
+        key={id}
+        documentId={id}
+        meta={documents.find((d) => d.id === id) || null}
+        loadText={loadSidePreviewText}
+        focusToken={sidePreviewFocus.pane === pane ? sidePreviewFocus.token : 0}
+        isOnline={isOnline}
+        onOpenDocumentById={openDocumentById}
+        linkableDocuments={documents}
+      />
+    </ReadingAidsSurface>
+  );
 
   function handleTabClose(tabId) {
     setOpenTabs(prev => {
@@ -2944,7 +3123,7 @@ export default function DocumentsPage({
                 categoryData={documentCategoryData}
                 currentDocument={currentDocument}
                 rightPaneDocument={rightPane.currentDocument}
-                onSelectDocument={handleSelectDocument}
+                onSelectDocument={selectDocumentInFront}
                 onCreateDocument={handleCreateDocument}
                 onDeleteDocument={handleDeleteDocument}
                 onDuplicateDocument={handleDuplicateDocument}
@@ -3006,7 +3185,7 @@ export default function DocumentsPage({
       {/* Main Editor Area */}
       <div className="flex-1 flex flex-col overflow-hidden">
         {/* Editor Content */}
-        {!currentDocument && openTabs.length === 0 && !splitViewEnabled && isMobile ? (
+        {!currentDocument && openTabs.length === 0 && !splitActive && isMobile ? (
           <div className="flex-1 flex flex-col">
             {/* a phone still needs the header (its sidebar button) with nothing open */}
             <TabBar tabs={[]} pageTitle="Documents" />
@@ -3014,7 +3193,7 @@ export default function DocumentsPage({
               <EmptyState icon={FileText} title="No Document Selected" description="Create a new document or select one from the list" action={<Button variant="primary" size="lg" onClick={() => handleCreateDocument()}>New Document</Button>} />
             </div>
           </div>
-        ) : !currentDocument && openTabs.length === 0 && !splitViewEnabled ? (
+        ) : !currentDocument && openTabs.length === 0 && !splitActive ? (
           <div className="flex-1 flex items-center justify-center">
             <EmptyState icon={FileText} title="No Document Selected" description="Create a new document or select one from the list" action={<Button variant="primary" size="lg" onClick={() => handleCreateDocument()}>New Document</Button>} />
           </div>
@@ -3031,28 +3210,33 @@ export default function DocumentsPage({
             />
           )}
 
-          {/* Left Pane - Only show if it has tabs */}
-          {openTabs.length > 0 && (
+          {/* Left Pane - Only show if it has tabs (documents, or side previews of the right pane's documents) */}
+          {leftStripTabs.length > 0 && (
             <>
               <div
                 className="flex flex-col h-full overflow-hidden min-w-0"
-                style={{ width: splitViewEnabled ? `${splitPosition}%` : '100%' }}
+                data-testid="documents-pane-left"
+                style={{ width: splitActive ? `${splitPosition}%` : '100%' }}
               >
                 {/* Tabs (in zen too, as on every page) */}
                 <TabBar
                   pageTitle="Documents"
-                  tabs={openTabs}
-                  activeTabId={currentDocument?.id}
-                  onTabClick={handleTabClick}
-                  onTabClose={handleTabClose}
-                  onTabReorder={handleTabReorder}
-                  onTabDrop={handleTabDrop}
+                  tabs={leftStripTabs}
+                  activeTabId={leftSidePreview != null ? previewTabId(leftSidePreview) : currentDocument?.id}
+                  onTabClick={(tab) => handlePaneTabClick('left', tab)}
+                  onTabClose={(tabId) => handlePaneTabClose('left', tabId)}
+                  onTabReorder={(from, to) => handlePaneTabReorder('left', from, to)}
+                  onTabDrop={(tabId, fromPane, toIndex) => handlePaneTabDrop(tabId, fromPane, toIndex)}
                   onTabContextMenu={handleTabContextMenu}
                   paneId="left"
                 />
 
+                {/* A side preview in front: the editor stays mounted behind it (hidden), so its document, its
+                    unsaved text and its live session are as they were when its tab is chosen again */}
+                {leftSidePreview != null && sidePreviewPane('left', leftSidePreview)}
+
                 {/* Editor (a reading-aids surface: Settings > Accessibility applies here) */}
-                <ReadingAidsSurface className="flex-1 flex flex-col min-h-0 overflow-hidden" testId="reading-aids-surface">
+                {openTabs.length > 0 && <ReadingAidsSurface className="flex-1 flex flex-col min-h-0 overflow-hidden" testId="reading-aids-surface" hidden={leftSidePreview != null}>
                   <DocumentEditor
                     documentId={currentDocument?.id}
                     document={currentDocument}
@@ -3073,11 +3257,11 @@ export default function DocumentsPage({
                     onOpenDocumentById={openDocumentById}
                     linkableDocuments={documents}
                   />
-                </ReadingAidsSurface>
+                </ReadingAidsSurface>}
               </div>
 
               {/* Draggable Divider - Only show if split view is enabled */}
-              {splitViewEnabled && (
+              {splitActive && (
                 <div
                   onMouseDown={handleSplitDragStart}
                   className="shrink-0 border-l border-os-border cursor-col-resize hover:border-os-blue transition-colors"
@@ -3090,34 +3274,38 @@ export default function DocumentsPage({
           )}
 
           {/* Right Pane - Show when split view enabled or when left pane is empty */}
-          {(splitViewEnabled || openTabs.length === 0) && rightPane.openTabs.length > 0 && (
+          {(splitActive || leftStripTabs.length === 0) && rightStripTabs.length > 0 && (
             <div
               className="flex flex-col h-full overflow-hidden min-w-0"
-              style={{ width: splitViewEnabled && openTabs.length > 0 ? `${100 - splitPosition}%` : '100%' }}
+              data-testid="documents-pane-right"
+              style={{ width: splitActive && leftStripTabs.length > 0 ? `${100 - splitPosition}%` : '100%' }}
             >
               {/* Right Tabs */}
               <TabBar
-                tabs={rightPane.openTabs}
-                activeTabId={rightPane.currentDocument?.id}
-                onTabClick={handleRightTabClick}
-                onTabClose={handleRightTabClose}
-                onTabReorder={handleRightTabReorder}
-                onTabDrop={handleTabDrop}
+                tabs={rightStripTabs}
+                activeTabId={rightSidePreview != null ? previewTabId(rightSidePreview) : rightPane.currentDocument?.id}
+                onTabClick={(tab) => handlePaneTabClick('right', tab)}
+                onTabClose={(tabId) => handlePaneTabClose('right', tabId)}
+                onTabReorder={(from, to) => handlePaneTabReorder('right', from, to)}
+                onTabDrop={(tabId, fromPane, toIndex) => handlePaneTabDrop(tabId, fromPane, toIndex)}
                 onTabContextMenu={handleTabContextMenu}
                 paneId="right"
               />
 
+              {/* A side preview in front (the right editor, when the pane has documents, stays mounted behind it) */}
+              {rightSidePreview != null && sidePreviewPane('right', rightSidePreview)}
+
               {/* Right Editor (a reading-aids surface too) */}
-              <ReadingAidsSurface className="flex-1 flex flex-col min-h-0 overflow-hidden" testId="reading-aids-surface-right">
+              {rightPaneTabs.length > 0 && <ReadingAidsSurface className="flex-1 flex flex-col min-h-0 overflow-hidden" testId="reading-aids-surface-right" hidden={rightSidePreview != null}>
                 <DocumentEditor
                   documentId={rightPane.currentDocument?.id}
                   document={rightPane.currentDocument}
                   title={rightPane.title}
                   content={rightPane.content}
                   category={rightPane.category}
-                  onTitleChange={(e) => setRightPane(prev => ({ ...prev, title: e.target.value }))}
-                  onContentChange={(e) => setRightPane(prev => ({ ...prev, content: e.target.value }))}
-                  onCategoryChange={(e) => setRightPane(prev => ({ ...prev, category: e.target.value }))}
+                  onTitleChange={(e) => editRightPane({ title: e.target.value })}
+                  onContentChange={(e) => editRightPane({ content: e.target.value })}
+                  onCategoryChange={(e) => editRightPane({ category: e.target.value })}
                   templates={slashTemplates}
                   locked={rightPane.currentDocument?.locked}
                   categories={categories}
@@ -3127,7 +3315,7 @@ export default function DocumentsPage({
                   onOpenDocumentById={openDocumentById}
                   linkableDocuments={documents}
                 />
-              </ReadingAidsSurface>
+              </ReadingAidsSurface>}
             </div>
           )}
           </div>
@@ -3142,6 +3330,20 @@ export default function DocumentsPage({
           className="fixed bg-os-card border border-os-border rounded-lg shadow-lg z-50 py-1.5 max-h-[90vh] overflow-y-auto"
           style={{ left: `${tabContextMenuPosition.x}px`, top: `${tabContextMenuPosition.y}px` }}
         >
+          {isPreviewTabId(tabContextMenuTarget) ? (
+            /* a side preview's tab: it is a view, not a document - the one thing to do with it is close it */
+            <ContextMenuItem
+              action="closeTab"
+              label="Close Preview"
+              testId="tab-close-preview"
+              onClick={() => {
+                handlePaneTabClose(tabContextMenuPane, tabContextMenuTarget);
+                setShowTabContextMenu(false);
+                setTabContextMenuTarget(null);
+                setTabContextMenuPane(null);
+              }}
+            />
+          ) : (<>
           {/* Pane switching option */}
           {tabContextMenuPane === 'left' && (
             <button
@@ -3188,6 +3390,17 @@ export default function DocumentsPage({
             <MenuItemIcon action="preview" />
             Preview
           </button>
+
+          {/* Preview in the other pane (src/utils/sidePreview.js): only where a second pane can be opened -
+              not in the phone layout, not in a narrow window */}
+          {splitPanesAvailable && tabContextMenuPane && (
+            <ContextMenuItem
+              action="previewSide"
+              label={tabContextMenuPane === 'left' ? 'Preview in Right Pane' : 'Preview in Left Pane'}
+              testId="tab-preview-other-pane"
+              onClick={handlePreviewInOtherPane}
+            />
+          )}
 
           {/* Lock/Unlock */}
           {(() => {
@@ -3296,6 +3509,7 @@ export default function DocumentsPage({
             <MenuItemIcon action="closeTab" />
             Close All Tabs
           </button>
+          </>)}
         </div>
       )}
 

@@ -121,10 +121,10 @@ for (const s of THEME_STARTERS) {
   check('every palette names its source URL and licence (all MIT) in the module header and on the starter', missing.length === 0, missing.map((s) => s.id).join());
   check('the names are the palettes\' names only: no logo or wordmark file is referenced', !/\.(svg|png)/.test(src) && !/logo/i.test(src.replace(/logo colours|logoTone/g, '')));
   check('the export reads the stored themes only (nothing of the starters): exportDatabase and importDatabase do not import themeStarters', !/themeStarters/.test(read('src/utils/exportDatabase.js')) && !/themeStarters/.test(read('src/utils/importDatabase.js')) && /customThemesExportSection\(loadCustomThemes\(\)\)/.test(read('src/utils/exportDatabase.js')));
-  const gallery = read('src/components/common/modals/settings/SchemeGallery.jsx');
+  const gallery = read('src/components/theme/SchemeGallery.jsx');
   check('the gallery is a radio group of tiles (role radio, aria-checked, a roving tab stop, the arrows / Home / End) with the BrandMark, one tile per scheme, the groups by heading only (no nested cards or one-off borders)', /role="radiogroup"/.test(gallery) && /role="radio"/.test(gallery) && /aria-checked=\{active\}/.test(gallery) && /tabIndex=\{i === activeIndex \? 0 : -1\}/.test(gallery) && /ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1/.test(gallery) && /BrandMark size=\{28\}/.test(gallery) && /scheme-card-\$\{id\}/.test(gallery) && !/rounded-(lg|xl|md|full)/.test(gallery) && !/<Card|<Group/.test(gallery) && (gallery.match(/text-xs font-medium text-os-text-primary mb-2/g) || []).length === 1);
   const editor = read('src/components/common/modals/settings/CustomThemeEditor.jsx');
-  check('Customize sits in the Theme section itself (the editor is no nested card; its buttons come from the page)', !/<Card/.test(editor) && /\{footer\}/.test(editor) && /data-testid="custom-theme-editor"/.test(editor));
+  check('the colour editor is no nested card and has no buttons of its own (Reset, Delete and the saves are the panel\'s)', !/<Card/.test(editor) && !/footer/.test(editor) && /data-testid="custom-theme-editor"/.test(editor));
   const modal = read('src/components/common/ExportJsonModal.jsx');
   check('ExportJsonModal (src/components/common): the shared TextArea read-only, selected on open, Copy through the app\'s clipboard helper, Download through downloadBlob, no chord handler of its own (Ctrl/Cmd+A / +C are the textarea\'s; the registry owns the chords)', /import \{ Button, ButtonRow, TextArea \} from '\.\.\/ui\/primitives'/.test(modal) && /readOnly/.test(modal) && /boxRef\.current\?\.select\(\)/.test(modal) && /copyToClipboard\(text\)/.test(modal) && /downloadBlob\(new Blob\(\[text\]/.test(modal) && !/onKeyDown/.test(modal) && !/ctrlKey|metaKey/.test(modal));
 }
@@ -139,11 +139,12 @@ fs.writeFileSync(ENTRY, `
   import React from 'react';
   import { createRoot } from 'react-dom/client';
   import ThemeSettings from '@worktree/src/components/common/modals/settings/ThemeSettings.jsx';
+  import ThemeEditorPanel from '@worktree/src/components/theme/ThemeEditorPanel.jsx';
   import { ThemeProvider, useTheme } from '@worktree/src/contexts/ThemeContext.jsx';
   export { act } from 'react';
   export * as React from 'react';
   export { createRoot, ThemeProvider };
-  export function Harness() { const { theme, setTheme } = useTheme(); return React.createElement(ThemeSettings, { theme, setTheme, zoomFactor: 1, setZoomFactor() {} }); }
+  export function Harness() { const { theme, setTheme } = useTheme(); return React.createElement(React.Fragment, null, React.createElement(ThemeEditorPanel), React.createElement(ThemeSettings, { theme, setTheme, zoomFactor: 1, setZoomFactor() {} })); }
 `);
 const { build } = await import(req.resolve('esbuild'));
 const BUNDLE = path.join(WORK, 'bundle.cjs');
@@ -200,6 +201,8 @@ const hex = (k) => $(`[data-testid="custom-theme-color-${k}-hex"]`)?.value;
 
 try {
   await render(React.createElement(ThemeProvider, null, React.createElement(Harness)));
+  // the theme editor (the docked panel) open beside the gallery, as Customize opens it
+  await act(async () => { window.dispatchEvent(new window.CustomEvent('openThemeEditor')); }); await act(async () => { await sleep(30); });
   const tiles = $$('[data-testid="scheme-gallery"] [data-testid^="scheme-card-"]');
   check('4. the gallery at the top: a radio group of 26 tiles (Auto, Light, Jacaranda, Dark, the five gradient schemes, the eleven palettes, the six Crazy ones), Auto active with the tab stop, Your themes empty, no select', $('[data-testid="scheme-gallery"]')?.getAttribute('role') === 'radiogroup' && tiles.length === 26 && tiles[0].dataset.testid === 'scheme-card-auto' && tiles[0].getAttribute('aria-checked') === 'true' && tiles[0].tabIndex === 0 && tiles[1].tabIndex === -1 && tiles.every((t) => t.getAttribute('role') === 'radio') && !!$('[data-testid="scheme-gallery-empty"]') && !$('[data-testid="theme-color-scheme"]'), tiles.map((t) => t.dataset.testid).join());
   const nordTile = $('[data-testid="scheme-card-starter-nord"]');
@@ -225,7 +228,7 @@ try {
   await click($('[data-testid="custom-theme-save"]'));
   let list = stored();
   const id0 = list[0]?.id;
-  check('4. Save as new theme: "Nord (custom)" stored under a new ct- id with the change, chosen, its tile active under Your themes, Customize now the theme\'s own (Delete, Save as new, Save disabled, Reset disabled)', list.length === 1 && /^ct-/.test(id0) && list[0].name === 'Nord (custom)' && list[0].colors.accent === '#ff8800' && list[0].colors.canvas === '#2e3440' && appTheme() === `custom-${id0}` && active() === `scheme-card-custom-${id0}` && !$('[data-testid="scheme-gallery-empty"]') && !!$('[data-testid="custom-theme-delete"]') && !!$('[data-testid="custom-theme-save-as-new"]') && $('[data-testid="custom-theme-save"]').disabled && $('[data-testid="custom-theme-reset"]').disabled && text('[data-testid="custom-theme-save"]') === 'Save', JSON.stringify([list.map((t) => [t.id, t.name, t.colors.accent]), appTheme(), active()]));
+  check('4. Save as new theme: "Nord (custom)" stored under a new ct- id with the change, chosen, its tile active under Your themes, Customize now the theme\'s own (Delete, Save as new, Save disabled, Reset disabled)', list.length === 1 && /^ct-/.test(id0) && list[0].name === 'Nord (custom)' && list[0].colors.accent === '#ff8800' && list[0].colors.canvas === '#2e3440' && appTheme() === `custom-${id0}` && active() === `scheme-card-custom-${id0}` && !$('[data-testid="scheme-gallery-empty"]') && !!$('[data-testid="custom-theme-delete"]') && !!$('[data-testid="custom-theme-save-as-new"]') && $('[data-testid="custom-theme-save"]').disabled && $('[data-testid="custom-theme-reset"]').disabled && text('[data-testid="custom-theme-save"]') === 'Save theme', JSON.stringify([list.map((t) => [t.id, t.name, t.colors.accent]), appTheme(), active()]));
   check('4. ...the scheme paints from the saved theme (no preview left): the accent token stays', rootVar('--os-blue') === '#ff8800');
   // Save in place
   await setValue($('[data-testid="custom-theme-name"]'), 'Nord mine');
@@ -247,9 +250,10 @@ try {
   // the dirty switch
   await setValue($('[data-testid="custom-theme-color-accent-hex"]'), '#00ff00');
   await click($('[data-testid="scheme-card-light"]'));
-  const asked = /Discard your changes\?/.test(document.body.textContent);
-  await clickText('Cancel');
-  check('4. a tile clicked with unsaved changes asks first; Cancel keeps the scheme and the changes', asked && appTheme() === `custom-${id1}` && hex('accent') === '#00ff00' && !/Discard your changes\?/.test(document.body.textContent), JSON.stringify([asked, appTheme(), hex('accent')]));
+  // (the question is the editor's own unsaved-changes dialog, with what was asked for: a switch of scheme)
+  const asked = !!$('[data-testid="theme-editor-leave"]') && /Save your changes to the theme\?/.test(document.body.textContent) && !!$('[data-leave-for="scheme"]');
+  await click($('[data-testid="theme-editor-leave-keep"]'));
+  check('4. a tile clicked with unsaved changes asks first (save, discard or keep editing); Keep editing keeps the scheme and the changes', asked && appTheme() === `custom-${id1}` && hex('accent') === '#00ff00' && !$('[data-testid="theme-editor-leave"]'), JSON.stringify([asked, appTheme(), hex('accent')]));
   await click($('[data-testid="scheme-card-light"]'));
   await clickText('Discard and switch');
   check('4. "Discard and switch" applies Light and refills Customize from it; the theme kept its saved accent', appTheme() === 'light' && nameValue() === 'Light (custom)' && $('[data-testid="custom-theme-reset"]').disabled && stored()[1].colors.accent === '#ff8800' && !document.documentElement.classList.contains('dark'), JSON.stringify([appTheme(), nameValue()]));

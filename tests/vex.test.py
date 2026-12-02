@@ -212,11 +212,11 @@ try:
     krb = [d for d in decisions if any('krb5-libs@' in c for c in d.get('components') or [])]
     rpmd = [d for d in decisions if d['id'] in ('CVE-2026-84837', 'CVE-2026-78367')]
     na = [d for d in krb + rpmd if d['status'] == 'not_affected']; fx = [d for d in krb + rpmd if d['status'] == 'fixed']
-    check('krb5-libs RHSA-2026:99715 (19 CVEs) and rpm RHSA-2026:99593 (2 CVEs): not_affected before 4.4.5 with a reason each, fixed from 4.4.5 with the builds SECURITY_LANE_EVRS pins',
+    check('krb5-libs RHSA-2026:99715 (19 CVEs) and rpm RHSA-2026:99593 (2 CVEs): not_affected before 4.4.5 with a reason each, fixed from 4.4.5 with the builds the image is held to (SECURITY_LANE_EVRS while the lane raised them, LANE_BASE_EVRS since the base carries them)',
           len(na) == 21 and len(fx) == 21 and sorted(d['id'] for d in na) == sorted(d['id'] for d in fx)
           and all(d.get('versions') == ['<4.4.5'] and d['justification'] in ('vulnerable_code_not_in_execute_path', 'vulnerable_code_not_present') and len(d.get('impact') or '') > 80 for d in na)
           and all(d.get('versions') == ['>=4.4.5'] and any(b in ' '.join(d['components']) for b in ('1.21.1-10.el9_9.2', '4.16.1.3-43.el9_9')) for d in fx)
-          and all(b in (re.search(r'^ARG SECURITY_LANE_EVRS="([^"]*)"$', containerfile, re.M) or [None, ''])[1].split() for b in ('krb5-libs-1.21.1-10.el9_9.2', 'rpm-4.16.1.3-43.el9_9', 'rpm-libs-4.16.1.3-43.el9_9')),
+          and all(b in ((re.search(r'^ARG SECURITY_LANE_EVRS="([^"]*)"$', containerfile, re.M) or [None, ''])[1] + ' ' + (re.search(r'^ARG LANE_BASE_EVRS="([^"]*)"$', containerfile, re.M) or [None, ''])[1]).split() for b in ('krb5-libs-1.21.1-10.el9_9.2', 'rpm-4.16.1.3-43.el9_9', 'rpm-libs-4.16.1.3-43.el9_9')),
           [(d['id'], d['status'], d.get('versions')) for d in krb + rpmd][:6])
     caddyfile = open(os.path.join(REPO, 'deploy', 'Caddyfile')).read()
     jose3 = [d for d in decisions if any('go-jose/go-jose/v3@' in c for c in d.get('components') or [])]

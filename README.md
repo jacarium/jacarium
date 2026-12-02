@@ -221,9 +221,11 @@ Get it from the [latest release](https://github.com/jacarium/jacarium/releases/l
 - **Intel Macs**: there is no desktop download (a library the AI document
   search needs is only built for Apple silicon); use a self-hosted Jacarium
   in your browser instead.
-- **macOS**: the app isn't signed by Apple yet, so the first time macOS says
-  it can't be opened. Open **System Settings > Privacy & Security** and click
-  **Open Anyway** next to Jacarium.
+- **macOS**: the app isn't signed with an Apple Developer ID yet, so the
+  first time macOS says "Apple could not verify "Jacarium" is free of
+  malware". Click **Done**, open **System Settings > Privacy & Security**
+  and click **Open Anyway** next to Jacarium - once per installed version.
+  More in [docs/DESKTOP.md](docs/DESKTOP.md#opening-the-app-on-macos).
 - **Linux**: make the AppImage executable (`chmod +x Jacarium-*.AppImage`)
   and run it, or install the package: `sudo apt install ./jacarium_*.deb`
   (Debian, Ubuntu) or `sudo dnf install ./jacarium-*.rpm` (Fedora, RHEL) -

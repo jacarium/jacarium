@@ -83,7 +83,12 @@ _locks_guard = threading.Lock()
 
 
 class SyncError(ValueError):
-    pass
+    """A change that cannot be applied. `code` and `extra` travel in its result (a client can act on them)."""
+
+    def __init__(self, message, code=None, **extra):
+        super().__init__(message)
+        self.code = code
+        self.extra = extra
 
 
 def _lock_for(path):
@@ -223,7 +228,11 @@ class SyncStore:
                 try:
                     results.append(self._apply_one(change, device, now))
                 except SyncError as exc:
-                    results.append({'status': 'error', 'error': str(exc)})
+                    result = {'status': 'error', 'error': str(exc)}
+                    if exc.code:
+                        result['code'] = exc.code
+                        result.update(exc.extra)
+                    results.append(result)
         return results
 
     def _apply_one(self, change, device, now):
@@ -239,7 +248,8 @@ class SyncStore:
             raise SyncError('body must be an object')
         body_text = None if deleted else json.dumps(body, separators=(',', ':'))
         if body_text is not None and len(body_text) > MAX_BODY_BYTES:
-            raise SyncError('record is too large')
+            # (said with its numbers: the device keeps the record to itself and stops sending it)
+            raise SyncError('record is too large', code='RECORD_TOO_LARGE', limit=MAX_BODY_BYTES, size=len(body_text))
         try:
             base_rev = int(change.get('baseRev') or 0)
         except (TypeError, ValueError):

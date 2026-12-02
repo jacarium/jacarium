@@ -46,8 +46,14 @@ function editorDocumentProp() {
   // The DOM node's fiber pointer can lag one commit behind when a render
   // didn't touch the textarea host fiber itself, so props-only updates (e.g.
   // a refreshed `document` object) may only be visible on the OTHER fiber
-  // tree. Walk up to the HostRoot to learn which tree is current, then read
-  // the DocumentEditor's props from that tree.
+  // tree. Which of the DocumentEditor's two fibers is the current one cannot
+  // be told by walking UP from the host: `return` pointers of a fiber that a
+  // render bailed out on may lead into either tree (the walk reached the
+  // current root from the stale fiber once the editor sat under a
+  // conditional, hideable surface, and this probe then reported the previous
+  // `document`). So find the root going up, and then the fiber going DOWN
+  // from root.current - `child`/`sibling` pointers of the current tree only
+  // ever lead to current fibers.
   let docFiber = null;
   let fiber = host[key];
   let top = fiber;
@@ -59,9 +65,16 @@ function editorDocumentProp() {
     fiber = fiber.return;
   }
   if (!docFiber) return { error: 'DocumentEditor fiber not found' };
-  const walkedTreeIsCurrent = !top.stateNode || top.stateNode.current === top;
-  const props = (walkedTreeIsCurrent ? docFiber.memoizedProps : docFiber.alternate?.memoizedProps)
-    || docFiber.memoizedProps || {};
+  const rootFiber = top.stateNode && top.stateNode.current ? top.stateNode.current : top;
+  let current = null;
+  const stack = [rootFiber];
+  while (stack.length && !current) {
+    const f = stack.pop();
+    if (f === docFiber || f === docFiber.alternate) { current = f; break; }
+    if (f.sibling) stack.push(f.sibling);
+    if (f.child) stack.push(f.child);
+  }
+  const props = (current || docFiber).memoizedProps || {};
   const d = props.document || null;
   return {
     documentId: props.documentId ?? null,

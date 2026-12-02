@@ -565,6 +565,74 @@ class JournalctlParser(LogParser):
         return list(self.parse_entries_streaming(filepath, start_date, end_date))
 
 
+# ---- Kubernetes pod logs (var/log/pods) -------------------------------------------------------------------------
+#
+# The kubelet keeps a directory per pod, a directory per container in it and a numbered file per run of the container:
+#     var/log/pods/<namespace>_<pod>_<uid>/<container>/<N>.log
+# and rotates a file to <N>.log.<YYYYMMDD-HHMMSS>, older rotations compressed (.gz). A pod's name holds no underscore
+# and the uid is the last "_" piece. var/log/containers/<pod>_<namespace>_<container>-<id>.log are symlinks to them.
+# Every line is in the CRI format:
+#     <RFC 3339 time, nanoseconds> <stdout|stderr> <F|P> <message>
+# P ("partial"): the runtime cut a long line here, and the next line of the same stream goes on with it, up to the
+# piece marked F ("full").
+POD_LOG_GROUP = 'Pod logs (var/log/pods)'
+_POD_LOG_FILE_RE = re.compile(r'^\d+\.log(?:\.\d{8}-\d{6})?(?:\.gz)?$')
+_CRI_LINE_RE = re.compile(r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:[.,](\d+))?(?:Z|[+-]\d{2}:?\d{2})?\s+(stdout|stderr)\s+([FP])(?:\s(.*))?$')
+_CRI_MAX_LINE_BYTES = 1 << 20     # a line is read at most this much at a time (a longer one is not a CRI line)
+_CRI_MAX_ENTRY_CHARS = 1 << 20    # a message joined from partial lines keeps at most this many characters
+
+
+def pod_log_fields(filepath):
+    """{'namespace', 'pod', 'uid', 'container', 'file'} of a path .../pods/<namespace>_<pod>_<uid>/<container>/<file>,
+    or None when the path is not one (any other depth, a directory name without its three pieces)."""
+    parts = filepath.replace('\\', '/').split('/')
+    if len(parts) < 4 or parts[-4] != 'pods':
+        return None
+    head, sep, uid = parts[-3].rpartition('_')
+    namespace, sep2, pod = head.partition('_')
+    if not (sep and sep2 and namespace and pod and uid and parts[-2] and parts[-1]):
+        return None
+    return {'namespace': namespace, 'pod': pod, 'uid': uid, 'container': parts[-2], 'file': parts[-1]}
+
+
+def is_pod_log_file(filepath):
+    """A log file of a pod's container: <N>.log, a rotation of it (<N>.log.<stamp>), compressed or not."""
+    return bool(_POD_LOG_FILE_RE.match(filepath.replace('\\', '/').rsplit('/', 1)[-1])) and pod_log_fields(filepath) is not None
+
+
+def pod_log_name(fields):
+    """What the file list calls it: namespace / pod / container / file."""
+    return f"{fields['namespace']} / {fields['pod']} / {fields['container']} / {fields['file']}"
+
+
+def _cri_time(m):
+    """The time a CRI line states, without its zone (as every parser here gives it: the clock the line shows)."""
+    try:
+        frac = (m.group(7) or '')[:6]
+        return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)), int(m.group(6)),
+                        int(frac.ljust(6, '0')) if frac else 0)
+    except ValueError:
+        return None
+
+
+def _cri_lines(filepath):
+    """(line number, text) of a container log, compressed or not: read a line at a time (a line longer than
+    _CRI_MAX_LINE_BYTES comes in pieces, never whole in memory), undecodable bytes dropped."""
+    if filepath.endswith('.gz'):
+        import gzip
+        f = gzip.open(filepath, 'rb')
+    else:
+        f = open(filepath, 'rb')
+    with f:
+        number = 0
+        while True:
+            raw = f.readline(_CRI_MAX_LINE_BYTES)
+            if not raw:
+                return
+            number += 1
+            yield number, raw.decode('utf-8', 'ignore').rstrip('\r\n')
+
+
 class ContainerLogParser(LogParser):
     """Parser for container logs (Kubernetes/Podman format)"""
 
@@ -574,9 +642,11 @@ class ContainerLogParser(LogParser):
 
         # Kubernetes/Podman container logs have specific filename patterns:
         # - /var/log/containers/<pod>_<namespace>_<container>-<id>.log (has underscores)
-        # - /var/log/pods/<namespace>_<pod>_<uid>/<container>/0.log
+        # - /var/log/pods/<namespace>_<pod>_<uid>/<container>/0.log (and its rotations, see is_pod_log_file)
         #
         # OpenStack logs in /var/log/containers/nova/nova-api.log don't have this pattern
+        if is_pod_log_file(filepath):
+            return True
         if '/pods/' in filepath_lower:
             return filepath.endswith('.log')
         elif '/containers/' in filepath_lower:
@@ -591,10 +661,19 @@ class ContainerLogParser(LogParser):
         max_date = None
         total_lines = 0
 
-        # Pattern: 2025-11-07T09:25:56.458247673+00:00 stderr F ...
-        container_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+[+-]\d{2}:\d{2})\s')
-
         try:
+            if filepath.endswith('.gz'):
+                # a compressed rotation cannot be read from its end: one pass over it (they are small - the
+                # kubelet rotates at a few megabytes)
+                for total_lines, line in _cri_lines(filepath):
+                    match = _CRI_LINE_RE.match(line)
+                    ts = _cri_time(match) if match else None
+                    if ts is not None:
+                        if min_date is None:
+                            min_date = ts
+                        max_date = ts
+                return min_date, max_date, total_lines
+
             with open(filepath, 'rb') as f:
                 f.seek(0, 2)
                 file_size = f.tell()
@@ -610,36 +689,29 @@ class ContainerLogParser(LogParser):
                 total_lines = int(file_size / avg_line_length)
 
             # Read first 1000 lines
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-                for i, line in enumerate(f):
-                    if i >= 1000:
-                        break
-
-                    match = container_pattern.match(line)
-                    if match and min_date is None:
-                        timestamp_str = match.group(1)
-                        # Convert to timezone-naive UTC for consistency with other parsers
-                        min_date = datetime.fromisoformat(timestamp_str).replace(tzinfo=None)
-                        break
+            for i, line in _cri_lines(filepath):
+                if i > 1000:
+                    break
+                match = _CRI_LINE_RE.match(line)
+                ts = _cri_time(match) if match else None
+                if ts is not None:
+                    min_date = ts
+                    break
 
             # Read last 1000 lines
             with open(filepath, 'rb') as f:
                 seek_pos = max(0, file_size - 200000)
                 f.seek(seek_pos)
-                f.readline()
+                if seek_pos:
+                    f.readline()
                 tail_lines = f.readlines()
 
             for line_bytes in reversed(tail_lines[-1000:]):
-                try:
-                    line = line_bytes.decode('utf-8', errors='ignore')
-                    match = container_pattern.match(line)
-                    if match and max_date is None:
-                        timestamp_str = match.group(1)
-                        # Convert to timezone-naive UTC for consistency with other parsers
-                        max_date = datetime.fromisoformat(timestamp_str).replace(tzinfo=None)
-                        break
-                except Exception as parse_err:
-                    pass
+                match = _CRI_LINE_RE.match(line_bytes.decode('utf-8', errors='ignore').rstrip('\r\n'))
+                ts = _cri_time(match) if match else None
+                if ts is not None:
+                    max_date = ts
+                    break
 
         except Exception as e:
             print(f"Failed to extract date range from container log {filepath}: {e}")
@@ -648,113 +720,114 @@ class ContainerLogParser(LogParser):
 
         return min_date, max_date, total_lines
 
-    def parse_entries(self, filepath, start_date, end_date):
-        """Parse container log entries within date range"""
-        entries = []
-
-        # Pattern: TIMESTAMP STREAM FLAGS MESSAGE
-        # Example: 2025-11-07T09:25:56.458247673+00:00 stderr F 2025-11-07T09:25:56.458200Z ERROR ...
-        container_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+[+-]\d{2}:\d{2})\s+(stdout|stderr)\s+([FP])\s+(.*)$')
-
-        try:
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-                lines = f.readlines()
-        except Exception as e:
-            print(f"Failed to read {filepath}: {e}")
-            return entries
-
-        # Extract pod and container names from filepath
-        # Kubernetes format: /var/log/containers/<pod-name>_<namespace>_<container-name>-<container-id>.log
-        # Example (synthetic): web-5d8f7c9b4-abcde_default_web-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.log
+    @staticmethod
+    def _names(filepath):
+        """(what the Host column shows, the container's name) for a container log's path."""
+        fields = pod_log_fields(filepath)
+        if fields:
+            # var/log/pods/<namespace>_<pod>_<uid>/<container>/<N>.log: the pod as the must-gather viewer names it
+            return f"{fields['namespace']}/{fields['pod']}", fields['container']
 
         pod_name = ''
         container_name = ''
-
         filename = filepath.split('/')[-1].replace('.log', '')
 
         if '/pods/' in filepath:
-            # For /var/log/pods/namespace_podname_uid/container/0.log
+            # a pods path of another shape: the directory above the file is the container's
             parts = filepath.split('/')
             if len(parts) >= 2:
                 container_name = parts[-2]
-                # Try to extract pod from parent directory
                 if len(parts) >= 3:
-                    parent = parts[-3]
-                    # Format: namespace_podname_uid
-                    pod_parts = parent.split('_')
+                    pod_parts = parts[-3].split('_')
                     if len(pod_parts) >= 2:
-                        pod_name = pod_parts[1]  # podname
+                        pod_name = pod_parts[1]
         else:
             # For /var/log/containers/<pod>_<namespace>_<container>-<id>.log
-            # Split by underscore to get: [pod_name, namespace, container-id]
+            # Example (synthetic): web-5d8f7c9b4-abcde_default_web-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.log
             parts = filename.split('_')
             if len(parts) >= 3:
                 pod_name = parts[0]
                 # Third part is container-hash, extract just container name before the hash
                 container_part = parts[2]
                 # Remove the container ID (long hex hash after last dash)
-                # Format: containername-<64-char-hex-id>
                 dash_parts = container_part.split('-')
-                if len(dash_parts) >= 2:
-                    # Check if last part is a long hex string (container ID)
-                    if len(dash_parts[-1]) > 40 and all(c in '0123456789abcdef' for c in dash_parts[-1]):
-                        # Remove the hash, keep everything before it
-                        container_name = '-'.join(dash_parts[:-1])
-                    else:
-                        container_name = container_part
+                if len(dash_parts) >= 2 and len(dash_parts[-1]) > 40 and all(c in '0123456789abcdef' for c in dash_parts[-1]):
+                    container_name = '-'.join(dash_parts[:-1])
                 else:
                     container_name = container_part
             else:
                 # Fallback: use filename as-is
                 container_name = filename
+        return pod_name, container_name
 
-        for line_num, line in enumerate(lines, 1):
-            # Sanitize line to remove non-printable characters
-            line = ''.join(c if c.isprintable() or c in '\n\t ' else ' ' for c in line)
+    def parse_entries(self, filepath, start_date, end_date):
+        """Parse container log entries within date range"""
+        try:
+            return list(self.parse_entries_streaming(filepath, start_date, end_date))
+        except Exception as e:
+            print(f"Failed to read {filepath}: {e}")
+            return []
 
-            match = container_pattern.match(line.strip())
-            if not match:
-                continue
+    def parse_entries_streaming(self, filepath, start_date, end_date):
+        """The entries of a container log within the date range, one at a time, the file read a line at a time.
 
-            try:
-                timestamp_str_full = match.group(1)
-                stream = match.group(2)  # stdout or stderr
-                flags = match.group(3)   # F (full) or P (partial)
-                message = match.group(4)
+        A line the runtime cut (P) and the pieces that follow it on the same stream, up to the one marked F, are ONE
+        entry: its number and its time are the first piece's, its message the pieces joined - so a search finds a
+        phrase that sits across a cut, and a long line counts once. stdout and stderr are joined each on their own
+        (their lines interleave). A piece without its end (the file stops, or was rotated, mid-line) is an entry too.
+        """
+        host, container_name = self._names(filepath)
+        open_parts = {}    # stream -> [line number, time, [pieces], characters kept]
 
-                # Convert to timezone-naive UTC for consistency with other parsers
-                timestamp_obj = datetime.fromisoformat(timestamp_str_full).replace(tzinfo=None)
-            except Exception as e:
-                # Skip malformed lines
-                continue
-
+        def entry_of(part, stream):
+            line_num, timestamp_obj, pieces, _ = part
             # Check date range
             if start_date and timestamp_obj < start_date:
-                continue
+                return None
             if end_date and timestamp_obj > end_date:
-                continue
-
-            # the level the message states (classify_severity: the same rules for every parser)
-            severity = classify_severity(message)
-
-            # Format timestamp to match other parsers
-            timestamp_str = timestamp_obj.strftime("%b %d %H:%M:%S")
-
-            entry = {
+                return None
+            message = pieces[0] if len(pieces) == 1 else ''.join(pieces)
+            return {
                 'line_number': line_num,
-                'timestamp': timestamp_str,
+                # Format timestamp to match other parsers
+                'timestamp': timestamp_obj.strftime("%b %d %H:%M:%S"),
                 'timestamp_obj': timestamp_obj.isoformat(),
-                'hostname': pod_name,
+                'hostname': host,
                 'process': f"{container_name}[{stream}]",
                 'pid': '',
-                'severity': severity,
+                # the level the message states (classify_severity: the same rules for every parser)
+                'severity': classify_severity(message),
                 'message': message,
                 'issues': []
             }
 
-            entries.append(entry)
+        for line_num, line in _cri_lines(filepath):
+            match = _CRI_LINE_RE.match(line)
+            if not match:
+                continue
+            timestamp_obj = _cri_time(match)
+            if timestamp_obj is None:
+                continue  # Skip malformed lines
+            stream = match.group(8)  # stdout or stderr
+            text = _sanitize(match.group(10) or '')
+            part = open_parts.pop(stream, None)
+            if part is None:
+                part = [line_num, timestamp_obj, [text], len(text)]
+            elif part[3] < _CRI_MAX_ENTRY_CHARS:
+                text = text[:_CRI_MAX_ENTRY_CHARS - part[3]]
+                part[2].append(text)
+                part[3] += len(text)
+            if match.group(9) == 'P':   # P (partial): the line goes on
+                open_parts[stream] = part
+                continue
+            entry = entry_of(part, stream)
+            if entry:
+                yield entry
 
-        return entries
+        for stream, part in sorted(open_parts.items(), key=lambda kv: kv[1][0]):
+            entry = entry_of(part, stream)
+            if entry:
+                yield entry
 
 
 class OVSLogParser(LogParser):
@@ -2180,31 +2253,58 @@ def _parse(directory):
                         'type': 'journal'
                     })
 
-    # 2. Application logs: find all .log files
+    # 2. Application logs: find all .log files, and the pods' container logs (var/log/pods, with their rotations)
     var_log_path = os.path.join(directory, "var/log")
     if os.path.exists(var_log_path):
+        report_root = os.path.realpath(directory)
+        found = []
         for root, dirs, files in os.walk(var_log_path):
             for file in files:
-                if file.endswith('.log') or file.endswith('.log.1') or file.endswith('.log.2'):
-                    full_path = os.path.join(root, file)
-                    rel_path = os.path.relpath(full_path, var_log_path)
+                full_path = os.path.join(root, file)
+                if file.endswith('.log') or file.endswith('.log.1') or file.endswith('.log.2') or is_pod_log_file(full_path):
+                    found.append((full_path, os.path.relpath(full_path, var_log_path)))
 
-                    file_size = _readable_file_size(full_path)
-                    if file_size is None:
-                        print(f"[Log Viewer] Skipping unreadable log file: {full_path}")
-                        unavailable_logs.append({
-                            'name': rel_path,
-                            'path': full_path,
-                            'type': 'application'
-                        })
-                        continue
+        # A file is listed once. var/log/containers/*.log are symlinks to the pods' files: where the report holds
+        # the file itself, the link is not a second log (the file's own entry stands, under its pod); two links to
+        # one file are one log too.
+        own_files = {os.path.realpath(full_path) for full_path, _ in found if not os.path.islink(full_path)}
+        linked = set()
+        pod_logs = []
+        pod_logs_unavailable = []
+        for full_path, rel_path in found:
+            real_path = os.path.realpath(full_path)
+            inside = real_path == report_root or real_path.startswith(report_root + os.sep)
+            is_link = os.path.islink(full_path)
+            if is_link and inside and (real_path in own_files or real_path in linked):
+                continue
+            if is_link and inside and os.path.isfile(full_path):
+                linked.add(real_path)
 
-                    available_logs.append({
-                        'name': rel_path,
-                        'path': full_path,
-                        'size': file_size,
-                        'type': 'application'
-                    })
+            fields = pod_log_fields(full_path) if is_pod_log_file(full_path) else None
+            entry = {'name': pod_log_name(fields) if fields else rel_path, 'path': full_path, 'type': 'application'}
+            if fields:
+                # (wrap_name: the list shows the whole name on as many lines as it takes - its end tells the files apart)
+                entry.update(group=POD_LOG_GROUP, namespace=fields['namespace'], pod=fields['pod'], container=fields['container'], wrap_name=True)
+
+            # Nothing outside the report is read: a link (or a directory on the way) that leads out of it is
+            # listed as unavailable, like a link that leads nowhere.
+            file_size = _readable_file_size(full_path) if inside else None
+            if file_size is None:
+                print(f"[Log Viewer] Skipping {'unreadable log file' if inside else 'log file outside the report'}: {full_path}")
+                (pod_logs_unavailable if fields else unavailable_logs).append(entry)
+                continue
+
+            entry['size'] = file_size
+            (pod_logs if fields else available_logs).append(entry)
+
+        # the pods' logs after the others, under their own heading: by namespace, pod, container, then the file
+        # (0.log, 0.log.<stamp>, 1.log, ...)
+        def pod_order(e):
+            file = e['path'].rsplit(os.sep, 1)[-1]
+            number = file.split('.', 1)[0]
+            return (e['namespace'], e['pod'], e['container'], int(number) if number.isdigit() else 0, file)
+        available_logs.extend(sorted(pod_logs, key=pod_order))
+        unavailable_logs.extend(sorted(pod_logs_unavailable, key=pod_order))
 
     result['available_logs'] = available_logs
     result['unavailable_logs'] = unavailable_logs

@@ -91,7 +91,7 @@ const snapshot = () => page.evaluate(`(() => {
   const r = view.scrollDOM.getBoundingClientRect();
   const onScreen = lines.filter((el) => { const b = el.getBoundingClientRect(); return b.bottom > r.top && b.top < r.bottom; });
   const codeText = onScreen.filter((el) => /^(# section \d|echo "section|export COUNT_|ls -la)/.test(el.textContent));
-  const tinted = codeText.filter((el) => el.classList.contains('cm-code-block') && getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)');
+  const tinted = codeText.filter((el) => el.classList.contains('cm-code-block') && getComputedStyle(el).backgroundImage !== 'none');
   const labels = onScreen.filter((el) => el.querySelector('.cm-code-info')).length;
   const coloured = onScreen.filter((el) => el.querySelector('[class*="hljs-"]')).length;
   return { top, scrollTop, onScreen: onScreen.length, codeText: codeText.length, tinted: tinted.length, labels, coloured };

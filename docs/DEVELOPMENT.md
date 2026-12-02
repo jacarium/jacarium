@@ -19,6 +19,17 @@ One script per task, each with `--help`:
 ./tests/run-all.sh                # every test
 ```
 
+A macOS build is ad-hoc signed as a whole bundle: package.json sets
+`build.mac.identity` to null (electron-builder never looks in a keychain
+for an identity) and the `afterPack` hook `scripts/mac-adhoc-sign.cjs`
+signs every binary and nested bundle inside-out with `codesign --sign -`,
+then fails the build if the app does not verify. No certificate, keychain
+or network is involved, and no hardened runtime (that belongs with
+Developer ID signing and notarization, which need an Apple Developer
+account). `node scripts/mac-adhoc-sign.cjs verify <app, dmg or zip>` checks
+a result, as the release workflow does; `tests/macos-codesign.test.mjs`
+checks the app under dist-electron.
+
 `npm run build` (scripts/build-ui.sh) builds the UI alone; `npm run
 electron:build:full` builds backend, UI and the package for this machine.
 The shell scripts share `scripts/lib.sh` and pass `shellcheck`

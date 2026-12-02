@@ -51,7 +51,7 @@ export function stateKey(table, key) {
 }
 
 /** A comparable form of a row (Dates as ISO strings, key order fixed; Blobs by size+type). */
-function serialize(row) {
+export function serialize(row) {
   return JSON.stringify(row, (key, value) => {
     if (value instanceof Date) return value.toISOString();
     if (typeof Blob !== 'undefined' && value instanceof Blob) return `blob:${value.type}:${value.size}`;
@@ -60,6 +60,60 @@ function serialize(row) {
     }
     return value;
   });
+}
+
+/* ---- has a write changed the row? ----
+ *
+ * "Changed" is: the row's comparable form (serialize) is not what it was. Comparing those forms meant writing
+ * the whole row out twice on every write - for a long document, its megabytes of text turned into megabytes of
+ * JSON before the save and again after it, on every autosave (90 ms of each keystroke's save on a 48 MB
+ * document). A row's comparable form is its fields' forms, key by key in a fixed order - so two rows have the
+ * same form exactly when every field has: a snapshot keeps each field's form, and a field that is a string
+ * (a document's text) is its own form, kept as the string it is and compared as one. Nothing is written out for
+ * it. Every other field - a date, a number, a list, an object, a blob - is written out as before, alone
+ * ({ v: value }: a value JSON leaves out, such as undefined, is then the same as a field that is not there, as it
+ * is in the row's own form).
+ *
+ * The answer is the one comparing serialize(before) with serialize(after) gives, for every pair of rows
+ * (tests/sync-tracker-changes.test.mjs compares the two on thousands of generated pairs).
+ */
+const isPlainRow = (row) => !!row && typeof row === 'object' && !Array.isArray(row) && Object.getPrototypeOf(row) === Object.prototype;
+const ABSENT = '{}';   // serialize({ v: undefined }): the field is not in the row's form
+
+/** What a row is compared by later (taken at once: nothing of it changes if the row object does). */
+export function snapshotRow(row) {
+  if (!isPlainRow(row)) return { whole: serialize(row), text: null, other: null };
+  const text = new Map();    // field -> the string it holds
+  const other = new Map();   // field -> its form, written out
+  for (const key of Object.keys(row)) {
+    const value = row[key];
+    if (typeof value === 'string') text.set(key, value);
+    else if (value !== undefined) other.set(key, serialize({ v: value }));
+  }
+  return { whole: null, text, other };
+}
+
+const formOf = (snapshot, key) => {
+  if (snapshot.other.has(key)) return snapshot.other.get(key);
+  if (snapshot.text.has(key)) return serialize({ v: snapshot.text.get(key) });
+  return ABSENT;
+};
+
+/** Do two snapshots stand for rows with the same comparable form? */
+export function sameSnapshot(a, b) {
+  if (!a || !b) return false;
+  if (a.whole !== null || b.whole !== null) {
+    // (a row that is not a plain object - no table has one: by its whole form, as before; a snapshot by fields
+    // is written out as the row's form is - its fields in key order, those JSON leaves out left out)
+    const whole = (s) => (s.whole !== null ? s.whole : `{${[...new Set([...s.text.keys(), ...s.other.keys()])].sort().filter((k) => formOf(s, k) !== ABSENT).map((k) => `${JSON.stringify(k)}:${formOf(s, k).slice(5, -1)}`).join(',')}}`);
+    return whole(a) === whole(b);
+  }
+  for (const key of new Set([...a.text.keys(), ...a.other.keys(), ...b.text.keys(), ...b.other.keys()])) {
+    // two strings: the same form exactly when they are the same string
+    if (a.text.has(key) && b.text.has(key)) { if (a.text.get(key) !== b.text.get(key)) return false; continue; }
+    if (formOf(a, key) !== formOf(b, key)) return false;
+  }
+  return true;
 }
 
 const installed = new WeakSet();
@@ -138,7 +192,7 @@ export function installSyncTracker(database) {
                   else if (req.type === 'put' && Array.isArray(req.keys)) priorKeys = req.keys;
                   if (priorKeys.length) {
                     const rows = await table.getMany({ trans: req.trans, keys: priorKeys });
-                    rows.forEach((row, i) => { if (row) before.set(JSON.stringify(priorKeys[i]), serialize(row)); });
+                    rows.forEach((row, i) => { if (row) before.set(JSON.stringify(priorKeys[i]), snapshotRow(row)); });
                   }
                 } catch {
                   before = new Map();
@@ -155,7 +209,7 @@ export function installSyncTracker(database) {
                   }
                   if (keys.length) {
                     const rows = await table.getMany({ trans: req.trans, keys });
-                    const changed = rows.filter((row, i) => row && before.get(JSON.stringify(keys[i])) !== serialize(row));
+                    const changed = rows.filter((row, i) => row && !sameSnapshot(before.get(JSON.stringify(keys[i])), snapshotRow(row)));
                     await markDirty(req.trans, changed, false);
                   }
                 } catch (error) {
