@@ -1,11 +1,21 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { BookTemplate, ChevronRight, Menu, X, CheckSquare } from 'lucide-react';
+import { BookTemplate, ChevronRight } from 'lucide-react';
+import SidebarHeader from '../../common/sidebar/SidebarHeader';
+import { useLongPress } from '../../../hooks/useLongPress';
+import { multiSelectClick, visibleOrder } from '../../../utils/multiSelect';
 import { useImportFlow } from '../../../hooks/useImportFlow';
 import { usePopupPosition } from '../../../hooks/usePopupPosition.js';
+import ViewMenu from './storage/ViewMenu';
 import ImportFlow from '../../common/ImportFlow';
 import { EmptyState } from '../../ui';
 import { MenuItemIcon } from '../../common/menus/MenuItemIcon';
 import RowMenuButton from '../../mobile/RowMenuButton';
+
+/** A template's row: a finger held on it (a phone) starts selecting, or opens the selection's menu. */
+function TemplateRow({ onLongPress, children, ...props }) {
+  const press = useLongPress(onLongPress);
+  return <div {...props} {...press}>{children}</div>;
+}
 
 export default function TemplateSidebar({
   templates = [],
@@ -20,18 +30,23 @@ export default function TemplateSidebar({
   selectedTemplates = [],
   onToggleTemplateSelection,
   onToggleSelectionMode,
+  onSelectionChange,       // (ids): the selection is now these templates (selecting starts if it had not)
+  onExitSelection,         // selecting ends
   onTemplateContextMenu,
   onCategoryContextMenu,
   isCollapsed = false,
   onCollapsedChange,
+  // which sections the Documents sidebar shows (the View submenu of this section's menu too)
+  view = null,
 }) {
   const [showMenu, setShowMenu] = useState(false);
+  const [selectAnchor, setSelectAnchor] = useState(null);   // the row a Shift-click range starts from
   const [menuPosition, setMenuPosition] = useState({ top: 0, right: 0 });
   const menuRef = useRef(null);
   const dropdownMenuRef = useRef(null);
   // the Templates menu under its button: inside the window, above the button when there is no room below, right-aligned
   // (the shared popup placement, from the menu's real size)
-  usePopupPosition(dropdownMenuRef, { open: showMenu, anchor: () => (menuRef.current ? menuRef.current.getBoundingClientRect() : null), side: 'below', align: 'end', gap: 4 });
+  usePopupPosition(dropdownMenuRef, { open: showMenu, anchor: () => (menuRef.current?.querySelector('button[aria-label="Menu"]')?.getBoundingClientRect() || null), side: 'below', align: 'end', gap: 4 });
 
   // Import flow hook
   const importFlow = useImportFlow({
@@ -107,39 +122,15 @@ export default function TemplateSidebar({
 
   return (
     <div className="flex flex-col h-full overflow-hidden border-t border-os-border bg-os-card">
-      {/* Header */}
-      <div className="p-4 border-b border-os-border bg-os-card shrink-0">
-        <div className="flex items-center justify-between gap-2">
-          <button
-            onClick={() => onCollapsedChange?.(!isCollapsed)}
-            className="flex items-center gap-2 min-w-0 flex-1 hover:bg-os-card-secondary transition-colors px-2 py-1 rounded-none"
-          >
-            <ChevronRight size={16} className={`text-os-text-secondary shrink-0 transition-transform ${isCollapsed ?'':'rotate-90'}`} />
-            <span className="text-sm font-text font-semibold text-os-text-primary uppercase tracking-wide truncate">
-              Templates
-            </span>
-          </button>
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              onClick={onToggleSelectionMode}
-              className={`p-1.5 transition-colors ${
- selectionMode
- ?'btn-selected'
- :'hover:bg-os-card-secondary'
- }`}
-              title={selectionMode ? 'Exit selection mode' : 'Select multiple'}
-            >
-              {selectionMode ? <X size={16} /> : <CheckSquare size={16} className="text-os-text-secondary" />}
-            </button>
-            <div className="relative" ref={menuRef}>
-              <button
-                onClick={handleMenuClick}
-                className="p-1.5 hover:bg-os-card-secondary rounded-sm transition-colors"
-                title="Template menu"
-              >
-                <Menu size={16} className="text-os-text-secondary" />
-              </button>
-
+      {/* Header: the sidebar's one section header (SidebarHeader), as Documents and Files */}
+      <div ref={menuRef} className="shrink-0">
+        <SidebarHeader
+          title="Templates"
+          testId="templates-header"
+          collapsed={isCollapsed}
+          onToggleCollapsed={() => onCollapsedChange?.(!isCollapsed)}
+          onMenuClick={handleMenuClick}
+        />
               {/* Dropdown Menu */}
               {showMenu && (
                 <div
@@ -175,16 +166,34 @@ export default function TemplateSidebar({
                     <MenuItemIcon action="export" />
                     Export All
                   </button>
+                  <div className="border-t border-os-border my-1" />
+                  {/* selecting several templates: their actions are in the selection's context menu */}
+                  <button
+                    onClick={() => {
+                      setShowMenu(false);
+                      onToggleSelectionMode?.();
+                    }}
+                    className="w-full px-4 py-2 text-left text-sm hover:bg-os-card-secondary flex items-center gap-2"
+                    data-testid="templates-select-multiple"
+                  >
+                    <MenuItemIcon action="selectMultiple" />
+                    {selectionMode ? 'Cancel selection' : 'Select multiple'}
+                  </button>
+                  {view && <div className="border-t border-os-border my-1" />}
+                  <ViewMenu view={view} onDone={() => setShowMenu(false)} />
                 </div>
               )}
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* Template List */}
       {!isCollapsed && (
-      <div className="py-2 flex-1 overflow-y-auto bg-os-card">
+      <div
+        className="py-2 flex-1 overflow-y-auto bg-os-card"
+        data-select-scope="templates"
+        data-testid="templates-list"
+        // (while selecting, a plain click on the empty area ends it)
+        onClick={(e) => { if (selectionMode && e.target === e.currentTarget) onExitSelection?.(); }}
+      >
         {categories.length === 0 ? (
           <EmptyState compact icon={BookTemplate} title="No templates yet" description="Create your first template" />
         ) : (
@@ -224,14 +233,30 @@ export default function TemplateSidebar({
                     {categoryTemplates.map(template => {
                       const isSelected = selectedTemplates.includes(template.id);
                       return (
-                        <div
+                        <TemplateRow
                           key={template.id}
-                          onClick={() => {
-                            if (selectionMode) {
+                          data-item-id={template.id}
+                          data-multi-selected={selectionMode && isSelected ? 'true' : undefined}
+                          data-drawer-keep={selectionMode ? 'true' : undefined}
+                          data-testid="template-row"
+                          // Cmd / Ctrl-click toggles a row, Shift-click selects a range (either starts selecting);
+                          // while selecting a plain click toggles; otherwise the click is the template's own
+                          onClick={(e) => {
+                            const next = onSelectionChange ? multiSelectClick({ event: e, id: template.id, selected: selectionMode ? selectedTemplates : [], selecting: selectionMode, anchor: selectionMode ? selectAnchor : null, order: () => visibleOrder(e.currentTarget) }) : null;
+                            if (next) {
+                              setSelectAnchor(next.anchor);
+                              onSelectionChange(next.selected);
+                            } else if (selectionMode) {
                               onToggleTemplateSelection?.(template.id);
                             } else {
                               onLoadTemplate?.(template);
                             }
+                          }}
+                          // a phone: a long press starts selecting with that row; on a selected row it opens the selection's menu
+                          onLongPress={(point) => {
+                            if (selectionMode && isSelected) { onTemplateContextMenu?.(point, template); return; }
+                            setSelectAnchor(template.id);
+                            onSelectionChange?.(selectionMode ? [...selectedTemplates, template.id] : [template.id]);
                           }}
                           onContextMenu={(e) => onTemplateContextMenu?.(e, template)}
                           className={`px-3 py-2 ml-3 transition-colors group ${
@@ -248,6 +273,8 @@ export default function TemplateSidebar({
                                 type="checkbox"
                                 checked={isSelected}
                                 onChange={() => onToggleTemplateSelection?.(template.id)}
+                                aria-label={`Select ${template.name}`}
+                                data-testid="row-select"
                                 className="shrink-0"
                                 onClick={(e) => e.stopPropagation()}
                               />
@@ -276,7 +303,7 @@ export default function TemplateSidebar({
                               )}
                             </div>
                           </div>
-                        </div>
+                        </TemplateRow>
                       );
                     })}
                   </div>

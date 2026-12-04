@@ -137,8 +137,23 @@ and works offline by default.
   templates, diagrams, GitHub-style callouts (`> [!NOTE]`, `> [!WARNING]`),
   links between documents that survive renames (`[[doc:...]]`, picked by
   title) and export to Markdown, ZIP, JSON or PDF (PDF in the desktop app).
+  A document can be previewed beside its editor (right-click its tab >
+  Preview in Right Pane), and very large documents, up to about two million
+  lines, stay usable.
+- **Files** (desktop app): a folder on your disk as a second library beside
+  Documents, with an IDE-style tree, text files in a code mode, viewers for
+  images, PDFs and audio, and Find in Files across both libraries. See
+  [Files and running code](#files-and-running-code-desktop-app).
+- **Run** (desktop app): run a code file, or a fenced code block of a
+  Markdown document, and read the output under the editor; an integrated
+  terminal sits in the same panel.
 - **Diagnostics**: open an sosreport and read processes, CPU and memory as
-  charts, plus Kubernetes diagnostics.
+  charts, with a Log Viewer for the journal and the pod logs under
+  `var/log/pods`; plus Kubernetes diagnostics for a must-gather, with
+  Config Map and Secret pages under Workloads (a config map's
+  credential-like values and every secret's values are masked until you
+  press Reveal; must-gather usually does not collect a secret's values, and
+  the page says so).
 - **Tasks**: Taskwarrior tasks with projects, priorities, due dates and
   saved filters.
 - **Kanban**: boards for roadmaps and day-to-day work.
@@ -146,7 +161,12 @@ and works offline by default.
   loops and transformations, wired together on a canvas.
 - **Robin**: an AI chat for debugging, with your own model provider; with
   a local model (Ollama) it can also answer from your own notes.
-- **And more**: Jira search, calendars, quizzes and tools.
+- **And more**: Jira search, calendars, quizzes and tools; a theme editor
+  that sits beside the app and shows every change live.
+- **One status bar**: along the bottom of every page, with the page's own
+  items (in Documents the line and column, the language and the encoding)
+  and the home-server connection at its right end (a phone has no bar: the
+  connection icon sits above the bottom bar).
 - **On a phone**: open a self-hosted Jacarium in your phone's browser and
   it switches to a layout made for phones, with a bottom bar, drawers for
   the sidebars and a menu button on every list item. Workflows are view-only
@@ -162,6 +182,70 @@ On a phone:
 | | | | |
 |---|---|---|---|
 | <img src="docs/screenshots/phone-documents.webp" alt="A Kubernetes upgrade runbook open on a phone" width="200"> | <img src="docs/screenshots/phone-tasks.webp" alt="Taskwarrior tasks on a phone, one active with a running timer" width="200"> | <img src="docs/screenshots/phone-kanban.webp" alt="Kanban board on a phone, one column per screen" width="200"> | <img src="docs/screenshots/phone-workflow.webp" alt="A health-check workflow in the phone's view-only reader" width="200"> |
+
+## Files and running code (desktop app)
+
+The desktop app can show a folder of your disk next to your documents, and
+run the code in it. Both are desktop-only: in the browser build Files is
+disabled in the menu, and a browser and the phone layout have no Run button
+and no terminal.
+
+- **Files**: the section's menu > View > Files, then pick a folder. The tree
+  is the folder tree, at any depth and with no limit on the number of files:
+  New File, New Folder, Rename, Move to Folder, Duplicate, Delete (to the
+  system trash), multi-select with Cmd/Ctrl-click and Shift-click, drag and
+  drop. Tabs of files and documents sit side by side.
+- **Not synced, not merged**: Documents live in the local database, Files
+  live in your folder, and nothing is copied between them. Home-server sync,
+  sharing, live collaboration and `[[doc:...]]` links belong to Documents;
+  to sync a folder, use the tool you already use on it (Git, Syncthing,
+  iCloud ...).
+- **Code mode**: any text file that is not Markdown opens with syntax
+  highlighting for its language - 143 languages, listed in
+  [docs/FILES_LANGUAGES.md](docs/FILES_LANGUAGES.md) - and local code
+  completion (no language server). Saving never reformats: encoding, line
+  endings and the final newline stay as they were.
+- **Viewers**: images (zoom, fit, rotate), PDFs (pages, zoom, find, text
+  selection; a PDF's scripts never run and its links are not clickable) and
+  audio. They are read-only.
+- **Auto save** for files: After delay (the default), On focus change, On
+  window change or Off; a file that changed shows an **M** on its row and
+  its tab.
+- **Find in Files** searches Everywhere, or one group: Documents (all, or a
+  category) or Files (all, or a top-level folder). In Files it reads every
+  text file.
+- **Run panel**: Run on a code file's toolbar starts it with an interpreter
+  found on this device (Python, Node.js, Deno, Bun, shell, Ruby, Perl, PHP,
+  Go, or one you add in Settings > Interpreters) and shows the output under
+  the editor: stderr in the error colour, an input line for stdin, Stop, the
+  exit code and the time it took. The interpreter is in the status bar,
+  after the language; click it to choose another.
+- **Terminal**: the panel's second tab is your login shell on a real
+  terminal, started in the Files folder; several terminals can be open.
+- **Run a code block**: a fenced block of a Markdown document or file whose
+  language an interpreter here runs (`bash`, `python`, `js` ...) gets a Run
+  button, in the editor and in the preview. The first run of a document's
+  code asks first, showing the block, the interpreter and the folder; a
+  document shared with you, or last edited by someone else, asks every time.
+- **Zen mode** keeps the status bar and the Run panel.
+
+Running code means what it means in a terminal: the program runs **with
+your rights**, and Jacarium does not sandbox it. Nothing runs by itself -
+only when you press Run, its shortcut or its menu item - and the first run
+or terminal in a folder asks whether code from it may run. The details are
+in [docs/DESKTOP.md](docs/DESKTOP.md#files-the-files-of-a-folder) (Files)
+and [docs/DESKTOP.md](docs/DESKTOP.md#running-code-the-run-panel) (the Run
+panel, code blocks, and what running code means).
+
+| | |
+|---|---|
+| ![The Files section with a folder tree under Documents, a Python file open in the code mode, and the Run panel's Output tab showing what the file printed](docs/screenshots/files-code-run.webp) | ![The Run panel's Terminal tab: a shell in the Files folder with a few commands and their output](docs/screenshots/files-terminal.webp) |
+| ![A Markdown document in Preview with a Run button on its bash code block, and the block's output in the Run panel](docs/screenshots/run-code-block.webp) | ![A PDF from the Files folder in the PDF viewer, with the page and zoom in the status bar](docs/screenshots/files-pdf.webp) |
+
+![Find in Files with the scope Everywhere: matches from documents and from files of the folder, with a preview of the selected match](docs/screenshots/find-in-files.webp)
+
+These screenshots are reproducible with a synthetic folder:
+`npm run screenshots:files`.
 
 ## Accessibility
 
@@ -184,7 +268,8 @@ them all at once, and every option can still be changed on its own:
   syntax and chart colours); saturation and greyscale.
 - **Motion and images**: reduce motion (follow the system, on or off), hide
   images, underline links.
-- **Zen mode** hides the chrome for reading and writing; keyboard shortcuts
+- **Zen mode** hides the chrome for reading and writing and keeps the
+  status bar (in the desktop app the Run panel too); keyboard shortcuts
   (Settings > Shortcuts) switch profiles, step the text size and toggle the
   ruler and Zen mode.
 
@@ -265,7 +350,7 @@ Signing in through your own identity provider (OpenID Connect single sign-on) is
 [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md#single-sign-on-openid-connect).
 
 More about the desktop app (profiles, Google Calendar, the connection
-indicator): [docs/DESKTOP.md](docs/DESKTOP.md).
+indicator, Files and the Run panel): [docs/DESKTOP.md](docs/DESKTOP.md).
 
 ## Built with security in mind
 

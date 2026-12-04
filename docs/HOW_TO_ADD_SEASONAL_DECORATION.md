@@ -1,8 +1,8 @@
 # How to add a seasonal decoration to the logo
 
 The in-app mark (the top-left logo and Settings > About) can wear a
-seasonal decoration: the Halloween pumpkin, the Santa hat, the New Year
-fireworks, the 4 May light sword. The mark itself never changes - size, position, colours - a
+seasonal decoration: the Halloween pumpkin, the New Year fireworks, the
+4 May light sword. The mark itself never changes - size, position, colours - a
 decoration is an extra SVG group drawn after it, allowed to overflow its box.
 
 ## Windows (local date, inclusive, every year)
@@ -10,7 +10,6 @@ decoration is an extra SVG group drawn after it, allowed to overflow its box.
 | decoration | id          | window            |
 |------------|-------------|-------------------|
 | pumpkin    | `pumpkin`   | 20 Oct - 2 Nov    |
-| Santa hat  | `christmas` | 1 Dec - 27 Dec    |
 | fireworks  | `newyear`   | 28 Dec - 3 Jan    |
 | light sword | `may-the-fourth` | 4 May        |
 
@@ -46,8 +45,8 @@ Light and the dark themes - that look is the approved one and gets no
 outline. Where a colour would not read on a gradient theme's rail, it
 paints through a CSS variable the theme sets (`src/index.css`, the block
 after the mark's gradient variables: the New Year's violet becomes a pale
-lilac there); the pumpkin, the Santa hat and the sword are the same
-everywhere, by choice. The sword's blade and hilt take a one-unit edge
+lilac there); the pumpkin and the sword are the same everywhere, by
+choice. The sword's blade and hilt take a one-unit edge
 through `--decor-blade-edge`: a mid blue on Light, so the pale blade reads
 on the light About hero, the theme's own deep tone on the gradient themes,
 where the blade crosses the tinted-white arch, none on the dark themes. Each
@@ -57,7 +56,7 @@ computes, for each theme, that every colour has at least 3:1 against each
 surface - by the colour or by the edge - the same way `tests/brand.test.mjs`
 measures the mark; the shortfalls the user accepted knowingly (the light
 hero under bright shapes, the arch under the parts crossing it, the one
-pumpkin and the one hat on the gradients' rails) are listed in the test,
+pumpkin on the gradients' rails) are listed in the test,
 printed with their values, and must not grow.
 
 The app re-reads the date when it starts, when the window regains focus or

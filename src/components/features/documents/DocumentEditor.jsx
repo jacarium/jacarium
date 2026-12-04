@@ -1,8 +1,9 @@
 import { useRef, useEffect, useLayoutEffect, useState, useMemo, useCallback } from 'react';
 import { homeEndSelection } from '../../../utils/lineCaret';
-import { Loader2, Bold, Italic,Info, Lightbulb, MessageSquareWarning, TriangleAlert, OctagonAlert, Code, List, ListOrdered, ListTodo, Link, Quote, Pilcrow, Heading1, Heading2, Heading3, Table, TableOfContents, FileSymlink, Image as ImageIcon, Strikethrough, IndentDecrease, IndentIncrease, Minus, SeparatorHorizontal, File, AlignCenter, PanelTop, PanelBottom, Ellipsis, Plus, Eye, Edit3, BookTemplate, Bot, X, RefreshCw, Check, Trash2, FileCode, Search, Replace, ChevronDown, ChevronUp, Square, Type, Download } from 'lucide-react';
+import { Loader2, Bold, Italic,Info, Lightbulb, MessageSquareWarning, TriangleAlert, OctagonAlert, Code, List, ListOrdered, ListTodo, Link, Quote, Pilcrow, Heading1, Heading2, Heading3, Table, TableOfContents, FileSymlink, Image as ImageIcon, Strikethrough, IndentDecrease, IndentIncrease, Minus, SeparatorHorizontal, File, AlignCenter, PanelTop, PanelBottom, Ellipsis, Plus, Eye, Edit3, BookTemplate, Bot, X, RefreshCw, Check, Trash2, FileCode, Search, Replace, ChevronDown, ChevronUp, Square, Type, Download, WrapText } from 'lucide-react';
 import { CALLOUT_TYPES } from '../../../utils/callouts';
 import ToolbarMenu from './ToolbarMenu';
+import ToolbarButton, { TOOLBAR_BUTTON, ToolbarSeparator } from './ToolbarButton';
 import { useToolbarMenu, useRovingToolbar } from '../../../hooks/toolbarMenu';
 import { useMobile } from '../../../contexts/MobileContext';
 import { formatShortcut } from '../../../utils/shortcuts';
@@ -32,15 +33,6 @@ const CALLOUT_ICONS = { note: Info, tip: Lightbulb, important: MessageSquareWarn
  * text-button rule). Both are module-level so React keeps them mounted
  * across the editor's renders.
  */
-const TOOLBAR_BUTTON = 'sc-toolbar-button p-1.5 rounded-sm transition-colors hover:bg-os-card-secondary disabled:opacity-50 inline-flex items-center justify-center gap-1 text-os-text-primary';
-
-function ToolbarButton({ Icon, title, onClick, testId, disabled = false }) {
-  return (
-    <button type="button" onClick={onClick} className={TOOLBAR_BUTTON} title={title} aria-label={title} data-testid={testId} disabled={disabled}>
-      <Icon size={16} aria-hidden="true" />
-    </button>
-  );
-}
 
 function ToolbarMenuButton({ Icon, title, label, menu, testId }) {
   // (destructured: a value handed to a `ref` attribute is a ref to the React
@@ -163,6 +155,15 @@ import { takePendingEditorFocus, takePendingEditorJump, DOCUMENT_JUMP_EVENT } fr
 import { lineStartOffset } from '../../../utils/findInFiles';
 import { isSpellcheckEnabled, SPELLCHECK_CHANGED_EVENT, isSectionLineEnabled, SECTION_LINE_CHANGED_EVENT, browserOwnsSpelling, leavesMenuToBrowser, takeBrowserMenuPress } from '../../../utils/editorSurface';
 import CodeMirrorEditor from './codemirror/CodeMirrorEditor';
+import { isFsId, fsPathOf } from '../../../storage/fsLibrary';
+import { isCodePath } from '../../../utils/fileKinds';
+import { PLAIN_TEXT, useLanguageOfPath } from '../../../utils/codeLanguages';
+import { completionActive, setCodeEditor, useCodeEditor } from '../../../utils/codeEditorSettings';
+import { useFilesAutoSave } from '../../../utils/filesAutoSave';
+import { editorStateOf, rememberEditorState } from '../../../utils/fileBuffers';
+import { RunToolbarButton } from '../run/RunControls';
+import { useRunBlocks } from './useRunBlocks';
+import { noteLocalEdit } from '../../../utils/runBlocks';
 import SectionLine from './SectionLine';
 import { useZenMode } from '../../common/ReadingAidsSurface';
 import { wordAtPointer } from '../../../utils/editorWords';
@@ -199,6 +200,14 @@ import { MENU_ICONS } from '../../common/menus/menuIcons';
 function previewTopLine(container) {
   const line = previewLineAtOffset(container);
   return line == null ? null : Math.max(1, Math.floor(line));
+}
+
+/** What a file tab's editor looked like when it was left, if that is the text shown now (else null). */
+function fileTabStateFor(id, text) {
+  if (!isFsId(id)) return null;
+  const left = editorStateOf(id);
+  if (!left || left.state.doc.length !== text.length || left.state.doc.toString() !== text) return null;
+  return left;
 }
 
 /**
@@ -238,6 +247,11 @@ export default function DocumentEditor({
   // id, stableId, title, category) - the preview's link titles, the editor's
   // chips and the "Link to document" picker read it (src/utils/docLinks.js)
   linkableDocuments = [],
+  // A file of the File System library that changed (or was deleted) on disk while this editor holds unsaved
+  // text: { deleted } or null. Nothing was overwritten on either side; the notice asks which version to keep
+  // and onResolveFileConflict('mine' | 'theirs') carries the answer (DocumentsPage).
+  fileConflict = null,
+  onResolveFileConflict,
   // The side preview (src/utils/sidePreview.js, SidePreviewPane): the id of the document this instance previews
   // in the OTHER pane. It is then a preview and nothing else - always in Preview, no toolbar, never a live
   // (Yjs) editor - fed the text of the editor showing that document through `content`, and its view follows
@@ -247,6 +261,18 @@ export default function DocumentEditor({
   sidePreviewOf = null,
 }) {
   const sidePreview = sidePreviewOf != null;
+  // CODE MODE: a text file of the Files section that is not Markdown (src/utils/fileKinds.js). The same editor
+  // surface with the file's grammar and its highlighting, and none of what only means something in Markdown:
+  // no preview (nor the side preview), no section line, no formatting buttons or shortcuts, no "/" menu, no
+  // templates, no document links, no spell checking. The toolbar shows what applies: Find, Replace, Word wrap.
+  const codeMode = !sidePreview && isFsId(documentId) && isCodePath(fsPathOf(documentId));
+  const detectedLanguage = useLanguageOfPath(codeMode ? fsPathOf(documentId) : '');
+  const codeLanguage = codeMode ? detectedLanguage : PLAIN_TEXT;
+  const codeSettings = useCodeEditor();
+  const autoSaveSettings = useFilesAutoSave();
+  // completion: the setting, and never in a very large file (completionActive: the Files size tiers)
+  const [editorLines, setEditorLines] = useState(1);
+  const completionOn = completionActive({ completion: codeMode ? codeSettings.completion : codeSettings.markdownWords }, editorLines, autoSaveSettings);
   // console.log('=== DocumentEditor component rendered ===');
   // console.log('DocumentEditor props - documentId:', documentId, 'document.inCloud:', document?.inCloud, 'content.length:', content.length);
 
@@ -271,6 +297,12 @@ export default function DocumentEditor({
     window.addEventListener(SECTION_LINE_CHANGED_EVENT, onSectionLine);
     return () => window.removeEventListener(SECTION_LINE_CHANGED_EVENT, onSectionLine);
   }, []);
+  // A FILE tab keeps its editor across tab switches (src/utils/fileBuffers.js): what the editor looked like when
+  // the tab was left - text, selection, undo history, scroll - is remembered, and put back when the tab shows
+  // again with that same text. Documents of the database and the side preview are not concerned.
+  const fileTabRef = useRef({ id: null });
+  useLayoutEffect(() => { fileTabRef.current = { id: !sidePreview && isFsId(documentId) ? documentId : null }; }, [documentId, sidePreview]);
+  const leaveFileTab = useCallback((id, snapshot) => { if (isFsId(id) && fileTabRef.current.id != null) rememberEditorState(id, snapshot); }, []);
   const zenMode = useZenMode();
   const [section, setSection] = useState({ chain: [], inset: 0 });
   const textareaRef = useRef(null);
@@ -287,6 +319,8 @@ export default function DocumentEditor({
   const quickAIResponseRef = useRef(null);
   const quickAIDragStartRef = useRef({ top: 0, left: 0, x: 0, y: 0 });
   const selectionMenuRef = useRef(null);
+  // running fenced code blocks (useRunBlocks, declared with the preview below): what the handlers above it call
+  const runBlocksRef = useRef(null);
   const previousDocumentIdRef = useRef(documentId);
   // the reader's place per document (src/utils/documentPlaces.js), by the document's stable id: recorded as the
   // reader scrolls either view and when a document is left; a document opened again - from the sidebar, a tab,
@@ -354,7 +388,7 @@ export default function DocumentEditor({
   // Global override: when on, every document renders in preview mode regardless
   // of its own per-document sessionStorage entry (cycled via the preview button).
   const [previewAllDocuments, setPreviewAllDocuments] = useLocalStorage('previewAllDocuments', false);
-  const isPreviewActive = sidePreview || previewMode || previewAllDocuments;
+  const isPreviewActive = !codeMode && (sidePreview || previewMode || previewAllDocuments);   // (a code file has no preview)
 
   // Slash command menu state for templates
   const [slashMenu, setSlashMenu] = useState({
@@ -437,7 +471,7 @@ export default function DocumentEditor({
   const insertMenu = useToolbarMenu();
   const moreMenu = useToolbarMenu();
   const { isMobile } = useMobile();
-  const showSectionLine = sectionLineOn && !isMobile && !zenMode;
+  const showSectionLine = sectionLineOn && !isMobile && !zenMode && !codeMode;
   const [caretBlock, setCaretBlock] = useState({ heading: 0, list: null });
   const syncCaretBlock = useCallback(() => {
     const textarea = textareaRef.current;
@@ -587,9 +621,15 @@ export default function DocumentEditor({
       // IndexedDB copy; a cloud document shows it too until the hook is
       // ready and the surface binds to the live text (CodeMirrorEditor).
       console.log('[DocumentEditor] Syncing document content to the editor (doc change):', currentContent?.length || 0, 'chars');
-      textareaRef.current.replaceDocument(currentContent || '');
+      // A file tab that was left comes back as it was: the same text with its undo history, caret and scroll
+      // position (src/utils/fileBuffers.js) - when what was left IS the text shown now (a file changed on disk
+      // meanwhile, or reloaded, starts fresh).
+      const left = fileTabStateFor(documentId, currentContent || '');
+      if (left) textareaRef.current.restoreDocument(left, { history: left.history });
+      else textareaRef.current.replaceDocument(currentContent || '');
       // the document opened: back at its remembered place, the selection as it was; a new one starts at the top
-      const saved = rememberedPlace(placeKeyRef.current);
+      const saved = left ? null : rememberedPlace(placeKeyRef.current);
+      if (left) viewPlaceRef.current.toEditor = null;
       if (saved && textareaRef.current.isCodeMirror) {
         try {
           const s = textareaRef.current;
@@ -1516,7 +1556,8 @@ export default function DocumentEditor({
   };
 
   const handleContentInput = (e) => {
-    if (locked || isPreviewActive) return;
+    // (a code file: no "/" menu and no document links - "/" and "[[" are just characters there)
+    if (locked || isPreviewActive || codeMode) return;
 
     const textarea = textareaRef.current;
     if (!textarea) return;
@@ -1578,11 +1619,22 @@ export default function DocumentEditor({
   // until the user binds them in Settings > Shortcuts). They fire only
   // while the editor has focus (scope 'editor'); the dispatcher
   // consumes the event, so the browser's own Ctrl+F never opens.
+  // "Run the code block at the caret" (the desktop app; nothing where there is no runnable block: the key is the page's)
+  useShortcut('editor.runBlock', () => {
+    const api = runBlocksRef.current;
+    const hit = api && api.active ? api.blockAt() : null;
+    if (!hit) return false;
+    if (hit.running) api.stop(hit.block); else api.run(hit.block);
+    return undefined;
+  });
   useShortcut('editor.find', () => openFind(false));
   useShortcut('editor.replace', () => openFind(true));
-  useShortcut('editor.bold', () => insertMarkdown('**', '**', 'bold'));
-  useShortcut('editor.italic', () => insertMarkdown('*', '*', 'italic'));
-  useShortcut('editor.insertLink', () => insertLink());
+  // (Markdown's own: they do nothing in a code file)
+  useShortcut('editor.bold', () => { if (!codeMode) insertMarkdown('**', '**', 'bold'); });
+  useShortcut('editor.italic', () => { if (!codeMode) insertMarkdown('*', '*', 'italic'); });
+  useShortcut('editor.insertLink', () => { if (!codeMode) insertLink(); });
+  const findHint = useShortcutHint('editor.find');
+  const replaceHint = useShortcutHint('editor.replace');
   const boldHint = useShortcutHint('editor.bold');
   const italicHint = useShortcutHint('editor.italic');
   const linkHint = useShortcutHint('editor.insertLink');
@@ -1606,7 +1658,8 @@ export default function DocumentEditor({
     // list Tab keeps moving the focus, as it did in the textarea). A fixed
     // shortcut (editor.indent / editor.outdent in the registry): not a
     // chord a user can move, so it stays here rather than in the dispatcher.
-    if (e.key === 'Tab' && !hasChordModifier(e) && !e.altKey && !slashMenu.visible && !docLinkMenu.visible && textareaRef.current) {
+    // (a code file: Tab is the editor's own - indentation, or the completion's accept key: codeMode.js)
+    if (e.key === 'Tab' && !codeMode && !hasChordModifier(e) && !e.altKey && !slashMenu.visible && !docLinkMenu.visible && textareaRef.current) {
       const textarea = textareaRef.current;
       const [lineStart, lineEnd] = lineBounds(textarea.value, textarea.selectionStart, textarea.selectionEnd);
       const lines = textarea.value.substring(lineStart, lineEnd).split('\n');
@@ -1776,6 +1829,8 @@ export default function DocumentEditor({
 
   // Handle content change
   const handleContentChange = (e) => {
+    // (typed here: the document is no longer "last edited by someone else" for its code blocks - src/utils/runBlocks.js)
+    if (document?.inCloud) noteLocalEdit(documentId);
     const newContent = e.target.value;
     const cursorPos = textareaRef.current?.selectionStart || 0;
 
@@ -2071,6 +2126,8 @@ export default function DocumentEditor({
   };
 
   const handlePreviewClick = (e) => {
+    // a code block's Run button (src/utils/previewRunButtons.js)
+    if (runBlocksRef.current && runBlocksRef.current.previewClick(e)) return;
     // a link to another document ([[doc:...]]): open it in a tab through the
     // page's own open-document path (what the tabs and the search use); a
     // "not found" / ambiguous link is an inert span and never gets here
@@ -2679,6 +2736,11 @@ export default function DocumentEditor({
   const onSurface = useCallback((surface) => {
     textareaRef.current = surface;
     if (surface && surface.isCodeMirror) {
+      // (a file tab's editor mounted again - after a preview, an image tab, another page: its undo history is
+      // back; the place is put back below, as for every document)
+      const left = fileTabStateFor(fileTabRef.current.id, surface.value);
+      if (left && left.history) surface.restoreDocument(left, { history: true, scroll: false });
+      setEditorLines(surface.lineCount);
       // the place follows the reader through the editor: the top line and the offset on every scroll
       let frame = null;
       // A side preview of this document follows the view (one way: the preview never scrolls the editor): told
@@ -2765,7 +2827,13 @@ export default function DocumentEditor({
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
     const selectedText = textarea.value.substring(start, end);
-    const opened = { visible: true, x: e.clientX, y: e.clientY, text: selectedText, start, end, clipboard: 'unknown', word: wordAtPointer(textarea, e), spell: null };
+    // the runnable code block under the pointer (the desktop app): "Run code block" / "Stop code block"
+    let runBlock = null;
+    if (runBlocksRef.current && runBlocksRef.current.active && textarea.view) {
+      const at = textarea.view.posAtCoords({ x: e.clientX, y: e.clientY });
+      runBlock = at == null ? null : runBlocksRef.current.blockAt(at);
+    }
+    const opened = { visible: true, x: e.clientX, y: e.clientY, text: selectedText, start, end, clipboard: 'unknown', word: wordAtPointer(textarea, e), spell: null, runBlock };
     setSelectionMenu(opened);
     peekClipboardState().then((clipboard) => {
       setSelectionMenu((menu) => (menu.visible && menu.start === start && menu.end === end && menu.x === opened.x && menu.y === opened.y ? { ...menu, clipboard } : menu));
@@ -3015,6 +3083,21 @@ export default function DocumentEditor({
     else if (!isPreviewActive && indexedFor !== null) setIndexedFor(null);
   }, [awaitsIndex, deferredPreviewHtml, previewPending, isPreviewActive, indexedFor, documentId]);
   const previewHtml = deferredPreviewHtml ?? '';
+
+  // Running the document's fenced code blocks (the desktop app only): the editor's buttons, the preview's, the
+  // shortcut and the menu item all go through this hook (and src/utils/runBlocks.js, which asks first).
+  const runBlocksApi = useRunBlocks({
+    targetId: sidePreview ? sidePreviewOf : documentId,
+    document,
+    enabled: !codeMode,
+    surfaceRef: textareaRef,
+    previewRef,
+    previewActive: isPreviewActive,
+    previewVersion: previewHtml,
+    previewText: () => previewTextRef.current.text,
+  });
+  useLayoutEffect(() => { runBlocksRef.current = runBlocksApi; });
+  const runBlockShortcut = useShortcutLabel('editor.runBlock');
 
   // React re-applies dangerouslySetInnerHTML whenever the {__html} OBJECT
   // changes identity, not when the string inside it changes (react-dom
@@ -3287,7 +3370,7 @@ export default function DocumentEditor({
 
   // ---- the toolbar's derived bits (see the Toolbar markup) ----
   const canEdit = !locked && isOwner;
-  const { attach: attachToolbar, onKeyDown: onToolbarKeyDown, onFocus: onToolbarFocus } = useRovingToolbar([canEdit, isMobile]);
+  const { attach: attachToolbar, onKeyDown: onToolbarKeyDown, onFocus: onToolbarFocus } = useRovingToolbar([canEdit, isMobile, codeMode]);
   const headingLabel = caretBlock.heading ? `H${caretBlock.heading}` : '\u00b6';
   // Shortcut labels: the bound chords for this device and platform (⌘I /
   // Ctrl+I; Bold and Insert link show one only once the user binds them in
@@ -3331,8 +3414,11 @@ export default function DocumentEditor({
     { id: 'pdf-header', Icon: PanelTop, label: 'Page header', onSelect: () => wrapPdfDirective('header', 'Example Header') },
     { id: 'pdf-footer', Icon: PanelBottom, label: 'Page footer', onSelect: () => wrapPdfDirective('footer', 'Example Footer') },
   ];
+  // A file of the File System library: the Media Library and [[doc:...]] links belong to the Documents database
+  // (a media id, a document's stable id), so the two entries are not offered and the menu says so.
+  const isFile = isFsId(documentId);
   const insertItems = [
-    tableItem, imageItem, tocItem, docLinkItem,
+    tableItem, ...(isFile ? [] : [imageItem]), tocItem, ...(isFile ? [] : [docLinkItem]),
     { heading: 'Callouts' }, ...calloutItems,
     { heading: 'Blocks' }, quoteItem, ruleItem, codeBlockItem,
     { heading: 'PDF' }, ...pdfItems,
@@ -3345,7 +3431,7 @@ export default function DocumentEditor({
     { id: 'outdent', Icon: IndentDecrease, label: 'Decrease indent', onSelect: () => indentText(false) },
     { id: 'indent', Icon: IndentIncrease, label: 'Increase indent', onSelect: () => indentText(true) },
     { heading: 'Insert' },
-    tableItem, imageItem, tocItem,
+    tableItem, ...(isFile ? [] : [imageItem]), tocItem,
     { heading: 'Callouts' }, ...calloutItems,
     { heading: 'Blocks' }, quoteItem, ruleItem, codeBlockItem,
     { heading: 'PDF' }, ...pdfItems,
@@ -3370,7 +3456,17 @@ export default function DocumentEditor({
         data-testid="editor-toolbar"
         className="sc-editor-toolbar border-b border-os-border p-2 flex items-center gap-1 flex-wrap shrink-0 max-md:flex-nowrap max-md:overflow-x-auto"
       >
-        {canEdit && !isMobile && (
+        {codeMode && (
+          <span className="sc-toolbar-group contents" data-testid="toolbar-group-code">
+            {/* Run / Stop, for a code file whose language has an interpreter on this computer (the desktop app) */}
+            <RunToolbarButton documentId={documentId} separator />
+            <ToolbarButton Icon={Search} title={`Find${findHint}`} onClick={() => openFind(false)} testId="tb-find" />
+            {canEdit && <ToolbarButton Icon={Replace} title={`Find and replace${replaceHint}`} onClick={() => openFind(true)} testId="tb-replace" />}
+            <ToolbarSeparator />
+            <ToolbarButton Icon={WrapText} title="Word wrap" pressed={codeSettings.wordWrap} onClick={() => setCodeEditor({ wordWrap: !codeSettings.wordWrap })} testId="tb-word-wrap" />
+          </span>
+        )}
+        {!codeMode && canEdit && !isMobile && (
           <>
             <span className="sc-toolbar-group contents" data-testid="toolbar-group-text">
               <ToolbarButton Icon={Bold} title={`Bold${shortcuts.bold}`} onClick={() => insertMarkdown('**', '**', 'bold')} testId="tb-bold" />
@@ -3394,7 +3490,7 @@ export default function DocumentEditor({
             <div className="w-px h-6 bg-os-border mx-1" role="separator" aria-orientation="vertical" />
           </>
         )}
-        {canEdit && isMobile && (
+        {!codeMode && canEdit && isMobile && (
           <>
             <ToolbarButton Icon={Bold} title={`Bold${shortcuts.bold}`} onClick={() => insertMarkdown('**', '**', 'bold')} testId="tb-bold" />
             <ToolbarButton Icon={Italic} title={`Italic${shortcuts.italic}`} onClick={() => insertMarkdown('*', '*', 'italic')} testId="tb-italic" />
@@ -3405,7 +3501,7 @@ export default function DocumentEditor({
             <div className="w-px h-6 bg-os-border mx-1" role="separator" aria-orientation="vertical" />
           </>
         )}
-        {canEdit && (
+        {!codeMode && canEdit && (
           <>
             <ToolbarMenu open={headingMenu.open} onClose={headingMenu.close} anchorRef={headingMenu.anchor} items={headingItems} label="Heading" testId="heading-menu" />
             <ToolbarMenu open={listMenu.open} onClose={listMenu.close} anchorRef={listMenu.anchor} items={listItems} label="List" testId="list-menu" />
@@ -3415,7 +3511,7 @@ export default function DocumentEditor({
         )}
 
         {/* Auto-Typer Button (Testing Mode Only) */}
-        {typeof __BUILD_MODE__ !== 'undefined' && __BUILD_MODE__ === 'testing' && canEdit && (
+        {typeof __BUILD_MODE__ !== 'undefined' && __BUILD_MODE__ === 'testing' && canEdit && !codeMode && (
           <>
             <button
               onClick={isAutoTyping ? handleStopAutoTyper : handleStartAutoTyper}
@@ -3436,9 +3532,12 @@ export default function DocumentEditor({
           </>
         )}
 
+        {/* Run for a Markdown file too, when an interpreter of the user's own runs its extension (rare; nothing otherwise) */}
+        {!codeMode && <RunToolbarButton documentId={documentId} />}
+
         {/* Preview Toggle: OFF -> PREVIEW (blue, this document) -> PREVIEW-ALL (orange, global) -> OFF.
             Left-aligned: it follows the last group like any other control (no spacer). */}
-        <button
+        {!codeMode && <button
           onClick={togglePreview}
           data-testid="editor-mode-toggle"
           className={`sc-editor-mode p-1.5 rounded-sm transition-colors ${
@@ -3469,7 +3568,7 @@ export default function DocumentEditor({
           ) : (
             <Eye size={16} className="text-os-text-primary" />
           )}
-        </button>
+        </button>}
 
       </div>}
 
@@ -3499,6 +3598,26 @@ export default function DocumentEditor({
             read-only. To restore it, right-click the document and choose
             &quot;Sync Changes&quot; to re-upload a local copy.
           </span>
+        </NoticeBanner>
+      )}
+
+      {/* A file changed outside Jacarium while it has unsaved edits here: neither version is overwritten until
+          the user chooses - the same strip as the notices above, never a pop-up. */}
+      {fileConflict && (
+        <NoticeBanner tone="warning" testId="document-file-conflict" role="alert" title={fileConflict.trashed ? 'Moved to the trash:' : fileConflict.deleted ? 'Deleted outside Jacarium:' : 'Changed outside Jacarium:'}>
+          <span>
+            {fileConflict.trashed
+              ? 'this file went to the system trash with its folder (its text was saved first). The tab is kept: restore the folder from the trash, or keep the text by saving it again.'
+              : fileConflict.deleted
+                ? 'this file is no longer in the folder. The tab and its text are kept.'
+                : 'this file was edited in another app, and you have unsaved edits here. Nothing has been overwritten.'}
+          </span>
+          <NoticeBannerAction onClick={() => onResolveFileConflict && onResolveFileConflict('mine')} testId="file-conflict-keep-mine">
+            {fileConflict.deleted ? 'Keep mine (save the file again)' : 'Keep mine'}
+          </NoticeBannerAction>
+          <NoticeBannerAction onClick={() => onResolveFileConflict && onResolveFileConflict('theirs')} testId="file-conflict-reload-theirs">
+            {fileConflict.deleted ? 'Close the tab' : 'Reload theirs'}
+          </NoticeBannerAction>
         </NoticeBanner>
       )}
 
@@ -3558,6 +3677,12 @@ export default function DocumentEditor({
               defaultValue={content}
               yjs={yjsBinding}
               sectionLine={showSectionLine}
+              codeLanguage={codeMode ? (codeLanguage.description ? codeLanguage : null) : undefined}
+              completionAccept={completionOn ? codeSettings.acceptWith : null}
+              lineWrapping={codeMode ? codeSettings.wordWrap : true}
+              modeKey={documentId}
+              onLines={setEditorLines}
+              onLeaveDocument={leaveFileTab}
               onSectionPath={handleSectionPath}
               onSurface={onSurface}
               onChange={handleContentChange}
@@ -3568,8 +3693,9 @@ export default function DocumentEditor({
               onClick={(e) => { if (isAutoTyping) e.preventDefault(); }}
               onKeyDown={(e) => { if (isAutoTyping) { e.preventDefault(); return; } handleKeyDown(e); }}
               readOnly={editorReadOnly}
-              spellcheck={spellcheckOn}
+              spellcheck={spellcheckOn && !codeMode}
               docLinkResolver={docLinkResolver}
+              runBlocks={runBlocksApi.editorConfig}
               placeholder={
                 locked
                   ? 'This document is locked'
@@ -3581,6 +3707,8 @@ export default function DocumentEditor({
                 ? 'Read-only: the server could not load this document - viewing your local copy'
                 : isAutoTyping
                 ? 'Auto-typing in progress...'
+                : codeMode
+                ? ''
                 : 'Type / for commands and templates (callouts, Quick Workflow, Quick AI, Quick Task)...'
               }
               className={`h-full ${locked || !isOwner || isAutoTyping ? 'cursor-default' : ''}`}
@@ -3919,6 +4047,9 @@ export default function DocumentEditor({
         spellingHint={spellcheckOn && browserOwnsSpelling()}
         onReplaceWord={handleSpellReplace}
         onAddWord={handleSpellAddWord}
+        runBlock={selectionMenu.runBlock || null}
+        runBlockShortcut={runBlockShortcut}
+        onRunBlock={(hit) => { closeSelectionMenu(); if (hit.running) runBlocksApi.stop(hit.block); else runBlocksApi.run(hit.block); }}
         onClose={closeSelectionMenu}
       />
 

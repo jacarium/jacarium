@@ -1,10 +1,16 @@
 import {
+  Pause,
+  Play,
+  Volume2,
+  VolumeX,
+  ListChecks,
   ArrowDownAZ,
   Binary,
   BookPlus,
   Bot,
   CalendarMinus,
   CalendarPlus,
+  Check,
   Clipboard,
   Clock,
   Columns2,
@@ -24,7 +30,11 @@ import {
   FileText,
   Filter,
   FolderInput,
+  FolderOpen,
   FolderPlus,
+  FolderSearch,
+  FolderX,
+  PanelsTopLeft,
   Image,
   ImagePlus,
   Replace,
@@ -38,6 +48,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Square,
   SpellCheck,
   Tags,
   Trash2,
@@ -67,6 +78,10 @@ import {
  *   - All "Close ... tab(s)" entries use X, as the tab menus always did.
  */
 export const MENU_ICONS = {
+  muteTab: VolumeX,
+  unmuteTab: Volume2,
+  pauseAudio: Pause,
+  playAudio: Play,
   new: Plus,
   newDocument: FilePlus,
   newCategory: FolderPlus,
@@ -119,5 +134,18 @@ export const MENU_ICONS = {
   showSidebar: PanelLeftOpen,
   variables: Variable,
   mediaLibrary: Image,
-  settings: Settings
+  settings: Settings,
+  // the Documents sidebar: which sections it shows (the View submenu), and the Files section's folder actions
+  view: PanelsTopLeft,
+  newFolder: FolderPlus,
+  moveToFolder: FolderInput,
+  revealInFolder: FolderOpen,
+  chooseFolder: FolderSearch,
+  closeFolder: FolderX,
+  selectMultiple: ListChecks,
+  // the Run panel: run a file of the Files section with its interpreter, stop it
+  run: Play,
+  stop: Square,
+  // a checked row of a menu (ContextMenuItem `checked`)
+  checked: Check
 };

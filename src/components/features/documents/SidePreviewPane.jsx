@@ -65,9 +65,11 @@ function useSidePreviewText(documentId, loadText, revision) {
  * The view itself, re-rendered only when what it shows changes (the text, the title, the documents a link can
  * name): the page above re-renders on every keystroke of either editor, and this must not.
  */
-const SidePreviewView = memo(function SidePreviewView({ documentId, title, text, isOnline, onOpenDocumentById, linkableDocuments }) {
+const SidePreviewView = memo(function SidePreviewView({ documentId, title, stableId = null, inCloud = false, ownerId = null, text, isOnline, onOpenDocumentById, linkableDocuments }) {
   // never the document's own row: the view is not an editor of it (no live session, no lock, no owner checks)
-  const previewDocument = useMemo(() => ({ title }), [title]);
+  // (`runTrust`: whose document it is, for running its code blocks - src/utils/runBlocks.js; not `inCloud` itself,
+  // which would make the view a live editor)
+  const previewDocument = useMemo(() => ({ title, runTrust: { stableId, inCloud, ownerId } }), [title, stableId, inCloud, ownerId]);
   return (
     <DocumentEditor
       documentId={previewTabId(documentId)}
@@ -119,7 +121,7 @@ export default function SidePreviewPane({ documentId, meta = null, loadText, foc
           <EmptyState icon={FileText} title="Preview" description="Loading the document" />
         </div>
       ) : (
-        <SidePreviewView documentId={documentId} title={title} text={text} isOnline={isOnline} onOpenDocumentById={openDocument} linkableDocuments={linkableDocuments} />
+        <SidePreviewView documentId={documentId} title={title} stableId={meta ? meta.stableId || null : null} inCloud={!!(meta && meta.inCloud)} ownerId={meta ? meta.ownerId || null : null} text={text} isOnline={isOnline} onOpenDocumentById={openDocument} linkableDocuments={linkableDocuments} />
       )}
     </div>
   );

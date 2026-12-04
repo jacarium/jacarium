@@ -29,7 +29,7 @@ Output in `tests/fixtures/diagnostics-mock/out/`:
 | `sosreport-web-01-2026-10-13-abcdef.tar.xz` | the same tree archived like `sos report` does (140 KiB) |
 | `sosreport-ip-192-0-2-46-master-cluster-example-master-2026-10-01-abcdefg/` | manifest-only sosreport: an OpenShift master-like `sos report` run (59 plugins, `ebpf` failing 383 commands, `networking` with 1,875) for Sos Report > Blame |
 | `sosreport-old-01-2026-10-01-oldfmt/` | manifest-only sosreport from an older sos (no per-plugin timings): the Blame tab's empty state |
-| `must-gather.local.1234567890/` | extracted must-gather (143 files, incl. host_service_logs/, network_logs/ and the API audit logs under audit_logs/ for the Audit and Log Collection tabs) |
+| `must-gather.local.1234567890/` | extracted must-gather (160 files, incl. host_service_logs/, network_logs/ and the API audit logs under audit_logs/ for the Audit and Log Collection tabs) |
 | `must-gather.local.1234567890.tar.gz` | the same tree archived (51 KiB) |
 | `sosreport-web-02-2026-10-13-bigjrnl[.tar.xz]` | `--large` only: same host story, ~50 000 journal lines (587 KiB archive) for Log Viewer performance |
 | `sosreport-node-01-2026-10-12-anomaly/` | `--anomalies` only: one day of journal (`node-01.example.test`, ~110 000 lines) with six planted anomalies for Log Collection > Histogram (below) |
@@ -170,7 +170,8 @@ core/nodes (5), machineconfiguration.openshift.io/machineconfigpools (2),
 certificates.k8s.io/certificatesigningrequests (6)}`, `namespaces/{demo-app,
 payments-demo, openshift-monitoring, openshift-etcd, kube-system, default}/`
 with `core/events.yaml`, `apps/{deployments,replicasets,daemonsets,statefulsets}.yaml`,
-`policy/poddisruptionbudgets.yaml`, `core/secrets.yaml`,
+`policy/poddisruptionbudgets.yaml`, `core/secrets.yaml`, `core/configmaps.yaml`
+(payments-demo, openshift-etcd; kube-system has the one-object `configmaps/cluster-config-v1.yaml`),
 `pods/<pod>/<pod>.yaml` and `pods/<pod>/<container>/<container>/logs/{current,previous}.log`
 (19 pods), `monitoring/prometheus/rules.json` and `monitoring/alertmanager/alerts.json`,
 and an etcd section: `etcd_info/{member_list,endpoint_health,endpoint_status}.json`,
@@ -193,6 +194,8 @@ with etcd container logs ("apply request took too long" warnings).
 | Workloads > Daemon Set | **`openshift-monitoring/node-exporter` desired 5, ready 4, unavailable 1** |
 | Workloads > Stateful Set | **`prometheus-k8s` 1/2 ready**; `alertmanager-main` 1/1; `payments-demo/postgres-demo` 1/1 |
 | Workloads > Pod Disruption Budget | **`payments-api-pdb` disruptionsAllowed 0** (minAvailable 2 of 2); `prometheus-k8s` and `alertmanager-main` 0 allowed; `demo-web-pdb` allows 1 |
+| Workloads > Config Map | 4 config maps in 3 namespaces. **`payments-demo/payments-config`**: 6 keys (5 data, 1 binary), 279 B, owner Deployment `payments-api`, used by pod `payments-api-5f6d7c8b9-uvwxy` (volume `config`, env `LOG_LEVEL`); `application.yaml` is multi-line, `logo.png` shows as "binary, 70 B", **`db_password` and `api-token` are masked** (`•••• (31 bytes)`, `•••• (28 bytes)`; placeholders, shown by "Reveal masked values", masked in the JSON viewer and in the last-applied annotation too); Finding: edited by `kubectl-edit` 20 min before the gather. `kube-root-ca.crt` (the CA text, not masked), `openshift-etcd/etcd-endpoints` (3 keys), `kube-system/cluster-config-v1` (the install-config, from the one-object file). The Pod detail of `payments-api-5f6d7c8b9-uvwxy` links the config map from its env and its volume |
+| Workloads > Secret | 12 secrets in 2 namespaces (7 `kubernetes.io/tls`, 3 `Opaque`, a service account token, a `dockerconfigjson`). **`payments-demo/payments-api-secrets`**: 4 keys, owner Deployment `payments-api`; **every value is masked** (`•••• (32 bytes)` ...; placeholders), "Reveal masked values" decodes `api-token` and the multi-line `client.properties`, shows `keystore.p12` as "binary, 48 B"; `signing-key` reads **"not collected by must-gather"** (emptied, as `oc adm inspect` writes a secret); the last-applied annotation is masked whole; Finding: edited by `kubectl-edit` 35 min before the gather. `payments-builder-token-x7k2p` (service account `payments-builder`, only `ca.crt` collected), `payments-pull-secret` (nothing collected: no Reveal), `payments-api-tls` (links to its entry in TLS Secret Expiration). The Pod detail of `payments-api-5f6d7c8b9-uvwxy` and the Deployment detail of `payments-api` link the secrets from env, env from, the `tls` volume and the image pull secrets |
 | Security > Certificate Signing Requests | 6 CSRs (kubelet-serving): 4 Approved (NodeCSRApprove), **2 Pending for `system:node:worker-1`** (csr-f8q3w, csr-h2n7c) |
 | Security > TLS Secret Expiration | 7 certificates: **`thanos-querier-tls` Expired (12 days ago)**, **Expiring Soon: `node-exporter-tls` (20 days), `payments-demo/payments-api-tls` (24 days), `kube-state-metrics-tls` (58 days)**; Valid: prometheus-k8s-tls, alertmanager-main-tls (700 days), metrics-client-certs (330 days). Days are relative to the collection time, not today |
 

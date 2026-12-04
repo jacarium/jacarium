@@ -10,6 +10,8 @@
  *
  * Scope decides who gets a chord that several actions share: 'editor'
  * handlers run only when the document editor's surface has focus,
+ * 'terminal' handlers only when a terminal of the Run panel has it (and
+ * there hardly anything else is dispatched: registry.js, allowedInTerminal),
  * 'workflow-canvas' and 'page:*' handlers only while their component is
  * mounted (and their `when` agrees), 'global' handlers always; the
  * innermost wins and the event is consumed (preventDefault +
@@ -24,18 +26,22 @@
  * browser the same registrations handle them.
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { actionById, actionsForChord, chordFromEvent, platformOf, scopePriority } from './registry.js';
+import { actionById, actionsForChord, allowedInTerminal, chordFromEvent, platformOf, scopePriority } from './registry.js';
 import { buildKind, detectOs, getBindings, isMacOs, isRecording, labelFor, subscribe } from './store.js';
 import { useKeyboardLayout } from './layout.js';
 
 const registrations = new Map();   // actionId -> Set<{ handlerRef, whenRef, scope }>
 let installed = false;
 
+/** Is the event's target inside a terminal of the Run panel? */
+const inTerminal = (e) => { const t = e.target; return !!(t && typeof t.closest === 'function' && t.closest('.sc-terminal')); };
+
 function scopeActive(scope, e) {
   if (scope === 'editor') {
     const t = e.target;
     return !!(t && typeof t.closest === 'function' && t.closest('.sc-editor-surface'));
   }
+  if (scope === 'terminal') return inTerminal(e);
   return true;
 }
 
@@ -47,8 +53,11 @@ function dispatch(e) {
   if (!chord) return;
   const desktop = buildKind() === 'desktop';
   const candidates = [];
+  // in a terminal the keys are the program's: only what the registry lets through is dispatched there
+  const terminal = inTerminal(e);
   for (const action of actionsForChord(chord, getBindings(), platform)) {
     if (desktop && action.owner === 'menu') continue;
+    if (terminal && !allowedInTerminal(action, chord, platform)) continue;
     for (const reg of registrations.get(action.id) || []) candidates.push({ ...reg, action });
   }
   candidates.sort((a, b) => scopePriority(a.action.scope) - scopePriority(b.action.scope));

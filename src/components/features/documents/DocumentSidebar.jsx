@@ -22,7 +22,13 @@ import DocumentPermissionsModal from '../../common/modals/DocumentPermissionsMod
 import CalendarEventModal from '../../common/modals/CalendarEventModal';
 import MediaLibraryModal from '../../common/modals/MediaLibraryModal';
 import { useNotifications } from '../../../contexts/NotificationContext';
-import { FileText, Edit, Upload, Copy, Lock, Unlock, CheckSquare, X, Calendar, Cloud, Crown, AlertCircle } from 'lucide-react';
+import { FileText, Edit, Upload, Copy, Lock, Unlock, X, Calendar, Cloud, Crown, AlertCircle } from 'lucide-react';
+import { multiSelectClick, visibleOrder } from '../../../utils/multiSelect';
+import { useTreeSelection } from '../../../hooks/useTreeSelection';
+import { middleEllipsis } from '../../../utils/middleEllipsis';
+import SelectableTree from '../../common/sidebar/SelectableTree';
+import { SELECTED_ROW } from '../../common/sidebar/selectionStyle';
+import { ContextMenuLabel } from '../../common/menus/ContextMenu';
 import { isDocumentInCloud, getMachineId } from '../../../utils/cloudDocuments';
 import { uploadDocumentToCentral, removeDocumentFromCentral, getCentralServerUrl } from '../../../utils/cloudCentralSync';
 import { getUserBorderStyle } from '../../../utils/userColors';
@@ -37,6 +43,9 @@ import { notifyCentralUnavailable } from '../../../utils/centralAvailability';
 import { MenuItemIcon } from '../../common/menus/MenuItemIcon';
 import { MENU_ICONS } from '../../common/menus/menuIcons';
 import { addDocumentAsAIContext } from '../../../utils/aiContextSources';
+import ViewMenu from './storage/ViewMenu';
+import { FILES_DRAG_TYPE, NOTES_DRAG_TYPE } from './storage/dragTypes';
+import { Note } from '../../ui';
 
 /**
  * DocumentSidebar - Document management sidebar
@@ -74,6 +83,8 @@ export default function DocumentSidebar({
   onToggleDocumentSelection,
   onBulkDelete,
   onBulkMove,
+  onSelectionChange,       // (ids): the selection is now these documents (selecting starts if it had not)
+  onExitSelection,         // selecting ends
   sortBy = 'date',
   onSortChange,
   centralServerStatus = null,
@@ -81,6 +92,11 @@ export default function DocumentSidebar({
   // category (category context menu), null searches everywhere (document
   // context menu, hamburger menu).
   onFindInFiles,
+  // The section can be folded to its header (the sidebar's Documents / Files / Templates split)
+  collapsed = false,
+  onToggleCollapsed,
+  // Which sections the sidebar shows, and the toggle: the "View" submenu of the menu
+  view = null,
 }) {
   // Use localStorage for expandedCategories to persist across app restarts (like WorkflowList does)
   const [expandedCategories, setExpandedCategories] = useLocalStorage('expandedDocumentCategories', []);
@@ -108,6 +124,40 @@ export default function DocumentSidebar({
     openContextMenu,
     closeContextMenu,
   } = useContextMenu();
+
+  // --- the tree: ONE selected row (a category or a document) and the keyboard - the hook the FILES tree uses ----
+  const sortedCategories = [...new Set(categories)].sort((a, b) => a.localeCompare(b));
+  const docOf = (id) => documents.find((d) => String(d.id) === String(id)) || null;
+  const nav = useTreeSelection({
+    storageKey: 'documentsTreeSelection',
+    isValid: (row) => (row.kind === 'category' ? categories.includes(row.id) : row.kind === 'document' ? !!docOf(row.id) : false),
+    // (the visible rows, top to bottom: each category, then its documents when it is open)
+    getRows: () => sortedCategories.flatMap((cat) => [{ kind: 'category', id: cat }, ...(expandedCategories.includes(cat) ? getItemsByCategory(documents, cat).map((d) => ({ kind: 'document', id: d.id })) : [])]),
+    isContainer: (row) => row.kind === 'category',
+    isExpanded: (row) => expandedCategories.includes(row.id),
+    toggle: (row) => toggleCategory(row.id),
+    parentOf: (row) => (row.kind === 'document' ? { kind: 'category', id: docOf(row.id)?.category || 'General' } : undefined),
+    onOpen: (row) => { const doc = docOf(row.id); if (doc) onSelectDocument?.(doc); },
+    onRename: (row) => {
+      if (selectionMode) return;
+      if (row.kind === 'category') { startEditingCategory(row.id); return; }
+      const doc = docOf(row.id);
+      // (a shared document that is not yours is not renamed here)
+      if (doc && !(doc.inCloud && doc.ownerId !== currentMachineId)) setEditingDocumentId(doc.id);
+    },
+    // while several documents are being selected, Space ticks the document the keys are on
+    onSpace: (row) => {
+      if (!selectionMode || row.kind !== 'document') return false;
+      const doc = docOf(row.id);
+      if (!doc) return false;
+      setSelectAnchor(doc.id);
+      onSelectionChange?.(selectedDocuments.includes(doc.id) ? selectedDocuments.filter((x) => x !== doc.id) : [...selectedDocuments, doc.id]);
+      return true;
+    },
+  });
+  // Where New Document creates: the selected category, or the selected document's category (none: as before)
+  const targetCategory = !nav.selection ? null : nav.selection.kind === 'category' ? nav.selection.id : (docOf(nav.selection.id)?.category || 'General');
+  const selectionLabel = !nav.selection ? '' : nav.selection.kind === 'category' ? `Category ${nav.selection.id}` : `Document ${docOf(nav.selection.id)?.title || ''}`;
 
   const {
     isOpen: menuOpen,
@@ -138,6 +188,7 @@ export default function DocumentSidebar({
   const [moveDocAfterCategoryCreate, setMoveDocAfterCategoryCreate] = useState(null);
   const [permissionsDocument, setPermissionsDocument] = useState(null);
   const [permissionsDocuments, setPermissionsDocuments] = useState(null); // For bulk operations
+  const [selectAnchor, setSelectAnchor] = useState(null);                 // the row a Shift-click range starts from
   const [showNewCategoryModal, setShowNewCategoryModal] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const creatingCategoryRef = useRef(false); // in-flight guard for handleCreateCategory
@@ -205,7 +256,12 @@ export default function DocumentSidebar({
   const renderImportStats = (result) => <DocumentsImportStats result={result} />;
 
   // Drag and drop handlers
+  // A file dragged from the Files section is not a document of the database: the libraries are separate, nothing moves between them
+  // by a drag. The category under it is no drop target, and the section says why while the drag is over it.
+  const [foreignDrag, setForeignDrag] = useState(false);
+  const isFileDrag = (e) => Array.from(e.dataTransfer?.types || []).includes(FILES_DRAG_TYPE);
   const handleDragStart = (doc, e) => {
+    try { e.dataTransfer.setData(NOTES_DRAG_TYPE, String(doc.id)); } catch { /* a drag without a data transfer */ }
     setDraggedDocument(doc);
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', doc.id);
@@ -998,39 +1054,45 @@ export default function DocumentSidebar({
   return (
     <div className="flex flex-col h-full overflow-hidden bg-os-card border-r border-os-border">
       {/* Header */}
+      {/* The Documents section: the local database's documents, next to Files (a folder's Markdown files) */}
       <SidebarHeader
         title="Documents"
         icon={FileText}
+        testId="documents-header"
+        collapsed={collapsed}
+        onToggleCollapsed={onToggleCollapsed}
         onMenuClick={(e) => { menuTrigger.current = e.currentTarget; openMenu(e, { align: 'right' }); }}
-        onAddClick={() => onCreateDocument && onCreateDocument()}
+        onAddClick={() => onCreateDocument && onCreateDocument(targetCategory || undefined)}
         status={centralServerStatus}
         statusTitle={centralServerStatus === 'online' ? 'Central server connected' : centralServerStatus === 'offline' ? 'Central server disconnected' : 'Checking central server...'}
-        actions={
-          <>
-            <button
-              onClick={onToggleSelectionMode}
-              className={`p-1.5 transition-colors ${
- selectionMode
- ?'btn-selected'
- :'hover:bg-os-card-secondary'
- }`}
-              title={selectionMode ? 'Exit selection mode' : 'Select multiple'}
-            >
-              {selectionMode ? <X size={16} /> : <CheckSquare size={16} className="text-os-text-secondary" />}
-            </button>
-          </>
-        }
       />
 
       {/* Document List (content search lives in the "Find in Files" window:
           context menus / hamburger menu, or Ctrl/Cmd+Shift+F on the page) */}
-      <div className="flex-1 overflow-y-auto bg-os-card" data-document-list="true">
+      {!collapsed && <SelectableTree
+        treeProps={nav.treeProps}
+        aria-label="Documents tree"
+        className="bg-os-card"
+        data-testid="documents-tree"
+        data-document-list="true"
+        data-select-scope="documents"
+        // (while selecting, a plain click on the empty area ends it)
+        onClick={(e) => { if (selectionMode && e.target === e.currentTarget) onExitSelection?.(); }}
+        onDragOver={(e) => { if (isFileDrag(e)) { e.dataTransfer.dropEffect = 'none'; setForeignDrag(true); } }}
+        onDragLeave={() => setForeignDrag(false)}
+        onDrop={() => setForeignDrag(false)}
+      >
+        <span className="sr-only" role="status" aria-live="polite" data-testid="documents-selection-announce">{selectionLabel}</span>
+        {foreignDrag && (
+          <Note className="m-2" testId="documents-foreign-drag">Documents and Files are separate libraries. Dragging a file here does not move it.</Note>
+        )}
         <CategoryList
             categories={categories}
             items={documents}
             getItemsByCategory={(cat) => getItemsByCategory(documents, cat)}
             expandedCategories={expandedCategories}
-            onToggleCategory={toggleCategory}
+            // (a click on a category selects it - new documents then go there - and opens or closes it)
+            onToggleCategory={(cat) => { nav.select('category', cat); toggleCategory(cat); }}
             onRenameCategory={onRenameCategory}
             onCategoryContextMenu={(cat, e) => openContextMenu(e, 'category', cat)}
             editingCategory={editingCategory}
@@ -1045,6 +1107,8 @@ export default function DocumentSidebar({
               const categoryInfo = categoryData.find(c => c.name === categoryName);
 
               return {
+                isSelected: nav.isSelected('category', categoryName),
+                dataKey: `category:${categoryName}`,
                 categoryIcon: categoryInfo?.icon || null,
                 isDragOver: dragOverCategory === categoryName,
                 onDragOver: (e) => handleDragOver(categoryName, e),
@@ -1054,6 +1118,8 @@ export default function DocumentSidebar({
               };
             }}
             itemListProps={{
+              getItemKey: (doc) => `document:${doc.id}`,
+              isItemCurrent: (doc) => nav.isSelected('document', doc.id),
               draggable: !selectionMode,
               onDragStart: handleDragStart,
               onDragEnd: handleDragEnd,
@@ -1159,7 +1225,7 @@ export default function DocumentSidebar({
 
                 // In selection mode, selected cloud documents use blue like non-cloud
                 if (isCloudDoc && selectionMode && isSelected) {
-                  return 'group relative px-4 py-3 cursor-pointer transition-colors border-l-4 bg-os-blue/10 border-os-blue';
+                  return `group relative px-4 py-3 cursor-pointer transition-colors border-l-4 ${SELECTED_ROW}`;
                 }
 
                 // Cloud documents in selection mode but not selected
@@ -1172,13 +1238,15 @@ export default function DocumentSidebar({
                   group relative px-4 py-3 cursor-pointer transition-colors border-l-4
                   ${
                     selectionMode && isSelected
-                      ? 'bg-os-blue/10 border-os-blue'
+                      ? SELECTED_ROW
                       : isInBothPanes && !selectionMode
                       ? 'border-os-blue'
                       : isInRightPane && !selectionMode
                       ? 'bg-(--status-success-bg) border-(--chart-good)'
                       : isInLeftPane && !selectionMode
                       ? 'bg-(--status-info-bg) border-os-blue'
+                      : !selectionMode && nav.isSelected('document', doc.id)
+                      ? SELECTED_ROW
                       : 'hover:bg-os-card-secondary border-transparent'
                   }
                 `;
@@ -1206,12 +1274,25 @@ export default function DocumentSidebar({
 
                 return Object.keys(style).length > 0 ? style : undefined;
               },
-              onItemClick: (doc) => {
-                if (selectionMode && onToggleDocumentSelection) {
+              // Cmd / Ctrl-click toggles a row, Shift-click selects a range (either starts selecting); while
+              // selecting a plain click toggles; otherwise a click opens the document, as ever
+              onItemClick: (doc, e) => {
+                const next = onSelectionChange ? multiSelectClick({ event: e, id: doc.id, selected: selectionMode ? selectedDocuments : [], selecting: selectionMode, anchor: selectionMode ? selectAnchor : null, order: () => visibleOrder(e.currentTarget) }) : null;
+                nav.select('document', doc.id);
+                if (next) {
+                  setSelectAnchor(next.anchor);
+                  onSelectionChange(next.selected);
+                } else if (selectionMode && onToggleDocumentSelection) {
                   onToggleDocumentSelection(doc.id);
                 } else if (onSelectDocument) {
                   onSelectDocument(doc);
                 }
+              },
+              // a phone: a long press starts selecting with that row; on a selected row it opens the selection's menu
+              onItemLongPress: (doc, point) => {
+                if (selectionMode && selectedDocuments.includes(doc.id)) { openContextMenu(point, 'bulk', selectedDocuments); return; }
+                setSelectAnchor(doc.id);
+                onSelectionChange?.(selectionMode ? [...selectedDocuments, doc.id] : [doc.id]);
               },
               onItemDoubleClick: (doc, e) => {
                 e.stopPropagation();
@@ -1224,10 +1305,12 @@ export default function DocumentSidebar({
                 }
               },
               onItemContextMenu: (doc, e) => {
-                // If in selection mode and documents are selected, show bulk actions
-                if (selectionMode && selectedDocuments.length > 0) {
+                // A selected row: the menu acts on the whole selection. Another row while a selection exists:
+                // the selection becomes that row, and its own menu shows (as a file explorer does).
+                if (selectionMode && selectedDocuments.includes(doc.id)) {
                   openContextMenu(e, 'bulk', selectedDocuments);
                 } else {
+                  if (selectionMode && selectedDocuments.length > 0) { setSelectAnchor(doc.id); onSelectionChange?.([doc.id]); }
                   openContextMenu(e, 'document', doc);
                 }
               },
@@ -1236,7 +1319,7 @@ export default function DocumentSidebar({
               selectionMode,
             }}
           />
-      </div>
+      </SelectableTree>}
 
       {/* Context Menu */}
       {contextMenu.visible && (
@@ -1299,7 +1382,8 @@ export default function DocumentSidebar({
                 <CategorySubmenu
                   label="Move to Category"
                   icon={MENU_ICONS.moveToCategory}
-                  categories={categories.filter(cat => cat !== freshDoc.category)}
+                  // (the selected category first: the likely target)
+                  categories={categories.filter(cat => cat !== freshDoc.category).sort((a, b) => Number(b === targetCategory) - Number(a === targetCategory))}
                   onSelect={async (cat) => {
                     await onUpdateDocumentCategory(freshDoc, cat);
                     closeContextMenu();
@@ -1468,8 +1552,8 @@ export default function DocumentSidebar({
 
           {contextMenu.type === 'bulk' && (
             <>
-              <div className="px-4 py-2 text-xs font-medium text-os-text-secondary border-b border-os-border">
-                {selectedDocuments.length} document{selectedDocuments.length !== 1 ? 's' : ''} selected
+              <div className="border-b border-os-border" data-testid="bulk-menu-count">
+                <ContextMenuLabel label={`${selectedDocuments.length} selected`} />
               </div>
               <button
                 onClick={() => {
@@ -1508,66 +1592,34 @@ export default function DocumentSidebar({
                 Move to Category
               </button>
 
-              {/* Sharing - only when the user owns at least one shared document or has local documents */}
+              {/* Sharing: what does not apply to the mix of selected documents is disabled, with the reason */}
               {(() => {
                 const selectedDocs = documents.filter(doc => selectedDocuments.includes(doc.id));
-                const localDocs = selectedDocs.filter(doc => !doc.inCloud);
+                const hasLocalDocs = selectedDocs.some(doc => !doc.inCloud);
                 const ownedCloudDocs = selectedDocs.filter(doc => doc.inCloud && doc.ownerId === currentMachineId);
-                const hasLocalDocs = localDocs.length > 0;
                 const hasOwnedCloudDocs = ownedCloudDocs.length > 0;
-
-                return (hasLocalDocs || hasOwnedCloudDocs) && (
+                const noLocal = 'Every selected document is already shared';
+                const noOwned = 'None of the selected documents is shared by you';
+                const item = 'w-full px-4 py-2 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed';
+                return (
                   <>
                     <div className="border-t border-os-border my-1"></div>
-                    {hasLocalDocs && (
-                      <button
-                        onClick={() => {
-                          handleBulkSyncToCloud();
-                          closeContextMenu();
-                        }}
-                        className="w-full px-4 py-2 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2"
-                      >
-                        <MenuItemIcon action="uploadToCloud" />
-                        Share with the Team
-                      </button>
-                    )}
-                    {hasOwnedCloudDocs && (
-                      <button
-                        onClick={() => {
-                          handleBulkSyncToCloud();
-                          closeContextMenu();
-                        }}
-                        className="w-full px-4 py-2 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2"
-                      >
-                        <MenuItemIcon action="syncToCloud" />
-                        Sync Changes
-                      </button>
-                    )}
-                    {hasOwnedCloudDocs && (
-                      <button
-                        onClick={() => {
-                          handleBulkRemoveFromCloud();
-                          closeContextMenu();
-                        }}
-                        className="w-full px-4 py-2 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2"
-                      >
-                        <MenuItemIcon action="removeFromCloud" />
-                        Stop Sharing
-                      </button>
-                    )}
-                    {hasOwnedCloudDocs && (
-                      <button
-                        onClick={() => {
-                          setPermissionsDocuments(ownedCloudDocs);
-                          setShowPermissionsModal(true);
-                          closeContextMenu();
-                        }}
-                        className="w-full px-4 py-2 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2"
-                      >
-                        <MenuItemIcon action="managePermissions" />
-                        Manage Permissions
-                      </button>
-                    )}
+                    <button disabled={!hasLocalDocs} title={hasLocalDocs ? undefined : noLocal} onClick={() => { handleBulkSyncToCloud(); closeContextMenu(); }} className={item} data-testid="bulk-share">
+                      <MenuItemIcon action="uploadToCloud" />
+                      Share with the Team
+                    </button>
+                    <button disabled={!hasOwnedCloudDocs} title={hasOwnedCloudDocs ? undefined : noOwned} onClick={() => { handleBulkSyncToCloud(); closeContextMenu(); }} className={item} data-testid="bulk-sync">
+                      <MenuItemIcon action="syncToCloud" />
+                      Sync Changes
+                    </button>
+                    <button disabled={!hasOwnedCloudDocs} title={hasOwnedCloudDocs ? undefined : noOwned} onClick={() => { handleBulkRemoveFromCloud(); closeContextMenu(); }} className={item} data-testid="bulk-stop-sharing">
+                      <MenuItemIcon action="removeFromCloud" />
+                      Stop Sharing
+                    </button>
+                    <button disabled={!hasOwnedCloudDocs} title={hasOwnedCloudDocs ? undefined : noOwned} onClick={() => { setPermissionsDocuments(ownedCloudDocs); setShowPermissionsModal(true); closeContextMenu(); }} className={item} data-testid="bulk-permissions">
+                      <MenuItemIcon action="managePermissions" />
+                      Manage Permissions
+                    </button>
                   </>
                 );
               })()}
@@ -1784,9 +1836,9 @@ export default function DocumentSidebar({
       >
         <HamburgerMenuItem
           icon={MENU_ICONS.newDocument}
-          label="New Document"
+          label={targetCategory ? `New Document in ${middleEllipsis(targetCategory, 20)}` : 'New Document'}
           onClick={() => {
-            onCreateDocument && onCreateDocument();
+            onCreateDocument && onCreateDocument(targetCategory || undefined);
             closeMenu();
           }}
         />
@@ -1815,6 +1867,15 @@ export default function DocumentSidebar({
           }}
         />
         <HamburgerMenuDivider />
+        {/* selecting several documents: their actions are in the selection's context menu */}
+        <HamburgerMenuItem
+          icon={MENU_ICONS.selectMultiple}
+          label={selectionMode ? 'Cancel selection' : 'Select multiple'}
+          onClick={() => {
+            onToggleSelectionMode && onToggleSelectionMode();
+            closeMenu();
+          }}
+        />
         <HamburgerMenuItem
           icon={MENU_ICONS.findInFiles}
           label="Find in Files"
@@ -1823,6 +1884,8 @@ export default function DocumentSidebar({
             closeMenu();
           }}
         />
+        {/* View: which sections the sidebar shows (Documents, Files, Templates) */}
+        <ViewMenu view={view} onDone={closeMenu} />
         {!isDesktopApp() && (
           <>
             <HamburgerMenuDivider />

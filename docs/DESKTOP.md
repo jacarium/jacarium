@@ -9,7 +9,7 @@ lock file); Settings > About > Version shows the Electron, Chromium and
 Node.js versions the running app has. Electron supports only its latest
 three major versions, so a major that has fallen out of that window gets no
 more security fixes: since 3.9.0 the app is built on **Electron 45**
-(45.5.0: Chromium 156, Node.js 24.22.3), because 42 left the window when
+(45.6.1: Chromium 156, Node.js 24.23.0), because 42 left the window when
 45.0.0 was released on 2026-10-21. The desktop build stays on Electron's own
 Node 24 (no Electron ships Node 26 yet). What that means for the platforms:
 macOS 13 (Ventura) or later (Electron 44 dropped macOS 12), 64-bit Windows
@@ -191,7 +191,11 @@ the Documents page Find in files (Ctrl+Shift+F / ⇧⌘F), the workflow canvas
 undo, redo, F / Shift+1 to fit, Tab to quick-add a node and Ctrl/⌘+C / V
 for nodes, the JQL Search page Ctrl/⌘+Enter to open the query in Jira, and
 Ctrl/⌘+K opens the command palette everywhere; the desktop menu keeps
-Settings (⌘,), Toggle Sidebar (⌘B) and zoom. Opening a page by keyboard,
+Settings (⌘,), Toggle Sidebar (⌘B) and zoom. The desktop app's Run panel
+adds Run file (Ctrl+Alt+R / ⌥⌘R, and F5), Run the code block at the caret
+(Ctrl+Alt+Enter / ⌥⌘↵), Show / hide the Run panel
+(Ctrl+`), New terminal (Ctrl+Shift+`) and, on Windows and Linux, Copy
+and Paste in a terminal (Ctrl+Shift+C / V). Opening a page by keyboard,
 Bold, Insert link and Find and replace have no shortcut until you give
 them one (the old Ctrl+Shift+<letter> page shortcuts collided with copy in
 Linux terminals).
@@ -317,9 +321,19 @@ and install it over the old one; your data stays where it is.
 
 ## Connection indicator
 
-The icon in the bottom-right corner of every window shows whether this
-client is connected to its **home server** - nothing more, and there is no
-setting behind it.
+The icon at the right end of the status bar - the bar along the bottom of
+every window, on every page - shows whether this client is connected to its
+**home server** - nothing more, and there is no setting behind it. The same
+bar holds the debug line (Settings > General) and, in zen mode, the Zen item
+("Zen · Esc to leave": a click leaves zen);
+at its left a page may show its own items (Documents: the line and column,
+the language and the encoding; for a file also its line endings; for an
+image, a PDF or an audio file what its viewer shows). Zen mode keeps this
+bar whole, under the content, and it is the only zen element that stays on
+screen: there is no separate zen bar or label. On a phone there is no bar: the indicator sits right
+above the bottom navigation bar. For a file of the Files section it reads
+**Not synced**: a folder of files is not synchronised by Jacarium (see
+"Files").
 
 - **Online** (a green cloud): the account's data is synchronising with the
   home server - a desktop profile linked in Settings > General > Home
@@ -339,3 +353,443 @@ The integrations - the team features through the central server, Jira,
 Google Calendar, remote AI providers, workflow REST/SSH nodes, URL fetching
 and WHOIS - simply work when they are configured. The app's own assets are
 bundled (no CDN), so it also works without internet access.
+
+## Files: the files of a folder
+
+The Documents page can show a second library next to your documents: the
+files of a folder you pick - Markdown, every other text file, images, PDFs
+and audio. It is a desktop-app feature (the browser
+build shows it disabled in the menu).
+
+- **Turning it on.** The sidebar shows **Documents** by default. Open a section's
+  menu (≡) > **View** and check **Files** (and **Templates**, if you want that
+  section too). The first time, Jacarium asks for the folder: pick an existing
+  folder of Markdown files, or start a new empty one. Unchecking Files only
+  hides the section: nothing on disk changes, and the folder is remembered.
+  At least one section always stays visible.
+- **Two separate libraries.** Documents live in the local database; Files live in
+  your folder. Nothing is copied, merged or moved between them, and dragging
+  from one section to the other does nothing. Tabs of both sit side by side;
+  a file's tab shows the folder it is in.
+- **Folders, not categories.** The Files tree is the folder tree, at any
+  depth: New File, New Folder, Move to Folder, Rename (the file or folder on
+  disk), Duplicate and Delete, which moves to the system trash. A file's name
+  is its name. Symbolic links are neither shown nor followed.
+- **Large folders.** There is no limit on how many files the tree shows. A
+  folder's contents are read when you open it (folders first, then names in
+  natural order), and only the rows in view are drawn, so a folder with tens
+  of thousands of files opens and scrolls at once.
+- **Every file is listed; text, images, PDFs and audio open.** Like an IDE's
+  explorer, the tree lists all the files of the folder, each with an icon for
+  its type, dotfiles such as `.gitignore` included. What an explorer hides is
+  skipped: `.git`, `.hg`, `.svn`, `node_modules`, `.DS_Store`, `Thumbs.db`,
+  `.obsidian` and `.trash`. What a click opens:
+  - `.md` / `.markdown`: the Markdown editor, with its preview;
+  - **any other text file**: the same editor in its **code mode** (below);
+  - **images** (png, jpg, jpeg, gif, webp, svg, bmp, ico, avif): the image
+    viewer;
+  - **PDFs**: the PDF viewer;
+  - **audio** (mp3, m4a, aac, wav, ogg, oga, opus, flac, weba, and a webm
+    that holds audio only): the audio player. A `.webm` is looked into: one
+    with a video track is not opened;
+  - anything else (archives, office documents, executables, video, fonts,
+    databases, or a file whose bytes are not text) says "Opening .xyz files
+    isn't supported yet" in the status bar, with **Reveal in Finder**; nothing
+    is opened and the file is never read or written by Jacarium.
+
+  Rename, Move to Folder, Duplicate, Delete, multi-select and drag and drop
+  work for every file. **Preview** and **Preview in Right Pane** are offered
+  for Markdown only.
+- **A file's name is what you type.** New File starts as "Untitled.md" with
+  "Untitled" selected. A name typed with an extension is used exactly as
+  typed - `script.py`, `config.yaml`, `notes.txt`, `.env` - and the file
+  opens in the mode of that name. `.md` is added only to a name with no
+  extension at all ("Plan" becomes `Plan.md`), and not to well-known names
+  that have none (`Makefile`, `Dockerfile`, `LICENSE`, `Jenkinsfile` ...).
+  Rename never adds or changes an extension: renaming `a.md` to `a.txt`
+  switches its tab to the code mode, and renaming it to `a` leaves it `a`.
+- **What counts as text.** A file is text when its bytes are, not when its
+  extension is on a list: valid UTF-8 without a NUL byte (with or without a
+  BOM), or UTF-16 with a byte order mark (LE or BE). Latin-1 and the other
+  8-bit encodings, UTF-16 without a BOM and UTF-32 are refused ("This file is
+  binary or uses an unsupported encoding") rather than guessed at - a wrong
+  guess would rewrite the file in another encoding on the first save. The
+  first 64 KB decide quickly; the whole file is then checked before it opens.
+- **Code mode.** A text file that is not Markdown gets syntax highlighting
+  for its language and none of Markdown's furniture: no preview, no section
+  line, no formatting buttons, no `/` menu, no templates, no spell checking.
+  Its toolbar has Find, Find and replace and Word wrap. Tab indents (with the
+  file's own unit: tabs stay tabs) and Shift+Tab outdents; Esc then Tab moves
+  the focus out of the editor. The language comes from the file's name:
+  CodeMirror's language registry (about 140 languages - JavaScript,
+  TypeScript, Python, Go, Rust, C/C++, Java, Kotlin, C#, Ruby, PHP, Swift,
+  Lua, R, SQL and its dialects, HTML, CSS/SCSS/Less, Vue, JSON, YAML, TOML,
+  XML, shell, PowerShell, Dockerfile, Nginx, Protobuf, diff ...) plus names
+  such as `.env`, `.gitconfig`, `.zshrc`, `Containerfile` and `Pipfile`. A
+  language an IDE knows but CodeMirror has no grammar for (Makefile, Batch,
+  Terraform/HCL, GraphQL, Elixir, Zig ...) is named in the status bar and
+  shown as plain text. Click the language in the status bar to choose
+  another one for that file; the choice is remembered on this device.
+  The full table of languages, with what each gets, is in
+  [FILES_LANGUAGES.md](./FILES_LANGUAGES.md).
+- **Code completion** (Settings > Editor > Code completion, on by default
+  for code files). Suggestions appear as you type; Ctrl+Space opens the list,
+  the arrows move, Esc closes, and Tab or Enter - "Accept with" - takes the
+  suggestion (the other key keeps its usual meaning). What is suggested
+  depends on the language: its own completion where the language package has
+  one (JavaScript and TypeScript: the names in scope, keywords, snippets;
+  CSS, SCSS, Less: properties and values; HTML, Vue, PHP: tags and
+  attributes; Python: the file's names, keywords, builtins; SQL: keywords;
+  Go, Jinja, Liquid ...), the language's keyword list plus the words of the
+  file where it has only a list (shell, C#, Kotlin, Scala, R ...), and the
+  words of the file otherwise (JSON, YAML, TOML, plain text ...). It is off
+  in very large files (above the second Auto save size tier: 100,000 lines by
+  default). Markdown is unchanged; "Suggest words in Markdown" turns word
+  suggestions on there too. Completion is local: there is no language server.
+- **Saving never reformats.** A text file keeps its encoding, its BOM, its
+  line endings (LF, CRLF or CR - a file that mixes them keeps each untouched
+  line's own), its final newline or the lack of one, and its permissions. The
+  bytes change only where you typed. The status bar shows the language, the
+  line and column, the encoding and the line endings.
+- **Images.** Centred on the theme's neutral surface, with a checkerboard
+  behind transparent parts (switchable). The toolbar zooms out and in, shows
+  the zoom, fits the image to the pane, shows it at its actual size and
+  rotates it. View > Zoom In / Zoom Out / Actual Size (Cmd/Ctrl + / - / 0)
+  act on the image while its pane is the active one (otherwise on the
+  interface, as before); pinch or Cmd/Ctrl + wheel zooms at the pointer; a
+  zoomed image pans by scrolling or dragging. The status bar shows the pixel
+  dimensions, the file size and the format. Images up to 64 MB are shown. An
+  SVG is shown as a picture, never as markup, so nothing inside it can run.
+- **PDFs.** The pages one under the other, drawn as you reach them. The
+  toolbar has zoom out / in, Fit width, Fit page, Actual size, previous /
+  next page, a page field (type a number, Enter), Rotate and Find
+  (Cmd/Ctrl+F; Enter next, Shift+Enter previous). Home / End go to the first
+  / last page. Text can be selected and copied. The status bar shows the
+  page, the zoom and the size. A PDF's JavaScript never runs, its links are
+  not clickable, its forms are not interactive, and nothing is fetched from
+  the network. PDFs up to 128 MB; password-protected PDFs are not shown.
+- **Audio.** One player bar in the middle of the pane with the file's name
+  above it: play / pause, the time, the seek bar, mute, the volume and the
+  speed. Space (or K) plays and pauses, Left / Right seek 5 seconds (Shift:
+  30), M mutes, Up / Down change the volume. A tab that is playing shows a
+  speaker (crossed out when muted); right-click the tab for **Mute tab /
+  Unmute tab** and **Pause**. Playback continues when you switch tabs and
+  stops when the tab closes; one tab plays at a time (starting another pauses
+  the first). The status bar shows elapsed / total. Audio up to 128 MB.
+- **Viewers are read-only**, and a file changed by another app is loaded
+  again in place: an image keeps its zoom, a PDF its page and zoom, an audio
+  file its position.
+- **The selection says where new things go.** Click a folder, a file or the
+  empty strip under the last row (the folder itself) to select it. The
+  folder's path is in the section's menu ("Folder: …"). New File and New Folder (the +,
+  the section's menu) create inside the selected folder, beside the selected
+  file, or at the top level; the menu names the target. The new item appears
+  where it landed with its name ready to type. Right-click a folder for New
+  File / New Folder inside it. Keyboard: Up and Down move the selection,
+  Right and Left open and close a folder, Enter opens a file or toggles a
+  folder, F2 renames, the context-menu key (or Shift+F10) opens the row's
+  menu. While the tree has the keyboard's focus an outline is drawn around
+  the whole list. The Documents section works the same way: click a category
+  to select it, and New Document creates there ("New Document in Runbooks").
+- **Selecting several rows.** In Documents, Templates and Files:
+  Cmd/Ctrl-click toggles a row, Shift-click selects a range, or choose
+  **Select multiple** in the section's menu (on a phone: hold a row). The
+  status bar says "N selected · Esc to cancel". Right-click a selected row
+  for the selection's actions: Documents - Export, Move to Category, sharing
+  and Delete; Templates - Delete; Files - Move to Folder and Delete (to the
+  trash; folders can be selected too). Right-clicking another row makes that
+  row the selection. Esc, a click on the empty area or an action ends it;
+  Cmd/Ctrl+A selects everything in the section, Space toggles the focused
+  row. One section selects at a time. A bulk move in Files never replaces a
+  file: an item whose name is taken is left where it is, reported by name,
+  and stays selected.
+- **The file is the text.** The editor shows and saves the raw file. Front
+  matter is optional and is yours: it is shown as text and written back
+  exactly as it is. The file's encoding and line endings are kept (see
+  "Saving never reformats"); a text file larger than 32 MB is not opened
+  ("This file is too large to open here"). A file
+  tab uses the same editor and preview as a document, so long files get the
+  same treatment (the virtual preview, the background lexer).
+- **Saving.** Settings > Editor > **Files: Auto save** chooses when a file is
+  written: After delay (the default, 1 s), On focus change, On window change
+  or Off (Cmd/Ctrl+S only; Cmd/Ctrl+Alt+S saves all). Under Advanced, big
+  files are saved less often: above 20,000 lines after 3 s, above 100,000 on
+  focus change, above 500,000 only when you ask. A file that changed shows
+  an **M** on its row and its tab ("Unsaved changes", "Changed outside
+  Jacarium", or both) and the status bar says "Unsaved". Documents are saved
+  as before.
+- **Every file tab keeps its own unsaved text.** Switching tabs never asks
+  and never loses an edit: a tab you leave keeps what you typed - with its
+  undo history, selection and scroll position - and keeps its **M**. The
+  Auto save rule applies per tab (After delay and On focus change write the
+  tab as you leave it; Off and On window change keep it unsaved).
+  Cmd/Ctrl+S saves the tab you are in, Cmd/Ctrl+Alt+S every unsaved tab.
+  Closing an unsaved tab, closing Files or closing the window asks Save /
+  Don't Save / Cancel when Auto save would not write it by itself. If a file
+  changes on disk while its tab holds unsaved text in the background, its
+  **M** turns red and **Keep mine / Reload theirs** is asked when you go to
+  the tab; nothing is overwritten meanwhile. Unsaved text is kept in memory
+  for open tabs only (above 100,000 lines a tab keeps its text and place but
+  not its undo history when you leave it).
+- **File operations ask before they touch unsaved text.** Renaming, moving,
+  duplicating or deleting a file with unsaved changes - or a folder or a
+  selection that holds one - asks once, listing the files: **Save and
+  continue**, **Discard and continue** or **Cancel**. Discard goes on with
+  the file as it is on disk (a delete moves it to the Trash as it is).
+  Nothing is saved silently.
+- **Edits made in other apps.** With "Watch the folder" on, an open file
+  reloads when it changes on disk and the status bar says so. If you have
+  unsaved edits, nothing is overwritten on either side: a notice asks
+  **Keep mine** or **Reload theirs**. A file that changed outside is marked
+  **M** in the tree (and on its tab) until you open it.
+- **Not synced by Jacarium.** Home-server sync, sharing, live collaboration,
+  locks, exports, the Media Library, tasks created from a document and
+  `[[...]]` document links belong to Documents (the local database). To sync a folder, use the tool
+  you already use on it (Git, iCloud, Dropbox, Syncthing, Obsidian Sync).
+  Find in Files' "Search in" list starts with Everywhere (Documents and
+  Files, the default), then a Documents group (All Documents, each category)
+  and a Files group (All Files, each top-level folder, which covers
+  everything nested in it). In Files it searches every text file (not
+  images, PDFs, audio or other binaries; files over 16 MB are skipped).
+  Templates are not searched.
+- **If the folder is missing** (an unplugged disk, a moved folder) the Files
+  section says "Folder not found" with **Locate…** and **Close**; the files'
+  tabs are kept, marked unavailable.
+
+The folder is chosen with the system's folder picker and remembered per
+device, per profile; it is not part of what synchronises. The app only ever
+reads and writes inside that folder. What an opened file can and cannot do
+(an SVG, a PDF with scripts or links) is described in
+[security/files-viewers.md](./security/files-viewers.md).
+
+## Running code: the Run panel
+
+The desktop app can run a code file of the Files section the way an editor
+does: press **Run**, read the output under the editor. It is a desktop-app
+feature; a browser and the phone layout have no Run panel.
+
+- **Run.** A code file that an interpreter on this device can run has a Run
+  button, the first one of its toolbar, and **Run file** in its menu (the
+  file's row in the Files tree, its tab). While it runs the button is Stop.
+  Images, PDFs, audio files and other files that are not text have no Run. The shortcut is Ctrl+Alt+R / ⌥⌘R, and F5.
+  Python, JavaScript (Node.js, Deno, Bun), TypeScript (Deno, Bun), shell
+  (`.sh`, `.bash`, `.zsh`), Ruby, Perl, PHP and Go (`go run`) are known;
+  an interpreter of your own adds any other extension.
+- **The file is saved first.** Run writes the file's unsaved edits to disk
+  before it starts, whatever Files: Auto save says, Off and the rules for
+  large files included: what runs is what the editor shows. That holds for a
+  file whose tab is open but not in front too (its unsaved text is saved). If the save cannot happen (the file changed on
+  disk: the editor asks Keep mine / Reload theirs), nothing is run.
+- **The panel.** The Run panel is the bottom panel of the content: it starts
+  where the editor starts and ends where it ends, above the status bar, never
+  under the sidebar or a side panel. Drag its top edge to resize it. The
+  status bar's **Run panel** button and Ctrl+` show and hide it (on a Mac that
+  is the Control key). Its height and whether it is open are remembered on
+  this device. Zen mode keeps it, and the status bar under it: Run file, a
+  code block's Run button, the shortcuts and the terminals work in zen, with
+  the panel's open state and height the same in and out of zen; a program
+  started on one side of zen keeps running on the other.
+- **Output.** The Output tab shows the command as its first line, then what
+  the program writes as it writes it. Error output (stderr) is in the error
+  colour; a program's own terminal colours are shown with the theme's colours.
+  The last line says how it ended: the exit code and how long it took, or
+  that it was stopped. While it runs, the line under the output sends what
+  you type to the program's input, and **End input** ends that input (what
+  Ctrl+D does in a terminal). **Stop** ends the program; **Run again** starts
+  it again; **Clear** forgets a finished run. Each file has one run at a
+  time; with several, the list at the panel's top right chooses which one is
+  shown. The output keeps the newest 1,000,000 characters of a run and says
+  when the start was dropped, so a program that prints without end cannot
+  fill the memory.
+- **Terminal.** The panel's second tab holds terminals: your login shell on a
+  real terminal, started in the Files folder (or in the folder of the file
+  you are in: Settings > Interpreters > New terminals start in). **+** opens
+  another one (Ctrl+Shift+`), the list switches between them, the pencil
+  renames, the bin closes a terminal and ends what runs in it. A terminal
+  keeps running when the panel is closed, in zen mode and across a reload of
+  the window; a shell that exits takes its terminal with it. Right-click for
+  Copy, Paste, Select All and Clear. On macOS ⌘C and ⌘V copy and paste; on
+  Linux and Windows Ctrl+C belongs to the program, so copy and paste are
+  Ctrl+Shift+C and Ctrl+Shift+V (Settings > Shortcuts > Terminal). While a
+  terminal has the keyboard, the keys are the program's: the app's own
+  shortcuts stand aside, except the panel's toggle, New terminal and, on a
+  Mac, the ⌘ shortcuts. A link in the output opens in your browser with
+  ⌘-click / Ctrl-click. The terminal uses the theme's colours and the code
+  font and follows the Interface text size; its scrollback is 5,000 lines.
+- **Run in: Output or Terminal.** Settings > Interpreters > **Run in**
+  chooses where Run goes. Output (the default) is the tab described above.
+  Terminal starts the program in a terminal of its own, one per file: it can
+  ask questions, draw and use colours as in a terminal, says how it ended,
+  and stays until you close it. Either way the interpreter is started
+  directly with the file as one argument; no shell reads a command line.
+- **Which interpreter.** For a file that can be run, the status bar shows its
+  interpreter right after its language ("Python   Python 3.12.7 (.venv)"). Click it to choose another: the
+  choice is remembered for that file. **Use for ... files in "folder"**
+  remembers it for the file's folder instead, and then it applies to every
+  file inside; **Use the default** forgets a choice. With nothing chosen, a
+  virtual environment of the Files folder comes first, then the default you
+  set per language, then the first one found.
+- **Settings > Interpreters.** The interpreters found on this device with
+  their versions: on your shell's PATH and in the usual places (Homebrew,
+  `/usr/local/bin`, `/usr/bin`), pyenv, nvm and rbenv versions, conda
+  environments when conda is installed, and Python virtual environments
+  (`.venv`, `venv`) in the Files folder and the folders above it. The scan
+  runs in the background and **Rescan** repeats it. It asks the interpreters
+  of your system for their version; a virtual environment's version is read
+  from its `pyvenv.cfg`, and its interpreter is not started by a scan. You can set the default
+  interpreter per language and add interpreters of your own: a name, the
+  program (chosen with the file picker), arguments (`{file}` marks where the
+  file goes; otherwise it is the last one), environment variables and the
+  file extensions it runs. All of this is kept on this
+  device, never in your account. Environment values are stored as plain text
+  in the app's settings file: do not put a password or a token there unless
+  you accept that.
+- **Where programs run.** Two settings decide it, for every interpreter,
+  under Settings > Interpreters > **Advanced** (a folded section).
+  **Run files from**: *The file's folder* (the default) or *The top of the
+  Files folder*. It is where a file's program starts, so where relative paths
+  like `data.csv` are looked up, for Run file and for the code blocks of a
+  Markdown file, in Output and in a terminal alike. **Folder for Document
+  code blocks**: a Document (not a file) has no folder of its own, so its
+  code blocks run in the Files folder when one is open, otherwise in your
+  home folder; **Change...** chooses another folder with the system's folder
+  picker and **Use the default** goes back. An interpreter of your own no
+  longer has a working directory of its own: one that was stored by an
+  earlier version is ignored.
+- **The environment.** A program gets your login shell's environment, so the
+  PATH is the one your terminal has even when the app was started from the
+  Dock or a launcher, plus what the interpreter adds (a virtual environment
+  is activated; Python's output is unbuffered so it shows as it is written).
+  It never gets the app's own settings or tokens. Set
+  `JACARIUM_LOGIN_ENV=off` before starting the app to skip reading the shell
+  (the environment the app was started with is used).
+
+### Running code blocks of a Markdown document
+
+A fenced code block of a Markdown document can be run where it stands: a
+Document, or a Markdown file of the Files section. It is the same desktop-app
+feature: a browser and the phone layout show no Run button.
+
+- **The button.** A block whose language an interpreter on this device runs
+  has a small Run button at its top right: in the editor (on the block's
+  opening fence line), in the preview and in a side preview. It shows while
+  the pointer is over the block, while the caret is in it, and while the
+  block runs, when it is **Stop**. In the editor **Run the code block at the
+  caret** (Ctrl+Alt+Enter / ⌥⌘↵) and **Run code block** in the right-click
+  menu do the same; in the preview the button is reached with Tab. All of it
+  works in zen mode too.
+- **Which blocks.** The language is the word after the opening fence:
+
+  | The fence says | It runs with |
+  |---|---|
+  | `bash` | Bash |
+  | `sh`, `shell` | the shell (Bash, else Zsh, else sh) |
+  | `zsh` | Zsh |
+  | `python`, `py`, `python3` | Python |
+  | `js`, `javascript`, `mjs`, `cjs` | Node.js (else Deno, else Bun) |
+  | `node` | Node.js |
+  | `ts`, `typescript` | Deno or Bun |
+  | `deno`, `bun` | that one |
+  | `ruby`, `rb` | Ruby |
+  | `perl`, `pl` | Perl |
+  | `php` | PHP |
+  | `go`, `golang` | Go (`go run`) |
+  | `powershell`, `pwsh`, `ps1` | PowerShell (`pwsh -File`) |
+  | the extension of an interpreter of your own (`lua` for `.lua`) | that interpreter |
+
+  The interpreter is the one a file of that language would get: the default
+  per language of Settings > Interpreters, and for a Markdown file a choice
+  made for its folder. A block without a language, plain text and data
+  (`text`, `output`, `json`, `yaml`...) and a language nothing here runs have
+  no button. Nor has a transcript (`console`, `shell-session`): it holds
+  prompts, commands and their output, and running "the lines that start with
+  `$`" would be a guess; what runs is always a block's exact text. Put the
+  command in a `bash` block to run it.
+- **What runs.** The block's text exactly as written, saved to a temporary
+  file of the app's own (readable by you alone, deleted when the run is over)
+  and given to the interpreter as its one argument: the same start as a
+  file's run. For a Markdown file it is the block as the editor shows it;
+  the file need not be saved.
+- **Where the output goes.** The Run panel opens, as for a file: the Output
+  tab, or a terminal of the block's own with Run in: Terminal. The run is
+  named after the document and the block ("Runbook > block 3 (bash)"), the
+  input line, Stop, Run again and Clear work as for a file. Each block has
+  one run at a time; several blocks can run after one another, each with its
+  own output in the panel's list.
+- **Where it runs.** A Markdown file's block where **Run files from** says; a
+  Document's block in the **Folder for Document code blocks** (both above).
+
+#### Before a document's code runs
+
+A document can be synchronised, shared and edited by other people, so code
+from one is asked about before it runs:
+
+- Nothing runs by itself. A block runs only when you press its button, the
+  shortcut or the menu item: never when a document is opened, previewed,
+  imported or synchronised.
+- **The first run of a document's code asks**: the block's first lines as
+  text, the interpreter and the folder. **Run once** runs it and asks again
+  next time. **Always for this document** is remembered on this device, never
+  in your account. **Cancel** runs nothing.
+- Always covers the document's code blocks **as they are now**. A block that
+  changes later, and a new one, are asked about again: a document can change
+  under you (another device of your account, the cloud, a collaborator, an
+  import; for a file another program or a pull), so what is allowed is what
+  you saw.
+- **A document shared with you, and a document last edited by someone else,
+  always ask**, say who (the owner; the people who were in the document when
+  the edit arrived, when that is known), and offer no Always. "Last edited by
+  someone else" ends when you edit the document yourself.
+- The folder is asked about too, once, with the same system dialog as a
+  file's first run: the Files folder for a Markdown file, the folder for
+  Document code blocks for a Document.
+- The button is the app's, not the document's: it is not in an exported HTML
+  file or PDF, not in a copy of the preview, and not in what search or an AI
+  context reads.
+
+### What running code means
+
+Running a file starts it as a program **with your rights**: it can read,
+change and delete everything you can, and use the network. Jacarium does not
+sandbox it. Only run files you trust, as you would in a terminal. The
+Terminal tab IS a terminal: every command typed there runs the same way.
+
+What Jacarium does to keep this in your hands:
+
+- A program starts only when you ask: the Run button of a file or of a code
+  block, their shortcuts and menu items, or a terminal you open. Opening, previewing or saving a file never
+  runs anything. Scanning for interpreters asks the ones installed on your
+  system for their version and nothing else, and starts nothing that lies in
+  the Files folder: a virtual environment there is only read.
+- The first run, or the first terminal, in a Files folder asks, with a system
+  dialog that names the folder, whether code from it may run. One answer
+  covers both; it is remembered for that folder on this device, and Settings
+  > Interpreters > **Ask again** forgets it.
+- Only the file's interpreter is executed, with the file as one argument. No
+  command line is built and no shell reads it, so nothing in a file's name
+  (spaces, `;`, `$(...)`) is ever executed. A code block's text is written to
+  a temporary file and that file is the argument: the text is never part of
+  a command line and never given to `-c`. The program of an interpreter of
+  your own is chosen with the system's file picker.
+- Only a file inside the Files folder can be run: the same check as every
+  other file operation (no `..`, no symbolic link out of the folder).
+- A terminal's shell is your login shell, as your system names it; a terminal
+  starts in a folder of the Files folder (your home folder when there is no
+  Files folder).
+- **Stop** ends that run's own processes: the program and what it started.
+  Closing a terminal ends its shell and what runs in it. Nothing else is ever
+  signalled. Quitting the app with programs still running (a run, or a
+  terminal with something running in it) asks first, then stops them; idle
+  terminals are closed.
+- **Ctrl+C in the terminal the app was started from** (`./run.sh`, or a
+  SIGTERM) quits the app. Nobody can answer a question from there, so the
+  programs are stopped without asking. Unsaved changes in files are never
+  lost to one Ctrl+C: the app asks Save All / Don't Save / Cancel in its
+  window and keeps running; a second Ctrl+C while it asks quits without
+  saving, and says so in the terminal.
+
+The terminal needs one piece of native code, a pseudo-terminal: Microsoft's
+prebuilt node-pty binaries, installed as they are and never compiled here.
+[docs/security/native-modules.md](security/native-modules.md) has how that
+was checked. On a platform without a prebuilt binary the Terminal tab says
+terminals are not available; Run and its Output tab work everywhere.

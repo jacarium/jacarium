@@ -70,6 +70,7 @@ import path from 'node:path';
 import { createRequire, isBuiltin } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { installEditorSurfaceInJsdom, jsdomEditor } from './helpers/editor-surface.mjs';
+import { viteImports } from './helpers/esbuild-vite-imports.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(here, '..');
@@ -251,7 +252,7 @@ createRoot(document.getElementById('root')).render(
     define: { 'process.env.NODE_ENV': '"development"' },
     resolveExtensions: ['.jsx', '.js', '.mjs', '.json'],
     nodePaths: [path.join(REPO, 'node_modules')],
-    plugins: [{
+    plugins: [viteImports({ repo: REPO }), {
       name: 'alias',
       setup(b) {
         b.onResolve({ filter: /^@worktree\// }, (args) => ({ path: path.join(REPO, args.path.replace(/^@worktree\//, '')) }));

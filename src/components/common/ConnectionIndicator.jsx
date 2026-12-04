@@ -45,7 +45,13 @@ const TONE = {
   'update-required': 'text-(--chart-bad)',
 };
 
-export default function ConnectionIndicator() {
+
+/**
+ * @param {'db'|'fs'|null} [library]  the library of the document the status bar is about (the Documents page's
+ *   bar passes it through the slot). For a file the indicator states that the folder is not synchronised,
+ *   in place of the account's state: one indicator, never two.
+ */
+export default function ConnectionIndicator({ library = null }) {
   const sync = useSyncStatus();
   const networkOnline = useNetworkOnline();
   const [versionCheck, setVersionCheck] = useState(() => getLastVersionCheck());
@@ -61,6 +67,8 @@ export default function ConnectionIndicator() {
       {state === 'too-large' && <span data-testid="connection-too-large">{`${sync.tooLarge} too large`}</span>}
     </>
   );
+  // A file of the File System library: nothing about sync is shown at all (the folder is the user's own business).
+  if (library === 'fs') return null;
   const common = { title, 'aria-label': title, 'data-testid': 'connection-indicator', 'data-state': state, 'data-reason': reason || undefined, className };
   // only a running sync engine can synchronise now; otherwise the badge is a plain status
   if (!sync.enabled) return <div role="status" {...common}>{content}</div>;

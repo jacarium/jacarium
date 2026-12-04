@@ -42,7 +42,9 @@ const stop = async () => { try { await browser.close(); } catch { /* gone */ } t
 if (!ready) { console.log('SKIP: the Vite dev server did not come up'); await stop(); process.exit(0); }
 
 const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, reducedMotion: 'reduce', colorScheme: 'dark' });
-await context.addInitScript(() => { try { localStorage.setItem('whatsNewLastSeen', '99.0.0'); localStorage.setItem('app-theme', 'dark'); localStorage.setItem('documentsReadingAids', JSON.stringify({ ruler: true, rulerMode: 'mask' })); localStorage.setItem('expandedDocumentCategories', JSON.stringify(['General'])); localStorage.setItem('expandedTemplateCategories', JSON.stringify(['General'])); localStorage.setItem('templateSidebarCollapsed', 'false'); } catch { /* storage */ } });
+// (the Documents sidebar shows Documents alone by default; this test edits a template from the Templates
+// section, turned on here as the sections' menus > View would)
+await context.addInitScript(() => { try { localStorage.setItem('whatsNewLastSeen', '99.0.0'); localStorage.setItem('app-theme', 'dark'); localStorage.setItem('documentSidebarTemplatesVisible', 'true'); localStorage.setItem('documentsReadingAids', JSON.stringify({ ruler: true, rulerMode: 'mask' })); localStorage.setItem('expandedDocumentCategories', JSON.stringify(['General'])); localStorage.setItem('expandedTemplateCategories', JSON.stringify(['General'])); localStorage.setItem('templateSidebarCollapsed', 'false'); } catch { /* storage */ } });
 await context.route('**/api/**', (r) => r.fulfill({ status: 404, json: { error: 'no backend in this test' } }));
 await context.route('**/socket.io/**', (r) => r.abort());
 const page = await context.newPage();
@@ -106,7 +108,7 @@ try {
   await tplRow.click({ button: 'right' }); await sleep(400);
   const edit = page.locator('button', { hasText: /^\s*Edit( Template)?\s*$/ }).last();
   if (await edit.count()) { await edit.click(); await sleep(500); }
-  else { const menuBtn = page.locator('[data-side="left"] button[title="Template menu"]').first(); if (await menuBtn.count()) { await menuBtn.click(); await sleep(300); await page.locator('button', { hasText: /Edit/ }).last().click(); await sleep(500); } }
+  else { const menuBtn = page.locator('[data-side="left"] [data-testid="templates-header"] button[aria-label="Menu"]').first(); if (await menuBtn.count()) { await menuBtn.click(); await sleep(300); await page.locator('button', { hasText: /Edit/ }).last().click(); await sleep(500); } }
   check('the Edit Template modal opens as a dialog', (await page.locator('[role="dialog"][aria-modal="true"]', { hasText: /Edit Template/i }).count()) === 1);
   await dialogChecks('Edit Template', '[role="dialog"][aria-modal="true"]');
 

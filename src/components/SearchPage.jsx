@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import ContentShell from './common/ContentShell';
 import { Edit, Loader, Timer, X, Copy, AlertCircle } from 'lucide-react';
 import { usePopupPosition } from '../hooks/usePopupPosition.js';
 import { getTemplates, getCategories, deleteTemplate, saveTemplate, updateTemplate, renameCategory } from '../templates/jqlTemplates';
@@ -764,7 +765,7 @@ export default function SearchPage({
       )}
 
       {/* Main Content Area */}
-      <div className={`flex-1 bg-os-card overflow-hidden flex flex-col ${isMobile ? 'min-w-0' : ''}`}>
+      <ContentShell className={`flex-1 bg-os-card overflow-hidden flex flex-col ${isMobile ? 'min-w-0' : ''}`}>
         {isMobile && <MobilePageHeader title="JQL Search" subtitle="Jira" />}
         {/* Jira Status Banner */}
         {!statusBannerDismissed && (
@@ -834,7 +835,7 @@ export default function SearchPage({
         <div className="flex-1 overflow-hidden">
           {children}
         </div>
-      </div>
+      </ContentShell>
 
       {/* Delete Confirmation Modal */}
       <ConfirmationModal

@@ -12,6 +12,8 @@ import DebugSettings from './settings/DebugSettings';
 import EditorSettings from './settings/EditorSettings';
 import AccessibilitySettings from './settings/AccessibilitySettings';
 import PerformanceSettings from './settings/PerformanceSettings';
+import InterpretersSettings from './settings/InterpretersSettings';
+import { runPanelAvailable } from '../../../utils/runPanel';
 import IntegrationsSettings from './settings/IntegrationsSettings';
 import AIProvidersSettings from './settings/AIProvidersSettings';
 import UsersSettings from './settings/UsersSettings';
@@ -457,6 +459,8 @@ export default function SettingsModal({
               { id: 'editor', label: 'Editor' },
               { id: 'theme', label: 'Theme' },
               { id: 'performance', label: 'Performance' },
+              // (running files is the desktop app's: no category in a browser or on a phone)
+              ...(runPanelAvailable() && !isMobile ? [{ id: 'interpreters', label: 'Interpreters' }] : []),
               { id: 'accessibility', label: 'Accessibility' },
               { id: 'integrations', label: SETTINGS_FIELDS.integrations.tab },
               { id: 'ai', label: SETTINGS_FIELDS.ai.tab },
@@ -504,6 +508,7 @@ export default function SettingsModal({
                 <ThemeSettings onOpenEditor={onClose} />
               )}
               {activeTab === 'performance' && <PerformanceSettings />}
+              {activeTab === 'interpreters' && <InterpretersSettings />}
               {activeTab === 'debug' && (
                 <DebugSettings debugBarEnabled={debugBarEnabled} setDebugBarEnabled={handleDebugBarChange} />
               )}

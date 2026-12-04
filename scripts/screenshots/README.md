@@ -61,7 +61,7 @@ model list (`/api/ai/models`, so the stored conversation shows against a local
 Ollama model - no provider is ever called), the Google Calendar auth status
 (`/api/calendar/auth-status`, so the week shows the seeded cached events
 without the set-up banner) and the calendar sync that would follow. The
-sidebar headers' central-server dot (red while no central server is linked)
+sidebar headers' offline dot (red while no central server is linked)
 is hidden by a stylesheet. Everything else is the app as it runs.
 
 ## Shots (`--only` ids)
@@ -130,4 +130,51 @@ fallback without cwebp).
 ```sh
 npm run screenshots:accessibility                       # all five, into docs/screenshots/
 node scripts/screenshots/accessibility.mjs --only dyslexia,focus --out /tmp/a11y
+```
+
+## Files and Run panel screenshots (README)
+
+`scripts/screenshots/files-run.mjs` makes the README's pictures of the
+desktop-only features: the Files library with a file in the code mode and
+the Run panel's Output (`files-code-run`), the Terminal tab
+(`files-terminal`), a Markdown document's code block with its Run button and
+output (`run-code-block`), the PDF viewer (`files-pdf`) and Find in Files
+over Documents and Files (`find-in-files`).
+
+It starts the real desktop app (Electron in development mode) through the
+tests' launcher (`tests/helpers/electron-app.mjs`): a throwaway profile, the
+mock keychain, its own Vite dev server on a spare port (5490 upwards,
+`--port`). The app gets a temp `HOME` and a temp `PATH` and never reads the
+login shell. The folder is the synthetic "Demo Project" of
+`files-content.mjs` (example.test hosts, invented numbers; the PDF is drawn
+with pdf-lib); the Documents are `content.mjs`'s plus one with code blocks.
+The `PATH` holds a `python3` and a `bash` that hand over to this machine's
+own - so the output shown is what the programs really print - and links to
+a few standard tools; they live in `~/bin` of the temp `HOME`, so no path of
+this machine is in a picture. The folder picker and the "may code from this
+folder run?" question are answered by stand-ins in the app's main process.
+Nothing is copied to the clipboard; the temp directory is removed at the end.
+
+Needs `npm install`, `backend/venv` (the app starts its backend), `python3`
+and `bash`, and `cwebp`. Each shot is 1440x900 @2x, Jacaranda dark, written
+as `docs/screenshots/<id>.webp` scaled to 1600 px wide (`cwebp -q 82
+-metadata none`; `--width 2880` keeps every pixel, `--png` writes PNG).
+
+```sh
+npm run screenshots:files                                # all five, into docs/screenshots/
+node scripts/screenshots/files-run.mjs --only files-pdf --out /tmp/files-shots
+```
+
+## Retaking the README's feature pictures
+
+`scripts/screenshots/readme.mjs` runs `capture.mjs` for exactly the scenes
+the README shows (`documents`, `split`, `kanban`, `tasks`, `workflow`,
+`chat` and the four `phone-*` shots) into a temp directory and writes each
+as WebP into `docs/screenshots/`: 1600 px wide for the desktop shots, 786 px
+for the phone ones (`cwebp -q 82 -metadata none`). Same prerequisites as
+`capture.mjs` above.
+
+```sh
+npm run screenshots:readme                               # all ten
+node scripts/screenshots/readme.mjs --only tasks,phone-tasks
 ```

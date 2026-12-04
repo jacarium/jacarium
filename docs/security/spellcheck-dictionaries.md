@@ -41,8 +41,8 @@ script red-flags a manifest whose Electron version is not the installed one, and
 
 | | |
 |---|---|
-| Electron release | [v45.5.0](https://github.com/electron/electron/releases/tag/v45.5.0), asset `hunspell_dictionaries.zip` uploaded 2026-11-24 19:00 UTC (7.1 days old when pinned on 2026-12-01; `--repin` at the default seven days, with Electron itself taken through the ordinary lane). Before, [v45.4.1](https://github.com/electron/electron/releases/tag/v45.4.1)'s asset of 2026-11-19 (the ordinary lane), [v45.3.3](https://github.com/electron/electron/releases/tag/v45.3.3)'s asset of 2026-11-14 (the security lane, `--min-age-days 2`), [v45.2.3](https://github.com/electron/electron/releases/tag/v45.2.3)'s asset of 2026-11-04 (the ordinary lane), [v45.2.2](https://github.com/electron/electron/releases/tag/v45.2.2)'s asset of 2026-11-03 (the security lane, `--min-age-days 2`), [v45.2.1](https://github.com/electron/electron/releases/tag/v45.2.1)'s asset of 2026-10-30, [v45.1.0](https://github.com/electron/electron/releases/tag/v45.1.0)'s of 2026-10-27 and [v42.11.17](https://github.com/electron/electron/releases/tag/v42.11.17)'s of 2026-10-20 (the history below) |
-| Asset sha256 | `5b7c058d65edb2444c76cedc7f6e09a9507806d585cbe021eb0865459293a285`, 34,144,925 bytes - the digest GitHub reports for the asset (`digest` in the release API) and the sha256 of the download agree |
+| Electron release | [v45.6.1](https://github.com/electron/electron/releases/tag/v45.6.1), asset `hunspell_dictionaries.zip` uploaded 2026-12-03 08:47 UTC (0.6 days old when pinned on 2026-12-03; `--repin --force`, under the maintainer's explicit exception to the seven-day rule of 2026-12-04 that Electron 45.6.1 itself was taken under - docs/security/urgent-updates.md). Before, [v45.5.0](https://github.com/electron/electron/releases/tag/v45.5.0)'s asset of 2026-11-24 (the ordinary lane), [v45.4.1](https://github.com/electron/electron/releases/tag/v45.4.1)'s asset of 2026-11-19 (the ordinary lane), [v45.3.3](https://github.com/electron/electron/releases/tag/v45.3.3)'s asset of 2026-11-14 (the security lane, `--min-age-days 2`), [v45.2.3](https://github.com/electron/electron/releases/tag/v45.2.3)'s asset of 2026-11-04 (the ordinary lane), [v45.2.2](https://github.com/electron/electron/releases/tag/v45.2.2)'s asset of 2026-11-03 (the security lane, `--min-age-days 2`), [v45.2.1](https://github.com/electron/electron/releases/tag/v45.2.1)'s asset of 2026-10-30, [v45.1.0](https://github.com/electron/electron/releases/tag/v45.1.0)'s of 2026-10-27 and [v42.11.17](https://github.com/electron/electron/releases/tag/v42.11.17)'s of 2026-10-20 (the history below) |
+| Asset sha256 | `42f29d2ad0c91146310e857cc50e2eecec69928ef12f1da72d756de25bbed7f5`, 34,144,925 bytes - the digest GitHub reports for the asset (`digest` in the release API) and the sha256 of the download agree |
 | Uploader | the Electron release bot (`sudowoodo-release-uploader[bot]`), like every asset of the release |
 | `en-US-10-2.bdic` | `b0d80e6b6c5491879365e176ecbd98074602a663429bcfcfb0a5a8375c051f13`, 451,982 bytes - SCOWL (Kevin Atkinson), permissive (Chromium 156 carries the 10-2 revision of the three English word lists; 42's were 10-1) |
 | `en-GB-10-2.bdic` | `e014c23d2215f093205343b9b8805e17c8d8e115d314d93fd5ba51eadf05cff2`, 452,008 bytes - SCOWL, permissive |
@@ -124,3 +124,11 @@ and add a row to the table above with the new release, its date and the hashes.
   no advisory named; past the seven-day rule since 2026-12-01 20:36 UTC). `--repin` at the default seven days
   (the asset, uploaded 2026-11-24 19:00 UTC, was 7.1 days old): a new zip digest (`5b7c058d…`), every file
   inside byte for byte the 45.4.1 pin's.
+- 2026-12-03: re-pinned to Electron v45.6.1's asset with the move to 45.6.1 (Chromium 156.0.8078.129, Node.js
+  24.23.0; no CVE named) under the maintainer's explicit exception to the seven-day rule, 2026-12-04
+  (docs/security/urgent-updates.md). `--repin --force`: the asset, uploaded 2026-12-03 08:47 UTC, was 0.6 days
+  old - the same exception covers it, since the manifest must name the installed release; the guard accepts
+  it on the `maintainer-exception:` line of docs/security/urgent-updates.md, which names this release and this
+  zip's sha256 and nothing else. A new zip digest
+  (`42f29d2a…`, the digest GitHub reports and the one in the npm package's checksums.json and the release's
+  SHASUMS256.txt), every one of the thirteen files inside byte for byte the 45.5.0 pin's.

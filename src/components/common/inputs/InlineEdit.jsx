@@ -24,6 +24,8 @@ import { Check, X } from 'lucide-react';
  * @param {string} placeholder - Placeholder text
  * @param {function} validate - Validation function (returns true if valid)
  * @param {string} invalidMessage - Message to show if invalid
+ * @param {boolean} selectBaseName - On entering edit mode select the name without its extension
+ *   ('Untitled' of 'Untitled.md'), as a file manager does, instead of the whole value (default: false)
  */
 export default function InlineEdit({
   value,
@@ -38,6 +40,7 @@ export default function InlineEdit({
   placeholder = '',
   validate,
   invalidMessage = 'Invalid value',
+  selectBaseName = false,
 }) {
   const [internalIsEditing, setInternalIsEditing] = useState(false);
   const [editValue, setEditValue] = useState(value);
@@ -66,8 +69,12 @@ export default function InlineEdit({
   useEffect(() => {
     if (isEditing && inputRef.current) {
       inputRef.current.focus();
-      inputRef.current.select();
+      const text = inputRef.current.value;
+      const dot = selectBaseName ? text.lastIndexOf('.') : -1;
+      // (a file's name: typing replaces the base and keeps the extension - which can still be typed over)
+      if (dot > 0) inputRef.current.setSelectionRange(0, dot); else inputRef.current.select();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on entering edit mode only
   }, [isEditing]);
 
   const handleSave = () => {

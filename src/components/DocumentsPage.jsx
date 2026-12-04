@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useSyncExternalStore, lazy, Suspense } from 'react';
+import ContentShell from './common/ContentShell';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { usePopupPosition } from '../hooks/usePopupPosition.js';
 import { useLocalStorage } from '../hooks/useLocalStorage';
@@ -11,10 +12,14 @@ import VerticalResizableDivider from './VerticalResizableDivider';
 import TemplateSidebar from './features/documents/TemplateSidebar';
 import DocumentSidebar from './features/documents/DocumentSidebar';
 import DocumentEditor from './features/documents/DocumentEditor';
+import ImageViewer from './features/documents/ImageViewer';
+import AudioPlayer from './features/documents/AudioPlayer';
+import { isViewerKind } from '../utils/fileKinds';
+import { audioState, audioTabsVersion, hasAudio, playingAudioTabs, rekeyAudio, subscribeAllAudio, toggleAudio, toggleAudioMuted } from '../utils/audioTabs';
 import TabBar from './features/documents/TabBar';
 import SidePreviewPane from './features/documents/SidePreviewPane';
 import { useSplitPanesAvailable } from '../hooks/useSplitPanes';
-import { ContextMenuItem } from './common/menus/ContextMenu';
+import { ContextMenuItem, ContextMenuLabel } from './common/menus/ContextMenu';
 import {
   SIDE_PREVIEWS_KEY, activeSidePreview, closeSidePreview, emptySidePreviews, isPreviewTabId, normalizeSidePreviews,
   openSidePreview, otherPane, previewTabId, pruneSidePreviews, showPaneEditor,
@@ -27,17 +32,44 @@ import { isSyncStarted, pullNow } from '../sync/syncEngine';
 import ConfirmationModal from './common/ConfirmationModal';
 import IconPickerModal from './modals/IconPickerModal';
 import { FileText, Copy, Edit, Trash2, Lock, Unlock } from 'lucide-react';
+import { getDocumentsMetadata, getCategories, renameCategory } from '../utils/documents';
+// The page's two libraries, open side by side (src/storage/library.js): Documents - the local database, exactly the
+// functions of ../utils/documents for a database id - and Files, Markdown files in a folder (the desktop app).
+// Each call goes to the library its document id belongs to.
 import {
-  getDocumentsMetadata,
-  getDocument,
+  getDocument as getStoredDocument,
   createDocument,
   updateDocument,
   deleteDocument,
-  getCategories,
-  renameCategory,
   toggleDocumentLock,
   updateDocumentCategory,
-} from '../utils/documents';
+  getAllDocumentsWithContent,
+  isFileDocument,
+  libraryOf,
+  supports,
+  LIBRARY_FS,
+} from '../storage/library';
+import {
+  isFsId, fsIdOf, fsPathOf, nameOf, folderOf, isFsLibraryAvailable, isFsStateLoaded, refreshFsState, listFsLibrary, closeFsLibrary, openFsLibrary,
+  revealInFileManager, onFsChanged, diskVersionOf, fsDocumentOf, listFsFolders, countFsPaths, knownVersionOf, wasOwnChange, isMarkdownPath,
+  createFsFolder, renameFsFolder, moveFsFolder, deleteFsFolder, deleteFsDocument, duplicateFsFile, FsConflictError, fsKindOf,
+} from '../storage/fsLibrary';
+import { useFsLibrary } from '../hooks/useFsLibrary';
+import { middleEllipsis } from '../utils/middleEllipsis';
+import {
+  dirtyBufferIds, dropBuffer, fileBuffersVersion, forgetEditorState, forgetFile, getBuffer, hasBuffer, keepOnlyFiles, markBufferConflict,
+  rekeyFileBuffers, saveBuffer, setSaveAllHandler, stashBuffer, subscribeFileBuffers,
+} from '../utils/fileBuffers';
+import { countLines, effectiveRule, ruleLabel, useFilesAutoSave } from '../utils/filesAutoSave';
+import UnsavedFilesDialog from './features/documents/storage/UnsavedFilesDialog';
+import FilesSidebar from './features/documents/storage/FilesSidebar';
+import FolderDialog from './features/documents/storage/FolderDialog';
+import DocumentStatusItems from './features/documents/storage/StatusBar';
+import RunPanelLayout from './features/run/RunPanelLayout';
+import { RunFileMenuItem, RunStatusItems } from './features/run/RunControls';
+import { setRunSaver } from '../utils/runPanel';
+import { outsideChangeMessage, revealLabel } from './features/documents/storage/storageText';
+import { fileExtension } from '../utils/fileTypeIcons';
 import {
   getDocumentCategories,
   updateDocumentCategory as updateCategoryIcon,
@@ -59,6 +91,20 @@ import { getEngineTemplates } from '../utils/engineTemplates';
 import EngineInputModal from './features/search/EngineInputModal';
 import { EmptyState, Button } from './ui';
 import { MenuItemIcon } from './common/menus/MenuItemIcon';
+
+// --- Files (the File System library) in the page -------------------------------------------------------------
+const PdfViewer = lazy(() => import('./features/documents/PdfViewer'));
+const NO_FILES = Object.freeze({ documents: [], folders: [], loadedFolders: [], totalBytes: 0, error: null, loaded: false });
+/** The folders the Files tree has open (the sidebar's own, per device): what a refresh lists besides the library folder. */
+const storedExpandedFolders = () => { try { const v = JSON.parse(localStorage.getItem('expandedFileFolders') || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+/** A folder as Find in Files names it, next to the Documents categories: 'Files' (the folder itself), 'Files/Runbooks'. */
+const FILES_SCOPE = 'Files';
+const filesScopeOf = (folder) => (folder ? `${FILES_SCOPE}/${folder}` : FILES_SCOPE);
+/** Find in Files' documents: the Documents with their categories, then the files under their 'Files/...' scopes. */
+async function loadSearchDocuments() {
+  const all = await getAllDocumentsWithContent();
+  return all.map((d) => (d.library === LIBRARY_FS ? { ...d, category: filesScopeOf(d.category) } : d));
+}
 
 /**
  * DocumentsPage - Refactored version using Phase 1-3 components
@@ -89,6 +135,9 @@ export default function DocumentsPage({
   const [documentTemplates, setDocumentTemplates] = useState([]);
   // the editor's "/" popup: the built-in commands (callouts, Quick Workflow / AI / Task) first, then the templates
   const slashTemplates = useMemo(() => [...BUILTIN_COMMANDS, ...documentTemplates], [documentTemplates]);
+  // in a file of the File System library: without the commands that need the Documents database (a task is linked to
+  // a database document, [[doc:...]] points at one)
+  const fileSlashTemplates = useMemo(() => slashTemplates.filter((t) => t.action !== 'task' && t.id !== 'block-doclink'), [slashTemplates]);
   const [templateCategories, setTemplateCategories] = useState([]);
   const [currentDocument, setCurrentDocument] = useState(null);
   const [centralServerStatus, setCentralServerStatus] = useState(null); // null, 'checking', 'online', 'offline'
@@ -129,6 +178,13 @@ export default function DocumentsPage({
   const [expandedTemplateCategories, setExpandedTemplateCategories] = useLocalStorage('expandedTemplateCategories', []);
   const [templateSelectionMode, setTemplateSelectionMode] = useState(false);
   const [selectedTemplates, setSelectedTemplates] = useState([]);
+  // Files: several rows selected ('file:<path>' / 'folder:<path>'). ONE section selects at a time: starting in
+  // one ends it in the others (endSelections).
+  const [fileSelectionMode, setFileSelectionMode] = useState(false);
+  const [selectedFileKeys, setSelectedFileKeys] = useState([]);
+  const expandedFoldersRef = useRef(storedExpandedFolders());
+  const refreshSeqRef = useRef(0);
+  const [filesTick, setFilesTick] = useState(0);   // every refresh of the Files tree (Find in Files reloads its text by it)
   const [templateSidebarCollapsed, setTemplateSidebarCollapsed] = useLocalStorage('templateSidebarCollapsed', false);
 
   // Template context menu state
@@ -167,7 +223,8 @@ export default function DocumentsPage({
   // the left pane's tabs follow the account's devices (the right pane stays here)
   useSyncedOpenTabs({
     page: 'documents', tabs: openTabs, setTabs: setOpenTabs,
-    itemOf: async (tab) => (await database.documents.get(tab.id))?.stableId || null,
+    // a file's tab is this device's: files are not synchronised by Jacarium, so their tabs are not either
+    itemOf: async (tab) => (isFsId(tab.id) ? null : (await database.documents.get(tab.id))?.stableId || null),
     titleOf: (tab) => tab.title || 'Untitled',
     resolve: async (item) => {
       const doc = await database.documents.where('stableId').equals(item).first();
@@ -184,6 +241,173 @@ export default function DocumentsPage({
   });
   const documentsRef = useRef([]);
   useEffect(() => { documentsRef.current = documents; }, [documents]);
+
+  // --- Files: the File System library, next to Documents ---------------------------------------------------------
+  // `documents` above stays what it always was - the local database's list. The folder's files are their own
+  // list (`files`), read through the main process; a tab, a pane or a handler tells the two apart by the id.
+  const fs = useFsLibrary();
+  const fsAvailable = isFsLibraryAvailable();
+  const fsStateLoaded = isFsStateLoaded();
+  const [files, setFiles] = useState(NO_FILES);
+  const filesRef = useRef(NO_FILES);
+  const fsRef = useRef(fs);
+  useEffect(() => { fsRef.current = fs; }, [fs]);
+  const [folderDialogOpen, setFolderDialogOpen] = useState(false);
+  // files changed on disk by another app since they were last opened here (the tree's "M")
+  const [modifiedFiles, setModifiedFiles] = useState(() => new Set());
+  // an open file that changed (or went) on disk while the editor holds unsaved text: { [id]: { deleted } }.
+  // Nothing is written or reloaded until the user chooses (Keep mine / Reload theirs).
+  // files whose tab is kept although the file is not there any more (its folder went to the trash from here, or
+  // it was removed by another app): shown as unavailable in the tab strip, never dropped silently
+  const [unavailableFiles, setUnavailableFiles] = useState(() => new Set());
+  const unavailableFilesRef = useRef(unavailableFiles);
+  useEffect(() => { unavailableFilesRef.current = unavailableFiles; }, [unavailableFiles]);
+  const markUnavailable = (ids) => { const next = new Set(unavailableFilesRef.current); for (const id of ids) next.add(id); unavailableFilesRef.current = next; setUnavailableFiles(next); };
+  const [fileConflicts, setFileConflicts] = useState({});
+  const fileConflictsRef = useRef({});
+  useEffect(() => { fileConflictsRef.current = fileConflicts; }, [fileConflicts]);
+  // a file's own conventions, for the status bar: { [id]: { eol, bom } }
+  const [fileInfo, setFileInfo] = useState({});
+  const [fileSaving, setFileSaving] = useState(false);   // a file's save has been on its way for a moment
+  // Files: when a file is saved is a setting (Settings > Editor > Files: Auto save; src/utils/filesAutoSave.js),
+  // and its size may make it less frequent. Documents are saved as ever.
+  const filesAutoSave = useFilesAutoSave();
+  const [dirtyFiles, setDirtyFiles] = useState(() => new Set());   // files whose pane holds edits that are not on disk
+  const [savedTick, setSavedTick] = useState(0);                   // a save landed, edits were given up, a file was reloaded
+  const [unsavedPrompt, setUnsavedPrompt] = useState(null);        // { names, resolve }: Save / Don't Save / Cancel
+  const lineCountRef = useRef({ left: { length: -1, lines: 1, at: 0 }, right: { length: -1, lines: 1, at: 0 } });
+  const fileRuleRef = useRef({ left: null, right: null });
+  const [statusMessage, setStatusMessage] = useState('');
+  // an action offered with the message ({ label, title, run }): "Reveal in Finder" for a file that is not opened
+  const [statusAction, setStatusAction] = useState(null);
+  const statusMessageTimer = useRef(null);
+  const showStatusMessage = (text, action = null) => {
+    setStatusMessage(text);
+    setStatusAction(action);
+    if (statusMessageTimer.current) clearTimeout(statusMessageTimer.current);
+    statusMessageTimer.current = setTimeout(() => { setStatusMessage(''); setStatusAction(null); }, 12000);
+  };
+  // The FILES tree lists every file. Text files open in the editor (Markdown, or the code mode), images in the
+  // image viewer. A file that is neither - one of the binary kinds by its name, or a file whose bytes turn out
+  // not to be text when the main process reads it ('not-text') - says so in the status bar, with Reveal, and
+  // NOTHING is opened: it never reaches an editor, so it can never be saved or reformatted by one.
+  const sayUnsupportedFile = (doc) => {
+    clearModified(doc.id);   // (the click is the user seeing the file: its "changed outside" mark goes)
+    const ext = fileExtension(fsPathOf(doc.id));
+    showStatusMessage(
+      ext ? `Opening ${ext} files isn't supported yet` : `Opening "${middleEllipsis(nameOf(fsPathOf(doc.id)), 32)}" isn't supported yet`,
+      { label: revealLabel(), title: `${revealLabel()}: ${fsPathOf(doc.id)}`, run: () => storage.reveal(LIBRARY_FS, doc.id) },
+    );
+  };
+  /** Answers true when the document was refused on its name alone (a binary kind). */
+  const refuseUnsupportedFile = (doc) => {
+    if (!doc || !isFsId(doc.id) || fsKindOf(doc.id) !== 'binary') return false;
+    sayUnsupportedFile(doc);
+    return true;
+  };
+  /** A file that could not be opened because it is not text: said like any unsupported file. True when that was it. */
+  const refusedAsNotText = (doc, error) => {
+    if (!doc || !isFsId(doc.id) || error?.code !== 'not-text') return false;
+    sayUnsupportedFile(doc);
+    return true;
+  };
+  // --- Files: every open file tab has its own buffer (src/utils/fileBuffers.js) ---------------------------------
+  // A pane holds the text of the file it shows. A file TAB that is not shown keeps its unsaved text in the
+  // buffer store, so switching tabs never asks and never loses an edit. getDocument() below is what every
+  // "open this in a pane" path of the page calls: for a file whose tab holds unsaved text it answers the file
+  // WITH THAT TEXT (the tab's, not the disk's), and notes what is on disk as the pane's "saved" text, so the
+  // pane is dirty exactly as the tab was. getStoredDocument() is the plain read (the disk, the database).
+  const buffersVersion = useSyncExternalStore(subscribeFileBuffers, fileBuffersVersion, fileBuffersVersion);
+  const pendingBaselineRef = useRef(new Map());   // id -> the text on disk, for the pane that is about to show the buffer
+  const savedTextRef = useRef(new Map());         // id -> the text a save of this session last wrote
+  /** The unsaved text of a file's tab: its background buffer, or what the pane showing it holds. null: none. */
+  function tabBufferOf(id) {
+    const stored = getBuffer(id);
+    if (stored) return { ...stored, stored: true };
+    if (currentDocumentRef.current?.id === id && paneIsDirty('left')) return { content: leftPaneTextRef.current.content, saved: lastSavedRef.current.content, stored: false };
+    if (rightPaneRef.current?.currentDocument?.id === id && paneIsDirty('right')) return { content: rightPaneRef.current.content, saved: lastSavedRightRef.current.content, stored: false };
+    return null;
+  }
+  async function getDocument(id) {
+    if (!isFsId(id)) return getStoredDocument(id);
+    const buffer = tabBufferOf(id);
+    if (!buffer) return getStoredDocument(id);
+    let fresh = null;
+    try { fresh = await getStoredDocument(id); } catch { /* it cannot be read now: the tab still has its text */ }
+    const onDisk = fresh ? fresh.content : null;
+    pendingBaselineRef.current.set(id, onDisk ?? buffer.saved);
+    // the file changed (or went) on disk while the tab held unsaved text: neither is overwritten - the notice
+    // asks (Keep mine / Reload theirs) now that the tab is shown
+    if (buffer.stored && (onDisk === null || onDisk !== buffer.saved)) {
+      markBufferConflict(id, { deleted: onDisk === null });
+      setFileConflicts((prev) => (prev[id] ? prev : { ...prev, [id]: { deleted: onDisk === null } }));
+      if (onDisk === null) markUnavailable([id]); else setModifiedFiles((prev) => new Set(prev).add(id));
+    }
+    return { ...(fresh || fsDocumentOf(id)), content: buffer.content };
+  }
+  /** Has this document a Markdown preview (a database document, or a Markdown file)? */
+  const canPreview = (id) => !isFsId(id) || isMarkdownPath(fsPathOf(id));
+  // what the viewer of each pane shows (an image, a PDF, an audio file), for the status bar: { [id]: info }
+  const [imageInfo, setImageInfo] = useState({});
+  const imageInfoHandlers = useRef(new Map());
+  const imageInfoHandler = (id) => {
+    if (!imageInfoHandlers.current.has(id)) {
+      imageInfoHandlers.current.set(id, (info) => setImageInfo((prev) => {
+        if (!info) { if (!(id in prev)) return prev; const next = { ...prev }; delete next[id]; return next; }
+        return prev[id] && JSON.stringify(prev[id]) === JSON.stringify(info) ? prev : { ...prev, [id]: info };
+      }));
+    }
+    return imageInfoHandlers.current.get(id);
+  };
+  useEffect(() => () => { if (statusMessageTimer.current) clearTimeout(statusMessageTimer.current); }, []);
+  // which sections the sidebar shows (the menus' View submenu), per device. Files' own visibility is the
+  // library's (kept by the main process with its folder).
+  const [notesVisible, setNotesVisible] = useLocalStorage('documentSidebarDocumentsVisible', true);
+  const [templatesVisible, setTemplatesVisible] = useLocalStorage('documentSidebarTemplatesVisible', false);
+  const [notesCollapsed, setNotesCollapsed] = useLocalStorage('documentDocumentsSectionCollapsed', false);
+  const [filesCollapsed, setFilesCollapsed] = useLocalStorage('documentFilesSectionCollapsed', false);
+
+  /** Read the folder's tree again (cheap: names and sizes, no text). Answers the list it set. */
+  // The tree is listed AS FAR AS IT IS OPEN: the library folder and the folders the sidebar has expanded
+  // (expandedFoldersRef; the sidebar says when that changes). Nothing below a closed folder is read.
+  async function refreshFiles(expanded = null) {
+    if (Array.isArray(expanded)) expandedFoldersRef.current = expanded;
+    const state = fsRef.current;
+    // (until the library's state has arrived from the main process nothing is known: the files' tabs wait)
+    if (fsAvailable && !isFsStateLoaded()) return filesRef.current;
+    if (!fsAvailable || !state.visible || !state.root || state.missing) {
+      const none = { ...NO_FILES, loaded: true };
+      filesRef.current = none;
+      setFiles(none);
+      return none;
+    }
+    const seq = ++refreshSeqRef.current;
+    const listing = { ...(await listFsLibrary(expandedFoldersRef.current)), loaded: true };
+    if (seq !== refreshSeqRef.current) return filesRef.current;   // a later refresh is on its way: its answer is the tree
+    filesRef.current = listing;
+    setFiles(listing);
+    setFilesTick((n) => n + 1);
+    // the folder went away while the app was running: the state says so (the section shows "Folder not found")
+    if (listing.error?.code === 'folder-missing' || listing.error?.code === 'not-found') refreshFsState();
+    return listing;
+  }
+  // the tree follows the folder: chosen, changed, shown, hidden, found again
+  useEffect(() => {
+    refreshFiles();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshFiles is recreated per render and reads the library's state through a ref
+  }, [fs.root, fs.visible, fs.missing, fsStateLoaded]);
+  /** Is a file's tab still good? Unknown yet, or the Files section is shown: kept. */
+  const fileTabKept = (id) => {
+    const list = filesRef.current;
+    const state = fsRef.current;
+    if (!list.loaded) return true;
+    // The section is closed: its tabs go. Shown: the tab stays - the tree lists only the folders that are open, so
+    // whether the file itself is still there is asked of the disk, and a file that is gone is marked unavailable.
+    return !!(state.root && state.visible) && isFsId(id);
+  };
+  const clearModified = (id) => setModifiedFiles((prev) => { if (!prev.has(id)) return prev; const next = new Set(prev); next.delete(id); return next; });
+  const clearFileConflict = (id) => setFileConflicts((prev) => { if (!(id in prev)) return prev; const next = { ...prev }; delete next[id]; return next; });
+  const rememberFileInfo = (doc) => { if (doc && isFsId(doc.id)) setFileInfo((prev) => ({ ...prev, [doc.id]: { eol: doc.eol, bom: doc.bom, encoding: doc.encoding, mixedEol: doc.mixedEol } })); };
 
   // Split view - persist across app restarts
   const [splitViewEnabled, setSplitViewEnabled] = useLocalStorage('documentSplitViewEnabled', false);
@@ -265,7 +489,10 @@ export default function DocumentsPage({
   // "Find in Files" floating window: { open, scope } where scope is
   // { category } (category context menu) or null (search everywhere)
   const [findInFiles, setFindInFiles] = useState({ open: false, scope: null });
-  const openFindInFiles = (scope = null) => setFindInFiles({ open: true, scope: scope || null });
+  // the pane last clicked or focused: the status bar is about its document
+  const [activePane, setActivePane] = useState('left');
+  // (a folder of the Files section arrives as { category: <folder>, library: 'fs' }: its scope is 'Files/<folder>')
+  const openFindInFiles = (scope = null) => setFindInFiles({ open: true, scope: scope ? { category: scope.library === LIBRARY_FS ? filesScopeOf(scope.category) : scope.category } : null });
   const closeFindInFiles = () => setFindInFiles((prev) => ({ ...prev, open: false }));
 
   // The Find in Files shortcut (app.findInFiles in src/shortcuts/registry.js,
@@ -882,9 +1109,26 @@ export default function DocumentsPage({
 
   // Restore open tabs and current document on mount
   useEffect(() => {
-    if (documents.length > 0 && openTabs.length > 0) {
+    if ((documents.length > 0 || files.loaded) && openTabs.length > 0) {
+      // A tab is kept while its document exists. A note: in the database's list (left alone until that list
+      // has arrived). A file: in the folder's tree - or the tree is not known (a folder that is missing,
+      // unreadable or cut short keeps its tabs: they are unavailable, not gone).
+      // (a file that is not in the folder any more - removed while the app was closed, or by another app - keeps
+      // its tab too, marked unavailable: the user closes it, it does not vanish)
+      // (the tree lists only the folders that are open, so each file's own existence is asked of the disk)
+      if (files.loaded && fs.visible && !fs.missing && !files.error) {
+        const asked = [...openTabs, ...rightPane.openTabs].map((t) => t.id).filter((id) => isFsId(id) && !unavailableFilesRef.current.has(id));
+        if (asked.length) {
+          Promise.all(asked.map((id) => diskVersionOf(id).then((v) => (v === null ? id : null)).catch(() => null))).then((answers) => {
+            const gone = answers.filter((id) => id && !unavailableFilesRef.current.has(id));
+            if (gone.length) markUnavailable(gone);
+          });
+        }
+      }
+      const tabExists = (tab) => (isFsId(tab.id) ? fileTabKept(tab.id) : (documents.length === 0 || !!documents.find(doc => doc.id === tab.id)));
+      const listed = (id) => (isFsId(id) ? fsDocumentOf(id) : documents.find(d => d.id === id));
       // Restore left pane tabs by reloading documents
-      const validTabs = openTabs.filter(tab => documents.find(doc => doc.id === tab.id));
+      const validTabs = openTabs.filter(tabExists);
       if (validTabs.length !== openTabs.length) {
         setOpenTabs(validTabs);
       }
@@ -894,24 +1138,24 @@ export default function DocumentsPage({
       // "Create Document In") is still in flight: its handleSelectDocument
       // started before this list load finished, and restoring the persisted
       // id here would race it and could win, leaving the wrong document open.
-      if (currentDocumentId && !currentDocument && !selectedDocumentId) {
-        const doc = documents.find(d => d.id === currentDocumentId);
+      if (currentDocumentId && !currentDocument && !selectedDocumentId && (isFsId(currentDocumentId) ? files.loaded : documents.length > 0)) {
+        const doc = listed(currentDocumentId);
         if (doc) {
           handleSelectDocument({ id: currentDocumentId });
-        } else {
+        } else if (!isFsId(currentDocumentId) || !fileTabKept(currentDocumentId)) {
           setCurrentDocumentId(null);
         }
       }
 
       // Restore right pane tabs
       if (rightPane.openTabs.length > 0) {
-        const validRightTabs = rightPane.openTabs.filter(tab => documents.find(doc => doc.id === tab.id));
+        const validRightTabs = rightPane.openTabs.filter(tabExists);
         if (validRightTabs.length !== rightPane.openTabs.length) {
           setRightPane(prev => ({ ...prev, openTabs: validRightTabs }));
         }
 
         // Restore right pane current document
-        if (rightPane.currentDocument && !documents.find(d => d.id === rightPane.currentDocument.id)) {
+        if (rightPane.currentDocument && !tabExists(rightPane.currentDocument)) {
           setRightPane(prev => ({
             ...prev,
             currentDocument: null,
@@ -927,7 +1171,9 @@ export default function DocumentsPage({
           // only while the pane holds nothing newer. Text typed and not saved yet stays - checked on the pane
           // as it is when the read comes back, so what was typed during the read counts too - and so does a
           // pane that moved on to another document meanwhile. The autosave then writes that text as usual.
-          const docMeta = documents.find(d => d.id === rightPane.currentDocument.id);
+          // (a file is re-read by the folder watcher's own handler, which also tells the user; a file with a
+          // conflict waiting for an answer is never replaced here)
+          const docMeta = isFsId(rightPane.currentDocument.id) ? null : documents.find(d => d.id === rightPane.currentDocument.id);
           if (docMeta && !rightPaneHasUnsavedEdits(rightPaneRef.current)) {
             (async () => {
               const doc = await getDocument(docMeta.id);
@@ -951,10 +1197,10 @@ export default function DocumentsPage({
         }
       }
     }
-    // Tab restoration deliberately runs only when documents arrive; openTabs
-    // and the pane state are reconciliation targets, not triggers.
+    // Tab restoration deliberately runs only when documents arrive (the database's list, or the folder's
+    // tree); openTabs and the pane state are reconciliation targets, not triggers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [documents]);
+  }, [documents, files]);
 
   // Load selected document from props
   useEffect(() => {
@@ -1049,6 +1295,104 @@ export default function DocumentsPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentTemplates, documents]);
 
+  // Files: the rule of each pane's file - the chosen mode, made less frequent by the file's size (its lines are
+  // counted again when its length has changed enough, or a moment has passed: not on every keystroke)
+  const linesOfPane = (pane, text) => {
+    const c = lineCountRef.current[pane];
+    const now = Date.now();
+    if (c.length === text.length) return c.lines;
+    if (c.length >= 0 && Math.abs(text.length - c.length) < 4000 && now - c.at < 1500) return c.lines;
+    lineCountRef.current[pane] = { length: text.length, lines: countLines(text), at: now };
+    return lineCountRef.current[pane].lines;
+  };
+  const leftRuleKey = currentDocument && isFsId(currentDocument.id) ? JSON.stringify(effectiveRule(filesAutoSave, linesOfPane('left', content || ''))) : '';
+  const rightRuleKey = rightPane.currentDocument && isFsId(rightPane.currentDocument.id) ? JSON.stringify(effectiveRule(filesAutoSave, linesOfPane('right', rightPane.content || ''))) : '';
+  const leftRule = useMemo(() => (leftRuleKey ? JSON.parse(leftRuleKey) : null), [leftRuleKey]);
+  const rightRule = useMemo(() => (rightRuleKey ? JSON.parse(rightRuleKey) : null), [rightRuleKey]);
+  useEffect(() => { fileRuleRef.current = { left: leftRule, right: rightRule }; }, [leftRule, rightRule]);
+  // which files hold edits that are not on disk (the dot on the tab and in the tree, "Unsaved" in the status bar)
+  useEffect(() => {
+    const next = new Set();
+    if (paneIsDirty('left')) next.add(currentDocumentRef.current.id);
+    if (paneIsDirty('right')) next.add(rightPaneRef.current.currentDocument.id);
+    for (const id of dirtyBufferIds()) next.add(id);   // (the tabs that hold unsaved text in the background)
+    setDirtyFiles((prev) => (prev.size === next.size && Array.from(next).every((id) => prev.has(id)) ? prev : next));
+  }, [content, rightPane.content, currentDocument?.id, rightPane.currentDocument?.id, savedTick, fileSaving, buffersVersion]);
+  // A pane now shows a file whose tab held a buffer: the pane holds the text from here on (the buffer goes),
+  // and the pane's "saved" text is what is on disk - so the pane is as dirty as the tab was.
+  useEffect(() => {
+    let changed = false;
+    for (const [pane, doc] of [['left', currentDocument], ['right', rightPane.currentDocument]]) {
+      if (!doc || !isFsId(doc.id)) continue;
+      if (pendingBaselineRef.current.has(doc.id)) {
+        const saved = pendingBaselineRef.current.get(doc.id);
+        pendingBaselineRef.current.delete(doc.id);
+        const last = pane === 'left' ? lastSavedRef : lastSavedRightRef;
+        last.current = { ...last.current, content: saved };
+        if (pane === 'right') rightPaneEditedRef.current = true;
+        changed = true;
+      }
+      if (hasBuffer(doc.id)) dropBuffer(doc.id);
+    }
+    if (changed) setSavedTick((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- by the ids: the documents' other fields do not matter here
+  }, [currentDocument?.id, rightPane.currentDocument?.id]);
+  // A pane moved on from a file whose tab is still open: what was typed and not saved stays as the tab's buffer.
+  const paneSnapshotRef = useRef({ left: null, right: null });
+  useEffect(() => {
+    const now = {
+      left: currentDocument && isFsId(currentDocument.id) ? { id: currentDocument.id, content: content || '', saved: lastSavedRef.current.content } : null,
+      right: rightPane.currentDocument && isFsId(rightPane.currentDocument.id) ? { id: rightPane.currentDocument.id, content: rightPane.content || '', saved: lastSavedRightRef.current.content } : null,
+    };
+    const shown = new Set([now.left?.id, now.right?.id]);
+    const open = new Set([...openTabs, ...rightPane.openTabs].map((t) => t.id));
+    for (const pane of ['left', 'right']) {
+      const before = paneSnapshotRef.current[pane];
+      if (!before || shown.has(before.id) || !open.has(before.id)) continue;
+      const saved = savedTextRef.current.has(before.id) ? savedTextRef.current.get(before.id) : before.saved;
+      if (typeof saved === 'string') stashBuffer(before.id, before.content, saved);
+    }
+    paneSnapshotRef.current = now;
+  });
+  // The page goes (another page of the app is shown): what the panes hold unsaved stays as their tabs' buffers.
+  useEffect(() => () => {
+    for (const pane of ['left', 'right']) {
+      const doc = pane === 'left' ? currentDocumentRef.current : rightPaneRef.current?.currentDocument;
+      if (!doc || !isFsId(doc.id) || !paneIsDirty(pane)) continue;
+      stashBuffer(doc.id, pane === 'left' ? leftPaneTextRef.current.content : rightPaneRef.current.content, (pane === 'left' ? lastSavedRef : lastSavedRightRef).current.content);
+    }
+  }, []);
+  const filesAutoSaveRef = useRef(filesAutoSave);
+  useEffect(() => { filesAutoSaveRef.current = filesAutoSave; }, [filesAutoSave]);
+  const saveAllRef = useRef(null);
+  useEffect(() => { saveAllRef.current = saveAllPanes; });
+  // "Save All" of the window's close / quit prompt: the panes and every background buffer
+  useEffect(() => { setSaveAllHandler(() => saveAllRef.current?.()); return () => setSaveAllHandler(null); }, []);
+  // On focus change: the editor lost the focus. On window change (and on focus change): the window did.
+  useEffect(() => {
+    const saveIf = (pane, modes) => { const rule = fileRuleRef.current[pane]; if (rule && modes.includes(rule.mode) && paneIsDirty(pane)) saveFilePane(pane); };
+    const onFocusOut = (e) => {
+      for (const pane of ['left', 'right']) {
+        const box = document.querySelector(`[data-testid="documents-pane-${pane}"]`);
+        if (box && box.contains(e.target) && e.target.closest?.('.cm-editor') && !(e.relatedTarget && box.contains(e.relatedTarget) && e.relatedTarget.closest?.('.cm-editor'))) saveIf(pane, ['onFocusChange']);
+      }
+    };
+    const onWindowBlur = () => {
+      saveIf('left', ['onFocusChange', 'onWindowChange']); saveIf('right', ['onFocusChange', 'onWindowChange']);
+      // (the tabs in the background follow their own rule)
+      for (const id of dirtyBufferIds()) { const rule = ruleOfFile(id); if (rule && (rule.mode === 'onFocusChange' || rule.mode === 'onWindowChange')) saveFileNow(id); }
+    };
+    // closing / reloading / quitting with unsaved files: never silently (the desktop app asks Save All / Don't Save / Cancel)
+    const onBeforeUnload = (e) => { if (paneIsDirty('left') || paneIsDirty('right') || dirtyBufferIds().length > 0) { e.preventDefault(); e.returnValue = ''; } };
+    document.addEventListener('focusout', onFocusOut);
+    window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => { document.removeEventListener('focusout', onFocusOut); window.removeEventListener('blur', onWindowBlur); window.removeEventListener('beforeunload', onBeforeUnload); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the handlers read the panes and the rules through refs
+  }, []);
+  useShortcut('editor.save', () => { saveActivePane(); });
+  useShortcut('editor.saveAll', () => { saveAllPanes(); });
+
   // Auto-save when content changes (left pane)
   useEffect(() => {
     if (!currentDocument) return;
@@ -1058,10 +1402,12 @@ export default function DocumentsPage({
       clearTimeout(autoSaveTimerRef.current);
     }
 
-    // Set new timer
+    // Set new timer (a document: 1 second, as ever; a file: its rule - only "after delay" has a timer at all)
+    const fileRule = isFsId(currentDocument.id) ? leftRule : null;
+    if (fileRule && fileRule.mode !== 'afterDelay') return undefined;
     autoSaveTimerRef.current = setTimeout(() => {
       handleAutoSave();
-    }, 1000); // 1 second debounce
+    }, fileRule ? fileRule.delay : 1000);
 
     return () => {
       if (autoSaveTimerRef.current) {
@@ -1069,7 +1415,7 @@ export default function DocumentsPage({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [title, content, category]); // Removed currentDocument from deps - only trigger on content changes
+  }, [title, content, category, leftRule?.mode, leftRule?.delay]); // Removed currentDocument from deps - only trigger on content changes
 
   // Auto-save when right pane content changes
   useEffect(() => {
@@ -1080,10 +1426,12 @@ export default function DocumentsPage({
       clearTimeout(rightAutoSaveTimerRef.current);
     }
 
-    // Set new timer
+    // Set new timer (a file: its rule, as in the left pane)
+    const fileRule = isFsId(rightPane.currentDocument.id) ? rightRule : null;
+    if (fileRule && fileRule.mode !== 'afterDelay') return undefined;
     rightAutoSaveTimerRef.current = setTimeout(() => {
       handleRightPaneAutoSave();
-    }, 1000);
+    }, fileRule ? fileRule.delay : 1000);
 
     return () => {
       if (rightAutoSaveTimerRef.current) {
@@ -1091,7 +1439,7 @@ export default function DocumentsPage({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rightPane.title, rightPane.content, rightPane.category]); // Removed rightPane.currentDocument from deps
+  }, [rightPane.title, rightPane.content, rightPane.category, rightRule?.mode, rightRule?.delay]); // Removed rightPane.currentDocument from deps
 
   // Load documents
   async function loadDocuments() {
@@ -1295,9 +1643,26 @@ export default function DocumentsPage({
     });
   }
 
+  // --- selecting several rows: one section at a time ---------------------------------------------------------
+  /** End selecting in every section but `except`. */
+  function endSelections(except = null) {
+    if (except !== 'documents') { setDocumentSelectionMode(false); setSelectedDocuments([]); }
+    if (except !== 'templates') { setTemplateSelectionMode(false); setSelectedTemplates([]); }
+    if (except !== 'files') { setFileSelectionMode(false); setSelectedFileKeys([]); }
+  }
+  /** The selection of a section is now `ids` (selecting starts there if it had not, and ends elsewhere). */
+  function setSectionSelection(section, ids) {
+    endSelections(section);
+    if (section === 'documents') { setDocumentSelectionMode(true); setSelectedDocuments(ids); }
+    if (section === 'templates') { setTemplateSelectionMode(true); setSelectedTemplates(ids); }
+    if (section === 'files') { setFileSelectionMode(true); setSelectedFileKeys(ids); }
+  }
+  function toggleFileSelectionMode() {
+    if (fileSelectionMode) endSelections(); else setSectionSelection('files', []);
+  }
+
   function toggleTemplateSelectionMode() {
-    setTemplateSelectionMode(!templateSelectionMode);
-    setSelectedTemplates([]);
+    if (templateSelectionMode) endSelections(); else setSectionSelection('templates', []);
   }
 
   function toggleTemplateSelection(templateId) {
@@ -1375,8 +1740,9 @@ export default function DocumentsPage({
     const x = e.clientX;
     const y = e.clientY;
 
-    // If in selection mode and templates are selected, show bulk actions
-    if (templateSelectionMode && selectedTemplates.length > 0) {
+    // A selected row: the menu acts on the whole selection. Another row while a selection exists: the selection
+    // becomes that row, and its own menu shows (as a file explorer does).
+    if (templateSelectionMode && template && selectedTemplates.includes(template.id)) {
       setTemplateContextMenu({
         visible: true,
         x,
@@ -1384,6 +1750,7 @@ export default function DocumentsPage({
         type: 'bulk'
       });
     } else {
+      if (templateSelectionMode && template && selectedTemplates.length > 0) setSelectedTemplates([template.id]);
       setTemplateContextMenu({
         visible: true,
         x,
@@ -1439,8 +1806,7 @@ export default function DocumentsPage({
 
   // Document selection handlers
   function toggleDocumentSelectionMode() {
-    setDocumentSelectionMode(!documentSelectionMode);
-    setSelectedDocuments([]);
+    if (documentSelectionMode) endSelections(); else setSectionSelection('documents', []);
   }
 
   function toggleDocumentSelection(docId) {
@@ -1503,8 +1869,10 @@ export default function DocumentsPage({
         await deleteDocument(docId);
       }
 
-      const updatedDocs = await getDocumentsMetadata();
-      setDocuments(updatedDocs);
+      const notesAfterBulk = await getDocumentsMetadata();
+      setDocuments(notesAfterBulk);
+      // (the tab that takes over may be a file's)
+      const updatedDocs = [...notesAfterBulk, ...openFileDocs()];
 
       // Remove from tabs
       setOpenTabs(prev => prev.filter(t => !selectedDocuments.includes(t.id)));
@@ -1645,13 +2013,32 @@ export default function DocumentsPage({
   }
 
   // Create new document
-  async function handleCreateDocument(category) {
+  // `library` says where: 'db' (a document of the database - the Documents section's +, its menus) or 'fs' (a file - the Files section's
+  // +, its menus, "New File"). Without one - the shortcut, the empty page's button, a request from another page -
+  // the new document goes where the active tab lives: a file's tab makes a file beside it, anything else a note.
+  // (`open: false`: the Files tree names a new file in place first - an inline rename where it landed - and opens
+  // it then; the new file's id is answered)
+  async function handleCreateDocument(category, library, { open = true } = {}) {
+    const target = library || (currentDocument && isFileDocument(currentDocument) && fsRef.current.visible && !fsRef.current.missing ? LIBRARY_FS : 'db');
+    if (target === LIBRARY_FS) {
+      try {
+        const folder = typeof category === 'string' ? category : (currentDocument && isFileDocument(currentDocument) ? folderOf(fsPathOf(currentDocument.id)) : '');
+        const newId = await createDocument({ library: LIBRARY_FS, title: 'Untitled', content: '', category: folder });
+        await refreshFiles();
+        if (open) await handleSelectDocument({ id: newId });
+        return newId;
+      } catch (error) {
+        console.error('Failed to create file:', error);
+        addNotification({ type: 'error', title: 'Creation Failed', message: error.message || 'Failed to create the file.' });
+      }
+      return;
+    }
     try {
       // Determine the category for the new document:
       // 1. If category is explicitly provided, use it
       // 2. If currentDocument exists, use its category
       // 3. Otherwise, default to 'General'
-      const targetCategory = category || (currentDocument && currentDocument.category) || 'General';
+      const targetCategory = category || (currentDocument && !isFileDocument(currentDocument) && currentDocument.category) || 'General';
 
       const newDocId = await createDocument({
         title: 'Untitled Document',
@@ -1690,6 +2077,7 @@ export default function DocumentsPage({
   // Select document
   async function handleSelectDocument(doc) {
     if (!doc || !doc.id) return;
+    if (refuseUnsupportedFile(doc)) return;
 
     // If document is already the current document, do nothing
     if (currentDocument && currentDocument.id === doc.id) {
@@ -1697,9 +2085,10 @@ export default function DocumentsPage({
       return;
     }
 
-    // Save current document before switching
+    // Save current document before switching (a file that changed on disk meanwhile is not overwritten and not
+    // left behind: the switch waits for the answer to its conflict notice)
     if (currentDocument && currentDocument.id !== doc.id) {
-      await saveCurrentDocument();
+      if ((await saveCurrentDocument()) === false) return;
     }
 
     try {
@@ -1709,6 +2098,15 @@ export default function DocumentsPage({
       // above updates it in place or reports the conflict - nothing waits.
       if (isSyncStarted()) pullNow({ timeout: 0 }).catch(() => {});
       const fullDoc = await getDocument(doc.id);
+      if (fullDoc && isFsId(fullDoc.id)) { rememberFileInfo(fullDoc); clearModified(fullDoc.id); }
+      if (!fullDoc && isFsId(doc.id)) {
+        // the file is not there (moved to the trash, removed by another app): its tab stays, marked unavailable
+        markUnavailable([doc.id]);
+        // said where the eye is - the status bar - and kept in the notification history
+        showStatusMessage(`"${middleEllipsis(nameOf(fsPathOf(doc.id)), 40)}" is not in the folder any more`);
+        addNotification({ type: 'alert', title: 'File Not Available', message: `"${middleEllipsis(nameOf(fsPathOf(doc.id)), 40)}" is not in the folder any more. Its tab is kept; close it, or restore the file and open it again.` });
+        return;
+      }
       console.log('[DocumentsPage] Opening document:', {
         id: fullDoc?.id,
         title: fullDoc?.title,
@@ -1826,12 +2224,15 @@ export default function DocumentsPage({
         }
       }
     } catch (error) {
+      if (refusedAsNotText(doc, error)) return;
       console.error('Failed to load document:', error);
       addNotification({
         type: 'error',
         title: 'Load Failed',
-        message: 'Failed to load document.'
+        message: isFsId(doc.id) ? (error.message || 'The file could not be opened.') : 'Failed to load document.'
       });
+      // (a file that cannot be opened - too large, not UTF-8 - says why where the eye is, too)
+      if (isFsId(doc.id)) showStatusMessage(error.message || 'The file could not be opened.');
     }
   }
 
@@ -1852,16 +2253,18 @@ export default function DocumentsPage({
   // Move document to right pane
   async function handleOpenInRightPane(doc) {
     if (!doc || !doc.id) return;
+    if (refuseUnsupportedFile(doc)) return;
     // opened on purpose: the right pane shows its editor, not a side preview in front of it
     updateSidePreviews((state) => showPaneEditor(state, 'right'));
 
     // Save right pane document before switching
     if (rightPane.currentDocument && rightPane.currentDocument.id !== doc.id) {
-      await saveRightPaneDocument();
+      if ((await saveRightPaneDocument()) === false) return;
     }
 
     try {
       const fullDoc = await getDocument(doc.id);
+      if (fullDoc && isFsId(fullDoc.id)) { rememberFileInfo(fullDoc); clearModified(fullDoc.id); }
       if (fullDoc) {
         // Calculate new right pane tabs
         const newRightTabs = rightPane.openTabs.find(t => t.id === fullDoc.id)
@@ -1904,7 +2307,9 @@ export default function DocumentsPage({
         }
       }
     } catch (error) {
+      if (refusedAsNotText(doc, error)) return;
       console.error('Failed to move document to right pane:', error);
+      if (isFsId(doc.id)) showStatusMessage(error.message || 'The file could not be opened.');
     }
   }
 
@@ -1937,6 +2342,12 @@ export default function DocumentsPage({
       if (id != null) updateSidePreviews((state) => closeSidePreview(state, pane, id));
       return;
     }
+    // (the tab of the file a pane is in, with unsaved edits: saved, or asked about, before it goes)
+    // (a file tab with unsaved text - shown or in the background: saved, or asked about, before it goes)
+    if (isFsId(tabId)) {
+      settleUnsavedFiles([tabId]).then((ok) => { if (ok) { forgetFile(tabId); if (pane === 'left') handleTabClose(tabId); else handleRightTabClose(tabId); } });
+      return;
+    }
     if (pane === 'left') handleTabClose(tabId); else handleRightTabClose(tabId);
   };
   // the preview tabs sit after the documents and stay there: only document tabs are reordered or moved across
@@ -1960,7 +2371,7 @@ export default function DocumentsPage({
     setShowTabContextMenu(false);
     setTabContextMenuTarget(null);
     setTabContextMenuPane(null);
-    if (id == null || !from || isPreviewTabId(id) || !splitPanesAvailable) return;
+    if (id == null || !from || isPreviewTabId(id) || !splitPanesAvailable || !canPreview(id)) return;
     const to = otherPane(from);
     const already = sidePreviews[to].ids.some((x) => x === id);
     updateSidePreviews((state) => openSidePreview(state, to, id, paneDocumentId(to)));
@@ -2012,11 +2423,12 @@ export default function DocumentsPage({
 
     // Save right pane document before switching
     if (rightPane.currentDocument && rightPane.currentDocument.id !== tab.id) {
-      await saveRightPaneDocument();
+      if ((await saveRightPaneDocument()) === false) return;
     }
 
     try {
       const fullDoc = await getDocument(tab.id);
+      if (fullDoc && isFsId(fullDoc.id)) { rememberFileInfo(fullDoc); clearModified(fullDoc.id); }
       if (fullDoc) {
         setRightPane(prev => ({
           ...prev,
@@ -2062,10 +2474,523 @@ export default function DocumentsPage({
   }
 
   // Auto-save (left pane)
+  // --- Files: saving, conflicts, changes made by other apps ---------------------------------------------------
+  // A file's save writes its TEXT only: its name and its folder change by Rename and Move, never by a save.
+  // Resolves true when the text is on disk (or there was nothing to save) and false when it is NOT: the file
+  // changed or went on disk since the editor read it - nothing is overwritten, the pane's conflict notice asks
+  // (Keep mine / Reload theirs) - or the write failed.
+  const saveFailureRef = useRef({ message: '', at: 0 });
+  async function saveFilePane(pane) {
+    const isLeft = pane === 'left';
+    const doc = isLeft ? currentDocumentRef.current : rightPaneRef.current?.currentDocument;
+    if (!doc) return true;
+    const text = isLeft ? leftPaneTextRef.current.content : rightPaneRef.current.content;
+    const last = isLeft ? lastSavedRef : lastSavedRightRef;
+    if (text === last.current.content) return true;
+    if (fileConflictsRef.current[doc.id]) return false;
+    // (the write is asynchronous - the main process does it - and never holds the editor; a big file's takes
+    // a moment, and the status bar says "Saving..." while it does)
+    const slow = setTimeout(() => setFileSaving(true), 400);
+    try {
+      await updateDocument(doc.id, { content: text });
+      savedTextRef.current.set(doc.id, text);
+      // (the pane may have moved on to another tab while the write was on its way: only its own file's mark moves)
+      if ((isLeft ? currentDocumentRef.current : rightPaneRef.current?.currentDocument)?.id === doc.id) last.current = { ...last.current, content: text };
+      setSavedTick((n) => n + 1);
+      return true;
+    } catch (error) {
+      if (error instanceof FsConflictError) {
+        setFileConflicts((prev) => ({ ...prev, [doc.id]: { deleted: error.deleted, ...(error.deleted && prev[doc.id]?.trashed ? { trashed: true } : {}) } }));   // (a file this app trashed stays "moved to the trash")
+        return false;
+      }
+      console.error('Failed to save file:', error);
+      // (the autosave retries with every edit: say it once, not once per keystroke)
+      const now = Date.now();
+      if (saveFailureRef.current.message !== error.message || now - saveFailureRef.current.at > 30000) {
+        saveFailureRef.current = { message: error.message, at: now };
+        addNotification({ type: 'error', title: 'Save Failed', message: error.message || 'The file could not be saved.' });
+      }
+      return false;
+    } finally {
+      clearTimeout(slow);
+      setFileSaving(false);
+    }
+  }
+  // --- Files: unsaved edits ------------------------------------------------------------------------------------
+  /** Does this pane hold edits of a file that are not on disk? */
+  const paneIsDirty = (pane) => {
+    const doc = pane === 'left' ? currentDocumentRef.current : rightPaneRef.current?.currentDocument;
+    if (!doc || !isFsId(doc.id)) return false;
+    const text = pane === 'left' ? leftPaneTextRef.current.content : rightPaneRef.current.content;
+    return text !== (pane === 'left' ? lastSavedRef : lastSavedRightRef).current.content;
+  };
+  /** Save / Don't Save / Cancel for these files: resolves 'save' | 'discard' | 'cancel'. */
+  const askUnsaved = (names, operation = null) => new Promise((resolve) => setUnsavedPrompt({ names, operation, resolve }));
+  // --- a file by its id, wherever its unsaved text is: in a pane, or in its tab's background buffer ---
+  const paneOfFile = (id) => (currentDocumentRef.current?.id === id ? 'left' : rightPaneRef.current?.currentDocument?.id === id ? 'right' : null);
+  const fileIsDirty = (id) => { const pane = paneOfFile(id); return pane ? paneIsDirty(pane) : hasBuffer(id); };
+  /** Every file with unsaved text: the panes' and the background tabs'. */
+  const dirtyFileIds = () => Array.from(new Set([
+    ...['left', 'right'].filter(paneIsDirty).map((pane) => (pane === 'left' ? currentDocumentRef.current : rightPaneRef.current.currentDocument).id),
+    ...dirtyBufferIds(),
+  ]));
+  /** The Auto save rule of a file's tab (its size decides, as for the pane's file). */
+  const ruleOfFile = (id) => {
+    const pane = paneOfFile(id);
+    if (pane) return fileRuleRef.current[pane];
+    const buffer = getBuffer(id);
+    return buffer ? effectiveRule(filesAutoSaveRef.current, countLines(buffer.content)) : null;
+  };
+  /** Write a file's unsaved text. true: it is on disk. false: it is not (changed outside: its notice asks; or the write failed). */
+  async function saveFileNow(id) {
+    const pane = paneOfFile(id);
+    if (pane) return (await saveFilePane(pane)) === true;
+    try {
+      const text = getBuffer(id)?.content;
+      const ok = await saveBuffer(id);
+      if (ok) { if (typeof text === 'string') savedTextRef.current.set(id, text); pendingBaselineRef.current.delete(id); } else {
+        const conflict = getBuffer(id)?.conflict;
+        setFileConflicts((prev) => ({ ...prev, [id]: { deleted: !!conflict?.deleted } }));
+        if (!conflict?.deleted) setModifiedFiles((prev) => new Set(prev).add(id));
+      }
+      return ok;
+    } catch (error) {
+      console.error('Failed to save file:', error);
+      addNotification({ type: 'error', title: 'Save Failed', message: error.message || 'The file could not be saved.' });
+      return false;
+    }
+  }
+  /** Give up a file's unsaved text: the pane shows the file as it is on disk again; a background tab's buffer goes. */
+  async function discardFileNow(id) {
+    const pane = paneOfFile(id);
+    if (pane) await revertFilePane(pane); else dropBuffer(id);
+    pendingBaselineRef.current.delete(id);
+    forgetEditorState(id);
+    clearFileConflict(id);
+  }
+  /**
+   * Files are about to be closed or operated on: what is unsaved in them is settled first. Answers true when
+   * the caller may go on.
+   *   - closing (no `operation`): a file whose Auto save rule writes on its own (after a delay, on focus change)
+   *     is saved now; the others are asked about once - Save / Don't Save / Cancel.
+   *   - a file operation (`operation`: 'rename' | 'move' | 'duplicate' | 'delete'): always asked, once for all
+   *     the files concerned - Save and continue / Discard changes and continue / Cancel. Nothing is saved silently.
+   */
+  async function settleUnsavedFiles(ids, { operation = null } = {}) {
+    const dirty = Array.from(new Set(ids)).filter((id) => isFsId(id) && fileIsDirty(id));
+    if (!dirty.length) return true;
+    let ask = dirty;
+    if (!operation) {
+      ask = [];
+      for (const id of dirty) {
+        const rule = ruleOfFile(id);
+        if ((!rule || rule.mode === 'afterDelay' || rule.mode === 'onFocusChange') && !fileConflictsRef.current[id]) { if (!(await saveFileNow(id))) return false; } else ask.push(id);
+      }
+      if (!ask.length) return true;
+    }
+    const answer = await askUnsaved(ask.map((id) => fsPathOf(id)), operation);
+    if (answer === 'cancel') return false;
+    for (const id of ask) {
+      if (answer === 'save') { if (!(await saveFileNow(id))) return false; } else await discardFileNow(id);
+    }
+    setSavedTick((n) => n + 1);
+    return true;
+  }
+  /** The dirty files a file operation on these tree items concerns (a folder: every file below it). */
+  const dirtyFilesOf = (items) => dirtyFileIds().filter((id) => items.some((i) => (i.kind === 'folder' ? fsPathOf(id).startsWith(`${i.path}/`) : fsPathOf(id) === i.path)));
+  /** Give up what a pane typed into its file: the editor shows the file as it is on disk again. */
+  const revertFilePane = async (pane) => {
+    const doc = pane === 'left' ? currentDocumentRef.current : rightPaneRef.current?.currentDocument;
+    if (!doc) return;
+    try { const fresh = await getStoredDocument(doc.id); if (fresh) applyFileText(fresh); else discardFileEdits(doc.id); } catch { discardFileEdits(doc.id); }
+    setSavedTick((n) => n + 1);
+  };
+  /**
+   * A pane is about to move on to another tab. A rule that saves on its own - after a delay, on focus change -
+   * saves now. Whatever is not written (Auto save Off or On window change, a file that changed outside, a write
+   * that failed) is NOT asked about and not lost: it stays as the tab's buffer (see the effects above), the tab
+   * keeps its "M", and it is all there when the tab is shown again. Always answers true: a tab switch never waits.
+   */
+  const leaveFilePane = async (pane) => {
+    if (!paneIsDirty(pane)) return true;
+    const rule = fileRuleRef.current[pane];
+    if (!rule || rule.mode === 'afterDelay' || rule.mode === 'onFocusChange') await saveFilePane(pane);
+    return true;
+  };
+  /** Save: the file (or document) of the pane the user is in. Save All: both panes. Whatever the mode. */
+  const saveActivePane = async () => {
+    const inRight = !!document.activeElement?.closest?.('[data-testid="documents-pane-right"]') || (activePane === 'right' && !!rightPaneRef.current?.currentDocument);
+    const doc = inRight ? rightPaneRef.current?.currentDocument : currentDocumentRef.current;
+    if (!doc) return;
+    if (isFsId(doc.id)) { if (await saveFilePane(inRight ? 'right' : 'left')) showStatusMessage(`Saved ${middleEllipsis(nameOf(fsPathOf(doc.id)), 32)}`); }
+    else if (inRight) await saveRightPaneDocument(); else await saveCurrentDocument();
+  };
+  const saveAllPanes = async () => {
+    const left = await saveFilePaneIfFile('left');
+    const right = await saveFilePaneIfFile('right');
+    // (and every tab that holds unsaved text in the background)
+    let buffersSaved = true;
+    for (const id of dirtyBufferIds()) { if (!(await saveFileNow(id))) buffersSaved = false; }
+    const all = left !== false && right !== false && buffersSaved;
+    showStatusMessage(all ? 'All files saved' : 'Some files could not be saved');
+    return all;
+  };
+  /** Every file tab may close (asked once for all of them): the Files section is closing, the folder changing. */
+  const leaveAllFilePanes = () => settleUnsavedFiles(dirtyFileIds());
+
+  const saveFilePaneIfFile = async (pane) => {
+    const doc = pane === 'left' ? currentDocumentRef.current : rightPaneRef.current?.currentDocument;
+    return doc && isFsId(doc.id) ? saveFilePane(pane) : true;
+  };
+  // Run (the Run panel) saves the file first, whatever the Auto save mode - Off and the size tiers included: what
+  // runs is what the editor shows. That is the text of the pane the file is in, or - for a file whose tab is
+  // open but not shown - its tab's unsaved buffer. A save that fails (the file changed on disk: its notice asks)
+  // means nothing is run.
+  const saveBeforeRunRef = useRef(null);
+  useEffect(() => {
+    saveBeforeRunRef.current = async (path) => {
+      const id = fsIdOf(path);
+      if (!paneOfFile(id) && !hasBuffer(id)) return true;   // (not open, or nothing unsaved: the file on disk is it)
+      return saveFileNow(id);
+    };
+  });
+  useEffect(() => setRunSaver((path) => (saveBeforeRunRef.current ? saveBeforeRunRef.current(path) : true)), []);
+
+  /** The file's text as it is on disk, into every pane that shows the file (the editors keep their place). */
+  function applyFileText(fresh) {
+    if (currentDocumentRef.current?.id === fresh.id) {
+      setContent(fresh.content);
+      lastSavedRef.current = { ...lastSavedRef.current, content: fresh.content };
+    }
+    if (rightPaneRef.current?.currentDocument?.id === fresh.id) {
+      lastSavedRightRef.current = { ...lastSavedRightRef.current, content: fresh.content };
+      setRightPane((prev) => (prev.currentDocument?.id === fresh.id ? { ...prev, content: fresh.content } : prev));
+    }
+    rememberFileInfo(fresh);
+  }
+  /** Give up what a pane typed into a file (it is being closed or deleted): the next save has nothing to write. */
+  function discardFileEdits(id) {
+    if (currentDocumentRef.current?.id === id) lastSavedRef.current = { ...lastSavedRef.current, content: leftPaneTextRef.current.content };
+    if (rightPaneRef.current?.currentDocument?.id === id) lastSavedRightRef.current = { ...lastSavedRightRef.current, content: rightPaneRef.current.content };
+  }
+
+  // The answer to a conflict notice. 'mine': the editor's text is written over the file. 'theirs': the file's
+  // text replaces the editor's (a file that was deleted: its tab closes).
+  async function resolveFileConflict(pane, choice) {
+    const isLeft = pane === 'left';
+    const doc = isLeft ? currentDocumentRef.current : rightPaneRef.current?.currentDocument;
+    if (!doc || !fileConflictsRef.current[doc.id]) return;
+    try {
+      if (choice === 'mine') {
+        const text = isLeft ? leftPaneTextRef.current.content : rightPaneRef.current.content;
+        await updateDocument(doc.id, { content: text }, { force: true });
+        const last = isLeft ? lastSavedRef : lastSavedRightRef;
+        last.current = { ...last.current, content: text };
+      } else {
+        const fresh = await getStoredDocument(doc.id);
+        if (fresh) {
+          applyFileText(fresh);
+        } else {
+          discardFileEdits(doc.id);
+          const { [doc.id]: _answered, ...others } = fileConflictsRef.current;
+          fileConflictsRef.current = others;
+          if (isLeft) handleTabClose(doc.id); else handleRightTabClose(doc.id);
+        }
+      }
+      clearFileConflict(doc.id);
+      clearModified(doc.id);
+      setSavedTick((n) => n + 1);   // (the pane's text is the file's again: its "M" goes)
+      if (unavailableFilesRef.current.has(doc.id)) { const next = new Set(unavailableFilesRef.current); next.delete(doc.id); unavailableFilesRef.current = next; setUnavailableFiles(next); }
+      await refreshFiles();
+    } catch (error) {
+      console.error('Failed to resolve the file conflict:', error);
+      addNotification({ type: 'error', title: 'Save Failed', message: error.message || 'The file could not be written.' });
+    }
+  }
+
+  // Another app changed files of the folder (the main process' watcher, debounced). An open file whose text on
+  // disk is not what the editor last read or wrote: reloaded in place when the editor holds nothing unsaved,
+  // else a conflict notice (neither side is overwritten). The tree is read again, files changed elsewhere get
+  // their "M", and the status bar says how many changed. A change this app made itself is recognised - an open
+  // file by its content, the others by having just been written here - and is not reported.
+  /** The files that are open in a tab, as documents (what follows a folder that is renamed or moved; the tab that takes over). */
+  const openFileDocs = () => Array.from(new Set([...openTabsRef.current, ...(rightPaneRef.current?.openTabs || [])].map((t) => t.id).filter(isFsId)), fsDocumentOf);
+
+  async function handleFilesChangedOutside(change) {
+    const paths = Array.isArray(change?.paths) ? change.paths : [];
+    let changed = 0;
+    let reloaded = 0;
+    const seen = new Set();
+    const panes = [['left', currentDocumentRef.current], ['right', rightPaneRef.current?.currentDocument]];
+    for (const [pane, doc] of panes) {
+      if (!doc || !isFsId(doc.id) || seen.has(doc.id)) continue;
+      seen.add(doc.id);
+      if (fileConflictsRef.current[doc.id]) continue;   // already asked
+      const disk = await diskVersionOf(doc.id);
+      if (disk === knownVersionOf(doc.id)) continue;
+      changed += 1;
+      const dirty = pane === 'left' ? leftPaneHasUnsavedEdits() : rightPaneHasUnsavedEdits(rightPaneRef.current);
+      if (disk === null || dirty) {
+        if (disk === null) markUnavailable([doc.id]);
+        setFileConflicts((prev) => ({ ...prev, [doc.id]: { deleted: disk === null, ...(disk === null && prev[doc.id]?.trashed ? { trashed: true } : {}) } }));
+        if (disk !== null) setModifiedFiles((prev) => new Set(prev).add(doc.id));
+        continue;
+      }
+      try {
+        const fresh = await getStoredDocument(doc.id);
+        if (fresh) { applyFileText(fresh); reloaded += 1; }
+      } catch (error) {
+        console.error('Failed to reload the file:', error);
+      }
+    }
+    // a tab that holds unsaved text in the background, whose file changed (or went) on disk: a conflict - its "M"
+    // says so, and the notice asks when the tab is shown. Nothing is overwritten on either side.
+    for (const id of dirtyBufferIds()) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (fileConflictsRef.current[id]) continue;
+      const disk = await diskVersionOf(id);
+      if (disk === knownVersionOf(id)) continue;
+      changed += 1;
+      markBufferConflict(id, { deleted: disk === null });
+      setFileConflicts((prev) => ({ ...prev, [id]: { deleted: disk === null } }));
+      if (disk === null) markUnavailable([id]); else setModifiedFiles((prev) => new Set(prev).add(id));
+    }
+    await refreshFiles();
+    const marked = [];
+    // ("M": a file that changed outside and is not shown in a pane - open in a tab or not - until it is opened)
+    for (const path of paths) {
+      const id = fsIdOf(path);
+      if (seen.has(id) || wasOwnChange(path)) continue;
+      // (removed: its tab says so. A Markdown file is asked of the disk; any other file is there when its folder lists it)
+      const stillThere = isMarkdownPath(path) ? (await diskVersionOf(id).catch(() => null)) !== null : filesRef.current.documents.some((d) => d.id === id);
+      if (!stillThere) continue;
+      seen.add(id);
+      changed += 1;
+      marked.push(id);
+    }
+    if (marked.length) setModifiedFiles((prev) => { const next = new Set(prev); for (const id of marked) next.add(id); return next; });
+    if (changed) showStatusMessage(outsideChangeMessage(changed, reloaded));
+  }
+  const filesChangedRef = useRef(null);
+  useEffect(() => { filesChangedRef.current = handleFilesChangedOutside; });
+  useEffect(() => {
+    if (!fsAvailable) return undefined;
+    return onFsChanged((change) => { filesChangedRef.current?.(change)?.catch((error) => console.error('[Files] outside change:', error)); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- subscribed once; the handler is read through its ref
+  }, []);
+
+  // A rename or a move changed files' ids (an id is the path): every tab, pane and marker follows.
+  function applyMovedFiles(pairs) {
+    if (!pairs || pairs.length === 0) return;
+    const to = new Map(pairs.map((pair) => [pair.from, pair.to]));
+    const moveTab = (tab) => (to.has(tab.id) ? { ...tab, id: to.get(tab.id), title: nameOf(fsPathOf(to.get(tab.id))), category: folderOf(fsPathOf(to.get(tab.id))) || 'General' } : tab);
+    const moveDoc = (doc) => {
+      if (!doc || !to.has(doc.id)) return doc;
+      const path = fsPathOf(to.get(doc.id));
+      return { ...doc, id: to.get(doc.id), path, title: nameOf(path), category: folderOf(path) };
+    };
+    setOpenTabs((prev) => prev.map(moveTab));
+    const current = currentDocumentRef.current;
+    if (current && to.has(current.id)) {
+      const moved = moveDoc(current);
+      setCurrentDocument(moved);
+      setCurrentDocumentId(moved.id);
+      setTitle(moved.title);
+      setCategory(moved.category || 'General');
+      lastSavedRef.current = { ...lastSavedRef.current, title: moved.title, category: moved.category || 'General' };
+    }
+    const right = rightPaneRef.current?.currentDocument;
+    const rightMoved = right && to.has(right.id) ? moveDoc(right) : null;
+    if (rightMoved) lastSavedRightRef.current = { ...lastSavedRightRef.current, title: rightMoved.title, category: rightMoved.category || 'General' };
+    setRightPane((prev) => {
+      const moved = prev.currentDocument && to.has(prev.currentDocument.id) ? moveDoc(prev.currentDocument) : null;
+      return {
+        ...prev,
+        openTabs: prev.openTabs.map(moveTab),
+        ...(moved ? { currentDocument: moved, title: moved.title, category: moved.category || 'General' } : {}),
+      };
+    });
+    const rekey = (object) => Object.fromEntries(Object.entries(object).map(([id, value]) => [to.get(id) || id, value]));
+    setFileConflicts(rekey);
+    setFileInfo(rekey);
+    rekeyFileBuffers(pairs);
+    rekeyAudio(pairs);
+    for (const pair of pairs) {
+      if (savedTextRef.current.has(pair.from)) { savedTextRef.current.set(pair.to, savedTextRef.current.get(pair.from)); savedTextRef.current.delete(pair.from); }
+      for (const pane of ['left', 'right']) { const snap = paneSnapshotRef.current[pane]; if (snap && snap.id === pair.from) snap.id = pair.to; }
+    }
+    setModifiedFiles((prev) => new Set(Array.from(prev, (id) => to.get(id) || id)));
+  }
+
+  // --- Files: folders ------------------------------------------------------------------------------------------
+  async function handleCreateFolder(parent, name) {
+    const created = await createFsFolder(parent, name);   // a refusal (the name exists) is shown by the dialog
+    await refreshFiles();
+    return created;
+  }
+  // --- Files: the selection's actions ---------------------------------------------------------------------------
+  // `items`: [{ kind: 'file' | 'folder', path }], none inside another (the sidebar passes the top-level ones).
+  /**
+   * Move the selection into `target` ('' = the top level), one item after another. Nothing is ever replaced: an
+   * item whose name is taken there, or a folder asked to move into itself, is left where it is and reported -
+   * each by name, with the reason - while the others move.
+   */
+  async function handleBulkFilesMove(items, target) {
+    const failed = [];
+    let moved = 0;
+    if (!(await settleUnsavedFiles(dirtyFilesOf(items), { operation: 'move' }))) return { moved, failed: items.map((i) => ({ ...i, key: `${i.kind}:${i.path}` })), cancelled: true };   // (cancelled: the selection stays)
+    for (const item of items) {
+      const key = `${item.kind}:${item.path}`;
+      try {
+        if (item.kind === 'folder' && (target === item.path || target.startsWith(`${item.path}/`))) throw new Error('A folder cannot be moved into itself.');
+        if (folderOf(item.path) === (target || '')) { moved += 1; continue; }   // already there
+        if (item.kind === 'folder') applyMovedFiles(await moveFsFolder(item.path, target || '', openFileDocs()));
+        else applyMovedFiles((await updateDocumentCategory(fsIdOf(item.path), target || '')).moved);
+        moved += 1;
+        await refreshFiles();
+      } catch (error) {
+        failed.push({ ...item, key, reason: error.message || 'It could not be moved.' });
+      }
+    }
+    await refreshFiles();
+    const where = target ? `"${middleEllipsis(target, 32)}"` : 'the top level';
+    if (failed.length) {
+      addNotification({ type: 'error', title: `${failed.length} of ${items.length} not moved`, message: failed.map((f) => `${nameOf(f.path)}: ${f.reason}`).join('\n') });
+      showStatusMessage(`${moved} moved to ${where} · ${failed.length} not moved: ${failed.map((f) => middleEllipsis(nameOf(f.path), 24)).join(', ')}`);
+    } else {
+      showStatusMessage(`${moved} moved to ${where}`);
+    }
+    return { moved, failed };
+  }
+  /** The selection to the system trash (files and folders, a folder with what is in it); open files' tabs are kept, marked unavailable. */
+  async function handleBulkFilesDelete(items) {
+    const failed = [];
+    let trashed = 0;
+    if (!(await settleUnsavedFiles(dirtyFilesOf(items), { operation: 'delete' }))) return;
+    const gone = (id) => isFsId(id) && items.some((i) => (i.kind === 'folder' ? fsPathOf(id).startsWith(`${i.path}/`) : fsPathOf(id) === i.path));
+    const open = [...openTabsRef.current, ...(rightPaneRef.current?.openTabs || [])].map((t) => t.id).filter(gone);
+    for (const item of items) {
+      try {
+        if (item.kind === 'folder') await deleteFsFolder(item.path); else await deleteFsDocument(fsIdOf(item.path));
+        trashed += 1;
+      } catch (error) {
+        failed.push({ ...item, reason: error.message || 'It could not be moved to the trash.' });
+      }
+    }
+    const stillThere = new Set(failed.map((f) => f.path));
+    const closed = open.filter((id) => !failed.some((f) => (f.kind === 'folder' ? fsPathOf(id).startsWith(`${f.path}/`) : stillThere.has(fsPathOf(id)))));
+    if (closed.length) {
+      markUnavailable(closed);
+      const shown = [currentDocumentRef.current?.id, rightPaneRef.current?.currentDocument?.id].filter((id) => id && closed.includes(id));
+      if (shown.length) setFileConflicts((prev) => ({ ...prev, ...Object.fromEntries(shown.map((id) => [id, { deleted: true, trashed: true }])) }));
+    }
+    await refreshFiles();
+    if (failed.length) addNotification({ type: 'error', title: `${failed.length} of ${items.length} not deleted`, message: failed.map((f) => `${nameOf(f.path)}: ${f.reason}`).join('\n') });
+    showStatusMessage(failed.length ? `${trashed} moved to the trash · ${failed.length} not deleted` : `${trashed} moved to the trash`);
+  }
+
+  async function handleRenameFolder(folder, newName) {
+    if (!newName || !newName.trim() || newName.trim() === nameOf(folder)) return;
+    try {
+      // what is typed in an open file of the folder is saved under its old path first
+      if (!(await settleUnsavedFiles(dirtyFilesOf([{ kind: 'folder', path: folder }]), { operation: 'rename' }))) return;
+      applyMovedFiles(await renameFsFolder(folder, newName, openFileDocs()));
+      const listing = await refreshFiles();
+      // (where the folder is now, for the tree's selection)
+      const parent = folderOf(folder);
+      return listing.folders.find((f) => folderOf(f) === parent && f.toLowerCase() === `${parent ? `${parent}/` : ''}${newName.trim()}`.toLowerCase()) || null;
+    } catch (error) {
+      addNotification({ type: 'error', title: 'Rename Failed', message: error.message || 'The folder could not be renamed.' });
+    }
+  }
+  async function handleDeleteFolder(folder) {
+    try {
+      const inside = (id) => isFsId(id) && fsPathOf(id).startsWith(`${folder}/`);
+      // What is typed in an open file of the folder is saved first, so the copy in the trash is complete. The
+      // files' tabs are then KEPT, marked unavailable (and the open one says where its file went): nothing
+      // disappears without a word, and the folder can be restored from the trash.
+      if (!(await settleUnsavedFiles(dirtyFilesOf([{ kind: 'folder', path: folder }]), { operation: 'delete' }))) return;
+      const open = [...openTabsRef.current, ...(rightPaneRef.current?.openTabs || [])].map((t) => t.id).filter(inside);
+      await deleteFsFolder(folder);
+      if (open.length) {
+        markUnavailable(open);
+        const shown = [currentDocumentRef.current?.id, rightPaneRef.current?.currentDocument?.id].filter((id) => id && inside(id));
+        if (shown.length) setFileConflicts((prev) => ({ ...prev, ...Object.fromEntries(shown.map((id) => [id, { deleted: true, trashed: true }])) }));
+      }
+      await refreshFiles();
+    } catch (error) {
+      addNotification({ type: 'error', title: 'Delete Failed', message: error.message || 'The folder could not be moved to the trash.' });
+    }
+  }
+
+  // --- Files: showing and hiding the section -------------------------------------------------------------------
+  // Hiding is only the view: what is typed is saved first, the files' tabs close, the folder stays as it is and
+  // is remembered. (A file with a conflict waiting for an answer keeps the section open until it is answered.)
+  async function closeFilesSection() {
+    // (unsaved files are saved - or asked about, when Auto save would not write them - before the section goes)
+    if (!(await leaveAllFilePanes())) return;
+    const leftTabs = openTabsRef.current.filter((t) => !isFsId(t.id));
+    const leftWasFile = isFsId(currentDocumentRef.current?.id);
+    setOpenTabs(leftTabs);
+    if (leftWasFile) {
+      if (leftTabs.length > 0) await handleSelectDocument({ id: leftTabs[leftTabs.length - 1].id });
+      else { setCurrentDocument(null); setCurrentDocumentId(null); setTitle(''); setContent(''); setCategory('General'); }
+    }
+    const rightNow = rightPaneRef.current;
+    if (rightNow) {
+      const rightTabs = rightNow.openTabs.filter((t) => !isFsId(t.id));
+      if (isFsId(rightNow.currentDocument?.id)) {
+        const next = rightTabs.length > 0 ? await getDocument(rightTabs[rightTabs.length - 1].id) : null;
+        if (next) lastSavedRightRef.current = { title: next.title, content: next.content || '', category: next.category || 'General' };
+        setRightPane(next
+          ? { currentDocument: next, title: next.title, content: next.content || '', category: next.category || 'General', openTabs: rightTabs }
+          : { currentDocument: null, title: '', content: '', category: 'General', openTabs: rightTabs });
+        if (rightTabs.length === 0) setSplitViewEnabled(false);
+      } else if (rightTabs.length !== rightNow.openTabs.length) {
+        setRightPane((prev) => ({ ...prev, openTabs: prev.openTabs.filter((t) => !isFsId(t.id)) }));
+      }
+    }
+    setFileConflicts({});
+    setModifiedFiles(new Set());
+    keepOnlyFiles([]);   // (no file tab is left: nothing of them is kept)
+    try { await closeFsLibrary(); } catch (error) { console.error('Failed to hide Files:', error); }
+  }
+  async function toggleFilesSection() {
+    const state = fsRef.current;
+    if (state.visible) { await closeFilesSection(); return; }
+    if (state.root && !state.missing) {
+      try { await openFsLibrary({ watch: state.watch }); return; } catch (error) { console.error('Failed to show Files:', error); }
+    }
+    setFolderDialogOpen(true);
+  }
+  // What the View submenu and the Files section's own menu act through
+  const storage = {
+    available: fsAvailable,
+    fs,
+    notes: { count: documents.length, categories: categories.length },
+    files: { count: files.documents.length, folders: files.folders.length },
+    // every folder of the library (Move to Folder's targets) and what paths hold (a delete confirmation's counts):
+    // asked of the main process when they are needed - the tree itself lists only the open folders
+    listFolders: () => listFsFolders().catch(() => []),
+    countPaths: (paths) => countFsPaths(paths).catch(() => null),
+    toggleFiles: toggleFilesSection,
+    chooseFolder: () => setFolderDialogOpen(true),
+    reveal: async (library, target = '') => {
+      try {
+        if (library === LIBRARY_FS) await revealInFileManager(target);
+        else await window.electronAPI?.openDataFolder?.();
+      } catch (error) {
+        addNotification({ type: 'error', title: 'Reveal Failed', message: error.message || 'The location could not be opened.' });
+      }
+    },
+  };
+
   async function handleAutoSave() {
     // Use ref to get latest currentDocument value
     const doc = currentDocumentRef.current;
     if (!doc) return;
+    if (isFsId(doc.id)) { await saveFilePane('left'); return; }
 
     // Check what changed
     const titleChanged = title !== lastSavedRef.current.title;
@@ -2151,6 +3076,7 @@ export default function DocumentsPage({
     // Use ref to get latest currentDocument value
     const doc = currentDocumentRef.current;
     if (!doc) return;
+    if (isFsId(doc.id)) return leaveFilePane('left');   // false: the pane stays (a conflict notice is up, or "Cancel")
 
     // Check if anything changed
     const hasChanges =
@@ -2190,6 +3116,7 @@ export default function DocumentsPage({
     // Use ref to get latest rightPane value
     const rPane = rightPaneRef.current;
     if (!rPane || !rPane.currentDocument) return;
+    if (isFsId(rPane.currentDocument.id)) { await saveFilePane('right'); return; }
 
     const titleChanged = rPane.title !== lastSavedRightRef.current.title;
     const contentChanged = rPane.content !== lastSavedRightRef.current.content;
@@ -2272,6 +3199,7 @@ export default function DocumentsPage({
     // Use ref to get latest rightPane value
     const rPane = rightPaneRef.current;
     if (!rPane || !rPane.currentDocument) return;
+    if (isFsId(rPane.currentDocument.id)) return leaveFilePane('right');   // false: the pane stays
 
     const hasChanges =
       rPane.title !== lastSavedRightRef.current.title ||
@@ -2311,6 +3239,8 @@ export default function DocumentsPage({
 
   // Delete document
   async function handleDeleteDocument(docId) {
+    // (a file with unsaved changes: asked first - Discard just deletes it, to the trash)
+    if (isFsId(docId) && !(await settleUnsavedFiles([docId], { operation: 'delete' }))) return;
     try {
       // Find next tab ID to select if current is being deleted (based on tabs, not all documents)
       let nextDocIdLeft = null;
@@ -2342,9 +3272,14 @@ export default function DocumentsPage({
         }
       }
 
+      // a file goes to the system trash (what a pane typed into it is given up with it)
+      if (isFsId(docId)) { discardFileEdits(docId); forgetFile(docId); clearFileConflict(docId); clearModified(docId); }
       await deleteDocument(docId);
-      const updatedDocs = await getDocumentsMetadata();
-      setDocuments(updatedDocs);
+      const notesAfter = await getDocumentsMetadata();
+      setDocuments(notesAfter);
+      // (the next tab may belong to either library)
+      if (isFsId(docId)) await refreshFiles();
+      const updatedDocs = [...notesAfter, ...openFileDocs()];
 
       // Remove from tabs
       setOpenTabs(prev => prev.filter(t => t.id !== docId));
@@ -2435,6 +3370,22 @@ export default function DocumentsPage({
 
   // Duplicate document
   async function handleDuplicateDocument(doc) {
+    if (isFsId(doc.id)) {
+      // a file: "Plan (Copy).md", "photo (Copy).png" beside it - copied by the file system (a free name is
+      // found when that one is taken), so any file type duplicates and nothing is read into the app. A
+      // Markdown copy opens; any other is just there in the tree.
+      try {
+        if (!(await settleUnsavedFiles([doc.id], { operation: 'duplicate' }))) return;
+        const newId = await duplicateFsFile(doc.id);
+        await refreshFiles();
+        if (isMarkdownPath(fsPathOf(newId))) await handleSelectDocument({ id: newId });
+      } catch (error) {
+        console.error('Failed to duplicate file:', error);
+        addNotification({ type: 'error', title: 'Duplicate Failed', message: error.message || 'The file could not be duplicated.' });
+        showStatusMessage(error.message || 'The file could not be duplicated.');
+      }
+      return;
+    }
     try {
       const original = await getDocument(doc.id);
       if (original) {
@@ -2458,7 +3409,23 @@ export default function DocumentsPage({
   }
 
   // Rename document
-  async function handleRenameDocument(docId, newTitle) {
+  async function handleRenameDocument(docId, newTitle, options = {}) {
+    if (isFsId(docId)) {
+      // a file's name IS its name: the file is renamed on disk (never over another file) and its tabs follow
+      if (!newTitle || !newTitle.trim() || newTitle.trim() === nameOf(fsPathOf(docId))) return;
+      try {
+        if (!(await settleUnsavedFiles([docId], { operation: 'rename' }))) return;
+        // (the name is used exactly as typed; `newFile`: the naming of a file just created - a bare name gets .md)
+        const result = await updateDocument(docId, { title: newTitle }, { newFile: options.newFile === true });
+        applyMovedFiles(result.moved);
+        await refreshFiles();
+        return result.id;   // (the id is the path: where the file is now)
+      } catch (error) {
+        console.error('Failed to rename file:', error);
+        addNotification({ type: 'error', title: 'Rename Failed', message: error.message || 'The file could not be renamed.' });
+      }
+      return;
+    }
     try {
       await updateDocument(docId, { title: newTitle });
       await loadDocuments();
@@ -2507,6 +3474,7 @@ export default function DocumentsPage({
   // Preview document
   async function handlePreview(doc) {
     try {
+      if (!doc || !canPreview(doc.id)) return;   // (a code file, an image, a PDF or an audio file has no preview)
       // Dispatch event to toggle preview mode for the document
       // The DocumentEditor will handle it based on documentId
       window.dispatchEvent(new CustomEvent('togglePreviewMode', {
@@ -2557,6 +3525,19 @@ export default function DocumentsPage({
 
   // Update document category (for drag and drop)
   async function handleUpdateDocumentCategory(doc, newCategory) {
+    if (isFsId(doc.id)) {
+      // "Move to Folder": the file moves on disk (never over another file) and its tabs follow
+      try {
+        if (!(await settleUnsavedFiles([doc.id], { operation: 'move' }))) return;
+        const result = await updateDocumentCategory(doc.id, newCategory || '');
+        applyMovedFiles(result.moved);
+        await refreshFiles();
+      } catch (error) {
+        console.error('Failed to move file:', error);
+        addNotification({ type: 'error', title: 'Move Failed', message: error.message || 'The file could not be moved.' });
+      }
+      return;
+    }
     try {
       await updateDocumentCategory(doc.id, newCategory);
 
@@ -2895,6 +3876,11 @@ export default function DocumentsPage({
   }
 
   function handleCloseTabsToLeft(tabId, pane = 'left') {
+    const tabs = pane === 'left' ? openTabs : rightPane.openTabs; const index = tabs.findIndex((t) => t.id === tabId); const closing = index > 0 ? tabs.slice(0, index).map((t) => t.id) : [];
+    setShowTabContextMenu(false);
+    settleUnsavedFiles(closing).then((ok) => { if (ok) { closing.filter(isFsId).forEach(forgetFile); doCloseTabsToLeft(tabId, pane); } });
+  }
+  function doCloseTabsToLeft(tabId, pane = 'left') {
     const tabs = pane === 'left' ? openTabs : rightPane.openTabs;
     const tabIndex = tabs.findIndex(t => t.id === tabId);
     if (tabIndex > 0) {
@@ -2910,6 +3896,11 @@ export default function DocumentsPage({
   }
 
   function handleCloseTabsToRight(tabId, pane = 'left') {
+    const tabs = pane === 'left' ? openTabs : rightPane.openTabs; const index = tabs.findIndex((t) => t.id === tabId); const closing = index >= 0 ? tabs.slice(index + 1).map((t) => t.id) : [];
+    setShowTabContextMenu(false);
+    settleUnsavedFiles(closing).then((ok) => { if (ok) { closing.filter(isFsId).forEach(forgetFile); doCloseTabsToRight(tabId, pane); } });
+  }
+  function doCloseTabsToRight(tabId, pane = 'left') {
     const tabs = pane === 'left' ? openTabs : rightPane.openTabs;
     const tabIndex = tabs.findIndex(t => t.id === tabId);
     if (tabIndex < tabs.length - 1) {
@@ -2925,6 +3916,11 @@ export default function DocumentsPage({
   }
 
   function handleCloseOtherTabs(tabId, pane = 'left') {
+    const tabs = pane === 'left' ? openTabs : rightPane.openTabs; const closing = tabs.filter((t) => t.id !== tabId).map((t) => t.id);
+    setShowTabContextMenu(false);
+    settleUnsavedFiles(closing).then((ok) => { if (ok) { closing.filter(isFsId).forEach(forgetFile); doCloseOtherTabs(tabId, pane); } });
+  }
+  function doCloseOtherTabs(tabId, pane = 'left') {
     const tabs = pane === 'left' ? openTabs : rightPane.openTabs;
     const tab = tabs.find(t => t.id === tabId);
     if (tab) {
@@ -2939,6 +3935,11 @@ export default function DocumentsPage({
   }
 
   function handleCloseAllTabs(pane = 'left') {
+    const closing = (pane === 'left' ? openTabs : rightPane.openTabs).map((t) => t.id);
+    setShowTabContextMenu(false);
+    settleUnsavedFiles(closing).then((ok) => { if (ok) { closing.filter(isFsId).forEach(forgetFile); doCloseAllTabs(pane); } });
+  }
+  function doCloseAllTabs(pane = 'left') {
     if (pane === 'left') {
       // Check if right pane has content
       if (rightPane.openTabs.length > 0) {
@@ -3094,9 +4095,264 @@ export default function DocumentsPage({
     );
   }
 
+  // Find in Files: the top-level folders of the Files folder (a folder's scope covers what is nested in it)
+  const topLevelFolders = useMemo(() => {
+    const top = new Set();
+    for (const f of files.folders) top.add(f.split('/')[0]);
+    for (const d of files.documents) if (d.category) top.add(d.category.split('/')[0]);
+    return Array.from(top).sort((a, b) => a.localeCompare(b));
+  }, [files]);
+  // Files: the selected rows that still exist (a file another app removed is no longer selected)
+  const liveFileKeys = useMemo(() => {
+    if (!selectedFileKeys.length) return selectedFileKeys;
+    const paths = new Set(files.documents.map((d) => `file:${d.path}`));
+    const folderKeys = new Set(files.folders.map((f) => `folder:${f}`));
+    for (const d of files.documents) for (let f = folderOf(d.path); f; f = folderOf(f)) folderKeys.add(`folder:${f}`);
+    return selectedFileKeys.filter((k) => paths.has(k) || folderKeys.has(k));
+  }, [selectedFileKeys, files]);
+  // the section that is selecting, for the status bar ("3 selected · Esc to cancel") and the keys
+  const activeSelection = documentSelectionMode ? { section: 'documents', count: selectedDocuments.length }
+    : templateSelectionMode ? { section: 'templates', count: selectedTemplates.length }
+      : fileSelectionMode ? { section: 'files', count: liveFileKeys.length } : null;
+  const selectingSection = activeSelection?.section || null;
+  // While a section is selecting: Esc ends it, Cmd / Ctrl+A selects everything in it, and the context-menu key
+  // (or Shift+F10) opens the selection's menu on a selected row - unless the keys belong to a text field, the
+  // editor, a dialog or an open menu.
+  const selectAllRef = useRef(null);
+  useEffect(() => {
+    selectAllRef.current = () => {
+      if (selectingSection === 'documents') setSelectedDocuments(documents.map((d) => d.id));
+      if (selectingSection === 'templates') setSelectedTemplates(slashTemplates.map((t) => t.id));
+      if (selectingSection === 'files') setSelectedFileKeys([...files.folders.map((f) => `folder:${f}`), ...files.documents.map((d) => `file:${d.path}`)]);
+    };
+  });
+  useEffect(() => {
+    if (!selectingSection) return undefined;
+    const onKeyDown = (e) => {
+      const target = e.target;
+      const field = !!target?.closest?.('input:not([type="checkbox"]), textarea');
+      const typing = field || !!target?.closest?.('[contenteditable="true"], .cm-editor');
+      const overlay = !!document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], .sc-context-menu, .sc-menu, .sc-modal-overlay');
+      const menuKey = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
+      if (field || overlay) return;
+      // (Esc ends selecting from the editor too; the other keys are the editor's own there)
+      if (e.key === 'Escape') { e.preventDefault(); endSelections(); return; }
+      if (typing) return;
+      // Cmd / Ctrl+A alone (no other modifier: the Shift chords belong to the shortcut registry, src/shortcuts)
+      const onlyCommand = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
+      if (onlyCommand && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); selectAllRef.current?.(); return; }
+      if (menuKey) {
+        const scope = document.querySelector(`[data-select-scope="${selectingSection}"]`);
+        const rows = scope ? Array.from(scope.querySelectorAll('[data-multi-selected="true"]')) : [];
+        const row = rows.find((r) => r.contains(document.activeElement)) || rows[0];
+        if (!row) return;
+        e.preventDefault();
+        const box = row.getBoundingClientRect();
+        row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: Math.round(box.left + Math.min(box.width / 2, 120)), clientY: Math.round(box.top + box.height / 2) }));
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [selectingSection]);
+
+  // (the files whose Keep mine / Reload theirs notice is up: unsaved AND changed outside)
+  const conflictFileIds = useMemo(() => new Set(Object.keys(fileConflicts)), [fileConflicts]);
+  // The sidebar's sections, top to bottom: NOTES (the local database), FILES (a folder's Markdown files) and
+  // TEMPLATES - shown or hidden from the menus' View submenu (Documents alone by default).
+  const filesShown = fsAvailable && fs.visible && !!fs.root;
+  // Documents is shown unless turned off; Templates is hidden until turned on (the templates themselves - the "/"
+  // commands, creating from a template - do not depend on the section being shown). One section always stays.
+  const notesShown = notesVisible || (!filesShown && !templatesVisible);
+  const templatesShown = templatesVisible;
+  const sidebarView = {
+    documents: notesShown,
+    files: filesShown,
+    templates: templatesShown,
+    filesAvailable: fsAvailable,
+    toggle: (section) => {
+      const shown = [notesShown && 'documents', filesShown && 'files', templatesShown && 'templates'].filter(Boolean);
+      if (shown.length === 1 && shown[0] === section) return;   // the last one stays
+      if (section === 'documents') setNotesVisible(!notesShown);
+      else if (section === 'templates') setTemplatesVisible(!templatesShown);
+      else if (section === 'files') toggleFilesSection();   // the first time: the folder dialog (cancelled: stays off)
+    },
+  };
+  const templateSidebar = (
+    <TemplateSidebar
+      templates={slashTemplates}
+      categories={templateCategories}
+      loading={false}
+      expandedCategories={expandedTemplateCategories}
+      onToggleCategory={toggleTemplateCategory}
+      onLoadTemplate={handleLoadTemplate}
+      onCreateTemplate={handleCreateTemplate}
+      onEditTemplate={handleEditTemplate}
+      onDeleteTemplate={handleDeleteTemplate}
+      onDuplicateTemplate={handleDuplicateTemplate}
+      onImportTemplate={handleImportTemplate}
+      onExport={handleExportTemplates}
+      selectionMode={templateSelectionMode}
+      selectedTemplates={selectedTemplates}
+      onToggleTemplateSelection={toggleTemplateSelection}
+      onToggleSelectionMode={toggleTemplateSelectionMode}
+      onSelectionChange={(ids) => setSectionSelection('templates', ids)}
+      onExitSelection={endSelections}
+      onTemplateContextMenu={handleTemplateContextMenu}
+      onCategoryContextMenu={handleCategoryContextMenu}
+      isCollapsed={templateSidebarCollapsed}
+      onCollapsedChange={setTemplateSidebarCollapsed}
+      view={sidebarView}
+    />
+  );
+  const filesSidebar = filesShown ? (
+    <FilesSidebar
+      storage={storage}
+      view={sidebarView}
+      documents={files.documents}
+      folders={files.folders}
+      onExpandedChange={(expanded) => refreshFiles(expanded)}
+      error={files.error}
+      currentDocument={currentDocument}
+      rightPaneDocument={rightPane.currentDocument}
+      modifiedIds={modifiedFiles}
+      dirtyIds={dirtyFiles}
+      conflictIds={conflictFileIds}
+      collapsed={filesCollapsed}
+      onToggleCollapsed={() => setFilesCollapsed((v) => !v)}
+      onSelectDocument={selectDocumentInFront}
+      onOpenInRightPane={handleOpenInRightPane}
+      onCreateFile={(folder) => handleCreateDocument(folder || '', LIBRARY_FS, { open: false })}
+      onCreateFolder={handleCreateFolder}
+      onRenameDocument={handleRenameDocument}
+      onDuplicateDocument={handleDuplicateDocument}
+      onDeleteDocument={handleDeleteDocument}
+      onMoveDocument={handleUpdateDocumentCategory}
+      onRenameFolder={handleRenameFolder}
+      onDeleteFolder={handleDeleteFolder}
+      onPreview={handlePreview}
+      onFindInFiles={openFindInFiles}
+      selectionMode={fileSelectionMode}
+      selectedKeys={liveFileKeys}
+      onToggleSelectionMode={toggleFileSelectionMode}
+      onSelectionChange={(keys) => setSectionSelection('files', keys)}
+      onExitSelection={endSelections}
+      onBulkMove={handleBulkFilesMove}
+      onBulkDelete={handleBulkFilesDelete}
+    />
+  ) : null;
+  const notesSidebar = (
+    <DocumentSidebar
+      documents={sortedDocuments}
+      categories={categories}
+      categoryData={documentCategoryData}
+      currentDocument={currentDocument}
+      rightPaneDocument={rightPane.currentDocument}
+      onSelectDocument={selectDocumentInFront}
+      onCreateDocument={(category) => handleCreateDocument(category, 'db')}
+      collapsed={notesCollapsed}
+      onToggleCollapsed={() => setNotesCollapsed((v) => !v)}
+      view={sidebarView}
+      onDeleteDocument={handleDeleteDocument}
+      onDuplicateDocument={handleDuplicateDocument}
+      onRenameDocument={handleRenameDocument}
+      onToggleLock={handleToggleLock}
+      onPreview={handlePreview}
+      onRenameCategory={handleRenameCategory}
+      onOpenInRightPane={handleOpenInRightPane}
+      onUpdateDocumentCategory={handleUpdateDocumentCategory}
+      onRefreshDocuments={loadDocuments}
+      onCloudUploadSuccess={handleCloudUploadSuccess}
+      onEditCategoryIcon={(categoryName) => {
+        const categoryInfo = documentCategoryData.find(c => c.name === categoryName);
+        setEditingCategoryForIcon(categoryInfo || null);
+        setEditingCategoryName(categoryName);
+        setShowIconPicker(true);
+      }}
+      loading={loading}
+      selectionMode={documentSelectionMode}
+      selectedDocuments={selectedDocuments}
+      onToggleSelectionMode={toggleDocumentSelectionMode}
+      onToggleDocumentSelection={toggleDocumentSelection}
+      onSelectionChange={(ids) => setSectionSelection('documents', ids)}
+      onExitSelection={endSelections}
+      onBulkDelete={handleBulkDocumentDelete}
+      onBulkMove={handleBulkDocumentMove}
+      sortBy={documentSortBy}
+      onSortChange={setDocumentSortBy}
+      centralServerStatus={centralServerStatus}
+      onFindInFiles={openFindInFiles}
+    />
+  );
+  // The sections that are shown (the menus' View submenu), in their fixed order, stacked: one fills the
+  // sidebar; two or three are split by the one resizable divider (VerticalResizableDivider - for three, one
+  // inside the other's bottom half). Each folds to its header. The sizes are remembered per combination of
+  // sections, the collapsed states and the visibility per device - and zen's sidebar overlay shows this very
+  // stack, so the two are always the same.
+  const sidebarSections = [
+    notesShown && { id: 'documents', node: notesSidebar, collapsed: notesCollapsed },
+    filesShown && { id: 'files', node: filesSidebar, collapsed: filesCollapsed },
+    templatesShown && { id: 'templates', node: templateSidebar, collapsed: templateSidebarCollapsed },
+  ].filter(Boolean);
+  const sidebarStack = (sections) => {
+    if (sections.length === 0) return null;
+    if (sections.length === 1) return <div className="flex flex-col h-full bg-os-card" data-sidebar-sections={sections[0].id}>{sections[0].node}</div>;
+    const [top, ...rest] = sections;
+    const ids = sections.map((section) => section.id).join('+');
+    return (
+      <VerticalResizableDivider
+        key={ids}
+        defaultTopHeight={rest.length === 2 ? 40 : 60}
+        minTopHeight={rest.length === 2 ? 15 : 25}
+        maxTopHeight={85}
+        // (Documents over Templates is the split the sidebar always had: its remembered size is kept)
+        storageKey={ids === 'documents+templates' ? 'document-sidebar-vertical-split' : `document-sidebar-split:${ids}`}
+        topCollapsed={top.collapsed}
+        bottomCollapsed={rest.every((section) => section.collapsed)}
+        bottomCollapsedHeight={61 * rest.length}
+        topContent={top.node}
+        bottomContent={sidebarStack(rest)}
+      />
+    );
+  };
+  // what the status bar is about: the document of the pane last used
+  const statusDocument = (activePane === 'right' && rightPane.currentDocument) || currentDocument || rightPane.currentDocument || null;
+  const fileConflictOf = (doc) => (doc && fileConflicts[doc.id]) || null;
+  // A file that is shown, not edited - an image, a PDF, an audio file - gets its viewer in place of the editor
+  // (null: the editor). The PDF viewer is its own chunk: pdf.js is loaded when the first PDF is opened.
+  const viewerFor = (pane, doc) => {
+    if (!doc || !isFsId(doc.id)) return null;
+    const kind = fsKindOf(doc.id);
+    if (!isViewerKind(kind)) return null;
+    const props = {
+      documentId: doc.id,
+      active: pane === 'left' ? (activePane !== 'right' || !rightPane.currentDocument) : (activePane === 'right' || !currentDocument),
+      onInfo: imageInfoHandler(doc.id),
+      fileConflict: fileConflictOf(doc),
+      onResolveFileConflict: (choice) => resolveFileConflict(pane, choice),
+    };
+    if (kind === 'image') return <ImageViewer key={doc.id} {...props} />;
+    if (kind === 'audio') return <AudioPlayer key={doc.id} {...props} />;
+    return <Suspense key={doc.id} fallback={<div className="flex-1 bg-os-card-secondary" data-testid="pdf-loading-chunk" />}><PdfViewer {...props} /></Suspense>;
+  };
+  // the audio tabs that are playing now (the speaker on their tab): { [id]: 'playing' | 'muted' }
+  const audioVersion = useSyncExternalStore(subscribeAllAudio, audioTabsVersion, audioTabsVersion);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- recomputed when any tab's audio changes
+  const audioTabs = useMemo(() => playingAudioTabs(), [audioVersion]);
+  // tabs of files that cannot be opened now: the folder is not found (all of them), or the file is gone
+  const unavailableTabIds = fs.visible && fs.missing
+    ? new Set([...openTabs, ...rightPane.openTabs].map((t) => t.id).filter(isFsId))
+    : unavailableFiles;
+  // "New Document" with nothing open: a note - and, with Files showing, the file beside it, each named
+  const emptyAction = filesShown ? (
+    <div className="flex items-center justify-center gap-2">
+      <Button variant="primary" size="lg" onClick={() => handleCreateDocument(undefined, 'db')}>New Document</Button>
+      <Button size="lg" onClick={() => handleCreateDocument('', LIBRARY_FS)} data-testid="empty-new-file">New File</Button>
+    </div>
+  ) : null;
+
   return (
     <div className="flex h-full overflow-hidden font-text">
-      {/* Combined Sidebar (Documents + Templates) */}
+      {/* Combined Sidebar (Documents + Files + Templates) */}
 
       {/* in zen the sidebar is rendered too: ResizableSidebar then draws the left-edge tab and the zen side overlay (the
           document list and the Templates section, resizable, closing when a document is chosen) instead of the column */}
@@ -3110,92 +4366,26 @@ export default function DocumentsPage({
           zenLabel="Documents"
           zenCloseOn={currentDocumentId}
         >
-          <VerticalResizableDivider
-            defaultTopHeight={60}
-            minTopHeight={30}
-            maxTopHeight={80}
-            storageKey="document-sidebar-vertical-split"
-            bottomCollapsed={templateSidebarCollapsed}
-            topContent={
-              <DocumentSidebar
-                documents={sortedDocuments}
-                categories={categories}
-                categoryData={documentCategoryData}
-                currentDocument={currentDocument}
-                rightPaneDocument={rightPane.currentDocument}
-                onSelectDocument={selectDocumentInFront}
-                onCreateDocument={handleCreateDocument}
-                onDeleteDocument={handleDeleteDocument}
-                onDuplicateDocument={handleDuplicateDocument}
-                onRenameDocument={handleRenameDocument}
-                onToggleLock={handleToggleLock}
-                onPreview={handlePreview}
-                onRenameCategory={handleRenameCategory}
-                onOpenInRightPane={handleOpenInRightPane}
-                onUpdateDocumentCategory={handleUpdateDocumentCategory}
-                onRefreshDocuments={loadDocuments}
-                onCloudUploadSuccess={handleCloudUploadSuccess}
-                onEditCategoryIcon={(categoryName) => {
-                  const categoryInfo = documentCategoryData.find(c => c.name === categoryName);
-                  setEditingCategoryForIcon(categoryInfo || null);
-                  setEditingCategoryName(categoryName);
-                  setShowIconPicker(true);
-                }}
-                loading={loading}
-                selectionMode={documentSelectionMode}
-                selectedDocuments={selectedDocuments}
-                onToggleSelectionMode={toggleDocumentSelectionMode}
-                onToggleDocumentSelection={toggleDocumentSelection}
-                onBulkDelete={handleBulkDocumentDelete}
-                onBulkMove={handleBulkDocumentMove}
-                sortBy={documentSortBy}
-                onSortChange={setDocumentSortBy}
-                centralServerStatus={centralServerStatus}
-                onFindInFiles={openFindInFiles}
-              />
-            }
-            bottomContent={
-              <TemplateSidebar
-                templates={slashTemplates}
-                categories={templateCategories}
-                loading={false}
-                expandedCategories={expandedTemplateCategories}
-                onToggleCategory={toggleTemplateCategory}
-                onLoadTemplate={handleLoadTemplate}
-                onCreateTemplate={handleCreateTemplate}
-                onEditTemplate={handleEditTemplate}
-                onDeleteTemplate={handleDeleteTemplate}
-                onDuplicateTemplate={handleDuplicateTemplate}
-                onImportTemplate={handleImportTemplate}
-                onExport={handleExportTemplates}
-                selectionMode={templateSelectionMode}
-                selectedTemplates={selectedTemplates}
-                onToggleTemplateSelection={toggleTemplateSelection}
-                onToggleSelectionMode={toggleTemplateSelectionMode}
-                onTemplateContextMenu={handleTemplateContextMenu}
-                onCategoryContextMenu={handleCategoryContextMenu}
-                isCollapsed={templateSidebarCollapsed}
-                onCollapsedChange={setTemplateSidebarCollapsed}
-              />
-            }
-          />
+          {sidebarStack(sidebarSections)}
         </ResizableSidebar>
       )}
 
       {/* Main Editor Area */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <ContentShell className="flex-1 flex flex-col overflow-hidden">
+        {/* (the Run panel is the bottom panel of this column, above the status bar: desktop only) */}
+        <RunPanelLayout documentId={statusDocument?.id}>
         {/* Editor Content */}
         {!currentDocument && openTabs.length === 0 && !splitActive && isMobile ? (
           <div className="flex-1 flex flex-col">
             {/* a phone still needs the header (its sidebar button) with nothing open */}
             <TabBar tabs={[]} pageTitle="Documents" />
             <div className="flex-1 flex items-center justify-center">
-              <EmptyState icon={FileText} title="No Document Selected" description="Create a new document or select one from the list" action={<Button variant="primary" size="lg" onClick={() => handleCreateDocument()}>New Document</Button>} />
+              <EmptyState icon={FileText} title="No Document Selected" description="Create a new document or select one from the list" action={emptyAction || <Button variant="primary" size="lg" onClick={() => handleCreateDocument()}>New Document</Button>} />
             </div>
           </div>
         ) : !currentDocument && openTabs.length === 0 && !splitActive ? (
           <div className="flex-1 flex items-center justify-center">
-            <EmptyState icon={FileText} title="No Document Selected" description="Create a new document or select one from the list" action={<Button variant="primary" size="lg" onClick={() => handleCreateDocument()}>New Document</Button>} />
+            <EmptyState icon={FileText} title="No Document Selected" description="Create a new document or select one from the list" action={emptyAction || <Button variant="primary" size="lg" onClick={() => handleCreateDocument()}>New Document</Button>} />
           </div>
         ) : (
           <div id="editor-container" className="flex-1 flex overflow-hidden relative">
@@ -3217,6 +4407,8 @@ export default function DocumentsPage({
                 className="flex flex-col h-full overflow-hidden min-w-0"
                 data-testid="documents-pane-left"
                 style={{ width: splitActive ? `${splitPosition}%` : '100%' }}
+                onMouseDownCapture={() => setActivePane('left')}
+                onFocusCapture={() => setActivePane('left')}
               >
                 {/* Tabs (in zen too, as on every page) */}
                 <TabBar
@@ -3229,6 +4421,11 @@ export default function DocumentsPage({
                   onTabDrop={(tabId, fromPane, toIndex) => handlePaneTabDrop(tabId, fromPane, toIndex)}
                   onTabContextMenu={handleTabContextMenu}
                   paneId="left"
+                  unavailableTabIds={unavailableTabIds}
+                  dirtyTabIds={dirtyFiles}
+                  modifiedTabIds={modifiedFiles}
+                  conflictTabIds={conflictFileIds}
+                  audioTabs={audioTabs}
                 />
 
                 {/* A side preview in front: the editor stays mounted behind it (hidden), so its document, its
@@ -3237,7 +4434,7 @@ export default function DocumentsPage({
 
                 {/* Editor (a reading-aids surface: Settings > Accessibility applies here) */}
                 {openTabs.length > 0 && <ReadingAidsSurface className="flex-1 flex flex-col min-h-0 overflow-hidden" testId="reading-aids-surface" hidden={leftSidePreview != null}>
-                  <DocumentEditor
+                  {viewerFor('left', currentDocument) || <DocumentEditor
                     documentId={currentDocument?.id}
                     document={currentDocument}
                     title={title}
@@ -3246,7 +4443,7 @@ export default function DocumentsPage({
                     onTitleChange={(e) => setTitle(e.target.value)}
                     onContentChange={(e) => setContent(e.target.value)}
                     onCategoryChange={(e) => setCategory(e.target.value)}
-                    templates={slashTemplates}
+                    templates={isFileDocument(currentDocument) ? fileSlashTemplates : slashTemplates}
                     locked={currentDocument?.locked}
                     categories={categories}
                     isOnline={isOnline}
@@ -3256,7 +4453,9 @@ export default function DocumentsPage({
                     onDismissSyncNotice={dismissSyncNotice}
                     onOpenDocumentById={openDocumentById}
                     linkableDocuments={documents}
-                  />
+                    fileConflict={fileConflictOf(currentDocument)}
+                    onResolveFileConflict={(choice) => resolveFileConflict('left', choice)}
+                  />}
                 </ReadingAidsSurface>}
               </div>
 
@@ -3279,6 +4478,8 @@ export default function DocumentsPage({
               className="flex flex-col h-full overflow-hidden min-w-0"
               data-testid="documents-pane-right"
               style={{ width: splitActive && leftStripTabs.length > 0 ? `${100 - splitPosition}%` : '100%' }}
+              onMouseDownCapture={() => setActivePane('right')}
+              onFocusCapture={() => setActivePane('right')}
             >
               {/* Right Tabs */}
               <TabBar
@@ -3290,6 +4491,11 @@ export default function DocumentsPage({
                 onTabDrop={(tabId, fromPane, toIndex) => handlePaneTabDrop(tabId, fromPane, toIndex)}
                 onTabContextMenu={handleTabContextMenu}
                 paneId="right"
+                unavailableTabIds={unavailableTabIds}
+                  dirtyTabIds={dirtyFiles}
+                  modifiedTabIds={modifiedFiles}
+                  conflictTabIds={conflictFileIds}
+                  audioTabs={audioTabs}
               />
 
               {/* A side preview in front (the right editor, when the pane has documents, stays mounted behind it) */}
@@ -3297,7 +4503,7 @@ export default function DocumentsPage({
 
               {/* Right Editor (a reading-aids surface too) */}
               {rightPaneTabs.length > 0 && <ReadingAidsSurface className="flex-1 flex flex-col min-h-0 overflow-hidden" testId="reading-aids-surface-right" hidden={rightSidePreview != null}>
-                <DocumentEditor
+                {viewerFor('right', rightPane.currentDocument) || <DocumentEditor
                   documentId={rightPane.currentDocument?.id}
                   document={rightPane.currentDocument}
                   title={rightPane.title}
@@ -3306,7 +4512,7 @@ export default function DocumentsPage({
                   onTitleChange={(e) => editRightPane({ title: e.target.value })}
                   onContentChange={(e) => editRightPane({ content: e.target.value })}
                   onCategoryChange={(e) => editRightPane({ category: e.target.value })}
-                  templates={slashTemplates}
+                  templates={isFileDocument(rightPane.currentDocument) ? fileSlashTemplates : slashTemplates}
                   locked={rightPane.currentDocument?.locked}
                   categories={categories}
                   isOnline={isOnline}
@@ -3314,14 +4520,42 @@ export default function DocumentsPage({
                   onSearchInEngine={handleSearchInEngine}
                   onOpenDocumentById={openDocumentById}
                   linkableDocuments={documents}
-                />
+                  fileConflict={fileConflictOf(rightPane.currentDocument)}
+                  onResolveFileConflict={(choice) => resolveFileConflict('right', choice)}
+                />}
               </ReadingAidsSurface>}
             </div>
           )}
           </div>
         )}
+        </RunPanelLayout>
 
-      </div>
+        {/* The page's items in the app's status bar (the editor's line and the "changed outside Jacarium"
+            messages, at the bar's left); it also tells the bar which library the active document is of, so
+            the connection indicator says "Not synced" for a file. */}
+        {unsavedPrompt && (
+          <UnsavedFilesDialog
+            names={unsavedPrompt.names}
+            operation={unsavedPrompt.operation}
+            onAnswer={(answer) => { const { resolve } = unsavedPrompt; setUnsavedPrompt(null); resolve(answer); }}
+          />
+        )}
+        <DocumentStatusItems
+          document={statusDocument}
+          library={statusDocument ? libraryOf(statusDocument) : 'db'}
+          message={statusMessage}
+          messageAction={statusAction}
+          selection={activeSelection}
+          saving={fileSaving}
+          unsaved={!!statusDocument && dirtyFiles.has(statusDocument.id)}
+          autoSaveNote={(() => { const rule = statusDocument && isFsId(statusDocument.id) ? (statusDocument.id === currentDocument?.id ? leftRule : rightRule) : null; return rule && rule.tiered ? `Auto save: ${ruleLabel(rule)} (large file)` : ''; })()}
+          fileInfo={statusDocument ? fileInfo[statusDocument.id] : null}
+          imageInfo={statusDocument ? imageInfo[statusDocument.id] : null}
+        />
+        {/* (after them: the active file's interpreter and the Run panel's toggle) */}
+        <RunStatusItems documentId={statusDocument?.id} />
+
+      </ContentShell>
 
       {/* Tab Context Menu */}
       {showTabContextMenu && (
@@ -3367,7 +4601,8 @@ export default function DocumentsPage({
           {/* Divider */}
           {tabContextMenuPane && <div className="border-t border-os-border my-1"></div>}
 
-          {/* Add as AI Context */}
+          {/* Add as AI Context (a Documents feature: the context loader reads database documents) */}
+          {supports(tabContextMenuTarget, 'aiContext') && (
           <button
             onClick={handleAddDocumentAsAIContext}
             className="w-full px-4 py-2 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2"
@@ -3375,11 +4610,41 @@ export default function DocumentsPage({
             <MenuItemIcon action="aiContext" />
             Add as AI Context
           </button>
+          )}
 
-          {/* Preview */}
-          <button
+          {/* a file's tab: run it (a file an interpreter runs), and where the file is */}
+          {isFileDocument(tabContextMenuTarget) && <RunFileMenuItem path={fsPathOf(tabContextMenuTarget)} onDone={() => setShowTabContextMenu(false)} />}
+          {isFileDocument(tabContextMenuTarget) && (
+            <ContextMenuItem
+              action="revealInFolder"
+              label={revealLabel()}
+              testId="tab-reveal-in-folder"
+              onClick={() => { storage.reveal(LIBRARY_FS, tabContextMenuTarget); setShowTabContextMenu(false); }}
+            />
+          )}
+
+          {/* an audio tab: its sound, without going to the tab */}
+          {isFsId(tabContextMenuTarget) && hasAudio(tabContextMenuTarget) && (
+            <>
+              <ContextMenuItem
+                action={audioState(tabContextMenuTarget).muted ? 'unmuteTab' : 'muteTab'}
+                label={audioState(tabContextMenuTarget).muted ? 'Unmute tab' : 'Mute tab'}
+                testId="tab-mute"
+                onClick={() => { toggleAudioMuted(tabContextMenuTarget); setShowTabContextMenu(false); }}
+              />
+              <ContextMenuItem
+                action={audioState(tabContextMenuTarget).playing ? 'pauseAudio' : 'playAudio'}
+                label={audioState(tabContextMenuTarget).playing ? 'Pause' : 'Play'}
+                testId="tab-play-pause"
+                onClick={() => { toggleAudio(tabContextMenuTarget); setShowTabContextMenu(false); }}
+              />
+            </>
+          )}
+
+          {/* Preview (a code file or an image has none: the entries are not offered) */}
+          {canPreview(tabContextMenuTarget) && <button
             onClick={() => {
-              const doc = documents.find(d => d.id === tabContextMenuTarget);
+              const doc = documents.find(d => d.id === tabContextMenuTarget) || (isFsId(tabContextMenuTarget) ? fsDocumentOf(tabContextMenuTarget) : null);
               if (doc) {
                 handlePreview(doc, tabContextMenuPane);
               }
@@ -3389,11 +4654,11 @@ export default function DocumentsPage({
           >
             <MenuItemIcon action="preview" />
             Preview
-          </button>
+          </button>}
 
           {/* Preview in the other pane (src/utils/sidePreview.js): only where a second pane can be opened -
               not in the phone layout, not in a narrow window */}
-          {splitPanesAvailable && tabContextMenuPane && (
+          {splitPanesAvailable && tabContextMenuPane && canPreview(tabContextMenuTarget) && (
             <ContextMenuItem
               action="previewSide"
               label={tabContextMenuPane === 'left' ? 'Preview in Right Pane' : 'Preview in Left Pane'}
@@ -3517,7 +4782,8 @@ export default function DocumentsPage({
       {templateContextMenu.visible && (
         <div
           ref={templateContextMenuRef}
-          className="fixed bg-os-card border border-os-border rounded-lg shadow-lg z-50 py-1.5 min-w-[180px] max-h-[90vh] overflow-y-auto"
+          data-testid="templates-context-menu"
+          className="sc-context-menu fixed bg-os-card border border-os-border rounded-lg shadow-lg z-50 py-1.5 min-w-[180px] max-h-[90vh] overflow-y-auto"
           style={{ left: `${templateContextMenu.x}px`, top: `${templateContextMenu.y}px` }}
         >
           {templateContextMenu.type === 'template' && (
@@ -3558,8 +4824,8 @@ export default function DocumentsPage({
 
           {templateContextMenu.type === 'bulk' && (
             <>
-              <div className="px-4 py-2 text-xs font-medium text-os-text-secondary border-b border-os-border">
-                {selectedTemplates.length} template{selectedTemplates.length !== 1 ? 's' : ''} selected
+              <div className="border-b border-os-border" data-testid="bulk-menu-count">
+                <ContextMenuLabel label={`${selectedTemplates.length} selected`} />
               </div>
               <button
                 onClick={() => {
@@ -3850,9 +5116,22 @@ export default function DocumentsPage({
         scope={findInFiles.scope}
         onScopeChange={(scope) => setFindInFiles((prev) => ({ ...prev, scope }))}
         categories={categories}
-        documents={documents}
+        // (Files in the "Search in" list: All Files and the top-level folders only)
+        fileFolders={filesShown ? topLevelFolders : null}
+        filesRoot={FILES_SCOPE}
+        // (the window reloads its text when this list changes: the files' part is "the tree was refreshed")
+        documents={filesShown ? [...documents, { id: 'fs:#refresh', updatedAt: filesTick }] : documents}
+        loadDocuments={filesShown ? loadSearchDocuments : undefined}
         onClose={closeFindInFiles}
         onOpenDocument={handleOpenFindResult}
+      />
+
+      {/* The folder the FILES section shows: chosen the first time, changed later ("Storage settings...") */}
+      <FolderDialog
+        isOpen={folderDialogOpen}
+        onClose={() => setFolderDialogOpen(false)}
+        current={fs}
+        onOpened={() => { setFilesCollapsed(false); refreshFiles(); }}
       />
 
       {/* Icon Picker Modal */}

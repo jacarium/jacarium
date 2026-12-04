@@ -20,6 +20,7 @@ import { updateDocument } from './documents';
 import { updateWorkflow } from './workflows';
 import { updateInstance } from './taskwarriorInstances';
 import { generateUUID } from './uuid';
+import { noteRemoteEdit } from './runBlockEdits';
 import { getBackendInfo, platformReady } from './platform';
 
 // Cache machine ID
@@ -808,6 +809,8 @@ export async function receiveDocumentFromCentral(incomingDoc) {
       };
       console.log('[receiveDocumentFromCentral] Updating document with newer version');
       await updateDocument(existing.id, updatedDoc);
+      // (another device's or person's version: its code blocks are asked about before they run - src/utils/runBlocks.js)
+      noteRemoteEdit(existing.id, '');
       console.log('[receiveDocumentFromCentral] ✓ Document updated successfully');
       return { action: 'updated', documentId: existing.id };
     }

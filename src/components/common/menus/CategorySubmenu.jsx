@@ -30,6 +30,9 @@ import { usePopupPosition } from '../../../hooks/usePopupPosition.js';
  * @param {string} [emptyMessage] - Shown when no category matches the search
  * @param {string} [testId] - data-testid for the row wrapper; the submenu gets
  *   `${testId}-submenu`
+ * @param {function} [labelOf] - what a row shows for an entry when that is not the entry itself (a folder path
+ *   shortened in the middle); the entry is then the row's tooltip and the search still matches the entry
+ * @param {string} [searchPlaceholder] - the search box's placeholder (default: 'Search categories...')
  */
 export default function CategorySubmenu({
   label,
@@ -39,6 +42,8 @@ export default function CategorySubmenu({
   onCreateNew,
   emptyMessage = 'No categories found',
   testId,
+  labelOf = null,
+  searchPlaceholder = 'Search categories...',
 }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState({ x: 0, y: 0 });
@@ -121,7 +126,7 @@ export default function CategorySubmenu({
             <Search size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-os-text-muted" />
             <input
               type="text"
-              placeholder="Search categories..."
+              placeholder={searchPlaceholder}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onClick={(e) => e.stopPropagation()}
@@ -137,9 +142,11 @@ export default function CategorySubmenu({
                 type="button"
                 role="menuitem"
                 onClick={() => onSelect && onSelect(cat)}
+                title={labelOf ? cat : undefined}
+                aria-label={labelOf ? cat : undefined}
                 className="w-full px-4 py-1.5 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2"
               >
-                {cat}
+                {labelOf ? labelOf(cat) : cat}
               </button>
             ))}
             {visible.length === 0 && (

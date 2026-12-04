@@ -1,7 +1,7 @@
 /**
  * New Year: a firework burst with sparkles at the top right of the mark,
- * in the brand violet with gold accents (distinct from Christmas red and the
- * Halloween orange). Drawn in the mark's coordinates: the main burst is
+ * in the brand violet with gold accents (distinct from the Halloween
+ * orange). Drawn in the mark's coordinates: the main burst is
  * centred at (112, 12), a smaller one at (126, 36), with four-point sparkles
  * and a few gold dots of confetti between them. It overflows the mark's box
  * to the right and above; the mark is untouched. Chosen over confetti alone

@@ -278,6 +278,20 @@ PARSERS = {
                     'icon': 'fas fa-shield-halved',
                     'label': 'Pod Disruption Budget'
                 },
+                # where the OpenShift console lists them (Workloads > ConfigMaps); the records are masked by the
+                # parser, /mustgather_configmap is the detail's Reveal (and the whole of a value the page cut)
+                'configmap': {
+                    'module': 'parsers.mustgather.configmap',
+                    'icon': 'fas fa-sliders',
+                    'label': 'Config Map'
+                },
+                # beside the config maps, as in the console (Workloads > Secrets): every value masked by the parser,
+                # /mustgather_secret is the detail's Reveal
+                'secret': {
+                    'module': 'parsers.mustgather.secret',
+                    'icon': 'fas fa-key',
+                    'label': 'Secret'
+                },
             }
         },
         'security': {
@@ -616,6 +630,49 @@ def audit_event_body():
     return jsonify({"body": text})
 
 
+@log_viewer.route("/mustgather_configmap", methods=["POST"])
+def mustgather_configmap():
+    """One ConfigMap of a must-gather again, for the two things its detail page (Workloads > Config Map) does not
+    have in the page's own data: the whole of a value the page cut, and - only for the page's explicit Reveal
+    ("reveal": true) - the values under credential-like keys, which are masked everywhere else
+    (parsers/mustgather/configmap.py, the audit_bodies convention) and are never in a tab's HTML or in
+    /get_tab_data. The detail itself opens from the page's data, like every Workloads detail. The directory goes
+    through the same containment as every tab; namespace and name are looked up in the scan's index, never joined
+    into a path."""
+    from parsers.mustgather import configmap
+    return _keyed_object(configmap, "config map")
+
+
+@log_viewer.route("/mustgather_secret", methods=["POST"])
+def mustgather_secret():
+    """One Secret of a must-gather again, for its detail page's explicit Reveal (Workloads > Secret): with
+    "reveal": true the values decoded (text as text, anything else as its size); without it the record the page
+    already has, every value masked (parsers/mustgather/secret.py). The values are never in a tab's HTML or in
+    /get_tab_data. Containment and lookup as for a config map."""
+    from parsers.mustgather import secret
+    return _keyed_object(secret, "secret")
+
+
+def _keyed_object(module, noun):
+    """The answer of /mustgather_configmap and /mustgather_secret: module.detail_of(directory, namespace, name,
+    reveal) for a directory inside the reports' root; only the boolean true reveals."""
+    data = request.json or {}
+    directory, refusal = _report_directory(data.get("directory"))
+    if refusal:
+        return refusal
+    namespace, name = data.get("namespace"), data.get("name")
+    if not isinstance(namespace, str) or not isinstance(name, str) or not namespace or not name or len(namespace) > 253 or len(name) > 253:
+        return jsonify({"error": "namespace and name are required"}), 400
+    try:
+        record = module.detail_of(directory, namespace, name, reveal=data.get("reveal") is True)
+    except Exception as e:  # noqa: BLE001 - a readable reason, never the raw exception
+        from parsers.mustgather._common import reason_of
+        return jsonify({"error": reason_of(e)}), 500
+    if record is None:
+        return jsonify({"error": f"no such {noun} in this must-gather"}), 404
+    return jsonify(record)
+
+
 @log_viewer.route("/audit_events_search", methods=["POST"])
 def audit_events_search():
     """Audit > Events: the on-demand search over the audit files
@@ -879,6 +936,11 @@ def get_tab_data():
 
         except Exception as e:
             return jsonify({"error": str(e)}), 500
+
+    # a parser may say what of its data is AI context (the Config Map tab: the rows without the objects' values)
+    module = importlib.import_module(module_path)
+    if hasattr(module, 'ai_context'):
+        data = module.ai_context(data)
 
     # Return raw JSON data instead of rendered HTML
     return jsonify({"data": data})

@@ -20,6 +20,11 @@ updates:
       semver-minor-days: 7
       semver-patch-days: 7
     open-pull-requests-limit: 5
+    # @codemirror/view 6.44.0 - 6.44.2 delete a line break when the browser inserts text with one at the end of
+    # a long file (docs/security/urgent-updates.md, 2026-12-04): those three only; the next release is proposed.
+    ignore:
+      - dependency-name: "@codemirror/view"
+        versions: ["6.44.0", "6.44.1", "6.44.2"]
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]

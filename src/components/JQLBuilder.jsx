@@ -1796,7 +1796,7 @@ export default function JQLBuilder({ standalone }) {
         </Suspense>
         </ErrorBoundary>
         {/* zen: the way to the pages and the panels (the right-edge tab, "Navigation"), the same place on every page; the way
-            out is the Zen label in the status corner (StatusCorner > ZenBadge), which also announces the chords */}
+            out is the Zen label in the app's status bar (AppStatusBar > ZenBadge), which also announces the chords */}
         {zen && !isMobile && <ZenGoTo currentPage={currentPage} onPageChange={handlePageChange} />}
 
         {/* The phone layout's bottom bar, its "More" sheet and Settings host */}

@@ -13,7 +13,7 @@ import ToastNotifications from './components/common/ToastNotifications';
 // status corner (debug status bar + connection indicator) can appear in every
 // window - main shell and each standalone window. Each part renders null
 // while its setting is off.
-import StatusCorner from './components/common/StatusCorner';
+import AppStatusBar from './components/common/AppStatusBar';
 import CloudSyncNotification from './components/common/CloudSyncNotification';
 import WhatsNew from './components/WhatsNew';
 import UpdateAvailable from './components/UpdateAvailable';
@@ -37,6 +37,19 @@ function StandaloneLoadingFallback() {
   );
 }
 
+// Every window is this frame: its content, and the app's ONE status bar
+// (src/components/common/AppStatusBar.jsx) - mounted here, once per window.
+// The bar shows under the content column of the page that is showing: each
+// page's content column is a ContentShell, and the bar moves into its place.
+function AppFrame({ children }) {
+  return (
+    <div className="sc-app-frame">
+      {children}
+      <AppStatusBar />
+    </div>
+  );
+}
+
 // The phone layout's state (src/contexts/MobileContext.jsx) wraps only the
 // main shell: the standalone windows are the desktop app's, never a phone.
 function App() {
@@ -49,13 +62,14 @@ function App() {
     return (
       <ThemeProvider>
         <NotificationProvider>
-          <div className="h-screen w-screen overflow-hidden bg-os-background">
-            <Suspense fallback={<StandaloneLoadingFallback />}>
-              <ToolsPage />
-            </Suspense>
-          </div>
+          <AppFrame>
+            <div className="h-screen w-screen overflow-hidden bg-os-background">
+              <Suspense fallback={<StandaloneLoadingFallback />}>
+                <ToolsPage />
+              </Suspense>
+            </div>
+          </AppFrame>
           <ToastNotifications />
-          <StatusCorner />
         </NotificationProvider>
       </ThemeProvider>
     );
@@ -66,13 +80,14 @@ function App() {
     return (
       <ThemeProvider>
         <NotificationProvider>
-          <div className="h-screen w-screen overflow-hidden bg-os-background">
-            <Suspense fallback={<StandaloneLoadingFallback />}>
-              <DiagnosticsPage />
-            </Suspense>
-          </div>
+          <AppFrame>
+            <div className="h-screen w-screen overflow-hidden bg-os-background">
+              <Suspense fallback={<StandaloneLoadingFallback />}>
+                <DiagnosticsPage />
+              </Suspense>
+            </div>
+          </AppFrame>
           <ToastNotifications />
-          <StatusCorner />
         </NotificationProvider>
       </ThemeProvider>
     );
@@ -84,9 +99,10 @@ function App() {
       <ThemeProvider>
         <NotificationProvider>
           <ChatProvider>
-            <JQLBuilder standalone="search" />
+            <AppFrame>
+              <JQLBuilder standalone="search" />
+            </AppFrame>
             <ToastNotifications />
-            <StatusCorner />
           </ChatProvider>
         </NotificationProvider>
       </ThemeProvider>
@@ -98,13 +114,14 @@ function App() {
     return (
       <ThemeProvider>
         <NotificationProvider>
-          <div className="h-screen w-screen overflow-hidden bg-os-background">
-            <Suspense fallback={<StandaloneLoadingFallback />}>
-              <AIChatPage />
-            </Suspense>
-          </div>
+          <AppFrame>
+            <div className="h-screen w-screen overflow-hidden bg-os-background">
+              <Suspense fallback={<StandaloneLoadingFallback />}>
+                <AIChatPage />
+              </Suspense>
+            </div>
+          </AppFrame>
           <ToastNotifications />
-          <StatusCorner />
         </NotificationProvider>
       </ThemeProvider>
     );
@@ -115,13 +132,14 @@ function App() {
     return (
       <ThemeProvider>
         <NotificationProvider>
-          <div className="h-screen w-screen overflow-hidden bg-os-background">
-            <Suspense fallback={<StandaloneLoadingFallback />}>
-              <CalendarsPage />
-            </Suspense>
-          </div>
+          <AppFrame>
+            <div className="h-screen w-screen overflow-hidden bg-os-background">
+              <Suspense fallback={<StandaloneLoadingFallback />}>
+                <CalendarsPage />
+              </Suspense>
+            </div>
+          </AppFrame>
           <ToastNotifications />
-          <StatusCorner />
         </NotificationProvider>
       </ThemeProvider>
     );
@@ -132,13 +150,14 @@ function App() {
     return (
       <ThemeProvider>
         <NotificationProvider>
-          <div className="h-screen w-screen overflow-hidden bg-os-background">
-            <Suspense fallback={<StandaloneLoadingFallback />}>
-              <KanbanPage />
-            </Suspense>
-          </div>
+          <AppFrame>
+            <div className="h-screen w-screen overflow-hidden bg-os-background">
+              <Suspense fallback={<StandaloneLoadingFallback />}>
+                <KanbanPage />
+              </Suspense>
+            </div>
+          </AppFrame>
           <ToastNotifications />
-          <StatusCorner />
         </NotificationProvider>
       </ThemeProvider>
     );
@@ -149,13 +168,14 @@ function App() {
     return (
       <ThemeProvider>
         <NotificationProvider>
-          <div className="h-screen w-screen overflow-hidden bg-os-background">
-            <Suspense fallback={<StandaloneLoadingFallback />}>
-              <WorkflowBuilder />
-            </Suspense>
-          </div>
+          <AppFrame>
+            <div className="h-screen w-screen overflow-hidden bg-os-background">
+              <Suspense fallback={<StandaloneLoadingFallback />}>
+                <WorkflowBuilder />
+              </Suspense>
+            </div>
+          </AppFrame>
           <ToastNotifications />
-          <StatusCorner />
         </NotificationProvider>
       </ThemeProvider>
     );
@@ -166,13 +186,14 @@ function App() {
     return (
       <ThemeProvider>
         <NotificationProvider>
-          <div className="h-screen w-screen overflow-hidden bg-os-background">
-            <Suspense fallback={<StandaloneLoadingFallback />}>
-              <TasksPage />
-            </Suspense>
-          </div>
+          <AppFrame>
+            <div className="h-screen w-screen overflow-hidden bg-os-background">
+              <Suspense fallback={<StandaloneLoadingFallback />}>
+                <TasksPage />
+              </Suspense>
+            </div>
+          </AppFrame>
           <ToastNotifications />
-          <StatusCorner />
         </NotificationProvider>
       </ThemeProvider>
     );
@@ -184,9 +205,10 @@ function App() {
       <NotificationProvider>
         <ChatProvider>
           <MobileProvider>
-            <JQLBuilder />
+            <AppFrame>
+              <JQLBuilder />
+            </AppFrame>
             <ToastNotifications />
-            <StatusCorner />
             <CloudSyncNotification />
             <WhatsNew />
             <UpdateAvailable />

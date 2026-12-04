@@ -330,9 +330,14 @@ console.log('\n--- 3. window: toggles, regex errors, scope chip, cap, Escape ---
   check('no "in: <category>" chip in the title bar any more', !document.querySelector('[data-find-scope-chip]') && !/in: /.test(document.querySelector('[data-floating-window-header]').textContent));
   check('a compact category dropdown sits directly under the search input, aligned left',
     !!selectEl() && selectEl().tagName === 'SELECT' && findInput().compareDocumentPosition(selectEl()) & window.Node.DOCUMENT_POSITION_FOLLOWING && selectEl().closest('[data-find-in-files]') && findInput().parentElement.parentElement === selectEl().parentElement.parentElement && /text-xs/.test(selectEl().className) && /bg-os-input-bg/.test(selectEl().className) && /text-os-text-primary/.test(selectEl().className));
-  check('it lists "All categories" plus the sidebar\'s categories in the sidebar\'s order (A-Z, General and the empty one included)',
-    optionTexts().join('|') === 'All categories|Empty Shelf|General|Notes|Runbooks', optionTexts().join('|'));
-  check('opened without a scope (document context menu / hamburger / Ctrl+Shift+F) it is preset to "All categories"', selectEl().value === '' && selectEl().selectedOptions[0].textContent === 'All categories');
+  check('it lists Everywhere, then a Documents group: All Documents and the sidebar\'s categories in the sidebar\'s order (A-Z, General and the empty one included)',
+    optionTexts().join('|') === 'Everywhere|All Documents|Empty Shelf|General|Notes|Runbooks', optionTexts().join('|'));
+  const groups = () => Array.from(selectEl().querySelectorAll('optgroup')).map((g) => `${g.label}:${Array.from(g.querySelectorAll('option')).map((o) => o.textContent).join(',')}`);
+  check('Everywhere is outside the groups; the Documents group starts with All Documents; without a Files folder there is no Files group', selectEl().firstElementChild.tagName === 'OPTION' && selectEl().firstElementChild.textContent === 'Everywhere' && groups().length === 1 && groups()[0] === 'Documents:All Documents,Empty Shelf,General,Notes,Runbooks', groups().join(' | '));
+  check('opened without a scope (document context menu / hamburger / Ctrl+Shift+F) it is preset to Everywhere', selectEl().value === '' && selectEl().selectedOptions[0].textContent === 'Everywhere');
+  renderFindWindow({ ...props, fileFolders: ['Zeta', 'Alpha'] });
+  check('with a Files folder a Files group follows, built the same way: All Files, then the top-level folders A-Z', groups().length === 2 && groups()[1] === 'Files:All Files,Alpha,Zeta' && selectEl().querySelector('optgroup[label="Files"] option').value === 'Files', groups().join(' | '));
+  renderFindWindow({ ...props, fileFolders: null });
   renderFindWindow({ ...props, scope: { category: 'Notes' } });
   check('opened from a category\'s context menu it is preset to that category', selectEl().value === 'Notes');
   typeInto(window, findInput(), 'widget');
@@ -343,7 +348,7 @@ console.log('\n--- 3. window: toggles, regex errors, scope chip, cap, Escape ---
   await waitFor(() => summaryText() === '11 matches in 2 files', 3000);
   check('...and re-runs the search: "11 matches in 2 files"', summaryText() === '11 matches in 2 files', summaryText());
   pick('');
-  check('picking "All categories" asks the page for scope null', scopeChanges.length === 1 && scopeChanges[0] === null, JSON.stringify(scopeChanges));
+  check('picking Everywhere asks the page for scope null', scopeChanges.length === 1 && scopeChanges[0] === null, JSON.stringify(scopeChanges));
   renderFindWindow({ ...props, scope: null });
   await waitFor(() => summaryText() === '15 matches in 4 files', 3000);
   check('...and every category is searched again on the current query: "15 matches in 4 files"', summaryText() === '15 matches in 4 files' && rows().length === 12, summaryText());
@@ -354,6 +359,10 @@ console.log('\n--- 3. window: toggles, regex errors, scope chip, cap, Escape ---
   check('...General: "1 match in 1 file" (the uncategorized document)', summaryText() === '1 match in 1 file' && rows().length === 1 && rows()[0].getAttribute('data-result-doc') === '4', summaryText());
   renderFindWindow({ ...props, scope: { category: 'Archive Attic' } });
   check('a preset category the sidebar does not list is still offered and selected', selectEl().value === 'Archive Attic' && optionTexts().includes('Archive Attic'));
+  renderFindWindow({ ...props, scope: { category: '::documents' } });
+  check('All Documents is a scope of its own: selected, and not added as a category', selectEl().value === '::documents' && selectEl().selectedOptions[0].textContent === 'All Documents' && optionTexts().filter((t) => /documents/i.test(t)).length === 1, optionTexts().join('|'));
+  await waitFor(() => summaryText() === '15 matches in 4 files', 3000);
+  check('...it searches every category of the database: "15 matches in 4 files"', summaryText() === '15 matches in 4 files', summaryText());
   renderFindWindow({ ...props, scope: null });
   await waitFor(() => summaryText() === '15 matches in 4 files', 3000);
   keydown(selectEl(), 'ArrowDown');
@@ -483,7 +492,7 @@ console.log('\n--- 6. source-level wiring ---');
   check('the results/preview split reuses the app\'s VerticalResizableDivider with a persisted key', /import VerticalResizableDivider from '\.\.\/\.\.\/VerticalResizableDivider'/.test(win) && /storageKey=\{PREVIEW_SPLIT_KEY\}/.test(win) && /PREVIEW_SPLIT_KEY = 'findInFilesSplit'/.test(win));
   const winCode = win.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const divider = read('src/components/VerticalResizableDivider.jsx');
-  check('the band is the divider\'s optional handleContent (other callers keep the invisible strip)', /handleContent=\{/.test(win) && /handleClassName="[^"]*bg-os-card-secondary/.test(win) && /!bottomCollapsed && !handleContent &&/.test(divider) && /handleContent = null/.test(divider));
+  check('the band is the divider\'s optional handleContent (other callers keep the invisible strip)', /handleContent=\{/.test(win) && /handleClassName="[^"]*bg-os-card-secondary/.test(win) && /!bottomCollapsed && !topCollapsed && !handleContent &&/.test(divider) && /handleContent = null/.test(divider));
   check('the default window size grew to 920 x 650 and is clamped to the viewport', /defaultSize=\{\{ width: 920, height: 650 \}\}/.test(win) && /Math\.min\(defaultSize\.width, vw - 32\)/.test(read('src/components/common/FloatingWindow.jsx')));
   check('the preview uses a fixed 20px row pitch, one <pre> of text and one of numbers (no per-line elements)', /PREVIEW_LINE_HEIGHT = 20/.test(win) && (winCode.match(/<pre\b/g) || []).length === 2 && !/lines\.map\(/.test(winCode), String((winCode.match(/<pre\b/g) || []).length));
   const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');

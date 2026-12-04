@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { FileText, FolderOpen, SlidersHorizontal, EthernetPort, Loader, AlertCircle, X, ChevronRight, Monitor, ListChecks, Cpu, Server, Gauge, Settings, Cloud, HardDrive, Layers, PieChart, Network, TrendingUp, GitFork, BarChart, ChartColumn, MemoryStick, AlertTriangle, Hourglass, Skull, Bell, Box, Briefcase, Boxes } from 'lucide-react';
+import ContentShell from './common/ContentShell';
+import { FileText, FolderOpen, SlidersHorizontal, KeyRound, EthernetPort, Loader, AlertCircle, X, ChevronRight, Monitor, ListChecks, Cpu, Server, Gauge, Settings, Cloud, HardDrive, Layers, PieChart, Network, TrendingUp, GitFork, BarChart, ChartColumn, MemoryStick, AlertTriangle, Hourglass, Skull, Bell, Box, Briefcase, Boxes } from 'lucide-react';
 // import Breadcrumbs from './Breadcrumbs'; // Commented out - can be restored later
 import ResizableSidebar from './ResizableSidebar';
 import { useMobile } from '../contexts/MobileContext';
@@ -123,7 +124,7 @@ function normalizeFragmentHtml(html) {
 // not listed here is refused - a malicious diagnostic payload must NOT be able
 // to reach sensitive authenticated routes (e.g. /api/execute-ssh) through this
 // channel. One-shot POSTs vs streamed (SSE) responses are allowlisted separately.
-const DIAGNOSTICS_API_ALLOWLIST = new Set(['/get_log_date_range', '/parse_haproxy_log', '/audit_event_body', '/audit_events_search', '/audit_events_cancel', '/mustgather_log_search', '/mustgather_log_cancel', '/mustgather_log_date_range', '/log_histogram_cancel']);
+const DIAGNOSTICS_API_ALLOWLIST = new Set(['/get_log_date_range', '/parse_haproxy_log', '/audit_event_body', '/audit_events_search', '/audit_events_cancel', '/mustgather_log_search', '/mustgather_log_cancel', '/mustgather_log_date_range', '/log_histogram_cancel', '/mustgather_configmap', '/mustgather_secret']);
 const DIAGNOSTICS_API_STREAM_ALLOWLIST = new Set(['/parse_log_viewer_stream', '/log_histogram_stream']);
 
 // The backend's styles.css, fetched once per app session. The page injects it into the parent document as
@@ -616,6 +617,7 @@ export default function DiagnosticsPage() {
       'fas fa-cubes': Boxes,
       'fas fa-cube': Box,
       'fas fa-sliders': SlidersHorizontal,
+      'fas fa-key': KeyRound,
       'fas fa-ethernet': EthernetPort,
     };
     return iconMap[iconName] || FileText;
@@ -1248,6 +1250,7 @@ export default function DiagnosticsPage() {
       )}
 
       {/* Main Content Area */}
+      <ContentShell className="flex-1 min-w-0 flex flex-col overflow-hidden">
       <div className={`flex-1 bg-os-card overflow-auto flex flex-col ${isMobile ? 'min-w-0' : ''}`}>
         {isMobile && <MobilePageHeader title="Diagnostics" />}
         {/* Report load error (the folder browser is the only way in) */}
@@ -1435,6 +1438,7 @@ export default function DiagnosticsPage() {
           </>
         )}
       </div>
+      </ContentShell>
 
       {/* Browse Directory Modal */}
       <BrowseDirectoryModal

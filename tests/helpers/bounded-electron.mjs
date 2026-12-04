@@ -23,6 +23,9 @@
  *     spawns): the process tree is read before closing and whatever of it is
  *     still alive afterwards is killed, so a run leaves no orphan.
  *
+ * And no test makes the app look at the machine it runs on: launchElectron() starts it with the interpreter scan
+ * and the login-shell probe of the Run panel switched off (withoutMachineProbes below).
+ *
  * And no test reaches the user's real keychain: launchElectron() - the one
  * way a test starts Electron - always adds --use-mock-keychain, so Electron's
  * safeStorage works on a mock key and macOS never shows "... wants to use
@@ -45,7 +48,19 @@ export const withMockKeychain = (args = []) => (args.includes(MOCK_KEYCHAIN_ARG)
  * The mock keychain is always on and the returned app is bounded (boundElectronApp).
  */
 export async function launchElectron(electron, options = {}, bounds = {}) {
-  return boundElectronApp(await electron.launch({ ...options, args: withMockKeychain(options.args || []) }), bounds);
+  return boundElectronApp(await electron.launch({ ...options, env: withoutMachineProbes(options.env), args: withMockKeychain(options.args || []) }), bounds);
+}
+
+/**
+ * The environment a test starts the app with, so that the app never looks at the machine it runs on: the Run
+ * panel would otherwise search this computer for interpreters, ask each for its version, and ask the user's
+ * login shell for its environment (electron/run-ipc.cjs, electron/launch-env.cjs) as soon as the Documents
+ * page shows. JACARIUM_RUN_SCAN=off and JACARIUM_LOGIN_ENV=off switch both off. A test ABOUT running code
+ * sets JACARIUM_RUN_SCAN itself (to 'on') and brings a temp PATH and HOME with fake interpreters.
+ */
+export function withoutMachineProbes(env) {
+  const base = env || process.env;
+  return { ...base, JACARIUM_RUN_SCAN: base.JACARIUM_RUN_SCAN || 'off', JACARIUM_LOGIN_ENV: base.JACARIUM_LOGIN_ENV || 'off' };
 }
 
 /**

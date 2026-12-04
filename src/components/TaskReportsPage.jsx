@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import ContentShell from './common/ContentShell';
 import { FileText, Edit2, Trash2, RefreshCw, Filter, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { useNotifications } from '../contexts/NotificationContext';
 import ConfirmationModal from './common/modals/ConfirmationModal';
@@ -228,7 +229,7 @@ export default function TaskReportsPage() {
   }
 
   return (
-    <div className="h-full flex flex-col bg-os-card-secondary dark:bg-os-masthead">
+    <ContentShell className="h-full flex flex-col bg-os-card-secondary dark:bg-os-masthead">
       {/* Header */}
       <div className="bg-os-card dark:bg-os-sidebar border-b border-os-border dark:border-os-sidebar-hover px-6 py-4">
         <div className="flex items-center justify-between">
@@ -435,7 +436,7 @@ export default function TaskReportsPage() {
 
       {/* Confirmation Modal (replaces native window.confirm) */}
       <ConfirmationModal {...confirmationProps} />
-    </div>
+    </ContentShell>
   );
 }
 

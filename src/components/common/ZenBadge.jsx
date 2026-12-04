@@ -4,8 +4,8 @@ import { zenMode } from '../../utils/readingAids';
 import { useShortcutLabel } from '../../shortcuts/useShortcut';
 
 /**
- * The "Zen" label in the bottom-right status corner while zen mode is on,
- * beside the connection indicator (StatusCorner): a quiet, small button
+ * The "Zen" label in the app's status bar while zen mode is on, beside the
+ * connection indicator (AppStatusBar, which zen keeps whole): a quiet, small button
  * that leaves zen on click or Enter. Its tooltip / name carries what the
  * old footer bar said, with the chords read from the shortcut registry
  * (a rebinding shows): "Zen mode: Esc or ⇧⌘E to leave · ⌥⌘[ sidebar · ⌥⌘]
@@ -37,9 +37,9 @@ export default function ZenBadge() {
           title={title}
           aria-label={title}
           data-testid="zen-badge"
-          className="pointer-events-auto select-none flex items-center px-1.5 py-1 rounded-sm text-xs bg-os-card border border-os-border shadow-xs text-os-text-secondary hover:text-os-text-primary hover:bg-os-card-secondary focus:outline-hidden focus-visible:ring-2 focus-visible:ring-os-blue/40"
+          className="sc-zen-item pointer-events-auto select-none flex items-center px-1.5 py-1 rounded-sm text-xs whitespace-nowrap bg-os-card border border-os-border shadow-xs text-os-text-secondary hover:text-os-text-primary hover:bg-os-card-secondary focus:outline-hidden focus-visible:ring-2 focus-visible:ring-os-blue/40"
         >
-          Zen
+          Zen · Esc to leave
         </button>
       )}
     </>

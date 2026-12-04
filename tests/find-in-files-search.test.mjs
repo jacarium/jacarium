@@ -33,7 +33,7 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const {
   buildMatcher, escapeRegex, matchRangesInLine, splitLines, searchDocuments, searchDocumentsAsync,
-  lineStartOffset, formatSummary, MAX_RESULTS, documentCategory,
+  lineStartOffset, formatSummary, MAX_RESULTS, documentCategory, resolveFilesScope, inScope, ALL_DOCUMENTS_SCOPE, scopeLabel,
 } = await import(path.join(REPO, 'src', 'utils', 'findInFiles.js'));
 
 const DOCS = JSON.parse(fs.readFileSync(path.join(here, 'fixtures', 'find-in-files', 'documents.json'), 'utf8'))
@@ -145,6 +145,39 @@ console.log('\n--- 6. lineStartOffset ---');
   check('an empty line has its own offset', lineStartOffset(content, 4) === 10 && lineStartOffset(content, 5) === 11);
   check('a line past the end clamps to the content length', lineStartOffset(content, 99) === content.length);
   check('line <= 1 / empty content -> 0', lineStartOffset('', 5) === 0 && lineStartOffset(content, 0) === 0);
+}
+
+// --- the Files scopes: all Files and the top-level folders only -------------------------------------------------
+{
+  const TOP = ['Alpha', 'Other'];
+  check('resolveFilesScope: all Files and a top-level folder are themselves', resolveFilesScope('Files', TOP) === 'Files' && resolveFilesScope('Files/Alpha', TOP) === 'Files/Alpha');
+  check('resolveFilesScope: a nested folder (or a file) falls back to its top-level folder', resolveFilesScope('Files/Alpha/Beta/Gamma', TOP) === 'Files/Alpha' && resolveFilesScope('Files/Other/notes.md', TOP) === 'Files/Other');
+  check('resolveFilesScope: a scope under a folder that is gone falls back to all Files', resolveFilesScope('Files/Gone/Deep', TOP) === 'Files' && resolveFilesScope('Files/Gone', TOP) === 'Files' && resolveFilesScope('Files/', TOP) === 'Files');
+  check('resolveFilesScope: a Documents category and no scope are left alone', resolveFilesScope('General', TOP) === 'General' && resolveFilesScope('Filesystem notes', TOP) === 'Filesystem notes' && resolveFilesScope(null, TOP) === null && resolveFilesScope('', TOP) === null && resolveFilesScope(42, TOP) === null);
+  const deep = { library: 'fs', category: 'Files/Alpha/Beta/Gamma' }; const other = { library: 'fs', category: 'Files/Other' }; const rootFile = { library: 'fs', category: 'Files' }; const note = { category: 'General' };
+  check('a top-level folder\'s scope covers everything nested in it, and nothing outside', inScope(deep, 'Files/Alpha') && !inScope(other, 'Files/Alpha') && !inScope(rootFile, 'Files/Alpha') && !inScope(note, 'Files/Alpha') && !inScope({ library: 'fs', category: 'Files/Alphabet' }, 'Files/Alpha'));
+  check('all Files covers every file and no document', inScope(deep, 'Files') && inScope(other, 'Files') && inScope(rootFile, 'Files') && !inScope(note, 'Files'));
+}
+
+// --- Everywhere / All Documents / All Files / a category / a top-level folder ----------------------------------------
+{
+  const mixed = [
+    { id: 1, title: 'Note in Work', category: 'Work', content: 'needle in a document\n' },
+    { id: 2, title: 'Note in General', content: 'needle in the uncategorized document\n' },
+    { id: 'fs:top.md', library: 'fs', title: 'top.md', category: 'Files', content: 'needle at the top of the folder\n' },
+    { id: 'fs:Alpha/Beta/deep.md', library: 'fs', title: 'deep.md', category: 'Files/Alpha/Beta', content: 'needle four levels down\n' },
+    { id: 'fs:Other/o.md', library: 'fs', title: 'o.md', category: 'Files/Other', content: 'needle in Other\n' },
+  ];
+  const matcher = buildMatcher({ query: 'needle' });
+  const found = (scopeCategory) => searchDocuments(mixed, matcher, { scopeCategory }).results.map((r) => r.docId).sort().join();
+  check('Everywhere (no scope) finds the matches of Documents AND Files', found(null) === [1, 2, 'fs:Alpha/Beta/deep.md', 'fs:Other/o.md', 'fs:top.md'].sort().join(), found(null));
+  check('All Documents finds the matches of the database documents only (every category), no file', found(ALL_DOCUMENTS_SCOPE) === '1,2', found(ALL_DOCUMENTS_SCOPE));
+  check('All Files finds the matches of the files only, no document', found('Files') === ['fs:Alpha/Beta/deep.md', 'fs:Other/o.md', 'fs:top.md'].sort().join(), found('Files'));
+  check('a category finds that category\'s documents only', found('Work') === '1' && found('General') === '2', `${found('Work')} / ${found('General')}`);
+  check('a top-level folder finds what is inside it, however deep, and nothing else', found('Files/Alpha') === 'fs:Alpha/Beta/deep.md' && found('Files/Other') === 'fs:Other/o.md', found('Files/Alpha'));
+  check('scopeLabel: the names used wherever a scope is named', scopeLabel(null) === 'Everywhere' && scopeLabel('') === 'Everywhere' && scopeLabel(ALL_DOCUMENTS_SCOPE) === 'All Documents' && scopeLabel('Files') === 'All Files' && scopeLabel('Files/Alpha') === 'Files › Alpha' && scopeLabel('Work') === 'Documents › Work');
+  check('the old "All categories" was no scope at all: it is Everywhere now (nothing narrows)', inScope(mixed[0], null) && inScope(mixed[2], null) && inScope(mixed[2], '') && resolveFilesScope('', ['Alpha']) === null);
+  check('resolveFilesScope leaves All Documents alone', resolveFilesScope(ALL_DOCUMENTS_SCOPE, ['Alpha']) === ALL_DOCUMENTS_SCOPE);
 }
 
 const failed = results.filter((r) => !r.pass);

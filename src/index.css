@@ -868,6 +868,41 @@ body {
 .os-terminal-warning { color: var(--os-terminal-warning); }
 .os-terminal-error { color: var(--os-terminal-error); }
 
+/* The Run panel's Output (src/components/features/run/OutputView.jsx): a program's stderr, the input echoed back
+   and the terminal colours of its output (src/utils/runAnsi.js reads the escape sequences into these classes).
+   Every colour is one of the theme's terminal / code tokens, so it follows the theme, high contrast and the
+   colour-vision palettes; high contrast also sets stderr in bold (not told by colour alone). */
+.run-stream-err { color: var(--os-terminal-error); }
+.run-stream-in { color: var(--os-terminal-muted); }
+html.ra-high-contrast .run-stream-err { font-weight: 700; }
+.run-ansi-fg-black, .run-ansi-fg-bright-black { color: var(--os-terminal-muted); }
+.run-ansi-fg-red, .run-ansi-fg-bright-red { color: var(--os-terminal-error); }
+.run-ansi-fg-green, .run-ansi-fg-bright-green { color: var(--os-terminal-success); }
+.run-ansi-fg-yellow, .run-ansi-fg-bright-yellow { color: var(--os-terminal-warning); }
+.run-ansi-fg-blue, .run-ansi-fg-bright-blue { color: var(--os-code-number); }
+.run-ansi-fg-magenta, .run-ansi-fg-bright-magenta { color: var(--os-code-title); }
+.run-ansi-fg-cyan, .run-ansi-fg-bright-cyan { color: var(--os-code-string); }
+.run-ansi-fg-white, .run-ansi-fg-bright-white { color: var(--os-terminal-text); }
+.run-ansi-fg-inverse { color: var(--os-terminal-bg); }
+.run-ansi-bg-black { background-color: color-mix(in srgb, var(--os-terminal-muted) 25%, transparent); }
+.run-ansi-bg-red { background-color: color-mix(in srgb, var(--os-terminal-error) 25%, transparent); }
+.run-ansi-bg-green { background-color: color-mix(in srgb, var(--os-terminal-success) 25%, transparent); }
+.run-ansi-bg-yellow { background-color: color-mix(in srgb, var(--os-terminal-warning) 25%, transparent); }
+.run-ansi-bg-blue { background-color: color-mix(in srgb, var(--os-code-number) 25%, transparent); }
+.run-ansi-bg-magenta { background-color: color-mix(in srgb, var(--os-code-title) 25%, transparent); }
+.run-ansi-bg-cyan { background-color: color-mix(in srgb, var(--os-code-string) 25%, transparent); }
+.run-ansi-bg-white { background-color: color-mix(in srgb, var(--os-terminal-text) 15%, transparent); }
+.run-ansi-bg-inverse { background-color: var(--os-terminal-text); }
+.run-ansi-bold { font-weight: 700; }
+.run-ansi-dim { opacity: 0.75; }
+.run-ansi-italic { font-style: italic; }
+.run-ansi-underline { text-decoration: underline; }
+/* The Run panel's terminals (xterm.js in src/utils/runTerminals.js): a terminal's host fills the tab; xterm's own
+   surface is the theme's terminal surface (its colours are set from the same tokens in script) */
+.sc-terminal-host { width: 100%; height: 100%; }
+.sc-terminal .xterm { height: 100%; }
+.sc-terminal .xterm .xterm-viewport { background-color: transparent !important; }
+
 /* Dark theme specific utility classes */
 .dark .bg-blue-50 {
   background-color: rgba(74, 158, 255, 0.15) !important;
@@ -2477,6 +2512,118 @@ code, pre, kbd, samp, .font-mono, .font-reading, .os-terminal, .hljs { letter-sp
 }
 .sc-editor-cm .cm-ySelectionCaret:hover > .cm-ySelectionCaretDot { transform: none; }
 
+/* The code mode of the editor (a text file of the Files section that is not Markdown): the completion popup
+   (@codemirror/autocomplete; src/components/features/documents/codemirror/codeMode.js). It lives in <body>, so
+   it is styled by its own class: the surface, border, radius and shadow of the editor's "/" menu, the app's
+   text tokens, the editor's mono face, the selected row in the brand tint - every theme and high contrast take
+   it from the tokens. Its PLACE is the app's caret-popup placement: the three custom properties are written by
+   codeMode.js (placeCaretPopup), and !important keeps CodeMirror's own inline left / top out of it; until the
+   first placement it is off screen. */
+.cm-tooltip.cm-tooltip-autocomplete.sc-completion {
+  position: fixed !important;
+  left: var(--sc-completion-left, -9999px) !important;
+  top: var(--sc-completion-top, -9999px) !important;
+  max-height: var(--sc-completion-max-height, none) !important;
+  display: flex;
+  flex-direction: column;
+  z-index: 2147483647;
+  background: var(--os-card);
+  color: var(--os-text-primary);
+  border: 1px solid var(--os-border);
+  border-radius: var(--radius-lg, 14px);
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+.cm-tooltip.cm-tooltip-autocomplete.sc-completion > ul {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 16rem;
+  min-width: 12rem;
+  max-width: min(28rem, 80vw);
+  font-family: inherit;
+  padding: 0.25rem 0;
+}
+.cm-tooltip.cm-tooltip-autocomplete.sc-completion > ul > li {
+  padding: 0.25rem 0.75rem;
+  line-height: 1.5;
+  color: var(--os-text-primary);
+}
+.cm-tooltip.cm-tooltip-autocomplete.sc-completion > ul > li[aria-selected] {
+  background: var(--status-brand-bg);
+  color: var(--status-brand-fg);
+  /* (and a bar at its start: in high contrast the tint is the surface itself, the bar still says which row) */
+  box-shadow: inset 3px 0 0 var(--status-brand-fg);
+}
+.cm-tooltip.cm-tooltip-autocomplete.sc-completion .cm-completionMatchedText { text-decoration: none; font-weight: 700; }
+.cm-tooltip.cm-tooltip-autocomplete.sc-completion .cm-completionDetail { color: var(--os-text-muted); font-style: normal; }
+.cm-tooltip.cm-tooltip-autocomplete.sc-completion > ul > li[aria-selected] .cm-completionDetail { color: inherit; }
+.cm-tooltip.sc-completion .cm-completionInfo, .cm-tooltip.cm-completionInfo {
+  background: var(--os-card);
+  color: var(--os-text-secondary);
+  border: 1px solid var(--os-border);
+  border-radius: var(--radius-sm, 8px);
+  font-family: var(--font-sans);
+}
+
+/* The PDF viewer (PdfViewer.jsx; pdf.js draws the page). The sheet is paper: white in every theme - the theme
+   colours the surface around it and the toolbar. Over each drawn page lies pdf.js's text layer: the page's text,
+   transparent and placed by pdf.js from these properties (its own rules, from pdfjs-dist/web/pdf_viewer.css - only
+   the ones the text layer needs), so the text can be selected, copied and found. Find's matches are painted with
+   the CSS Custom Highlight API in the theme's warning colour, as the editor's find marks are. */
+.sc-pdf-page { background: #ffffff; color-scheme: only light; }
+.sc-pdf-text.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  z-index: 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.sc-pdf-text.textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+.sc-pdf-text.textLayer > :not(.markedContent),
+.sc-pdf-text.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.sc-pdf-text.textLayer .markedContent { display: contents; }
+.sc-pdf-text.textLayer ::selection { background: color-mix(in srgb, var(--os-blue) 35%, transparent); }
+::highlight(sc-pdf-find) { background-color: color-mix(in srgb, var(--chart-warn) 35%, transparent); }
+::highlight(sc-pdf-find-current) { background-color: color-mix(in srgb, var(--chart-warn) 75%, transparent); }
+
+/* The audio player's bar (AudioPlayer.jsx): its seek and volume sliders take the theme's accent. */
+.sc-audio-range { accent-color: var(--os-blue); height: 1rem; cursor: pointer; }
+
+/* The image viewer (ImageViewer.jsx): the checkerboard behind an image's transparent parts, drawn with the
+   theme's tokens (the card and its border colour), so it reads in every theme. */
+.sc-image-checker {
+  background-color: var(--os-card);
+  background-image: conic-gradient(var(--os-border) 25%, transparent 0 50%, var(--os-border) 0 75%, transparent 0);
+  background-size: 1rem 1rem;
+}
+
 /* Brand typography: the wordmark and tagline of the brand pages
    (src/brand/BrandMark.jsx), in the app font. */
 .brand-wordmark {
@@ -2651,8 +2798,8 @@ textarea.resize-none.h-full { border-radius: 0; }
 [data-theme="gradient-pink-purple"] { --mark-arch: #FCE7F3; --mark-blossom: #9D174D; }   /* Aurora */
 
 /* The seasonal decorations of the mark (src/brand/seasonal/) on the gradient themes, whose rail is the gradient's
-   top colour and whose arch is tinted white. The pumpkin and the Santa hat are the same on every theme (the user's
-   choice, knowing that the orange and the red sit under 3:1 on some gradients' rails - tests/brand-seasonal.test.mjs
+   top colour and whose arch is tinted white. The pumpkin is the same on every theme (the user's
+   choice, knowing that the orange sits under 3:1 on some gradients' rails - tests/brand-seasonal.test.mjs
    prints the values), and so is the 4 May sword, whose cyan-white glow reads on every rail. The New Year's violet
    paints through --decor-spark, which each gradient theme sets to a pale lilac at 3:1 or better on its top colour
    (the test computes it for every theme, the way tests/brand.test.mjs does for the mark). --decor-blade-edge is
@@ -2811,11 +2958,61 @@ html[data-theme-editor="docked"] .sc-app-root { margin-right: var(--sc-theme-edi
 }
 .sc-editor-cm .cm-inline-code-mark { color: var(--os-text-muted); }
 
+/* The Run button of a code block (the desktop app; src/utils/runBlockButton.js): the shared icon button, at the
+   top right of its block - in the editor a widget on the block's opening fence line (codemirror/runBlocks.js),
+   in the preview a child of the <pre> (src/utils/previewRunButtons.js). It shows while the pointer is over the
+   block, while the focus or the caret is in the block, and while the block runs (Stop, in the running colour);
+   otherwise it is not painted and takes no pointer. It takes no room: the lines keep the heights CodeMirror
+   measured, the preview's block its size. Colours are the theme's tokens only; it scales with the text. */
+.sc-run-block-btn {
+  position: absolute;
+  top: 0.15em;
+  right: 0.3em;
+  z-index: 1;
+  width: 1.7em;
+  height: 1.7em;
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  border: 1px solid var(--os-border);
+  background: var(--os-card);
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+  font-family: var(--font-text, inherit);
+  line-height: 1;
+}
+.sc-run-block-btn > svg { width: 0.95em; height: 0.95em; min-width: 12px; min-height: 12px; fill: currentColor; }
+.sc-run-block-btn:hover,
+.sc-run-block-btn:focus-visible,
+.sc-run-block-btn.is-shown,
+.sc-run-block-btn.is-hovered,
+.sc-run-block-btn[data-run-state="running"],
+.markdown-preview pre:hover > .sc-run-block-btn,
+.markdown-preview pre:focus-within > .sc-run-block-btn { opacity: 1; pointer-events: auto; }
+.sc-run-block-btn[data-run-state="running"] { color: var(--chart-warn); border-color: currentColor; }
+.markdown-preview pre:has(> .sc-run-block-btn) { position: relative; }
+.markdown-preview pre > .sc-run-block-btn { top: 6px; right: 6px; font-size: 0.8125rem; }
+/* high contrast: always there, with a full-strength edge */
+html.ra-high-contrast .sc-run-block-btn { opacity: 1; pointer-events: auto; border-color: var(--os-text-primary); color: var(--os-text-primary); background: var(--os-canvas); }
+/* never on paper (the PDF and the HTML exports are made from the renderer's own output, which has no button: this is the same rule said twice) */
+@media print { .sc-run-block-btn { display: none !important; } }
+
 /* ==== Zen mode's edge pull-outs (src/components/common/ZenEdgeTab.jsx) ====
    A slim handle at the middle of the left edge (the page's sidebar) and the right edge (the panels), low-key at
    rest - the muted text colour, which reads at 3:1 or better on every theme's canvas - a little wider with its
    label as a tooltip-style chip on hover or focus; the hit area is the tab alone. The overlays slide in from
    their edge; reduced motion gets no slide. Theme tokens only. */
+/* The app's status bar (src/components/common/AppStatusBar.jsx): one bar per window, in the flow of the page that
+   is showing - the last row of its content column (ContentShell.jsx: .sc-content-shell is a flex column, the
+   bar's place its last child, never shrinking). */
+.sc-content-shell > .sc-status-bar-place { flex: none; order: 9999; }
+/* The indicators are the app's own components (the debug line, the Zen label, the connection indicator): in
+   the bar they are flat items - no card, border or shadow of their own - in the bar's text size. */
+.sc-status-bar-indicators > * { background: transparent; border-color: transparent; box-shadow: none; padding-top: 0.125rem; padding-bottom: 0.125rem; }
+.sc-status-bar-indicators > button:hover { background: var(--os-card-secondary); }
 .sc-zen-edge { position: fixed; top: 50%; transform: translateY(-50%); z-index: 45; display: flex; align-items: center; pointer-events: none; }
 .sc-zen-edge-left { left: 0; flex-direction: row; }
 .sc-zen-edge-right { right: 0; flex-direction: row-reverse; }

@@ -410,6 +410,15 @@ def verify_mustgather(client, directory):
     pa = pdbs.get("payments-demo", {}).get("payments-api-pdb", {}).get("status", {})
     check("Pod Disruption Budgets: payments-api-pdb disruptionsAllowed 0 (planted), demo-web-pdb allows 1",
           pa.get("disruptionsAllowed") == 0 and pdbs.get("demo-app", {}).get("demo-web-pdb", {}).get("status", {}).get("disruptionsAllowed") == 1)
+    cms = {f"{c['namespace']}/{c['name']}": c for c in (d["configmap"] or {}).get("configmaps", [])}
+    pcm = cms.get("payments-demo/payments-config", {})
+    check("Config Maps: 4 in 3 namespaces; payments-config has 6 keys (1 binary), 2 credential-like (planted, masked on the page); the rows carry no value",
+          len(cms) == 4 and pcm.get("keys") == 6 and pcm.get("binary_keys") == 1 and pcm.get("masked") == 2 and "PLACEHOLDER" not in json.dumps(d["configmap"]), str(sorted(cms)))
+    secs = {f"{c['namespace']}/{c['name']}": c for c in (d["secret"] or {}).get("secrets", [])}
+    psec = secs.get("payments-demo/payments-api-secrets", {})
+    check("Secrets: 12 in 2 namespaces; payments-api-secrets has 4 keys, 3 with values (planted placeholders, every one masked on the page) and 1 not collected; the token secret names its service account; no value in the rows",
+          len(secs) == 12 and psec.get("keys") == 4 and psec.get("collected") == 3 and psec.get("not_collected") == 1 and secs.get("payments-demo/payments-builder-token-x7k2p", {}).get("service_account") == "payments-builder"
+          and "PLACEHOLDER" not in json.dumps(d["secret"]) and "UExBQ0VIT0xERVI" not in json.dumps(d["secret"]), str(sorted(secs)))
 
     csrs = d["csr"] or []
     pending = [c for c in csrs if c["status"] == "Pending"]

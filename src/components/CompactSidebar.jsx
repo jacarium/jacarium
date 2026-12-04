@@ -699,8 +699,8 @@ export default function CompactSidebar({ currentPage, onPageChange }) {
             category). The same square, hover tone and rounding as the
             navigation buttons below (railButtonClass): the 36 px mark sits
             centred with 6 px to each edge, which is where the seasonal
-            decorations end (the hat's crown and the fireworks reach the
-            top and right edges, nothing hangs over). The gap above the
+            decorations end (the fireworks reach the top and right edges,
+            nothing hangs over). The gap above the
             divider stays. */}
         <button
           type="button"

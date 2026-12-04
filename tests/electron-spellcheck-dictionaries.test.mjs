@@ -81,11 +81,42 @@ check('every dictionary file is <language>-<major>-<minor>.bdic with a 64-hex sh
 check('the licence files of the zip are pinned too (LICENSE, COPYING, COPYING.*)', manifest.licences.some((l) => l.file === 'LICENSE') && manifest.licences.some((l) => l.file === 'COPYING') && manifest.licences.every((l) => /^(LICENSE|COPYING(\.[A-Za-z0-9]+)?)$/.test(l.file) && HEX64.test(l.sha256) && Number.isInteger(l.size)), manifest.licences.map((l) => l.file).join(', '));
 check('no two entries share a file name or a hash', new Set([...manifest.dictionaries, ...manifest.licences].map((e) => e.file)).size === manifest.dictionaries.length + manifest.licences.length && new Set([...manifest.dictionaries, ...manifest.licences].map((e) => e.sha256)).size === manifest.dictionaries.length + manifest.licences.length);
 const ageDays = (Date.now() - Date.parse(manifest.asset.createdAt)) / 86400000;
-// 7 days in general; from 2 days when that Electron release came in through the security lane
-// (docs/security/urgent-updates.md names it as electron@<version>, the lane's own record)
+// The age rule, as a function of what it reads, so the cases below can ask it about other inputs:
+//   - 7 days in general;
+//   - from 2 days when that Electron release came in through the security lane
+//     (docs/security/urgent-updates.md names it as electron@<version>, the lane's own record);
+//   - younger only under the maintainer's explicit exception, which is one line of that file and nothing else:
+//         maintainer-exception: electron@<version> hunspell_dictionaries.zip sha256:<the zip's sha256> (YYYY-MM-DD)
+//     It speaks for that exact release and that exact file: another version, or the same version with another
+//     zip, is not excepted. The line is not the lane's record (it is taken out before the lane's is looked for).
+const EXCEPTION_LINE = /^maintainer-exception: electron@(\S+) hunspell_dictionaries\.zip sha256:([0-9a-f]{64}) \((\d{4}-\d{2}-\d{2})\)$/gm;
+function ageRule({ ageDays: age, tag, sha256, doc }) {
+  const exceptions = [...doc.matchAll(EXCEPTION_LINE)].map((m) => ({ tag: m[1], sha256: m[2], date: m[3] }));
+  const lane = !!tag && doc.replace(EXCEPTION_LINE, '').includes(`electron@${tag}`);
+  const exception = exceptions.find((e) => !!tag && e.tag === tag && e.sha256 === sha256) || null;
+  return { ok: age >= 7 || (lane && age >= 2) || !!exception, lane, exception };
+}
 const pinnedTag = (manifest.asset.release.match(/\/tag\/v([^/]+)$/) || [])[1] || '';
-const viaLane = !!pinnedTag && fs.readFileSync(path.join(REPO, 'docs', 'security', 'urgent-updates.md'), 'utf8').includes(`electron@${pinnedTag}`);
-check(`the pinned release is at least 7 days old (the dependency policy)${viaLane ? ', or 2 through the security lane' : ''}`, ageDays >= 7 || (viaLane && ageDays >= 2), `${ageDays.toFixed(1)} days${viaLane ? ` (electron@${pinnedTag} through the lane)` : ''}`);
+const urgentDoc = fs.readFileSync(path.join(REPO, 'docs', 'security', 'urgent-updates.md'), 'utf8');
+const rule = ageRule({ ageDays, tag: pinnedTag, sha256: manifest.asset.sha256, doc: urgentDoc });
+const viaLane = rule.lane;
+check(`the pinned release is at least 7 days old (the dependency policy)${viaLane ? ', or 2 through the security lane' : ''}${rule.exception ? ', or younger under the maintainer\'s recorded exception for exactly this release and zip' : ''}`, rule.ok, `${ageDays.toFixed(1)} days${viaLane ? ` (electron@${pinnedTag} through the lane)` : ''}${rule.exception ? ` (maintainer-exception of ${rule.exception.date} for electron@${pinnedTag}, sha256 ${manifest.asset.sha256.slice(0, 12)}...)` : ''}`);
+{
+  // the exception is narrow: these are the rule's answers for inputs that are not the recorded one
+  const SHA = 'a'.repeat(64), OTHER = 'b'.repeat(64);
+  const line = (tag, sha, date = '2026-12-04') => `maintainer-exception: electron@${tag} hunspell_dictionaries.zip sha256:${sha} (${date})`;
+  const young = { ageDays: 0.6, tag: '99.1.0', sha256: SHA };
+  check('age rule: a young asset with no record fails', ageRule({ ...young, doc: 'nothing about it\n' }).ok === false);
+  check('age rule: a young asset fails when the file only mentions the release in prose (Electron 99.1.0, v99.1.0)', ageRule({ ...young, doc: 'Electron 99.1.0 was taken under an exception.\nv99.1.0\n' }).ok === false);
+  check('age rule: the exception line for exactly this release and zip passes it', ageRule({ ...young, doc: `text\n${line('99.1.0', SHA)}\nmore\n` }).ok === true);
+  check('age rule: an exception for another release does not pass it', ageRule({ ...young, doc: `${line('99.0.9', SHA)}\n` }).ok === false);
+  check('age rule: an exception for the same release with another zip does not pass it', ageRule({ ...young, doc: `${line('99.1.0', OTHER)}\n` }).ok === false);
+  check('age rule: the line must be the whole line, in that form (indented, quoted, without the sha256 or the date: no)', [`  ${line('99.1.0', SHA)}`, `\`${line('99.1.0', SHA)}\``, 'maintainer-exception: electron@99.1.0 (2026-12-04)', `maintainer-exception: electron@99.1.0 hunspell_dictionaries.zip sha256:${SHA}`, `maintainer-exception: electron@99.1.0 hunspell_dictionaries.zip sha256:${SHA.slice(0, 40)} (2026-12-04)`].every((l) => ageRule({ ...young, doc: `${l}\n` }).ok === false));
+  check('age rule: an exception line is not the lane\'s record (at 3 days, another zip of that release still fails; the lane\'s own record passes from 2 days and not before)', ageRule({ ageDays: 3, tag: '99.1.0', sha256: OTHER, doc: `${line('99.1.0', SHA)}\n` }).ok === false && ageRule({ ageDays: 3, tag: '99.1.0', sha256: SHA, doc: '## electron@99.1.0\n' }).ok === true && ageRule({ ageDays: 1.9, tag: '99.1.0', sha256: SHA, doc: '## electron@99.1.0\n' }).ok === false);
+  check('age rule: seven days need no record', ageRule({ ageDays: 7, tag: '99.1.0', sha256: SHA, doc: '' }).ok === true && ageRule({ ageDays: 6.9, tag: '99.1.0', sha256: SHA, doc: '' }).ok === false);
+  const recorded = [...urgentDoc.matchAll(EXCEPTION_LINE)].map((m) => `${m[1]} ${m[2]}`);
+  check('docs/security/urgent-updates.md holds no exception line twice, and each names a release (x.y.z)', new Set(recorded).size === recorded.length && recorded.every((r) => /^\d+\.\d+\.\d+ /.test(r)), recorded.join('; '));
+}
 check('the notice shipped beside the dictionaries names each of them and its licence', (() => { const n = read('electron/spellcheck-dictionaries-NOTICE.txt'); return manifest.dictionaries.every((d) => n.includes(d.file)) && /GNU General Public License, version 2/.test(n) && /SCOWL/.test(n) && /Mozilla Public License 1\.1/.test(n); })());
 
 // ---------------------------------------------------------------- git and packaging
@@ -103,8 +134,29 @@ check('npm run electron:build does too', /node scripts\/fetch-spellcheck-diction
 // ---------------------------------------------------------------- main.cjs
 const main = read('electron/main.cjs');
 check('main.cjs requires electron/spellcheck.cjs', /require\('\.\/spellcheck\.cjs'\)/.test(main));
-const ready = main.slice(main.indexOf('app.whenReady().then('));
+// main.cjs has more than one `app.whenReady().then(` (the signal handlers are registered in one of their own,
+// further up: Electron installs its handlers while it starts). The one meant here is the handler that starts
+// the app - the one that calls spellcheck.setUp(); the others must not open a session or a window before it.
+const READY = 'app.whenReady().then(';
+const readyStarts = [...main.matchAll(/app\.whenReady\(\)\.then\(/g)].map((m) => m.index);
+/** The text of one `app.whenReady().then( ... )` call: from its start to the parenthesis that closes it. */
+const readyCall = (start) => {
+  let depth = 0;
+  for (let i = start + READY.length - 1; i < main.length; i++) {
+    if (main[i] === '(') depth++;
+    else if (main[i] === ')' && --depth === 0) return main.slice(start, i + 1);
+  }
+  return main.slice(start);
+};
+const setUpAt = main.indexOf('spellcheck.setUp(');
+const primaryStart = readyStarts.filter((i) => i < setUpAt).pop() ?? -1;
+// (to the end of the file, as before: the handler is the last thing of main.cjs that opens anything)
+const ready = primaryStart >= 0 ? main.slice(primaryStart) : '';
+const otherReady = readyStarts.filter((i) => i !== primaryStart).map(readyCall);
+check('spellcheck.setUp( is called once, inside an app.whenReady handler', setUpAt > 0 && main.indexOf('spellcheck.setUp(', setUpAt + 1) === -1 && primaryStart >= 0 && readyCall(primaryStart).includes('spellcheck.setUp('), `${readyStarts.length} ready handler(s)`);
 check('setUp runs first thing in whenReady, before the About panel, the picker and createWindow()', ready.indexOf('spellcheck.setUp(') > 0 && ready.indexOf('spellcheck.setUp(') < ready.indexOf('setAboutPanelOptions') && ready.indexOf('spellcheck.setUp(') < ready.indexOf('createProfilePickerWindow()') && ready.indexOf('spellcheck.setUp(') < ready.indexOf('createWindow()'));
+check('...first thing: between the handler\'s opening and setUp there are only comments and the `try {`', /^app\.whenReady\(\)\.then\(async \(\) => \{\n(\s*\/\/[^\n]*\n)*\s*try \{\n\s*spellcheck\.setUp\(/.test(ready), ready.slice(0, 120));
+check('any other whenReady handler opens no window and touches no session (it cannot get ahead of setUp)', otherReady.every((call) => !/BrowserWindow|createWindow|createProfilePickerWindow|session|loadURL|loadFile|setAboutPanelOptions/.test(call)), otherReady.map((c) => c.slice(0, 80)).join(' | '));
 check('the first window waits for the dictionaries: `await spellcheck.ready()` right before createWindow()', /await spellcheck\.ready\(\);\n\s*createWindow\(\);/.test(ready));
 check('the profile picker gets no copy (copy: !profileSelection.ask) and its window has spellcheck off', /spellcheck\.setUp\(\{[^}]*copy: !profileSelection\.ask/.test(main) && /partition: 'picker',\s*\n(\s*\/\/[^\n]*\n)*\s*spellcheck: false/.test(main));
 const electronSources = fs.readdirSync(path.join(REPO, 'electron')).filter((f) => f.endsWith('.cjs')).map((f) => [f, read(`electron/${f}`)]);

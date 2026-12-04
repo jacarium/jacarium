@@ -128,11 +128,13 @@ try {
   states.documentOpen = await evaluate(measureExpr);
   check('with the longest document open: no horizontal overflow', noOverflow(states.documentOpen), detail(states.documentOpen));
 
-  await evaluate(`document.querySelector('button[title="Select multiple"]').click()`); await sleep(500);
+  // ("Select multiple" is in the section's menu; there is no header icon for it)
+  await evaluate(`document.querySelector('[data-testid="documents-header"] button[aria-label="Menu"]').click()`); await sleep(400);
+  await evaluate(`Array.from(document.querySelectorAll('.sc-menu button')).find((b) => /Select multiple/.test(b.textContent)).click()`); await sleep(500);
   await clickRow(0); await sleep(300);
   states.selectionMode = await evaluate(measureExpr);
   check('selection mode with a selected row: no horizontal overflow', noOverflow(states.selectionMode), detail(states.selectionMode));
-  await evaluate(`document.querySelector('button[title="Exit selection mode"]').click()`); await sleep(500);
+  await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`); await sleep(500);
 
   await clickRow(0, 2); await sleep(600);
   states.rename = await evaluate(measureExpr);

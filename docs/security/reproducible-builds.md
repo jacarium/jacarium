@@ -20,7 +20,7 @@ mode, owner, mtime and content hash):
 
 The fixes, in `deploy/Containerfile`:
 
-- pip is pinned (`pip==26.2.1`) instead of "whatever is newest at build time", and installed with
+- pip is pinned (`pip==26.3`) instead of "whatever is newest at build time", and installed with
   `--no-compile` like the application packages; afterwards `python -m compileall -f --invalidation-mode
   unchecked-hash` over both site-packages directories (`lib` and `lib64`) writes bytecode that carries a hash of
   its source and no time, and is never re-validated - an immutable image does not need that;

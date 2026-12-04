@@ -15,10 +15,9 @@ import { useEffect, useState } from 'react';
 // FPS. CPU percentages are relative to a single core (the app total can
 // exceed 100%).
 //
-// Positioning is owned by StatusCorner.jsx (the shared fixed bottom-right
-// wrapper it shares with the connection indicator): that wrapper overlays page
-// content with pointer-events-none so nothing here ever intercepts clicks
-// near the corner, and this bar is just a shrink-to-fit flex item in it.
+// Positioning is owned by AppStatusBar.jsx (the app's status bar along the
+// bottom of every window, which it shares with the connection indicator):
+// this line is just a shrink-to-fit item at the bar's right.
 
 function formatCpu(percent) {
   if (typeof percent !== 'number' || !Number.isFinite(percent)) {

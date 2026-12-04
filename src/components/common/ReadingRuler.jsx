@@ -47,7 +47,7 @@ const MENU_SELECTOR = '[role="menu"], [role="listbox"], .sc-menu, .sc-context-me
 /** The layers the band follows into: an open menu, a dialog. */
 const LAYER_SELECTOR = `${MENU_SELECTOR}, ${DIALOG_SELECTOR}`;
 /** The page chrome outside any reading area: the rail, a toolbar, a tab strip, a header - the band's width there. */
-const CHROME_SELECTOR = '.sc-rail, nav, [role="toolbar"], [role="tablist"], header, aside, .sc-status-corner';
+const CHROME_SELECTOR = '.sc-rail, nav, [role="toolbar"], [role="tablist"], header, aside, .sc-status-bar, .sc-status-corner';
 /**
  * Rows the band snaps to as a whole: list items, nav and menu items, rail and toolbar buttons, tabs, table rows (a
  * paragraph or a list item of text snaps to its text line instead). Only a row-like item snaps (rowBox): one about

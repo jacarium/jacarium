@@ -554,20 +554,20 @@
  ['Phase', s.phase], ['Status', s.status && s.status !== s.phase ? s.status : ''], ['Ready', s.ready], ['Init containers', s.init && s.init.total ? `${s.init.done}/${s.init.total} done${s.init.sidecars && s.init.sidecars.length ? ` (${s.init.sidecars.length} sidecar${s.init.sidecars.length === 1 ? '' : 's'}, counted in Ready)` : ''}` : ''], ['Restarts', s.restarts],
  ['QoS', s.qos], ['Pod IP', s.ip + (ips.length ? ', ' + ips.join(', ') : ''), 'mono'], ['Host IP', s.host_ip, 'mono'],
  ['Age', s.age ? s.age + ' (created ' + D.when(s.created) + ')' : D.when(s.created)], ['Started', D.when(s.started)],
- ['Owner', K.ownerLink(s.owner)], ['Service account', s.service_account], ['Priority class', s.priority_class],
+ ['Owner', K.ownerLink(s.owner)], ['Service account', s.service_account], ['Image pull secrets', K.pullSecrets((pod.raw || {}).spec, pod.namespace)], ['Priority class', s.priority_class],
  ['Labels', K.labels(s.labels)], ['Annotations', s.annotations ? s.annotations + ' (in the JSON below)' : ''], ['UID', s.uid, 'mono'],
  ]), { open: true }));
  // Containers: one card each
  // the init containers on their own (open while one is still running or failed), then the containers
  const cards = d.containers || [];
  const inits = cards.filter((c) => c.init), regular = cards.filter((c) => !c.init);
- if (inits.length) body.appendChild(D.section('Init containers', K.containers(inits), { open: inits.some((c) => !c.sidecar && !(c.state && c.state.kind === 'terminated' && c.state.exit_code === 0)), count: inits.length }));
- body.appendChild(D.section('Containers', K.containers(regular), { open: true, count: regular.length }));
+ if (inits.length) body.appendChild(D.section('Init containers', K.containers(inits, pod.namespace), { open: inits.some((c) => !c.sidecar && !(c.state && c.state.kind === 'terminated' && c.state.exit_code === 0)), count: inits.length }));
+ body.appendChild(D.section('Containers', K.containers(regular, pod.namespace), { open: true, count: regular.length }));
  // Conditions
  body.appendChild(D.section('Conditions', K.conditions(d.conditions), { open: true, count: (d.conditions || []).length }));
  // Volumes
  const vols = d.volumes || [];
- body.appendChild(D.section('Volumes', vols.length ? D.table([{ text: 'Name', w: 'narrow' }, { text: 'Kind', w: 'status' }, { text: 'Source', w: 'wrap' }], vols.map((v) => [v.name, v.kind, v.source])) : 'No volumes.', { count: vols.length }));
+ body.appendChild(D.section('Volumes', vols.length ? D.table([{ text: 'Name', w: 'narrow' }, { text: 'Kind', w: 'status' }, { text: 'Source', w: 'wrap' }], vols.map((v) => [v.name, v.kind, v.kind === 'configMap' && v.source ? K.configMapLink(v.source, pod.namespace) : v.kind === 'secret' && v.source ? K.secretLink(v.source, pod.namespace) : v.source])) : 'No volumes.', { count: vols.length }));
  // Scheduling: node selector, tolerations, affinity (folded)
  const sc = d.scheduling || {};
  const sel = Object.keys(sc.node_selector || {});

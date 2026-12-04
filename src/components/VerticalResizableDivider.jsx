@@ -15,6 +15,13 @@ import { useState, useEffect, useRef } from 'react';
  * `handleContent` replaces it with a VISIBLE band rendered at the top of the
  * bottom section (in normal flow, above `bottomContent`); the whole band is
  * the drag handle. Callers that do not pass it keep the invisible strip.
+ *
+ * Either section can be collapsed to its header: `bottomCollapsed` (the
+ * bottom keeps `bottomCollapsedHeight` px, the top takes the rest) and
+ * `topCollapsed` (the top keeps `topCollapsedHeight` px, the bottom takes the
+ * rest; with both collapsed each keeps its header height). Three sections -
+ * the Documents sidebar's Documents / Files / Templates - are two of these, one
+ * inside the other's bottom.
  */
 export default function VerticalResizableDivider({
   topContent,
@@ -25,6 +32,8 @@ export default function VerticalResizableDivider({
   storageKey,
   bottomCollapsed = false, // whether bottom section is collapsed
   bottomCollapsedHeight = 61, // height in pixels when collapsed (header height)
+  topCollapsed = false, // whether top section is collapsed
+  topCollapsedHeight = 61, // height in pixels when collapsed (header height)
   handleContent = null, // optional visible drag band (see above)
   handleClassName = '', // extra classes for that band
 }) {
@@ -95,11 +104,11 @@ export default function VerticalResizableDivider({
       {/* Top Section */}
       <div
         className={`overflow-hidden flex flex-col shrink-0 relative ${!isDragging ?'transition-all duration-300':''}`}
-        style={{ height: bottomCollapsed ? `calc(100% - ${bottomCollapsedHeight}px)` : `${topHeight}%` }}
+        style={{ height: topCollapsed ? `${topCollapsedHeight}px` : bottomCollapsed ? `calc(100% - ${bottomCollapsedHeight}px)` : `${topHeight}%` }}
       >
         {topContent}
         {/* Draggable border area - positioned at the bottom of top section */}
-        {!bottomCollapsed && !handleContent && (
+        {!bottomCollapsed && !topCollapsed && !handleContent && (
         <div
           onMouseDown={handleMouseDown}
           className="absolute inset-x-0 cursor-row-resize select-none"
@@ -112,13 +121,13 @@ export default function VerticalResizableDivider({
       {/* Bottom Section */}
       <div
         className={`overflow-hidden flex flex-col shrink-0 ${!isDragging ?'transition-all duration-300':''}`}
-        style={{ height: bottomCollapsed ? `${bottomCollapsedHeight}px` : `${100 - topHeight}%` }}
+        style={{ height: bottomCollapsed ? `${bottomCollapsedHeight}px` : topCollapsed ? `calc(100% - ${topCollapsedHeight}px)` : `${100 - topHeight}%` }}
       >
         {handleContent && (
           <div
-            onMouseDown={bottomCollapsed ? undefined : handleMouseDown}
-            className={`shrink-0 select-none ${bottomCollapsed ?'':'cursor-row-resize'} ${handleClassName}`}
-            title={bottomCollapsed ? undefined : 'Drag to resize'}
+            onMouseDown={bottomCollapsed || topCollapsed ? undefined : handleMouseDown}
+            className={`shrink-0 select-none ${bottomCollapsed || topCollapsed ?'':'cursor-row-resize'} ${handleClassName}`}
+            title={bottomCollapsed || topCollapsed ? undefined : 'Drag to resize'}
             data-resize-handle="band"
           >
             {handleContent}

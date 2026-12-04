@@ -4,6 +4,8 @@ import { isSectionLineEnabled, isSpellcheckEnabled, setSectionLineEnabled, setSp
 import { downloadBlob } from '../../../../utils/exportHelpers';
 import { CUSTOM_WORDS_FILENAME, customWordsText, formatCustomWordsResult, mergeCustomWords, parseCustomWordsText } from '../../../../utils/customWords';
 import { Button, ButtonRow, Checkbox, Field, Note, Section, Toggle } from './ui';
+import FilesAutoSaveSettings from './FilesAutoSaveSettings';
+import CodeCompletionSettings from './CodeCompletionSettings';
 
 /**
  * Settings > Editor: the Documents editor's spell checking
@@ -67,6 +69,8 @@ export default function EditorSettings() {
     <Section title="Editor" testId="editor-section">
       <Toggle label="Show current section" checked={sectionLine} onChange={changeSectionLine} testId="editor-section-line-toggle"
         hint="Show the heading path of the section you are in above the text. Click a heading in it to go there." />
+      <FilesAutoSaveSettings />
+      <CodeCompletionSettings />
       <Toggle label="Check spelling" checked={spellcheck} onChange={changeSpellcheck} testId="editor-spellcheck-toggle"
         hint={desktop
           ? 'Misspelled words are underlined as you type; right-click one for suggestions and "Add to dictionary". Code blocks, inline code, links and the [[toc]]-style directives are not checked.'

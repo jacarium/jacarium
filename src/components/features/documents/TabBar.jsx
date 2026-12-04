@@ -1,4 +1,4 @@
-import { ChevronDown, X } from 'lucide-react';
+import { ChevronDown, Folder, Volume2, VolumeX, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ErrorBoundary from '../../common/ErrorBoundary';
@@ -7,6 +7,9 @@ import MobilePageHeader from '../../mobile/MobilePageHeader';
 import { useCloseDrawerOn } from '../../../hooks/useCloseDrawerOn';
 import useWheelScrollsStrip from '../../../hooks/useWheelScrollsStrip';
 import { usePopupPosition } from '../../../hooks/usePopupPosition.js';
+import { isFsId, fsPathOf, folderOf, folderLabel } from '../../../storage/fsLibrary';
+import { useFsLibrary } from '../../../hooks/useFsLibrary';
+import { middleEllipsis } from '../../../utils/middleEllipsis';
 
 /**
  * TabBar - Document tabs component
@@ -47,8 +50,22 @@ export default function TabBar({
   paneId = 'left',
   className = '',
   pageTitle = '',
+  // ids of tabs whose document cannot be opened now (a file whose folder is not found, or that was moved to
+  // the trash): the tab stays, struck through and named unavailable
+  unavailableTabIds = null,
+  dirtyTabIds = null,        // files with unsaved edits: the "M" before the name (the Files tree's marker)
+  modifiedTabIds = null,     // files changed outside Jacarium and not seen yet: the same "M"
+  conflictTabIds = null,     // files with both
+  audioTabs = null,          // audio tabs that are playing now: { [id]: 'playing' | 'muted' } (the speaker on the tab)
 }) {
   const { isMobile } = useMobile();
+  // The line under a tab's title. A note: its category, as ever. A file of the File System library (its id is
+  // its path): the folder it is in ('Runbooks/'; the library folder's own name for a file at its top), so tabs
+  // of both libraries sit side by side and each says where it lives.
+  const fileRootName = useFsLibrary().name;
+  // (a deep folder is shortened in the middle - the tab never grows with the path; the whole path is the tooltip)
+  const tabFolder = (tab) => folderLabel(folderOf(fsPathOf(tab.id)), fileRootName);
+  const tabSubtitle = (tab) => (isFsId(tab.id) ? middleEllipsis(tabFolder(tab), 28) : tab.category);
   // choosing another item from the drawer changes the active tab: the drawer closes
   useCloseDrawerOn(activeTabId);
   const [draggedTab, setDraggedTab] = useState(null);
@@ -261,8 +278,8 @@ export default function TabBar({
               className={`flex-1 min-w-0 text-left px-3 py-2 hover:bg-os-card-secondary transition-colors border-l-2 rounded-none ${isActive ?`${activeEdge(tab)} text-os-text-primary`:'border-l-transparent text-os-text-secondary'}`}
             >
               <span className="block text-sm font-medium truncate">{tab.title || 'Untitled'}</span>
-              {tab.category && (
-                <span className="block text-xs text-os-text-muted truncate">{tab.category}</span>
+              {tabSubtitle(tab) && (
+                <span className="block text-xs text-os-text-muted truncate">{tabSubtitle(tab)}</span>
               )}
             </button>
             <button
@@ -323,7 +340,7 @@ export default function TabBar({
 
   if (isMobile) {
     const active = tabs.find((tab) => tab.id === activeTabId) || tabs[0];
-    return <MobilePageHeader title={active.title || 'Untitled'} subtitle={active.category || pageTitle} right={openTabsMenu} />;
+    return <MobilePageHeader title={active.title || 'Untitled'} subtitle={tabSubtitle(active) || pageTitle} right={openTabsMenu} />;
   }
 
   return (
@@ -391,12 +408,31 @@ export default function TabBar({
 `}
           >
             <div className="flex flex-col gap-0.5 max-md:min-w-0">
-              <span className="text-sm font-medium whitespace-nowrap max-md:block max-md:truncate">
-                {tab.title || 'Untitled'}
+              {/* the title line: the name, then - on the same line, never cut off by a long name - the "M" of a file
+                  that changed (unsaved edits, an outside change, or both: the tooltip says which) */}
+              <span className="flex items-center gap-1.5 min-w-0" data-testid="tab-title-line">
+                <span className={`text-sm font-medium whitespace-nowrap min-w-0 max-md:block max-md:truncate ${unavailableTabIds?.has(tab.id) ? 'line-through text-os-text-muted' : ''}`} data-tab-unavailable={unavailableTabIds?.has(tab.id) ? 'true' : undefined} title={unavailableTabIds?.has(tab.id) ? 'Not available: the file is not in the folder' : undefined}>
+                  {tab.title || 'Untitled'}
+                  {unavailableTabIds?.has(tab.id) && <span className="sr-only"> (not available)</span>}
+                </span>
+                {/* an audio tab that is playing: a speaker (crossed out while it is muted) */}
+                {audioTabs && audioTabs[tab.id] && (() => {
+                  const muted = audioTabs[tab.id] === 'muted';
+                  const Speaker = muted ? VolumeX : Volume2;
+                  const label = muted ? 'Playing, muted' : 'Playing';
+                  return <span className="shrink-0 inline-flex text-os-text-secondary" title={label} aria-label={label} role="img" data-testid="tab-audio" data-audio={audioTabs[tab.id]}><Speaker size={14} aria-hidden="true" /></span>;
+                })()}
+                {(dirtyTabIds?.has(tab.id) || modifiedTabIds?.has(tab.id)) && (() => {
+                  const unsaved = !!dirtyTabIds?.has(tab.id); const outside = !!modifiedTabIds?.has(tab.id) || (unsaved && !!conflictTabIds?.has(tab.id));
+                  const label = unsaved && outside ? 'Unsaved changes · also changed outside Jacarium' : unsaved ? 'Unsaved changes' : 'Changed outside Jacarium';
+                  return <span className={`shrink-0 text-xs font-semibold leading-none ${unsaved && outside ? 'text-(--chart-bad)' : 'text-(--chart-warn)'}`} title={label} aria-label={label} data-testid="tab-modified" data-change={unsaved && outside ? 'both' : unsaved ? 'unsaved' : 'outside'}>M</span>;
+                })()}
               </span>
-              {tab.category && (
-                <span className="text-xs text-os-text-muted whitespace-nowrap max-md:block max-md:truncate">
-                  {tab.category}
+              {tabSubtitle(tab) && (
+                <span className="text-xs text-os-text-muted whitespace-nowrap max-md:block max-md:truncate" data-tab-library={isFsId(tab.id) ? 'fs' : undefined} title={isFsId(tab.id) ? tabFolder(tab) : undefined} aria-label={isFsId(tab.id) ? `in ${tabFolder(tab)}` : undefined}>
+                  {/* a file's tab: its folder, marked as one (a note's tab shows its category, as before) */}
+                  {isFsId(tab.id) && <Folder size={10} className="inline-block mr-1 -mt-0.5" aria-hidden="true" />}
+                  {tabSubtitle(tab)}
                 </span>
               )}
             </div>

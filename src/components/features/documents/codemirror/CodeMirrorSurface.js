@@ -30,16 +30,25 @@
  * The event handlers (keydown, contextmenu, the selection) go to the
  * callbacks the constructor was given, as DOM events; a handler that calls
  * preventDefault() wins over CodeMirror's own key bindings.
+ *
+ * Two modes (setMode): Markdown - the Markdown tree, the spell checker's
+ * skips, the code blocks' tint and colours, the document links' chips, the
+ * section line - and CODE, for a text file of the Files section that is not
+ * Markdown: none of those, and instead the extensions the owner hands in
+ * (the file's grammar, its highlighting, completion: codeMode.js, loaded on
+ * demand - this module imports none of it). Line wrapping is switchable in
+ * either mode (setLineWrapping).
  */
 import { EditorState, Compartment, StateEffect, StateField, EditorSelection, Annotation, Prec } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, placeholder as placeholderExtension, Decoration, drawSelection, highlightSpecialChars } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, isolateHistory, undo as historyUndo, redo as historyRedo } from '@codemirror/commands';
+import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, undo as historyUndo, redo as historyRedo } from '@codemirror/commands';
 import { yCollab, yUndoManagerKeymap, ySyncAnnotation } from 'y-codemirror.next';
 import { UndoManager } from 'yjs';
 import { markdownLanguage } from './markdownLanguage';
 import { spellcheckSkip } from './spellcheckSkip';
 import { docLinkChips } from './docLinkChips';
 import { codeBlocks } from './codeBlocks';
+import { runBlocks, runBlockAt } from './runBlocks';
 import { codeColours } from './codeColours';
 import { sectionPath } from './sectionPath';
 
@@ -116,8 +125,15 @@ export class CodeMirrorSurface {
    * @param {object} [options.handlers]   { onChange, onKeyDown, onKeyUp, onContextMenu, onSelect, onClick, onRightMouseDown, onMouseUp, onFocus, onBlur }
    * @param {Function} [options.docLinkResolver]  the [[doc:...]] chips' title resolver (src/utils/docLinks.js createDocLinkResolver)
    */
-  constructor({ parent, doc = '', readOnly = false, placeholder = '', spellcheck = true, lineNumbers: showLineNumbers = true, handlers = {}, docLinkResolver = null, codeColours: withCodeColours = true }) {
+  constructor({ parent, doc = '', readOnly = false, placeholder = '', spellcheck = true, lineNumbers: showLineNumbers = true, handlers = {}, docLinkResolver = null, codeColours: withCodeColours = true, code = false, lineWrapping = true }) {
     this.isCodeMirror = true;
+    // the mode (see setMode): Markdown, or code with the owner's extensions; and extras either mode may carry
+    this._mode = new Compartment();
+    this._wrapping = new Compartment();
+    this._code = !!code;
+    this._codeExtensions = [];
+    this._extras = [];
+    this._wrap = lineWrapping !== false;
     // the syntax colours of fenced code (codeColours.js); off only for the measurements in the tests
     this._codeColours = withCodeColours !== false;
     this.handlers = handlers;
@@ -128,6 +144,9 @@ export class CodeMirrorSurface {
     // the document links' chips (docLinkChips.js) with the resolver of the moment
     this._docLinks = new Compartment();
     this._docLinkResolver = typeof docLinkResolver === 'function' ? docLinkResolver : null;
+    // the Run buttons of fenced code blocks (runBlocks.js): nothing until the owner gives a configuration (setRunBlocks)
+    this._runBlocks = new Compartment();
+    this._runBlocksConfig = null;
     // drawSelection(), off for a document too tall for CodeMirror's real-height rendering (isHugeDocument)
     this._selectionDrawing = new Compartment();
     this._hugeDocument = false;
@@ -142,7 +161,7 @@ export class CodeMirrorSurface {
     this._sectionPath = sectionPath({
       // (not for a document too tall for CodeMirror's real-height rendering - isHugeDocument above: one more
       // measure per scroll there and the scroll position walks back, as with the drawn selection)
-      enabled: () => this._sectionLineOn && !this._hugeDocument,
+      enabled: () => this._sectionLineOn && !this._hugeDocument && !this._code,
       barHeight: () => this.sectionLineHeight(),
       onChange: (chain) => this.handlers.onSectionPath?.(chain),
     });
@@ -182,6 +201,7 @@ export class CodeMirrorSurface {
     const listener = EditorView.updateListener.of((update) => {
       if (update.docChanged) {
         this._valueCache = { doc: null, text: '' };
+        this._reportLines();
         // (y-codemirror.next marks the changes it applies from the Y.Text with its annotation: remote text,
         // which the textarea took through `.value`, silently - not typing)
         const typed = update.transactions.some((tr) => !tr.annotation(externalChange) && !tr.annotation(ySyncAnnotation));
@@ -203,18 +223,16 @@ export class CodeMirrorSurface {
       showLineNumbers ? lineNumbers() : [],
       highlightSpecialChars(),
       this._selectionDrawing.of(this._selectionDrawingFor(text)),
-      markdownLanguage,
-      spellcheckSkip,
-      codeBlocks,
-      this._codeColours ? codeColours : [],
+      this._mode.of(this._modeExtensions()),
       searchMatches,
-      EditorView.lineWrapping,
+      this._wrapping.of(this._wrap ? EditorView.lineWrapping : []),
       EditorView.editorAttributes.of({ class: 'sc-editor-surface sc-editor-cm' }),
       this._spellcheck.of(spellcheckAttributes(this._spellcheckValue)),
       this._placeholder.of(this._placeholderText ? placeholderExtension(this._placeholderText) : []),
       this._readOnly.of(readOnlyExtension(this._readOnlyValue)),
       this._collab.of(localHistory()),
-      this._docLinks.of(docLinkChips(this._docLinkResolver)),
+      this._docLinks.of(this._code ? [] : docLinkChips(this._docLinkResolver)),
+      this._runBlocks.of(this._code || !this._runBlocksConfig ? [] : runBlocks(this._runBlocksConfig)),
       this._sectionPath,
       keymap.of(defaultKeymap),
     ];
@@ -237,11 +255,96 @@ export class CodeMirrorSurface {
     return this._hugeDocument ? [] : drawSelection();
   }
 
+  /** What the mode's compartment holds now. */
+  _modeExtensions() {
+    return this._code
+      ? [this._codeExtensions, this._extras]
+      : [
+        markdownLanguage,
+        spellcheckSkip,
+        codeBlocks,
+        this._codeColours ? codeColours : [],
+        this._extras,
+      ];
+  }
+  /** Is the surface in code mode (a text file that is not Markdown)? */
+  get codeMode() { return this._code; }
+  /**
+   * Markdown ({ code: false }) or code ({ code: true, extensions }): `extensions` is what code mode runs (the
+   * grammar, the highlighting, completion - codeMode.js); `extras` goes with either mode (Markdown's optional
+   * words completion). The document, the selection, the scroll position and the undo history stay.
+   */
+  setMode({ code = false, extensions = [], extras = [] } = {}) {
+    const wasCode = this._code;
+    this._code = !!code;
+    this._codeExtensions = this._code ? extensions : [];
+    this._extras = extras;
+    this.view.dispatch({ effects: [
+      this._mode.reconfigure(this._modeExtensions()),
+      ...(wasCode !== this._code ? [this._docLinks.reconfigure(this._code ? [] : docLinkChips(this._docLinkResolver))] : []),
+      ...(wasCode !== this._code ? [this._runBlocks.reconfigure(this._code || !this._runBlocksConfig ? [] : runBlocks(this._runBlocksConfig))] : []),
+    ] });
+    if (wasCode !== this._code) this.view.plugin(this._sectionPath)?.refresh();
+  }
+  /** Do long lines wrap? */
+  get lineWrapping() { return this._wrap; }
+  setLineWrapping(on) {
+    if (this._wrap === !!on) return;
+    this._wrap = !!on;
+    this.view.dispatch({ effects: this._wrapping.reconfigure(this._wrap ? EditorView.lineWrapping : []) });
+  }
+
   replaceDocument(text) {
     this._yjs = null;
     this._valueCache = { doc: null, text: '' };
     this.view.setState(EditorState.create({ doc: String(text ?? ''), extensions: this._extensions(String(text ?? '')) }));
     this.view.scrollDOM.scrollTop = 0;
+    this._reportLines();
+  }
+  /**
+   * What the editor looks like now, to come back to (a file tab that is left: src/utils/fileBuffers.js): its
+   * state - the text, the selection, the undo history; immutable, so keeping it copies nothing - and its scroll
+   * position.
+   */
+  snapshot() {
+    // (the place is kept as a LINE: a pixel offset means another line once the heights above it are estimates again)
+    let topLine = 1;
+    try { topLine = this.topVisibleLine(); } catch { /* not laid out */ }
+    return { state: this.view.state, scrollTop: this.view.scrollDOM.scrollTop, topLine };
+  }
+  /**
+   * A document as it was left (snapshot()): its text with its selection and - `history` - its undo history,
+   * rebuilt in THIS surface's configuration as it is now (the mode, the wrapping, the settings may have changed
+   * since, and the snapshot may come from another surface), and - `scroll` - the view where it was.
+   */
+  restoreDocument(snapshot, { history: withHistory = true, scroll = true } = {}) {
+    const fields = withHistory ? { history: historyField } : undefined;
+    let state;
+    try {
+      const json = snapshot.state.toJSON(fields);
+      state = EditorState.fromJSON(json, { extensions: this._extensions(json.doc) }, fields);
+    } catch {
+      const text = snapshot.state.doc.toString();
+      state = EditorState.create({ doc: text, extensions: this._extensions(text) });
+    }
+    this._yjs = null;
+    this._valueCache = { doc: null, text: '' };
+    this.view.setState(state);
+    if (scroll) {
+      if ((snapshot.scrollTop || 0) <= 0) this.view.scrollDOM.scrollTop = 0;
+      else this.scrollToLine(snapshot.topLine || 1);
+    }
+    this._reportLines();
+  }
+  /** Can Undo / Redo do anything (the local history)? */
+  get undoDepth() { const h = this.view.state.field(historyField, false); return h ? h.done.length : 0; }
+
+  /** The line count to handlers.onLines, when it is not the one last reported. */
+  _reportLines() {
+    const lines = this.view.state.doc.lines;
+    if (lines === this._lines) return;
+    this._lines = lines;
+    this.handlers.onLines?.(lines);
   }
 
   get dom() { return this.view.dom; }
@@ -361,7 +464,19 @@ export class CodeMirrorSurface {
     const next = typeof resolve === 'function' ? resolve : null;
     if (this._docLinkResolver === next) return;
     this._docLinkResolver = next;
-    this.view.dispatch({ effects: this._docLinks.reconfigure(docLinkChips(next)) });
+    if (!this._code) this.view.dispatch({ effects: this._docLinks.reconfigure(docLinkChips(next)) });
+  }
+
+  // ---- the Run buttons of fenced code blocks (runBlocks.js): { languages, running, hint, onRun, onStop }, or null for none
+  setRunBlocks(config) {
+    const next = config && config.languages && config.languages.size ? config : null;
+    if (this._runBlocksConfig === next) return;
+    this._runBlocksConfig = next;
+    if (!this._code) this.view.dispatch({ effects: this._runBlocks.reconfigure(next ? runBlocks(next) : []) });
+  }
+  /** The fenced block at `pos` (default: the caret): { ordinal, info, language, text, from, to, line, closed }, or null. */
+  runBlockAt(pos = this.view.state.selection.main.head) {
+    return this._code ? null : runBlockAt(this.view.state, pos);
   }
 
   // ---- scrolling and geometry (the scroller is what scrolls)

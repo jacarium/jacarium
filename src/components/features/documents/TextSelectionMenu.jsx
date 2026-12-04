@@ -26,6 +26,9 @@ import { spellingHintLabel } from '../../../utils/editorSurface';
  *   the selection attached, redacted), Search In (submenu with engine
  *   templates).
  *
+ *   In the desktop app, on a fenced code block an interpreter can run (`runBlock`: { block, running }): "Run
+ *   code block" - "Stop code block" while it runs - after a separator (src/utils/runBlocks.js).
+ *
  *   In the desktop app, when the click landed on a word the spell checker
  *   flagged (`spell`: the word and up to six suggestions, from the main
  *   process - electron/spellcheck.cjs), the suggestions come first, then
@@ -55,6 +58,9 @@ const TextSelectionMenu = forwardRef(function TextSelectionMenu({
   spellingHint = false,
   onReplaceWord,
   onAddWord,
+  runBlock = null,
+  onRunBlock,
+  runBlockShortcut,
   onClose,
 }, ref) {
   if (!visible) return null;
@@ -113,6 +119,19 @@ const TextSelectionMenu = forwardRef(function TextSelectionMenu({
               ))}
             </ContextSubmenu>
           )}
+        </>
+      )}
+      {runBlock && (
+        <>
+          <ContextMenuDivider />
+          {/* the runnable code block under the pointer (the desktop app): it is asked about first when its document's trust says so */}
+          <ContextMenuItem
+            label={runBlock.running ? 'Stop code block' : 'Run code block'}
+            action={runBlock.running ? 'stop' : 'run'}
+            shortcut={runBlock.running ? undefined : runBlockShortcut || undefined}
+            onClick={() => onRunBlock?.(runBlock)}
+            testId="menu-run-block"
+          />
         </>
       )}
       {spellingHint && (

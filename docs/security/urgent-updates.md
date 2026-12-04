@@ -1807,3 +1807,307 @@ package-lock.json -L jacarium-central/package-lock.json -L requirements.txt:back
 the decisions of main it ends 1 on exactly these two ids; with these decisions, no finding and exit 0.
 tests/npm-audit-clean.test.mjs excepts eighteen high findings for tar now, each printed, the guard passing;
 tests/vex.test.py's drift test holds the file and the decisions together.
+
+
+## 2026-12-03 - the survey before the next release: base image ubi9-minimal 9.9-1796160797 through the security lane; ordinary npm updates, vite 8.4.0, codeql-action 4.39.5; Electron 45.6.x, chart.js and the rest wait
+
+Checked from 22:40 UTC (the seven-day line: 2026-11-26 22:40 UTC; the lane's two-day line: 2026-12-01 22:40
+UTC). No new advisory was found anywhere: `npm audit` reports the nineteen tar advisories already decided
+and nothing else (root; `--omit=dev` 0; jacarium-central 0), OSV has no finding for the 112 packages of
+backend/requirements.lock, and Red Hat released no erratum after 2026-12-01 for an el9_9 build of a package in
+the image. So the one thing through the security lane is the base image; everything else taken is past the
+seven days.
+
+**Base image 9.9-1796072640 -> 9.9-1796160797, the security lane at 2.0 days.** Pushed 2026-12-01 22:40:42 to
+22:40:49 UTC (Red Hat's catalogue, per architecture), pinned at about 22:50 UTC on 2026-12-03 - past the two days
+by minutes; seven days on 2026-12-08 22:40 UTC. Manifest list
+`sha256:8f9823218c47955ba8bb32eb9840a3c0ee5c95a026f301cc96d041afa9fec411` (amd64
+`sha256:ad46a275b07f104fed21342bb7c84928d966aaf1d3dd280e384f734b6db8ad8d`, arm64
+`sha256:d2f7dc444d3eb41ca947c4942fb1adcc97cc6ec44544461738a32d265305f17a`), the digest the catalogue lists for
+`9.9-1796160797` / `latest`, and the newest build there is. What puts it in the lane are the two errata it
+carries, both past their own two days (`scripts/verify-rpm-update.sh --advisory ... --no-container`, no red
+flag for either):
+
+- **RHSA-2026:104787**, json-glib 1.6.6-1.el9_9.1, Important, CVE-2026-120194, released 2026-12-01 05:21:43
+  UTC (2.7 days) - the build `SECURITY_LANE_EVRS` has raised since 2026-12-02;
+- **RHSA-2026:106120**, libmodulemd 2.13.0-3.el9_9, Moderate, CVE-2026-92822 / 92823 / 92824, released
+  2026-12-01 17:06:05 UTC (2.2 days).
+
+Checked in both architecture variants, pulled by digest: 109 packages, as before; against 9.9-1796072640 the
+package list differs in exactly those two (json-glib 1.6.6-1.el9 -> 1.6.6-1.el9_9.1, libmodulemd 2.13.0-2.el9
+-> 2.13.0-3.el9_9), nothing added or removed; every package is signed by Red Hat's release key
+(199e2f91fd431d51; the two `gpg-pubkey` entries aside); `rpm -V` of the two is clean. **The image signature
+was verified this time**: `skopeo copy` under a policy that rejects everything but images signed by
+`RPM-GPG-KEY-redhat-release` (fingerprint 567E 347A D004 4ADE 55BA 8A5F 199E 2F91 FD43 1D51, the lookaside at
+access.redhat.com/webassets/docker/content/sigstore) accepts the manifest list and both architecture
+manifests, and the same policy refuses an image from another registry. With the runtime packages installed,
+`microdnf upgrade` in the new base answers "Nothing to do" on both architectures: the repositories hold
+nothing newer.
+
+deploy/Containerfile: both `FROM` lines move to the new digest; `SECURITY_LANE_EVRS=""` (nothing is upgraded
+at build time again); `LANE_BASE_EVRS` gains `json-glib-1.6.6-1.el9_9.1` and `libmodulemd-2.13.0-3.el9_9`, so
+a base without exactly these fails the build by name. `UTIL_LINUX_MIN` is unchanged. No VEX decision changes
+(there is none for either package), so the OpenVEX document and osv-scanner.toml are as they were.
+
+**Other errata.** Red Hat's security data, every erratum released after 2026-11-29 (485), matched against
+the 133 packages of the runtime image and their source packages: besides the two above and sqlite's
+RHSA-2026:104830 (in the base since 2026-12-01), only builds for the extended-update streams (el9_2, el9_4,
+el9_6, el9_8: rpm, json-glib, xz, curl) - none for el9_9. Unfixed and not gating (Grype: `not-fixed`; Red Hat:
+"Affected", no erratum for RHEL 9 yet), to be watched: CVE-2026-124851 (libzstd 1.5.5-1.el9, Important, public
+2026-11-21), CVE-2026-137992 and CVE-2026-76641 (expat 2.5.0-9.el9_9.8, Important), CVE-2026-57585
+(python3.14-pip-wheel 25.2-3.el9_8.5, Important: the msgpack copy pip vendors).
+
+**npm, taken through the ordinary lane** (installed under `min-release-age=7`, untouched):
+
+- @codemirror/commands 6.11.1 -> 6.11.2 and @codemirror/search 6.7.2 -> 6.7.3 (2026-11-25), @codemirror/view
+  6.43.15 -> 6.44.2 (2026-11-26 18:33 UTC), @lezer/markdown 1.8.1 -> 1.8.2 (2026-11-25; 1.8.3 of 2026-11-30
+  waits) - the same publishing account as before, no provenance, as before; @types/react 19.3.2 -> 19.3.3;
+  **pkijs 3.4.2 -> 3.4.3** (2026-10-21; provenance, built from PeculiarVentures/PKI.js; the `latest` tag is the
+  4.x line, which is why no pull request proposed it); **react-colorful 5.8.1 -> 5.8.2** (2026-11-25). The
+  last one changed how it is published: 5.8.1 came from the maintainer's own account, 5.8.2 from GitHub
+  Actions with a provenance attestation (built from omgovich/react-colorful, `refs/heads/master`,
+  `.github/workflows/release.yml`), and its homepage moved to a domain of its own. Its tarball was therefore
+  read: the same 32 files; package.json changes the version, the release scripts and size limits; the bundles
+  change in the pointer handling alone (a `touchcancel` listener, mouse events ignored for 800 ms after a
+  touch) - no new dependency, script, network or file use. Seven lock entries change, none is added.
+- **vite 8.3.8 -> 8.4.0** (2026-11-26 10:59 UTC) with rolldown 1.2.19 -> 1.3.4 (2026-11-26 13:39 UTC) and
+  @oxc-project/types 0.160.0, all with provenance from their own repositories; a commit of its own, because
+  it **adds a package to the lock**: `napi-windows-process-start-time` 0.1.0 (2026-11-13), an optional
+  dependency of vite - a prebuilt N-API addon for Windows alone (`os: win32`), which vite's command lock
+  imports only when `process.platform === "win32"` and falls back to PowerShell without. It is a development
+  dependency, has no install script, no `binding.gyp` and no dependency, carries provenance (built from
+  sapphi-red/napi-windows-process-start-time at tag v0.1.0, published by GitHub Actions), and npm installs it
+  on none of the platforms the project builds on (Linux, macOS): it is not in node_modules here and not in
+  the image. The tar provenance guard and tests/terminal-native-module.test.mjs pass unchanged. The wasm
+  binding of rolldown no longer depends on @emnapi/core, @emnapi/runtime, @emnapi/wasi-threads,
+  @napi-rs/wasm-runtime and its @tybys/wasm-util, which leave the lock. If a Windows-only native addon in
+  the development tree is not wanted, reverting that one commit puts vite back on 8.3.8.
+- GitHub Actions: **github/codeql-action 4.39.4 -> 4.39.5** (released 2026-11-24), the five pins together
+  (codeql.yml init and analyze, scan.yml twice, scorecard.yml):
+  `915412ff23e8b7659517e607487dbeae018f2934`, the commit the v4.39.5 tag points at, a verified commit, 17
+  commits ahead of the 4.39.4 pin; the release moves the default CodeQL bundle to 2.27.6. The allowed-actions
+  setting names no codeql-action SHA (GitHub's own actions are allowed as such), so nothing changes there.
+
+**Not taken.**
+
+- **chart.js 4.6.2** (2026-11-23): `https://registry.npmjs.org/-/npm/v1/attestations/chart.js@4.6.2` still
+  answers 404 while the registry record names an attestation (4.6.1's answers 200), so `npm audit signatures`
+  would fail with it. It also moves its one dependency from `@kurkle/color ^0.3.0` to `^0.6.6`. No advisory.
+  Held at 4.6.1.
+- **Electron 45.6.0** (npm 2026-12-02 05:30 UTC: Chromium 156.0.8078.114, Node 24.23.0, a dangling pointer on
+  releasing a shared texture, a zstd backport) and **45.6.1** (npm 2026-12-03 14:57 UTC: Chromium
+  156.0.8078.129 and 109 cherry-picks from ANGLE, Chromium, Dawn, dxc, leveldb, Skia and V8, #56151). Neither
+  names an advisory - no CVE id in the release notes or the pull requests, and Electron's published
+  advisories are all patched by 45.1.0 - so, as with 45.2.3 and 45.5.0, nothing puts them in the security
+  lane: the ordinary lane opens on 2026-12-09 05:30 UTC and 2026-12-10 14:57 UTC. Several of the cherry-picks
+  are memory-safety fixes by their own titles (one is marked `[security]`), and Chrome's stable update of
+  2026-12-01 names 229 CVEs for the 158 line; whether to take 45.6.1 earlier is the maintainer's decision.
+- **Node.js 26.14.0** (2026-11-30, not a security release): seven days on 2026-12-07. 26.13.1 stays.
+- **Python 3.14.11**: not released (python.org's release list and download directory, and
+  actions/python-versions, end at 3.14.10).
+- **Go, Caddy**: Go 1.27.4, Caddy 2.11.9 and x/crypto 0.59.0 are the newest. Newer, without an advisory
+  against the pinned version, so the pins (each raised for an advisory) stay: x/net 0.63.0 (2026-11-17), chi
+  5.5.0, go-jose/v4 4.1.9, klauspost/compress 1.20.5; OpenTelemetry 1.48.0 is of 2026-12-03. OSV over the
+  160 modules of `caddy build-info` in the built image and the Go 1.27.4 standard library: the three go-jose
+  v3 advisories already decided in vex/decisions.yaml, nothing else.
+- **pip**: nothing. Every open pull request was ported on 2026-12-02; no locked version has an advisory.
+  Releases past the seven days exist for a number of pins (among the direct ones cryptography 50.0.2,
+  PyYAML 6.0.4, markdownify 1.2.4, python-dotenv 1.2.4, pytz 2026.6, google-auth 2.63.1, boto3 1.44.12,
+  selenium 4.54.0, markdown 3.11.4, Flask-Compress 1.26, gunicorn 27.0.1); they were not re-locked here
+  because this checkout has no backend environment to run the backend tests against. Under seven days:
+  lancedb 0.42.1, python-socketio 5.19.0 with python-engineio 4.15.2, cryptography 51.0.0, bcrypt 5.1.0. The
+  image's pinned pip 26.2.1 has a successor, 26.3 (2026-11-02), no advisory.
+- The dependencies added this week - @codemirror/autocomplete 6.20.4, language-data 6.5.2, legacy-modes
+  6.5.5, the lang-* packages, @xterm/xterm 6.0.0 with addon-fit 0.11.0 and addon-web-links 0.12.0,
+  @lydell/node-pty 1.2.0-beta.18 and its platform packages, pdfjs-dist 6.5.438: each is the newest release of
+  its package, and OSV lists no advisory for any.
+- Seen and left for their own round (no advisory; not what this survey was asked): the pinned CI tools have
+  newer releases past the seven days (grype 0.122.1, syft 1.57.2, cosign 3.1.6, osv-scanner 2.7.1, scorecard
+  5.7.0); actions/setup-node 7.2.0 is of 2026-12-02; mermaid 12.4.0 (2026-11-27), dompurify 3.5.1
+  (2026-12-02), rolldown 1.4.0 and tar 8.x are inside their seven days or outside the ranges.
+
+**Built and scanned** (`podman build --no-cache --platform linux/arm64 | linux/amd64 --format docker -f
+deploy/Containerfile`, podman 5.3.1): both builds
+succeed with no package upgraded in the runtime stage, the `rpm -q` asserts pass, and the finished images
+answer json-glib-1.6.6-1.el9_9.1 and libmodulemd-2.13.0-3.el9_9 (aarch64 and x86_64), 133 packages each, Caddy
+v2.11.9 on Go 1.27.4, Node 26.13.1, Python 3.14.10. The release gate on each saved image - Grype 0.121.0
+(fetched with .github/scripts/fetch-tool.sh: the sha256 of .github/tools.env and the signed checksums), database
+built 2026-12-03 06:27 UTC, `--vex vex/jacarium-4.5.4.openvex.json --ignore-states not-fixed,wont-fix --fail-on
+high` - **passes on both, exit 0, "No vulnerabilities found"**: libmodulemd is no longer reported. Without the
+VEX document and the state filter the arm64 image has 271 matches, every one `not-fixed` or `wont-fix` (268
+RPM, the three go-jose v3 ones), none with a fix available.
+
+`npm audit signatures` is clean in both npm projects; tests/npm-audit-clean.test.mjs (the guard untouched,
+nineteen dev-only tar findings, each with its decision), tests/vex.test.py, tests/container_reproducible.test.py,
+tests/github_workflows.test.py, tests/urgent-dep-update.test.mjs, tests/app-version-consistency.test.mjs, the
+editor, find-in-files, CSR and terminal-module jsdom tests, `npx vite build`, lint and the privacy scan pass.
+tests/run-all.sh was not run on this branch.
+
+
+## 2026-12-04 - Electron 45.6.1 under the maintainer's explicit exception to the seven-day rule (no CVE named); the Python lock re-resolved through the ordinary lane; pip 26.3 in the image
+
+Done on 2026-12-03 between 23:10 and 24:00 UTC, on the decisions the maintainer took on the survey above.
+
+**Electron 45.5.0 -> 45.6.1: the maintainer's explicit exception to the seven-day rule, 2026-12-04; no CVE
+named.** Not the security lane: neither 45.6.0 nor 45.6.1 names an advisory, and `scripts/urgent-dep-update.cjs`
+was not used (it asks for an advisory id). Published to npm 2026-12-03 14:57 UTC - **about eight hours old
+at the install**, so under the lane's two-day floor as well; the release itself is of 2026-12-03 10:02 UTC.
+Installed with `npm install --save-dev --save-exact --min-release-age=0` for this one spec; .npmrc keeps
+`min-release-age=7`.
+
+- What it carries over 45.5.0. 45.6.0: Chromium 156.0.8078.109 -> 156.0.8078.114 (#56062), Node.js 24.22.3 ->
+  24.23.0 (#56130; an ordinary Node release of 2026-11-30, not a security one), a zstd backport (#56134), four
+  fixes (`<webview>`, DevTools and dialogs using a moved `WebContentsView`'s old window, #56114; a dangling
+  pointer when a shared texture is released, #56054; menu-bar access-key underlines in dark mode on Windows,
+  #56044; Node timers in the renderer stopping after a reload, #56110). 45.6.1: Chromium 156.0.8078.129
+  (#56144) and 109 cherry-picks from ANGLE, Chromium, Dawn, dxc, leveldb, Skia and V8 (#56151; several are
+  memory-safety fixes by their own titles, one is marked `[security]`). No breaking change is listed; the type
+  definitions change in one documentation comment (a privileged scheme's cross-origin option). The app uses
+  none of the APIs named (no `WebContentsView`, `<webview>`, shared texture or privileged scheme).
+- The checks the lane would have asked for. Publisher `electron-nightly`, as for 45.5.0; two registry
+  signatures; no provenance (Electron publishes none); `npm audit signatures` ok. The tarball keeps its nine
+  files and changes three: checksums.json, electron.d.ts, package.json (the version alone). **All 67 entries of
+  checksums.json equal the release's SHASUMS256.txt** on GitHub, which is what the binary download is checked
+  against. Lockfile: electron's own entry and the root pin alone, integrity = the registry's. The installed
+  binary reports Electron 45.6.1, Chromium 156.0.8078.129, Node 24.23.0, module ABI 150, N-API 10.
+- The spell-check dictionaries follow, under the same exception (the manifest must name the installed
+  release): `--repin --force`, the asset uploaded 2026-12-03 08:47 UTC, 0.6 days old; a new zip digest
+  (`42f29d2a…`, as GitHub reports it), each of the thirteen files byte for byte the 45.5.0 pin's
+  (docs/security/spellcheck-dictionaries.md). The dictionary guard
+  (tests/electron-spellcheck-dictionaries.test.mjs) insists that the manifest names the Electron release of
+  package-lock.json and that release's own asset, so the 45.5.0 pin could not simply stay, although the files
+  are the same; and its age rule knew the seven days and the lane's two, which an exception is neither. The
+  rule now also reads one line of this file - `maintainer-exception: electron@<version>
+  hunspell_dictionaries.zip sha256:<the zip's sha256> (date)`, alone on its line - and accepts a younger
+  asset for exactly that release and exactly that zip; another version, or another zip of the same version,
+  is not excepted, the line is not taken for the lane's record, and the test asks the rule about each of
+  those cases (a young asset with no record still fails). The seven days and the lane's two are as they
+  were. The record:
+
+maintainer-exception: electron@45.6.1 hunspell_dictionaries.zip sha256:42f29d2ad0c91146310e857cc50e2eecec69928ef12f1da72d756de25bbed7f5 (2026-12-04)
+
+- The terminal's native module. `@lydell/node-pty` 1.2.0-beta.18 is an N-API module and loads unchanged:
+  tests/terminal-native-module.test.mjs (the hashes, the tar provenance guard), tests/terminal-manager.test.mjs
+  and tests/run-terminal-electron.test.mjs (a real pseudo-terminal in the app on 45.6.1) pass.
+- Run on 45.6.1, each with a dev server of its own (`JACARIUM_TEST_OWN_PORT`): electron-spellcheck-live and
+  -menu, electron-keychain-lazy, documents-files-electron, signal-quit-electron, pdf-export-electron,
+  tab-side-preview-electron, run-login-env-terminal, about-runtimes pass. tests/run-panel-electron.test.mjs had
+  one check that failed now and then - "a program that prints 600,000 characters leaves at most the cap in the
+  view, the newest kept" - on 45.6.1 (two runs of three) and equally on the 45.5.0 binary (one of four, the
+  same test with `ELECTRON_OVERRIDE_DIST_PATH`): not this update's, and not the test's either (below).
+- The packaged app was not rebuilt here: tests/packaged-app-smoke.test.mjs and
+  tests/terminal-packaged-app.test.mjs skip without a build of this tree, and a build made before this change
+  embeds 45.5.0. The packaged checks need `./rebuild.sh` first.
+
+**The Python lock, the ordinary lane.** `backend/lock-requirements.sh --upgrade` after raising the direct pins
+in requirements.txt: releases uploaded before 2026-11-26 00:00 UTC only (the script's cutoff, seven days
+back to the start of the day), so nothing here is past the cooldown and cooldown-exceptions.txt is unchanged.
+52 pins move, one is added, 113 in all.
+
+- Direct: Flask-Compress 1.25 -> 1.26, python-dotenv 1.2.2 -> 1.2.4, boto3 1.44.3 -> 1.44.12 (botocore
+  1.44.12), PyYAML 6.0.3 -> 6.0.4, beautifulsoup4 4.12.3 -> 4.15.0 (soupsieve 4.1.3), markdownify 1.2.3 ->
+  1.2.4, google-api-python-client 2.199.0 -> 2.202.0, google-auth 2.62.2 -> 2.63.1, pytz 2026.5 -> 2026.6,
+  selenium 4.52.0 -> 4.54.0, markdown 3.10.3 -> 3.11.4, **gunicorn 26.2.0 -> 27.0.1**, **cryptography 50.0.1
+  -> 50.0.2**, and the three AI SDKs inside their major lines: openai 1.54.0 -> 1.109.1, anthropic 1.0.0 ->
+  1.17.0, google-genai 2.28.0 -> 2.34.0.
+- Indirect, among them four across a major version: protobuf 5.29.6 -> 7.36.2, pyarrow 25.0.1 -> 26.0.1,
+  websockets 14.2 -> 17.4 (google-genai's), and gunicorn above; google-api-core 2.33.0 -> 2.44.0, pydantic
+  2.14.4 with pydantic-core 2.50.5, numpy 2.5.5, onnxruntime 1.32.0, huggingface-hub 1.33.0, httpx2 /
+  httpcore2 2.16.2, and the rest by a patch or a minor. New: opentelemetry-api 1.45.2 (anthropic and
+  google-api-core require it now).
+- **Not taken, although past the seven days: openai 3.59.0, anthropic 2.14.0, google-genai 3.6.1.** Each is a
+  new major line of a provider SDK, and backend/ai_chat.py's calls cannot be exercised here without the
+  providers; the maintainer's to decide. Under seven days and left: cryptography 51.0.0, lancedb 0.42.1,
+  python-socketio 5.19.0 with python-engineio 4.15.2, boto3 1.44.13 and later, google-auth 2.63.2, bcrypt
+  5.1.0.
+- gunicorn 27 (read: 27.0.0 and 27.0.1's notes). One breaking change: a request whose `Transfer-Encoding` does
+  not end with `chunked` is answered 400; and stricter parsing of header names, `Content-Length`, chunk
+  framing and control characters in the path. The image runs it as before (`--worker-class gthread`, one
+  worker, behind Caddy on the loopback) and no removed option is used; the start-up check below shows it
+  serving through Caddy.
+  The gthread fixes (kept-alive connections at a worker stop, a request arriving while a body is drained)
+  apply to it.
+- cryptography 50.0.2: the wheels are built with OpenSSL 4.0.3 (50.0.1: 4.0.2), abi3t wheels, PyO3 0.29.2; no
+  API change. 51.0.0 (2026-12-01: OpenSSL 4.1.1, DSA deprecated, stricter X.509 parsing) waits for its seven
+  days.
+- `scripts/verify-pypi-release.py` over the 52 (and pip): every release is older than seven days (the
+  youngest 8 days), **no change of author, maintainer or Trusted Publisher, no provenance lost, every digest
+  equals the index**. It exits with flags for 33 of them, all of two kinds: counts of network / environment /
+  subprocess / eval / ctypes use rising in changed source files (large for the SDKs and for websockets, which
+  span many releases; filelock and fsspec gain ctypes calls for Windows file handling), and dependency ranges
+  that moved (protobuf, typing-extensions, grpcio, opentelemetry-api); pyarrow changed its build backend to
+  scikit-build-core. None was followed further than its file list.
+- OSV over the new lock (113 packages): no finding.
+- Tested in a venv made for this checkout (Python 3.14, pip with `--uploaded-prior-to=P7D`, the lock as
+  constraints, as rebuild.sh does; `pip check` clean): **all 93 tests/*.test.py pass**, among them
+  anthropic_sdk_params, ai_chat_gemini, requirements_lock_consistency, cooldown_exceptions and
+  container_reproducible. Not covered: the frozen (PyInstaller) backend of the desktop app was not rebuilt -
+  backend_worker_processes and bundled_python_version skip their frozen parts - and protobuf 7, pyarrow 26
+  and the new opentelemetry-api are exactly what a frozen build has to collect. `./rebuild.sh` and the
+  packaged checks cover that.
+
+**pip in the image 26.2.1 -> 26.3** (2026-11-02, 31 days old; provenance from pypa/pip's release workflow, as
+26.2.1): deploy/Containerfile's pin and docs/security/reproducible-builds.md.
+
+**Built and scanned.** `podman build --no-cache --platform linux/arm64 --format docker -f
+deploy/Containerfile` (one architecture: the change is in the Python packages, which the image installs from the
+lock) succeeds; the image has pip 26.3, gunicorn 27.0.1, cryptography 50.0.2, protobuf 7.36.2, pyarrow 26.0.1
+and `pip check` is clean. The release gate on the saved image - Grype 0.121.0, the database of 2026-12-03 06:27
+UTC, `--vex vex/jacarium-4.5.4.openvex.json --ignore-states not-fixed,wont-fix --fail-on high` - **passes, exit
+0, "No vulnerabilities found"**. Started once with no port published and asked from inside: "Starting gunicorn
+27.0.1", the front page and `/api/version` answer 200 through Caddy, and a POST with `Transfer-Encoding:
+chunked` through Caddy reaches the application (its own 403, not gunicorn's 400). linux/amd64 was not rebuilt
+for this change.
+
+Also run: tests/npm-audit-clean.test.mjs, tests/vex.test.py, tests/github_workflows.test.py,
+tests/urgent-dep-update.test.mjs, tests/app-version-consistency.test.mjs, lint and the privacy scan pass.
+Two tests were corrected with this change, neither in what it guards. In
+tests/electron-spellcheck-dictionaries.test.mjs, "setUp runs first thing in whenReady" failed on main: since
+the Ctrl+C fix electron/main.cjs has an earlier `app.whenReady().then(` (the signal handlers, registered once
+Electron has installed its own), and the check read from the first one. It now reads the handler that calls
+`spellcheck.setUp(`, asserts that only comments and the `try {` come before the call, and that no other ready
+handler opens a window or touches a session. In tests/run-panel-electron.test.mjs the check on a program that
+prints 600,000 characters now waits for the program's last line in the view (up to 10 s) before it reads it.
+That wait showed the failures were no race: the line never came. The cause was in electron/run-manager.cjs -
+the batch of output on its way to the window is capped (256 KiB per 60 ms), and a full batch refused new text
+where the buffer and the window's own notice ("the first N characters are not kept") drop the oldest; a
+program that printed more than one batch within one interval and ended lost its last lines in the window,
+while the main process kept them. The batch now drops its oldest text, counted as before;
+tests/run-manager.test.mjs asks for the last line in what the window is sent (two cases, both failing on the
+old code), and the Electron suite passed six runs of six afterwards. tests/run-all.sh was not run on this
+branch.
+
+## 2026-12-04 - @codemirror/view back to 6.43.15 (pinned exactly): 6.44.0 - 6.44.2 delete a line break when the browser inserts text with one at the end of a long file
+
+Nothing is installed past a rule here: an ordinary update of the 2026-12-03 round is taken back, before any
+release carried it (4.5.4 ships 6.43.15).
+
+**What failed.** The full suite on main, tests/documents-files-buffers-electron.test.mjs: "Save All writes them
+all, and the buffers are released". The buffers were written and released; the files on disk were one character
+short. The character was lost in the editor, before any save: the test types `"\nedited"` at the end of four
+60,000-line files with Playwright's `insertText` (the browser inserts the text itself, as it does for an input
+method or dictation - not the Enter key and not a paste, which CodeMirror handles as commands), and each
+editor then held the text without the line break in front of the first drawn line (between lines 59,962 and
+59,963: some 38 lines above the caret).
+
+**The cause is upstream.** @codemirror/view 6.44.0 rewrote how changes are read back from the DOM
+(`DOMReader.readRange`, `domBoundsFor` in place of `domBoundsAround`). When the browser's insertion adds a line
+element, the whole drawn range is read back, and the replaced range then starts at `viewport.from - 1` while
+the text read starts at `viewport.from`: the transaction is `{ from: viewport.from - 1, to: end, insert: the
+drawn lines }`. A document short enough to be drawn from its first line is not affected, nor is an insertion
+in the middle of a long one, text without a line break, or the Enter key. Reproduced with a bare editor
+(`new EditorView` with a 60,000-line document and a fixed height, no extension of Jacarium's) in Electron
+45.6.1; with 6.43.15 in the same app the text is exact. Electron 45.6.1 and the run-code-blocks change, the
+other two changes since the last passing suite, were present in both runs. 6.44.2 is the newest release (no
+fixed version exists on 2026-12-04).
+
+**The change.** package.json names `"@codemirror/view": "6.43.15"` - exactly, so that a range does not move it
+again; package-lock.json's entry is the one main had before the round (same tarball digest, the same four
+dependencies; `npm install --package-lock-only` leaves the lock as written). @codemirror/commands 6.11.2 and
+@codemirror/search 6.7.3 stay: they ask for view ^6.27.0 and ^6.37.0. .github/dependabot.yml ignores exactly
+6.44.0, 6.44.1 and 6.44.2 for this package, so the next release is proposed as usual.
+
+**The guard.** The same test now has a check of its own for it, before Save All: "text with a line break
+inserted by the browser at the end of a large file leaves every other character alone" - it fails on 6.44.2
+and passes on 6.43.15. A later @codemirror/view is taken when that check passes with it (and the pin goes back
+to a range then).

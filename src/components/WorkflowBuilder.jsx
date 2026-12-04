@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
+import ContentShell from './common/ContentShell';
 import { useShortcut } from '../shortcuts/useShortcut';
 import ReactFlow, {
   MiniMap,
@@ -400,6 +401,7 @@ export default function WorkflowBuilder() {
       )}
 
       {/* Main Canvas */}
+      <ContentShell className="flex-1 min-w-0 flex flex-col overflow-hidden">
       <div id="workflow-container" className="flex-1 flex overflow-hidden relative">
         {/* Backdrop during split resize */}
         {isDraggingSplit && (
@@ -546,8 +548,8 @@ export default function WorkflowBuilder() {
               proOptions={{ hideAttribution: true }}
             >
               <Controls />
-              {/* Raised above the app's status corner (StatusCorner, fixed
-                  bottom-right), which would otherwise cover its corner */}
+              {/* (the offset dates from the status corner that floated over this corner; the indicators are in
+                  the app's status bar under the page now, and the minimap keeps its place) */}
               <MiniMap
                 position="bottom-right"
                 style={{ marginBottom: 56 }}
@@ -592,6 +594,7 @@ export default function WorkflowBuilder() {
         </div>
       )}
       </div>
+      </ContentShell>
 
       {/* Connection Menu (a wire dropped on empty canvas) */}
       {connectionMenuPosition && connectionType && (

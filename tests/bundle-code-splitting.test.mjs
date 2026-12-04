@@ -23,19 +23,24 @@
  *     catching a regression back toward the monolith.
  *  4. Asserts the cloud-sync WebSocket still connects at app start: the
  *     entry (src/main.jsx, a bootstrap that first asks who is signed in)
- *     imports the App chunk at startup, and that chunk must STATICALLY
- *     import the cloudWebSocket chunk (via the eagerly-loaded ChatContext /
- *     JQLBuilder startCloudSync() path), not lazily when the Kanban tab
- *     first opens.
+ *     imports the App chunk at startup, and the chunk that contains the
+ *     cloudWebSocket module (reached via the eagerly-loaded ChatContext /
+ *     JQLBuilder startCloudSync() path) must be the entry, the App chunk or
+ *     a STATIC import of either - not loaded lazily when the Kanban tab
+ *     first opens. The module is located by its content, because the
+ *     bundler may give it its own chunk or inline it into the App chunk.
  *  5. Asserts quicktype-core's per-language renderers stay split out of the
  *     JsonToInterfaceTool chunk: the tool passes quicktype() a TargetLanguage
  *     INSTANCE from a dynamic deep import and vite.config.js stubs the
  *     language/All registry, so each language is its own lazy chunk. The
  *     tool chunk was 1,397 KB with all 27 renderers bundled, ~266 KB after.
  *  6. Asserts mermaid (```mermaid diagrams in the Documents preview / PDF
- *     export) stays a lazy chunk: mermaid.core-*.js exists, nothing imports
- *     it statically, and neither the entry nor DocumentsPage contains its
- *     code. src/utils/mermaidDiagrams.js is the only import('mermaid').
+ *     export) stays lazy: mermaid.core-*.js exists, it and every chunk that
+ *     depends on it statically (mermaid's own diagram chunks) are unreachable
+ *     from the entry by static imports and are entered from the rest of the
+ *     app only through the loader chunk's import(), and neither the entry
+ *     nor DocumentsPage contains its code. src/utils/mermaidDiagrams.js is
+ *     the only import('mermaid').
  *
  * Run: node tests/bundle-code-splitting.test.mjs   (needs node_modules)
  */
@@ -232,10 +237,57 @@ try {
       `the mermaid chunk and its ${staticImporters.length} static importer(s) (mermaid's own diagram chunks) are unreachable from the entry by static imports (${eager.size} eager chunks)`,
       `statically reachable from the entry: ${eagerMermaid.join(', ') || '(no entry chunk found)'}`
     );
+    // No app chunk may sit on the mermaid side of the graph. This used to be a
+    // list of mermaid's chunk-name prefixes, which went stale with every new
+    // diagram type (mermaid 12.3: abnfDiagram, ebnfDiagram, pegDiagram,
+    // railroadDiagram, swimlanes, elk, dagre, cose-bilkent, ...). The structural
+    // rule needs no names: take the "mermaid side" = mermaid.core plus every
+    // chunk that depends on it STATICALLY (transitively). No static import can
+    // cross into that set from outside (an importer would be in it by
+    // definition), so the only way in is a dynamic import() - and exactly one
+    // is allowed: our lazy loader chunk (src/utils/mermaidDiagrams.js) doing
+    // import("./mermaid.core-*.js"). An app chunk that imported mermaid
+    // statically would itself be on the mermaid side, and whatever loads it
+    // (a page's import(), or the entry's import("./App-*.js")) shows up here
+    // as a second way in; the loader chunk importing it statically puts the
+    // loader itself on the mermaid side.
+    const dynamicDeps = (f) => {
+      const out = new Set();
+      for (const m of (sources[f] || '').matchAll(/import\(["']\.\/([\w.-]+\.js)["']\)/g)) if (sources[m[1]] !== undefined) out.add(m[1]);
+      return out;
+    };
+    const mermaidSide = new Set([mermaidChunk]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const f of jsFiles) {
+        if (mermaidSide.has(f)) continue;
+        for (const d of staticDeps(f)) {
+          if (mermaidSide.has(d)) {
+            mermaidSide.add(f);
+            grew = true;
+            break;
+          }
+        }
+      }
+    }
+    const loaderChunks = jsFiles.filter((f) => /^mermaidDiagrams-[\w-]+\.js$/.test(f));
+    const waysIn = [];
+    for (const f of jsFiles) {
+      if (mermaidSide.has(f)) continue;
+      for (const d of dynamicDeps(f)) if (mermaidSide.has(d)) waysIn.push({ from: f, to: d });
+    }
+    const strayWaysIn = waysIn.filter((e) => !(loaderChunks.includes(e.from) && e.to === mermaidChunk));
     check(
-      staticImporters.every((f) => /^(architecture|block|class|c4|cynefin|er|flowchart|gantt|git|info|ishikawa|journey|kanban|mindmap|packet|pie|quadrant|radar|requirement|sankey|sequence|state|timeline|treemap|usecase|venn|wardley|xychart|diagram|chunk|mermaid)[\w-]*\.js$/i.test(f)),
-      'every static importer of the mermaid chunk is one of mermaid\'s own diagram / helper chunks, never an app chunk',
-      `app chunks importing mermaid statically: ${staticImporters.filter((f) => !/^(architecture|block|class|c4|cynefin|er|flowchart|gantt|git|info|ishikawa|journey|kanban|mindmap|packet|pie|quadrant|radar|requirement|sankey|sequence|state|timeline|treemap|usecase|venn|wardley|xychart|diagram|chunk|mermaid)[\w-]*\.js$/i.test(f)).join(', ')}`
+      loaderChunks.length === 1 && !mermaidSide.has(loaderChunks[0]),
+      'the lazy mermaid loader (mermaidDiagrams-*.js) is its own chunk and does not import mermaid statically',
+      loaderChunks.length === 1 ? `${loaderChunks[0]} depends statically on ${mermaidChunk}` : `expected one mermaidDiagrams-*.js chunk, found ${loaderChunks.length}`
+    );
+    check(
+      waysIn.length >= 1 && strayWaysIn.length === 0,
+      `the ${mermaidSide.size} chunks that are mermaid or depend on it statically are entered only by the loader's import() of the mermaid chunk - no app chunk imports mermaid statically`,
+      strayWaysIn.length
+        ? `other ways in (an app chunk on the mermaid side, or app code loading a mermaid chunk directly): ${strayWaysIn.map((e) => `${e.from} -> ${e.to}`).join(', ')}`
+        : 'nothing outside the mermaid side imports it at all'
     );
     check(
       dynamicImporters.length >= 1,
@@ -266,29 +318,48 @@ try {
       'entry bundle grew back toward the pre-split monolith'
     );
 
-    // 3. cloudWebSocket still loads eagerly at startup. The entry
+    // 3. the cloud WebSocket code still loads eagerly at startup. The entry
     // (src/main.jsx) is a small bootstrap that imports the App chunk
     // (App-*.js) the moment it knows who is signed in - at startup, not
-    // when a tab opens - so the eager path is entry -> App chunk ->
-    // cloudWebSocket; the App chunk must import it STATICALLY.
+    // when a tab opens. What must hold: the chunk that CONTAINS
+    // src/utils/cloudWebSocket.js is the entry, the App chunk, or reachable
+    // from one of them by static imports only.
+    //
+    // Where the bundler puts the module is its own business and has changed:
+    // it was a cloudWebSocket-*.js chunk the App chunk imported statically;
+    // rolldown now inlines it into the App chunk and emits cloudWebSocket-*.js
+    // as a ~350 byte facade (`import{...}from"./App-*.js";export{...}`) for
+    // the few import('./cloudWebSocket') callers. So the module is found by
+    // its content, not by a chunk name: connectWebSocket()'s io() options and
+    // a socket event only that file listens for, both of which survive
+    // minification.
     const entrySrc = readFileSync(path.join(assetsDir, entry), 'utf8');
-    const wsChunk = jsFiles.find((f) => /^cloudWebSocket-[\w-]+\.js$/.test(f));
     const appChunk = (entrySrc.match(/import\(["']\.\/(App-[\w-]+\.js)["']\)/) || [])[1] || null;
-    const appSrc = appChunk ? readFileSync(path.join(assetsDir, appChunk), 'utf8') : '';
     check(Boolean(appChunk), 'the entry bootstrap imports the App chunk at startup', `no import("./App-*.js") in ${entry}`);
-    if (wsChunk) {
-      const staticImport = new RegExp(`from\\s*["']\\./${wsChunk.replace('.', '\\.')}["']`);
+
+    const allSrc = {};
+    for (const f of jsFiles) allSrc[f] = readFileSync(path.join(assetsDir, f), 'utf8');
+    const wsCodeChunks = jsFiles.filter((f) => /reconnectionDelayMax\s*:/.test(allSrc[f]) && /["'`]identity-renamed["'`]/.test(allSrc[f]));
+    check(
+      wsCodeChunks.length === 1,
+      `exactly one chunk contains the cloudWebSocket module (${wsCodeChunks.join(', ') || 'none'})`,
+      'connectWebSocket()\'s code (io() options + the "identity-renamed" listener) not found in exactly one chunk - did src/utils/cloudWebSocket.js change, or get duplicated?'
+    );
+
+    const startup = new Set();
+    const pending = [entry, appChunk].filter(Boolean);
+    while (pending.length) {
+      const f = pending.pop();
+      if (startup.has(f) || allSrc[f] === undefined) continue;
+      startup.add(f);
+      const re = /(?:from\s*|import\s*)["']\.\/([\w.-]+\.js)["']/g;
+      for (const m of allSrc[f].matchAll(re)) pending.push(m[1]);
+    }
+    if (wsCodeChunks.length === 1) {
       check(
-        staticImport.test(entrySrc) || staticImport.test(appSrc),
-        'the App chunk statically imports the cloudWebSocket chunk (WebSocket still connects at app start)',
-        `no static import of ${wsChunk} found in ${entry} or ${appChunk}`
-      );
-    } else {
-      // No separate chunk means the module is inlined in the entry - also eager.
-      check(
-        /cloudWebSocket|connectWebSocket/.test(entrySrc + appSrc),
-        'cloudWebSocket code present in the eager entry / App chunk (inlined)',
-        'cloudWebSocket neither a statically-imported chunk nor inlined in the entry'
+        Boolean(appChunk) && startup.has(wsCodeChunks[0]),
+        `the cloudWebSocket code (${wsCodeChunks[0].replace(/-[\w-]+\.js$/, '')} chunk) loads with the entry / App chunk by static imports only (WebSocket still connects at app start)`,
+        `${wsCodeChunks[0]} is not the entry, the App chunk, or a static import of either (${startup.size} startup chunks) - it now loads lazily`
       );
     }
   }

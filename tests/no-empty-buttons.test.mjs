@@ -64,8 +64,8 @@ check('the Calendars menu has "Sync active calendar" (Syncing... and disabled wh
   /<HamburgerMenuItem\s+icon=\{MENU_ICONS\.syncToCloud\}\s+label=\{isSyncing \? 'Syncing…' : 'Sync active calendar'\}\s+disabled=\{isSyncing\}\s+onClick=\{\(\) => \{\s*onSyncCalendar && onSyncCalendar\(\);/.test(cal));
 const docs = read('src/components/features/documents/DocumentSidebar.jsx');
 const docsHeader = (docs.match(/<SidebarHeader[\s\S]*?\n      \/>/) || [''])[0];
-check('the Documents sidebar header has no sync/refresh button either (selection mode and add only, status dot kept)',
-  docsHeader.length > 0 && !/[Ss]ync|[Rr]efresh|RefreshCw/.test(docsHeader) && /status=\{centralServerStatus\}/.test(docsHeader));
+check('the Documents sidebar header has no sync/refresh button either, and no "Select multiple" icon (add and menu only, status dot kept)',
+  docsHeader.length > 0 && !/[Ss]ync|[Rr]efresh|RefreshCw/.test(docsHeader) && !/actions=|CheckSquare|Select multiple/.test(docsHeader) && /status=\{centralServerStatus\}/.test(docsHeader));
 
 console.log();
 if (failed) { console.log(`${failed} check(s) failed`); process.exit(1); }

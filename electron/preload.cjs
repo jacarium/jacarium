@@ -7,6 +7,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   isPackaged: () => ipcRenderer.invoke('is-packaged'),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   onNavigateToPage: (callback) => ipcRenderer.on('navigate-to-page', (event, page) => callback(page)),
+  // closing with unsaved files, answered "Save All": the page saves them and says whether it could
+  onSaveAllFiles: (callback) => { const listener = () => callback(); ipcRenderer.on('files:save-all', listener); return () => ipcRenderer.removeListener('files:save-all', listener); },
+  saveAllFilesDone: (ok) => ipcRenderer.send('files:save-all-done', ok === true),
   onShowWhatsNew: (callback) => {
     const listener = () => callback();
     ipcRenderer.on('show-whats-new', listener);
@@ -111,6 +114,110 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = (event, state) => callback(state);
     ipcRenderer.on('shortcuts-changed', listener);
     return () => ipcRenderer.removeListener('shortcuts-changed', listener);
+  },
+  // The File System library (electron/fs-library-ipc.cjs): Markdown files in
+  // a folder chosen with the native picker IN the main process. Nothing here
+  // takes an absolute path: files and folders are named relative to that
+  // folder and checked there; every call answers { ok, ... } or
+  // { ok: false, code, message }.
+  fsLibrary: {
+    state: () => ipcRenderer.invoke('fs-library:state'),
+    chooseFolder: () => ipcRenderer.invoke('fs-library:choose-folder'),
+    open: (options) => ipcRenderer.invoke('fs-library:open', options),
+    close: () => ipcRenderer.invoke('fs-library:close'),
+    setWatch: (enabled) => ipcRenderer.invoke('fs-library:set-watch', enabled),
+    reveal: (rel) => ipcRenderer.invoke('fs-library:reveal', rel),
+    list: (folder, cursor) => ipcRenderer.invoke('fs-library:list', folder, cursor),
+    folders: () => ipcRenderer.invoke('fs-library:folders'),
+    count: (paths) => ipcRenderer.invoke('fs-library:count', paths),
+    read: (rel) => ipcRenderer.invoke('fs-library:read', rel),
+    readImage: (rel) => ipcRenderer.invoke('fs-library:read-image', rel),
+    readMedia: (rel) => ipcRenderer.invoke('fs-library:read-media', rel),
+    mediaKind: (rel) => ipcRenderer.invoke('fs-library:media-kind', rel),
+    version: (rel) => ipcRenderer.invoke('fs-library:version', rel),
+    write: (rel, content, options) => ipcRenderer.invoke('fs-library:write', rel, content, options),
+    createFile: (folder, name, content) => ipcRenderer.invoke('fs-library:create-file', folder, name, content),
+    createFolder: (parent, name) => ipcRenderer.invoke('fs-library:create-folder', parent, name),
+    rename: (rel, newName, options) => ipcRenderer.invoke('fs-library:rename', rel, newName, options),
+    move: (rel, folder) => ipcRenderer.invoke('fs-library:move', rel, folder),
+    duplicate: (rel) => ipcRenderer.invoke('fs-library:duplicate', rel),
+    trash: (rel) => ipcRenderer.invoke('fs-library:trash', rel),
+    readAll: () => ipcRenderer.invoke('fs-library:read-all'),
+    onChanged: (callback) => {
+      const listener = (event, change) => callback(change);
+      ipcRenderer.on('fs-library:changed', listener);
+      return () => ipcRenderer.removeListener('fs-library:changed', listener);
+    },
+    onStateChanged: (callback) => {
+      const listener = (event, state) => callback(state);
+      ipcRenderer.on('fs-library:state-changed', listener);
+      return () => ipcRenderer.removeListener('fs-library:state-changed', listener);
+    },
+  },
+  // The image viewer of the Files section (src/components/features/documents/ImageViewer.jsx): while it is the
+  // active pane, View > Zoom In / Zoom Out / Actual Size (and their shortcuts) act on the image, not the interface.
+  imageViewer: {
+    setActive: (active) => ipcRenderer.send('image-viewer:active', active === true),
+    onZoom: (callback) => {
+      const listener = (event, direction) => callback(direction);
+      ipcRenderer.on('image-viewer:zoom', listener);
+      return () => ipcRenderer.removeListener('image-viewer:zoom', listener);
+    },
+  },
+  // The Run panel (electron/run-ipc.cjs): running a file of the Files folder with an interpreter. A file is
+  // named relative to the Files folder; an interpreter by the id the main process gave it. No channel takes a
+  // program's path or a command line: the binary of a user-defined interpreter is chosen with the native
+  // picker in the main process (chooseBinary) and stays there.
+  run: {
+    status: () => ipcRenderer.invoke('run:status'),
+    rescan: () => ipcRenderer.invoke('run:rescan'),
+    saveSettings: (partial) => ipcRenderer.invoke('run:save-settings', partial),
+    chooseBinary: () => ipcRenderer.invoke('run:choose-binary'),
+    saveInterpreter: (draft) => ipcRenderer.invoke('run:save-interpreter', draft),
+    deleteInterpreter: (id) => ipcRenderer.invoke('run:delete-interpreter', id),
+    resolve: (rel) => ipcRenderer.invoke('run:resolve', rel),
+    choose: (rel, id, scope, folder) => ipcRenderer.invoke('run:choose', rel, id, scope, folder),
+    start: (rel, options) => ipcRenderer.invoke('run:start', rel, options),
+    // a fenced code block of a Markdown document (electron/run-ipc.cjs, "CODE BLOCKS"): the window sends the
+    // block's text, its language and where it is from; the interpreter, the folder and the file it is run from
+    // are the main process's
+    startBlock: (request, options) => ipcRenderer.invoke('run:start-block', request, options),
+    resolveBlock: (request) => ipcRenderer.invoke('run:resolve-block', request),
+    chooseBlockFolder: () => ipcRenderer.invoke('run:choose-block-folder'),
+    stop: (rel) => ipcRenderer.invoke('run:stop', rel),
+    input: (rel, text) => ipcRenderer.invoke('run:input', rel, text),
+    endInput: (rel) => ipcRenderer.invoke('run:end-input', rel),
+    clear: (rel) => ipcRenderer.invoke('run:clear', rel),
+    runs: () => ipcRenderer.invoke('run:runs'),
+    forgetTrust: () => ipcRenderer.invoke('run:forget-trust'),
+    onEvent: (callback) => {
+      const listener = (event, payload) => callback(payload);
+      ipcRenderer.on('run:event', listener);
+      return () => ipcRenderer.removeListener('run:event', listener);
+    },
+    onStateChanged: (callback) => {
+      const listener = (event, state) => callback(state);
+      ipcRenderer.on('run:state-changed', listener);
+      return () => ipcRenderer.removeListener('run:state-changed', listener);
+    },
+  },
+  // The Run panel's terminals (electron/terminal-manager.cjs, through electron/run-ipc.cjs): a terminal is the
+  // user's login shell on a pseudo-terminal in the main process. The window names a folder relative to the
+  // Files folder and a terminal by the id it was given; it never names a shell, a program or an absolute path.
+  terminal: {
+    start: (request) => ipcRenderer.invoke('terminal:start', request),
+    send: (id, data) => ipcRenderer.invoke('terminal:send', id, data),
+    resize: (id, cols, rows) => ipcRenderer.invoke('terminal:resize', id, cols, rows),
+    ack: (id, count) => ipcRenderer.invoke('terminal:ack', id, count),
+    end: (id) => ipcRenderer.invoke('terminal:end', id),
+    retitle: (id, title) => ipcRenderer.invoke('terminal:retitle', id, title),
+    all: () => ipcRenderer.invoke('terminal:all'),
+    attach: (id) => ipcRenderer.invoke('terminal:attach', id),
+    onEvent: (callback) => {
+      const listener = (event, payload) => callback(payload);
+      ipcRenderer.on('terminal:event', listener);
+      return () => ipcRenderer.removeListener('terminal:event', listener);
+    },
   },
   getDebugBarEnabled: () => ipcRenderer.invoke('get-debug-bar-enabled'),
   setDebugBarEnabled: (enabled) => ipcRenderer.invoke('set-debug-bar-enabled', enabled),

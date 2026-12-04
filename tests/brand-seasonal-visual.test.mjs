@@ -1,6 +1,7 @@
 /**
  * The seasonal decorations of the mark, in the real browser, on every
- * theme: for each of none / pumpkin / Santa hat / New Year / 4 May (forced
+ * theme: for each of none / pumpkin / New Year / 4 May, and a preview still
+ * set to the removed 'christmas' (the Santa hat: it must show the plain mark) (forced
  * through the localStorage preview knob, src/brand/seasonal/active.js) and
  * each of the eight themes (Light, Jacaranda, Dark neutral and the five
  * gradients, through the app's own `app-theme` setting) the sidebar mark
@@ -21,7 +22,7 @@
  * on Jacaranda, Light and Magma, and once focused from the keyboard,
  * a grid per decoration with all eight themes (grid-<id>.png: the themes in
  * columns under a header strip, the rail above the hero), and a side-by-side
- * close-up of the five marks at 256 px on the dark rail and on the light
+ * close-up of the marks at 256 px on the dark rail and on the light
  * About hero.
  *
  * Needs backend/venv, Chrome and ports 5173/8080 free; skips cleanly
@@ -38,8 +39,8 @@ import { dismissWhatsNew } from './helpers/visual-snapshots.mjs';
 
 const VITE_PORT = 5173;
 const FLASK_PORT = 8080;
-const DECORATIONS = ['none', 'pumpkin', 'christmas', 'newyear', 'may-the-fourth'];
-const LABEL = { none: 'no decoration', pumpkin: 'pumpkin', christmas: 'Santa hat', newyear: 'New Year', 'may-the-fourth': '4 May' };
+const DECORATIONS = ['none', 'pumpkin', 'newyear', 'may-the-fourth'];
+const LABEL = { none: 'no decoration', pumpkin: 'pumpkin', newyear: 'New Year', 'may-the-fourth': '4 May' };
 const THEMES = [
   { key: 'light', name: 'Light' }, { key: 'dark', name: 'Jacaranda' }, { key: 'dark-neutral', name: 'Dark neutral' },
   { key: 'gradient-red-purple', name: 'Magma' }, { key: 'gradient-blue-purple', name: 'Nebula' }, { key: 'gradient-green-blue', name: 'Vulkan' },
@@ -223,12 +224,6 @@ try {
         check('the focused top-left corner renders', pixelSpread(f) > 40);
         await app.evaluate(`document.activeElement && document.activeElement.blur(); true`);
       }
-      if (id === 'christmas' && t.key === 'dark') {
-        // the hat's body is above the arch: a hit test 3 px above the svg's top edge, three quarters along, lands in the hat
-        const hit = await app.evaluate(`(() => { const svg = document.querySelector('[data-testid="sidebar-brand-mark"] svg'); const b = svg.getBoundingClientRect(); const el = document.elementFromPoint(b.left + b.width * 0.72, b.top - 3); return el ? (el.closest('[data-decoration]') || {}).getAttribute?.('data-decoration') || el.tagName : null; })()`);
-        check('christmas: the hat is hit-testable above the mark (not clipped by the rail)', hit === 'christmas', String(hit));
-      }
-
       // Settings > About on the same theme
       const about = await openAbout();
       check(`${tag}: Settings > About shows the mark`, !!about);
@@ -248,7 +243,20 @@ try {
     grids[id] = buildGrid(id, header, files);
   }
 
-  // ---- the close-ups: the five marks at 256 px side by side, on the rail surface (Jacaranda) and on the About hero (Light) ----
+  // ---- the removed Santa hat: a browser whose preview is still set to 'christmas' shows the plain mark, on the rail and in About ----
+  for (const key of ['dark', 'light']) {
+    await load(key, 'christmas');
+    const p = await markProbe('[data-testid="sidebar-brand-mark"]');
+    check(`christmas-${key}: a stored 'christmas' preview shows the plain mark on the rail (no decoration group, 36 px in its 48 x 48 slot)`, !p.missing && !p.decoration && p.svg[2] === 36 && p.slot[2] === 48 && p.slot[3] === 48, JSON.stringify([p.missing, p.decoration, p.svg, p.slot]));
+    const rail = await shot(`rail-christmas-${key}`, RAIL_CLIP);
+    const diff = differing(baseline[key].rail, rail);
+    check(`christmas-${key}: the rail's corner is the undecorated one (${diff} pixels differ at 3x; a decoration shows as 150 or more)`, diff >= 0 && diff < 150, String(diff));
+    const about = await openAbout();
+    const a = about ? await markProbe('[data-testid="about-hero"]') : { missing: 'about' };
+    check(`christmas-${key}: About's mark is the plain 56 px mark`, !a.missing && !a.decoration && a.svg[2] === 56, JSON.stringify([a.missing, a.decoration, a.svg]));
+  }
+
+  // ---- the close-ups: the marks at 256 px side by side, on the rail surface (Jacaranda) and on the About hero (Light) ----
   const at256 = (svg) => svg.replace(/width="\d+" height="\d+"/, 'width="256" height="256"');
   const row = (markup, labelClass) => DECORATIONS.map((id) => `<div style="display:flex;flex-direction:column;align-items:center;gap:16px;width:260px">${at256(markup[id] || '')}<span class="${labelClass}" style="font:600 18px Sora, sans-serif">${LABEL[id]}</span></div>`).join('');
   const overlay = (inner, cls) => app.evaluate(`(() => { document.querySelectorAll('[data-closeup]').forEach((n) => n.remove()); const d = document.createElement('div'); d.setAttribute('data-closeup', '1'); d.className = ${JSON.stringify(cls)}; d.style.cssText = 'position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;gap:16px;padding:40px'; d.innerHTML = ${JSON.stringify(inner)}; document.body.appendChild(d); return true; })()`);

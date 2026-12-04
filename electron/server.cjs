@@ -25,6 +25,8 @@ const PORT = process.env.PORT || 8080;
 //   3. bind to 127.0.0.1 only.
 // ---------------------------------------------------------------------------
 const ALLOWED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173', 'null'];
+// (this development backend only: a test's own dev-server port, see DEV_SERVER_PORT in electron/main.cjs)
+if (/^[1-9]\d{3,4}$/.test(process.env.JACARIUM_DEV_SERVER_PORT || '')) ALLOWED_ORIGINS.push(`http://localhost:${process.env.JACARIUM_DEV_SERVER_PORT}`, `http://127.0.0.1:${process.env.JACARIUM_DEV_SERVER_PORT}`);
 const APP_AUTH_TOKEN = process.env.APP_AUTH_TOKEN || '';
 if (!APP_AUTH_TOKEN) {
   console.error('[SECURITY WARNING] APP_AUTH_TOKEN is not set. This backend is expected to be '

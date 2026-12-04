@@ -9,13 +9,38 @@ import { getLastVersionCheck, subscribeVersionCheck } from '../../utils/homeServ
  * a banner that cannot be dismissed while the protocols differ - sync is
  * paused then and the banner says which side to update.
  */
-export default function HomeServerVersionNotice() {
+const DISMISSED_KEY = 'homeServerVersionNoticeDismissed';
+const DISMISSED_EVENT = 'homeServerVersionNoticeDismissed';
+const readDismissed = () => { try { return localStorage.getItem(DISMISSED_KEY) || ''; } catch { return ''; } };
+
+/**
+ * Is there a version notice to show, and which? { check, key, paused } or null (the versions match, there is no
+ * home server, or this pair of versions was dismissed). The status bar's item reads it to know whether to show
+ * itself; the notice below reads it for its text.
+ */
+// eslint-disable-next-line react-refresh/only-export-components -- the notice's own state, shared with the status bar's item
+export function useHomeServerVersionNotice() {
   const [check, setCheck] = useState(() => getLastVersionCheck());
-  const [dismissed, setDismissed] = useState(() => { try { return localStorage.getItem('homeServerVersionNoticeDismissed') || ''; } catch { return ''; } });
+  const [dismissed, setDismissed] = useState(readDismissed);
   useEffect(() => subscribeVersionCheck(setCheck), []);
+  useEffect(() => {
+    const onDismissed = () => setDismissed(readDismissed());
+    window.addEventListener(DISMISSED_EVENT, onDismissed);
+    return () => window.removeEventListener(DISMISSED_EVENT, onDismissed);
+  }, []);
   if (!check || check.state === 'same' || check.state === 'not-linked' || check.state === 'unreachable') return null;
   const key = `${check.desktop?.app}|${check.server?.app || (check.server?.legacy ? 'legacy' : '')}`;
   if (!check.paused && dismissed === key) return null;
+  return {
+    check, key, paused: !!check.paused,
+    dismiss: () => { try { localStorage.setItem(DISMISSED_KEY, key); } catch { /* no storage */ } window.dispatchEvent(new CustomEvent(DISMISSED_EVENT)); },
+  };
+}
+
+export default function HomeServerVersionNotice() {
+  const notice = useHomeServerVersionNotice();
+  if (!notice) return null;
+  const { check } = notice;
   const open = (url) => { if (window.electronAPI?.openExternal) window.electronAPI.openExternal(url); else window.open(url, '_blank', 'noopener'); };
   const paused = check.paused;
   return (
@@ -37,7 +62,7 @@ export default function HomeServerVersionNotice() {
           )}
         </div>
         {!paused && (
-          <button type="button" aria-label="Dismiss" onClick={() => { setDismissed(key); try { localStorage.setItem('homeServerVersionNoticeDismissed', key); } catch { /* no storage */ } }} className="p-0.5 rounded-sm hover:bg-os-card-secondary">
+          <button type="button" aria-label="Dismiss" onClick={notice.dismiss} className="p-0.5 rounded-sm hover:bg-os-card-secondary">
             <X size={12} />
           </button>
         )}

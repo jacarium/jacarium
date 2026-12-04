@@ -441,7 +441,7 @@ readinessProbe:
 \`\`\`
 
 Tell me what the events say and I can narrow it down.` },
-    { role: 'user', content: 'Events say "Readiness probe failed: Get http://10.0.0.17:8080/healthz: dial tcp: connection refused". The old image used port 8080 too.' },
+    { role: 'user', content: 'Events say "Readiness probe failed: Get http://192.0.2.17:8080/healthz: dial tcp: connection refused". The old image used port 8080 too.' },
     { role: 'assistant', content: `"Connection refused" means nothing is listening on 8080 inside the container *yet* (or at all), so it is not the probe path - it is the process. Two things to check:
 
 - **Startup time.** Exec in and see whether the port opens after a while:

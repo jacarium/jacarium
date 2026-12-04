@@ -4,6 +4,7 @@ import { ArrowLeft, Bell, Bot, MessageSquare, StickyNote } from 'lucide-react';
 import ZenEdgeTab from './ZenEdgeTab';
 import ZenSideOverlay from './ZenSideOverlay';
 import { RAIL_PAGES } from '../railPages';
+import { ZEN_SHOW_SIDEBAR_EVENT } from '../ResizableSidebar';
 import { useZenPanel } from './ReadingAidsSurface';
 import { zenPanel } from '../../utils/readingAids';
 import { useShortcutLabel } from '../../shortcuts/useShortcut';
@@ -97,6 +98,12 @@ export default function ZenGoTo({ currentPage, onPageChange }) {
   const choosePage = (page) => {
     setOpen(false);
     if (page !== currentPage && typeof onPageChange === 'function') onPageChange(page);
+    // Documents: the page's own sidebar (Documents / Files / Templates) opens as zen's left overlay - once the page
+    // is there, when it was not the current one; the overlay takes the focus
+    if (RAIL_PAGES.find((p) => p.page === page)?.zenOpensSidebar) {
+      setTimeout(() => window.dispatchEvent(new CustomEvent(ZEN_SHOW_SIDEBAR_EVENT, { detail: { open: true } })), page !== currentPage ? 350 : 0);
+      return;
+    }
     if (tabRef.current) tabRef.current.focus();
   };
   const choosePanel = (panel) => {

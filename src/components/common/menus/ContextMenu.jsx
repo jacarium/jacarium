@@ -57,7 +57,7 @@ const ContextMenu = forwardRef(function ContextMenu(
   ) : null;
 });
 
-const ITEM_SELECTOR = '[role="menuitem"]:not([disabled]):not([aria-disabled="true"])';
+const ITEM_SELECTOR = ':is([role="menuitem"], [role="menuitemcheckbox"]):not([disabled]):not([aria-disabled="true"])';
 
 const ContextMenuSurface = forwardRef(function ContextMenuSurface({ x, y, zIndex, className, onClose, label, autoFocus, testId, children }, ref) {
   const inner = useRef(null);
@@ -152,6 +152,11 @@ const ContextMenuSurface = forwardRef(function ContextMenuSurface({ x, y, zIndex
  * @param {string} action - a MENU_ICONS key, instead of `icon`
  * @param {string} className - Additional CSS classes
  * @param {string} testId - data-testid
+ * @param {string} hint - a second, quieter line under the label (what the row is, or why it is disabled)
+ * @param {boolean} checked - makes the row a role="menuitemcheckbox": a check mark in the icon's place when
+ *   on, the same space kept free when off
+ * @param {string} badge - a short word at the right (a state: ON, ACTIVE)
+ * @param {string} title - a tooltip (why the row is disabled)
  */
 export function ContextMenuItem({
   label,
@@ -163,6 +168,10 @@ export function ContextMenuItem({
   shortcut,
   className = '',
   testId,
+  hint,
+  checked,
+  badge,
+  title,
 }) {
   const handleClick = (e) => {
     if (disabled) return;
@@ -181,16 +190,24 @@ export function ContextMenuItem({
   return (
     <button
       type="button"
-      role="menuitem"
+      role={checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+      aria-checked={checked === undefined ? undefined : !!checked}
       onClick={handleClick}
       disabled={disabled}
       aria-disabled={disabled || undefined}
       aria-keyshortcuts={shortcut || undefined}
       data-testid={testId}
+      title={title}
       className={`${baseClasses} ${colorClasses} ${disabledClasses} ${className}`}
     >
-      <MenuItemIcon icon={icon} action={action} danger={danger} />
-      <span className="flex-1">{label}</span>
+      {checked === undefined
+        ? <MenuItemIcon icon={icon} action={action} danger={danger} />
+        : (checked ? <MenuItemIcon action="checked" className="text-os-blue" /> : <span className="w-3.5 shrink-0" aria-hidden="true" />)}
+      <span className="flex-1 min-w-0">
+        <span className="block">{label}</span>
+        {hint && <span className="block text-xs text-os-text-muted whitespace-normal">{hint}</span>}
+      </span>
+      {badge && <span className="ml-3 text-2xs font-semibold uppercase tracking-wider text-(--chart-good)" aria-hidden="true">{badge}</span>}
       {shortcut && <span className="ml-6 text-xs text-os-text-muted" aria-hidden="true">{shortcut}</span>}
     </button>
   );
@@ -214,8 +231,10 @@ export function ContextMenuItem({
  * @param {string} [submenuLabel] - the submenu's accessible name (default: the label)
  * @param {number} [cap=300] - the height the submenu never exceeds (it scrolls inside)
  * @param {string} [testId] - data-testid of the row; the submenu gets `${testId}-submenu`
+ * @param {string} [value] - the current choice, shown quietly before the chevron ("Sort by   Title >")
+ * @param {string} [submenuClassName] - extra classes of the submenu (a width)
  */
-export function ContextSubmenu({ label, icon, action, submenuLabel, cap = 300, testId, children }) {
+export function ContextSubmenu({ label, icon, action, submenuLabel, cap = 300, testId, value, submenuClassName = '', children }) {
   const [open, setOpen] = useState(false);
   const [first, setFirst] = useState({ x: 0, y: 0 });   // the first paint (and a phone's place); the placement takes over
   const rowRef = useRef(null);
@@ -267,6 +286,7 @@ export function ContextSubmenu({ label, icon, action, submenuLabel, cap = 300, t
       >
         <MenuItemIcon icon={icon} action={action} />
         <span className="flex-1">{label}</span>
+        {value && <span className="ml-6 text-xs text-os-text-muted" data-testid={testId ? `${testId}-value` : undefined}>{value}</span>}
         <ChevronRight size={14} className="text-os-text-muted" aria-hidden="true" />
       </button>
       {open && (
@@ -276,7 +296,7 @@ export function ContextSubmenu({ label, icon, action, submenuLabel, cap = 300, t
           aria-label={submenuLabel || label}
           data-testid={testId ? `${testId}-submenu` : undefined}
           onKeyDown={onSubmenuKey}
-          className="sc-submenu fixed bg-os-card border border-os-border rounded-sm shadow-lg py-1 min-w-[200px] z-60"
+          className={`sc-submenu fixed bg-os-card border border-os-border rounded-sm shadow-lg py-1 min-w-[200px] z-60 ${submenuClassName}`}
           style={{ left: `${first.x}px`, top: `${first.y}px` }}
         >
           {children}

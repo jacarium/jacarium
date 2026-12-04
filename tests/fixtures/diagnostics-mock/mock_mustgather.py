@@ -146,6 +146,12 @@ class Tree:
         self.write(rel, to_yaml(obj) + "\n")
 
 
+def b64(value):
+    """base64 of a text or of bytes, as a Secret's data holds a value."""
+    import base64
+    return base64.b64encode(value if isinstance(value, bytes) else value.encode()).decode()
+
+
 def meta(name, namespace=None, labels=None, annotations=None, created=None, uid_seed=1, extra=None):
     m = {"name": name}
     if namespace:
@@ -542,6 +548,16 @@ def write_workload_namespaces(t, rnd):
             owner={"apiVersion": "apps/v1", "blockOwnerDeletion": True, "controller": True, "kind": "StatefulSet", "name": "postgres-demo", "uid": "000000d5-aaaa-4bbb-8ccc-0000000000d5"},
             uid_seed=316, labels={"app": "postgres-demo", "statefulset.kubernetes.io/pod-name": "postgres-demo-0"}, created=ago(days=30)),
     ]
+    # the first payments-api pod reads the payments-config config map: one env key and a mounted volume (the Config Map
+    # detail's "Used by", the Pod detail's links to it)
+    pods[0]["spec"]["containers"][0]["env"] = [{"name": "LOG_LEVEL", "valueFrom": {"configMapKeyRef": {"key": "LOG_LEVEL", "name": "payments-config"}}}]
+    pods[0]["spec"]["volumes"].append({"name": "config", "configMap": {"name": "payments-config", "defaultMode": 420}})
+    # and the namespace's secrets (the Secret page's links): a key in an env, a whole secret as env, a mounted
+    # certificate and the pull secret
+    pods[0]["spec"]["containers"][0]["env"].append({"name": "API_TOKEN", "valueFrom": {"secretKeyRef": {"key": "api-token", "name": "payments-api-secrets"}}})
+    pods[0]["spec"]["containers"][0]["envFrom"] = [{"secretRef": {"name": "payments-api-secrets"}}]
+    pods[0]["spec"]["volumes"].append({"name": "tls", "secret": {"secretName": "payments-api-tls", "defaultMode": 420}})
+    pods[0]["spec"]["imagePullSecrets"] = [{"name": "payments-pull-secret"}]
     for p in pods:
         name = p["metadata"]["name"]
         t.yaml(f"namespaces/{ns}/pods/{name}/{name}.yaml", p)
@@ -582,7 +598,7 @@ def write_workload_namespaces(t, rnd):
         event(ns, "postgres-demo.17f3b8", "Normal", "SuccessfulCreate", "create Pod postgres-demo-0 in StatefulSet postgres-demo successful", "StatefulSet", "postgres-demo", ago(days=30), 1, "statefulset-controller", 418),
     ]})
     t.yaml(f"namespaces/{ns}/apps/deployments.yaml", {"apiVersion": "apps/v1", "kind": "DeploymentList", "metadata": {"resourceVersion": ""}, "items": [
-        deployment(ns, "payments-api", 2, 2, 2, img["api"], "api", 211), deployment(ns, "payments-worker", 1, 1 if QUIET else 0, 1, img["worker"], "worker", 212, managed_fields=managed([
+        reads_secrets(deployment(ns, "payments-api", 2, 2, 2, img["api"], "api", 211)), deployment(ns, "payments-worker", 1, 1 if QUIET else 0, 1, img["worker"], "worker", 212, managed_fields=managed([
             ("kubectl-create", "Update", "", ago(days=9), {"f:metadata": {"f:labels": {".": {}, "f:app": {}}}, "f:spec": {"f:replicas": {}, "f:selector": {}, "f:strategy": {}, "f:template": {"f:metadata": {"f:labels": {}}, "f:spec": {"f:containers": {"k:{\"name\":\"worker\"}": {".": {}, "f:image": {}, "f:name": {}, "f:ports": {}}}}}}}),
             ("kubectl-edit", "Update", "", ago(minutes=12), {"f:spec": {"f:template": {"f:spec": {"f:containers": {"k:{\"name\":\"worker\"}": {"f:env": {".": {}, "k:{\"name\":\"DATABASE_URL\"}": {".": {}, "f:name": {}, "f:valueFrom": {}}}}}}}}}),   # planted: the edit that broke the worker
             ("kube-controller-manager", "Update", "status", ago(minutes=3), {"f:status": {"f:availableReplicas": {}, "f:conditions": {}, "f:observedGeneration": {}, "f:replicas": {}, "f:unavailableReplicas": {}, "f:updatedReplicas": {}}}),
@@ -607,6 +623,43 @@ def write_workload_namespaces(t, rnd):
             "auth.openshift.io/certificate-not-after": iso(COLLECTED + timedelta(days=700 if QUIET else 24)), "auth.openshift.io/certificate-not-before": iso(COLLECTED - timedelta(days=341)),
             "auth.openshift.io/certificate-issuer": "openshift-service-serving-signer@1700000000"}),
          "type": "kubernetes.io/tls", "data": {"tls.crt": "UkVEQUNURUQ=", "tls.key": "UkVEQUNURUQ="}},
+        # the secrets of Workloads > Secret. payments-api-secrets holds values (placeholders: masked on the page until
+        # revealed): a text value, a multi-line one, bytes that are not text, and a key must-gather emptied; it has an
+        # owner, a last-applied copy and a person's edit. The other two are as `oc adm inspect` writes a secret: the
+        # values emptied, the public certificate kept.
+        {"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+         "metadata": meta("payments-api-secrets", ns, labels={"app": "payments-api"}, created=ago(days=9), uid_seed=260,
+                          annotations={"example.com/rotated-by": "team-payments",
+                                       "kubectl.kubernetes.io/last-applied-configuration": json.dumps({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "payments-api-secrets", "namespace": ns}, "data": {"api-token": b64("PLACEHOLDER-not-a-real-api-token")}}, separators=(",", ":"))},
+                          extra={"ownerReferences": [{"apiVersion": "apps/v1", "kind": "Deployment", "name": "payments-api", "uid": "00000000-0000-4000-8000-0000000000d2", "controller": True}],
+                                 "managedFields": [
+                                     {"manager": "kubectl-client-side-apply", "operation": "Update", "apiVersion": "v1", "time": ago(days=9), "fieldsType": "FieldsV1", "fieldsV1": {"f:data": {".": {}, "f:api-token": {}, "f:client.properties": {}}, "f:type": {}}},
+                                     {"manager": "kubectl-edit", "operation": "Update", "apiVersion": "v1", "time": ago(minutes=35), "fieldsType": "FieldsV1", "fieldsV1": {"f:data": {"f:api-token": {}}}}]}),
+         "data": {"api-token": b64("PLACEHOLDER-not-a-real-api-token"), "client.properties": b64("endpoint=https://api.example.com/v1\nuser=demo\npassword=PLACEHOLDER-not-a-real-client-password\n"),
+                  "keystore.p12": b64(bytes([0, 1, 2, 3, 250, 251, 252, 253] * 6)), "signing-key": ""}},
+        {"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/service-account-token",
+         "metadata": meta("payments-builder-token-x7k2p", ns, created=ago(days=30), uid_seed=261, annotations={"kubernetes.io/service-account.name": "payments-builder", "kubernetes.io/service-account.uid": "00000000-0000-4000-8000-000000000105"}),
+         "data": {"ca.crt": b64("-----BEGIN CERTIFICATE-----\nUExBQ0VIT0xERVItbm90LWEtcmVhbC1jZXJ0aWZpY2F0ZQ==\n-----END CERTIFICATE-----\n"), "namespace": "", "service-ca.crt": "", "token": ""}},
+        {"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/dockerconfigjson",
+         "metadata": meta("payments-pull-secret", ns, created=ago(days=30), uid_seed=262), "data": {".dockerconfigjson": ""}},
+    ]})
+    # the config maps of the namespace (Workloads > Config Map): payments-config has a multi-line value, two
+    # credential-like keys (placeholders: masked on the page until revealed), a binaryData key, an owner and a
+    # person's edit shortly before the gather; kube-root-ca.crt is the CA bundle every namespace carries
+    payments_config = {"application.yaml": "server:\n  port: 8080\n  upstream: https://api.example.com/v1\nretries: 3\nfeatures:\n  refunds: true\n  ledger-export: false\n",
+                       "LOG_LEVEL": "info", "UPSTREAM_URL": "https://api.example.com/v1",
+                       "db_password": "PLACEHOLDER-not-a-real-password", "api-token": "PLACEHOLDER-not-a-real-token"}
+    t.yaml(f"namespaces/{ns}/core/configmaps.yaml", {"apiVersion": "v1", "kind": "ConfigMapList", "metadata": {"resourceVersion": ""}, "items": [
+        {"apiVersion": "v1", "kind": "ConfigMap",
+         "metadata": meta("payments-config", ns, labels={"app": "payments-api", "app.kubernetes.io/part-of": "payments"}, created=ago(days=9), uid_seed=218,
+                          annotations={"example.com/config-revision": "7",
+                                       "kubectl.kubernetes.io/last-applied-configuration": json.dumps({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "payments-config", "namespace": ns}, "data": payments_config}, separators=(",", ":"))},
+                          extra={"ownerReferences": [{"apiVersion": "apps/v1", "blockOwnerDeletion": True, "controller": True, "kind": "Deployment", "name": "payments-api", "uid": "000000d3-aaaa-4bbb-8ccc-0000000000d3"}],
+                                 "managedFields": managed([("kubectl-client-side-apply", "Update", "", ago(days=9), {"f:data": {".": {}, "f:LOG_LEVEL": {}, "f:application.yaml": {}}}),
+                                                           ("kubectl-edit", "Update", "", ago(minutes=20), {"f:data": {"f:db_password": {}}})])}),
+         "data": payments_config, "binaryData": {"logo.png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABh6FO1AAAAABJRU5ErkJggg=="}},
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": meta("kube-root-ca.crt", ns, created=ago(days=30), uid_seed=219, annotations={"kubernetes.io/description": "Contains a CA bundle that can be used to verify the kube-apiserver."}),
+         "data": {"ca.crt": "-----BEGIN CERTIFICATE-----\nUExBQ0VIT0xERVItbm90LWEtcmVhbC1jZXJ0aWZpY2F0ZQ==\n-----END CERTIFICATE-----\n"}},
     ]})
     t.write(f"namespaces/{ns}/{ns}.yaml", to_yaml({"apiVersion": "v1", "kind": "Namespace", "metadata": meta(ns, labels={"kubernetes.io/metadata.name": ns}, uid_seed=210), "spec": {"finalizers": ["kubernetes"]}, "status": {"phase": "Active"}}) + "\n")
 
@@ -616,6 +669,16 @@ def event(ns, name, etype, reason, message, kind, obj_name, when, count, compone
             "count": count, "eventTime": None, "firstTimestamp": when, "lastTimestamp": when,
             "involvedObject": {"apiVersion": "v1" if kind == "Pod" else "apps/v1", "kind": kind, "name": obj_name, "namespace": ns, "uid": f"{seed:08x}-0b1e-4000-8000-{seed:012x}"},
             "message": message, "reason": reason, "reportingComponent": component, "reportingInstance": "", "source": {"component": component}, "type": etype}
+
+
+def reads_secrets(dep):
+    """The deployment with a pod template that reads the namespace's secrets (the Secret page's links from a
+    Deployment detail): a key in an env, a whole secret as env, the pull secret."""
+    spec = dep["spec"]["template"]["spec"]
+    spec["containers"][0]["env"] = [{"name": "API_TOKEN", "valueFrom": {"secretKeyRef": {"key": "api-token", "name": "payments-api-secrets"}}}]
+    spec["containers"][0]["envFrom"] = [{"secretRef": {"name": "payments-api-secrets"}}]
+    spec["imagePullSecrets"] = [{"name": "payments-pull-secret"}]
+    return dep
 
 
 def deployment(ns, name, replicas, available, updated, image, cname, seed, managed_fields=None):

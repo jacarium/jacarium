@@ -1,0 +1,181 @@
+{#
+  Workloads > Config Map: the ConfigMaps of the must-gather (parsers/mustgather/configmap.py). The page works like
+  every Workloads page: the rows are the Stateful Sets' rows (the same markup, the whole row opens the detail) and
+  a row opens the shared detail page at once from the page's own data (k8sDetail.keyed, the detail the Secrets page
+  shares). The objects in
+  that data are masked by the parser - "•••• (N bytes)" under credential-like keys, binaryData as a size, a long
+  value cut - so the JSON viewer shows them as they are. Only two buttons of the detail ask the backend
+  (/mustgather_configmap): "Reveal masked values" and "Show whole values".
+#}
+{% import "tabs/_ui.html" as ui %}
+{% import "tabs/_detail.html" as detail %}
+{{ ui.findings(findings) }}
+{# no config map at all: the Findings strip alone #}
+<div id="configmapListPanel" class="grid grid-cols-1 gap-4" data-directory="{{ directory }}"{% if not data.configmaps %} hidden{% endif %}>
+ <div class="panel rounded-lg shadow-sm w-full">
+ {% call ui.filter_bar() %}
+    <label class="ui-field">{{ ui.icon('search') }}<input autocomplete="off" data-ui-search aria-label="Search config maps" id="search-input" type="search" placeholder="Search config maps and keys..." class="ui-input"></label>
+    <label class="ui-rows">Namespaces<span class="ui-select-wrap"><select aria-label="Namespaces" id="configmapNamespaceFilter" class="ui-select">
+ <option value="">All</option>
+ </select>{{ ui.icon('chevron') }}</span></label>
+    <label class="ui-check-label" for="configmap-only-masked"><input type="checkbox" id="configmap-only-masked" class="ui-check">Only with credential-like keys</label>
+    {% call ui.end() %}<span class="ui-status" id="filteredConfigmapCount" aria-live="polite">Showing all config maps</span><label class="ui-rows">Rows per page<span class="ui-select-wrap ui-narrow"><select aria-label="Rows per page" id="configmapPageSizeSelect" onchange="window.diagBusy ? window.diagBusy.filter(this, function () { window.changeConfigmapPageSize(); }) : window.changeConfigmapPageSize()" class="ui-select">
+ <option value="50">50</option>
+ <option value="100" selected>100</option>
+ <option value="250">250</option>
+ <option value="500">500</option>
+ <option value="-1">All</option>
+ </select>{{ ui.icon('chevron') }}</span></label>{% endcall %}
+  {% endcall %}
+ <table class="ui-table">
+ <thead>
+ <tr>
+ <th class="cursor-pointer" data-sorted="ascending" onclick="window.sortBy('namespace')">Namespace <i id="configmap-indicator-namespace" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" onclick="window.sortBy('name')">Name <i id="configmap-indicator-name" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" title="Data and binaryData keys" onclick="window.sortBy('keys')">Keys <i id="configmap-indicator-keys" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" title="The size of the values (binaryData decoded)" onclick="window.sortBy('size')">Size <i id="configmap-indicator-size" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" title="Creation time (UTC) and the age at the gather" onclick="window.sortBy('created')">Created <i id="configmap-indicator-created" class="ml-1 fas text-sm"></i></th>
+ </tr>
+ </thead>
+ <tbody id="configmap-table-body">
+ </tbody>
+ </table>
+ <nav id="configmapPaginationControls" class="ui-pager" aria-label="Pages" hidden></nav>
+ </div>
+</div>
+
+{{ ui.detail_page('configmapDetail') }}
+
+{{ detail.k8s_detail_script() }}
+<script>
+(function () {
+ var rows = {{ data.configmaps | tojson }};
+ var currentSort = { key: 'namespace', direction: 1 };
+ var currentPage = 1;
+ var pageSize = 100;
+
+ var listPanel = document.getElementById('configmapListPanel');
+ var detailView = document.getElementById('configmapDetail');
+ var tableBody = document.getElementById('configmap-table-body');
+ var namespaceFilter = document.getElementById('configmapNamespaceFilter');
+ var searchInput = document.getElementById('search-input');
+ var onlyMasked = document.getElementById('configmap-only-masked');
+ var directory = listPanel.dataset.directory || '';
+ var SORT_KEYS = ['namespace', 'name', 'keys', 'size', 'created'];
+ var byKey = {};   // "namespace/name" -> the record, for the detail (every one, not only the page on show)
+
+ rows.forEach(function (r) {
+ byKey[r.namespace + '/' + r.name] = r;
+ // what the search reads: the namespace, the name and the key names
+ r._search = (r.namespace + ' ' + r.name + ' ' + (r.key_names || []).join(' ')).toLowerCase();
+ });
+ Array.from(new Set(rows.map(function (r) { return r.namespace; }))).sort().forEach(function (ns) {
+ var option = document.createElement('option');
+ option.value = ns;
+ option.textContent = ns;
+ namespaceFilter.appendChild(option);
+ });
+
+ function filtered() {
+ var ns = namespaceFilter.value;
+ var terms = searchInput.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+ var out = rows.filter(function (r) {
+ if (ns && r.namespace !== ns) return false;
+ if (onlyMasked.checked && !r.masked) return false;
+ return terms.every(function (t) { return r._search.indexOf(t) >= 0; });
+ });
+ var key = currentSort.key, dir = currentSort.direction;
+ out.sort(function (a, b) {
+ var x = a[key], y = b[key];
+ if (x === y) { x = a.namespace + '/' + a.name; y = b.namespace + '/' + b.name; }
+ return (x > y ? 1 : x < y ? -1 : 0) * dir;
+ });
+ return out;
+ }
+
+ // a row as the other Workloads lists draw theirs (the Stateful Sets' markup: plain cells, the whole row clickable)
+ function createRow(r) {
+ var row = document.createElement('tr');
+ row.className = 'cursor-pointer border-b hover:bg-gray-50 dark:hover:bg-gray-800';
+ [r.namespace, r.name, r.keys, r.size_human, window.diagDetail.when(r.created) + (r.age ? ' (' + r.age + ')' : '')].forEach(function (text) {
+ var td = document.createElement('td');
+ td.textContent = text;
+ row.appendChild(td);
+ });
+ row.setAttribute('data-detail', r.namespace + '/' + r.name);
+ row.tabIndex = 0;
+ return row;
+ }
+
+ function render() {
+ var list = filtered();
+ var total = list.length;
+ var start = pageSize === -1 ? 0 : (currentPage - 1) * pageSize;
+ if (start >= total) { currentPage = 1; start = 0; }
+ var end = pageSize === -1 ? total : Math.min(start + pageSize, total);
+ tableBody.textContent = '';
+ list.slice(start, end).forEach(function (r) { tableBody.appendChild(createRow(r)); });
+ var filters = [];
+ if (namespaceFilter.value) filters.push('namespace ' + namespaceFilter.value);
+ if (onlyMasked.checked) filters.push('only with credential-like keys');
+ if (searchInput.value.trim()) filters.push('search "' + searchInput.value.trim() + '"');
+ var text = total === rows.length ? (total + ' of ' + total + ' config maps') : (total + ' of ' + rows.length + ' shown');
+ if (pageSize !== -1 && total > pageSize) text = 'Showing ' + (start + 1) + '–' + end + ' of ' + total + (total !== rows.length ? ' (of ' + rows.length + ')' : '') + ' config maps';
+ if (filters.length) text += ' · filter: ' + filters.join(', ');
+ document.getElementById('filteredConfigmapCount').textContent = text;
+ // the shared pager (diagPager): one page -> nothing drawn
+ window.diagPager.render(document.getElementById('configmapPaginationControls'), { total: total, page: currentPage, pageSize: pageSize, go: function (p) { currentPage = p; render(); } });
+ SORT_KEYS.forEach(function (k) {
+ var indicator = document.getElementById('configmap-indicator-' + k);
+ if (currentSort.key === k) { window.diagTables.markSort(indicator, currentSort.direction > 0); indicator.className = 'ml-1 fas ' + (currentSort.direction === 1 ? 'fa-sort-up' : 'fa-sort-down'); }
+ else indicator.className = 'ml-1 fas';
+ });
+ }
+
+ window.changeConfigmapPageSize = function () {
+ pageSize = parseInt(document.getElementById('configmapPageSizeSelect').value, 10);
+ currentPage = 1;
+ render();
+ };
+ window.sortBy = function (key) {
+ if (currentSort.key === key) currentSort.direction *= -1;
+ else { currentSort.key = key; currentSort.direction = 1; }
+ currentPage = 1;
+ render();
+ };
+ [[searchInput, 'input'], [namespaceFilter, 'change'], [onlyMasked, 'change']].forEach(function (pair) {
+ pair[0].addEventListener(pair[1], function () { currentPage = 1; render(); });
+ });
+ render();
+
+ // ============================================================================
+ // THE DETAIL (the shared one of an object with keyed values: k8sDetail.keyed over diagDetail and k8sDetail.page)
+ // ============================================================================
+ var D = window.diagDetail, K = window.k8sDetail;
+ K.keyed({
+ id: 'configmap', route: '/mustgather_configmap', directory: directory, list: listPanel, view: detailView, byKey: byKey,
+ noun: 'config map', value: 'credential-like value', empty: 'No data and no binaryData key.',
+ page: function (r, rec) {
+ var d = rec._detail || {}, meta = (rec.raw || {}).metadata || {};
+ return {
+ name: r.name, kind: 'ConfigMap', crumbs: ['Config Maps', r.namespace, r.name], badge: { kind: 'muted', text: r.keys + (r.keys === 1 ? ' key' : ' keys') },
+ actions: [
+ { label: 'Open pods', tab: 'workloads', subTab: 'pod', query: r.name, title: 'The Pods page, searched for this config map: the pods that mount or read it' },
+ { label: 'Open events', tab: 'system', subTab: 'events', query: r.name, title: 'The Events page, searched for this config map' },
+ ],
+ summary: [
+ ['Namespace', r.namespace],
+ ['Keys', r.data_keys + ' data' + (r.binary_keys ? ', ' + r.binary_keys + ' binary' : '')],
+ ['Size', r.size_human],
+ ['Created', D.when(r.created) + (r.age ? ' (' + r.age + ' before the gather)' : '')],
+ ['Immutable', r.immutable ? 'yes' : ''],
+ ['Owner', K.ownerList(d.owners)],
+ ['UID', meta.uid, 'mono'], ['Resource version', meta.resourceVersion],
+ ['File', r.file, 'mono'],
+ ['Labels', K.labels(d.labels)], ['Annotations', K.labels(d.annotations)],
+ ],
+ };
+ },
+ });
+})();
+</script>

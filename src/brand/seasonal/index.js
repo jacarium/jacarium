@@ -17,11 +17,10 @@
  */
 import { ACTIVE_DECORATION } from './active';
 import pumpkin from './pumpkin';
-import christmas from './christmas';
 import newyear from './newyear';
 import mayTheFourth from './may-the-fourth';
 
-export const DECORATIONS = [pumpkin, christmas, newyear, mayTheFourth];
+export const DECORATIONS = [pumpkin, newyear, mayTheFourth];
 
 /** True when the local date (month 1-12, day) falls inside the window, wrap over New Year included. */
 export function inWindow(window, date) {

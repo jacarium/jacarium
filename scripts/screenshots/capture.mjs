@@ -107,7 +107,7 @@ const metrics = async (m) => {
 };
 // No motion, no caret, no scrollbars; the sidebar headers' central-server
 // indicator (a red dot while no central server is linked) is hidden.
-const stabilize = () => ev(`(() => { if (document.getElementById('__shots')) return; const s = document.createElement('style'); s.id = '__shots'; s.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; caret-color: transparent !important; scroll-behavior: auto !important; } ::-webkit-scrollbar { display: none; } .w-2.h-2.rounded-full.bg-red-500 { display: none; }'; document.head.appendChild(s); })()`);
+const stabilize = () => ev(`(() => { if (document.getElementById('__shots')) return; const s = document.createElement('style'); s.id = '__shots'; s.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; caret-color: transparent !important; scroll-behavior: auto !important; } ::-webkit-scrollbar { display: none; } .w-2.h-2.rounded-full[class*="chart-bad"] { display: none; }'; document.head.appendChild(s); })()`);
 const tidy = () => ev(`(() => { for (const el of document.querySelectorAll('[role="alert"]')) el.remove(); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); })()`);
 const files = [];
 async function shot(name) {

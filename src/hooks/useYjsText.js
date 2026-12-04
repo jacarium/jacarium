@@ -8,6 +8,7 @@ import * as Y from 'yjs';
 import { getYjsProvider, cleanupYjsProvider } from '../utils/yjsProvider';
 import { isWebSocketConnected, onConnectionStatusChange } from '../utils/cloudWebSocket';
 import { updateDocument } from '../utils/documents';
+import { noteRemoteEdit } from '../utils/runBlockEdits';
 
 /**
  * Hook that owns a live document's Y.Text: the provider's lifecycle, when
@@ -323,12 +324,23 @@ export function useYjsText(documentId, socket, textareaRef, initialContent = '',
     }, 3000);
 
     // Listen to Yjs text changes
-    const handleYTextChange = async () => {
+    const handleYTextChange = async (_event, transaction) => {
       // CRITICAL: Ignore changes until initialization is complete FOR THIS DOCUMENT
       // Use REF (not state) for synchronous check to avoid race condition
       if (readyDocumentIdRef.current !== documentId) {
         console.log(`[useYjsText] Ignoring Yjs change - not ready yet (readyDocId: ${readyDocumentIdRef.current}, currentDocId: ${documentId})`);
         return;
+      }
+
+      // A change that was not made here (a collaborator, another device): the document's code blocks are asked
+      // about before they run until the user edits it again (src/utils/runBlocks.js). The peers present say who.
+      if (transaction && transaction.local === false && localDocumentId) {
+        const names = [];
+        try {
+          const mine = awareness.clientID;
+          for (const [clientId, peer] of awareness.getStates()) if (clientId !== mine && peer && peer.user && peer.user.name) names.push(String(peer.user.name));
+        } catch { /* nobody to name */ }
+        noteRemoteEdit(localDocumentId, [...new Set(names)].slice(0, 3).join(', '));
       }
 
       const newContent = ytext.toString();

@@ -1,3 +1,5 @@
+// (first: it keeps the environment the app was launched with, before the app's own settings are added to it)
+const launchEnvironment = require('./launch-env.cjs');
 const { app, BrowserWindow, ipcMain, shell, Menu, dialog } = require('electron');
 const certDistrust = require('./cert-distrust.cjs');
 const path = require('path');
@@ -39,6 +41,22 @@ if (process.env.JACARIUM_USER_DATA_DIR) {
   }
 }
 void PACKAGED_USER_DATA_OVERRIDE;
+
+// Linux Chromium lays out classic scrollbars that take horizontal space
+// (~10px for the app's `scrollbar-width: thin`), so every scrollable list -
+// e.g. the Documents sidebar once a category is expanded - lost that strip
+// on its right edge, while macOS overlay scrollbars take none. Opt Linux into
+// Chromium's overlay scrollbars so the hidden-until-hover scrollbar styling
+// in src/index.css behaves the same on every platform. Must run before
+// `ready` - so it stays up here, above every app.whenReady() of this file;
+// merged with any enable-features already on the command line.
+if (process.platform === 'linux') {
+  const enabledFeatures = app.commandLine.getSwitchValue('enable-features');
+  app.commandLine.appendSwitch(
+    'enable-features',
+    [enabledFeatures, 'OverlayScrollbar'].filter(Boolean).join(',')
+  );
+}
 
 // Documents PDF export via printToPDF ('export-pdf' / 'export-pdf-cancel')
 installPdfExport({ ipcMain, BrowserWindow, session: require('electron').session, app }, {
@@ -317,8 +335,11 @@ if (!profileSelection.ask) {
 let backendPort = process.env.PORT || null;
 
 // Vite dev-server origin (development only); the packaged app loads
-// dist/index.html over file://.
-const DEV_SERVER_URL = 'http://localhost:5173';
+// dist/index.html over file://. A test may name another port (JACARIUM_DEV_SERVER_PORT, development only: a
+// packaged app never reads it) so that two checkouts running live tests at once do not share one dev server.
+const DEV_SERVER_PORT = !app.isPackaged && /^[1-9]\d{3,4}$/.test(process.env.JACARIUM_DEV_SERVER_PORT || '') && Number(process.env.JACARIUM_DEV_SERVER_PORT) <= 65535
+  ? Number(process.env.JACARIUM_DEV_SERVER_PORT) : 5173;
+const DEV_SERVER_URL = `http://localhost:${DEV_SERVER_PORT}`;
 
 // ---------------------------------------------------------------------------
 // UI zoom (persisted)
@@ -421,6 +442,35 @@ function applyZoomOnLoad(win) {
 }
 
 ipcMain.handle('get-zoom-factor', () => currentZoomFactor);
+
+// The image viewer of the Files section: while it is the active pane of a window (the renderer says so),
+// View > Zoom In / Zoom Out / Actual Size - and so their shortcuts, Cmd/Ctrl + / - / 0 - zoom the IMAGE of that
+// window instead of the interface. One set of accelerators (the registry's app.zoom*), one meaning at a time.
+const imageViewerContents = new Set();   // the webContents ids whose active pane is an image
+ipcMain.on('image-viewer:active', (event, active) => {
+  const { sender } = event;
+  if (active === true) {
+    if (!imageViewerContents.has(sender.id)) {
+      imageViewerContents.add(sender.id);
+      // a reload or a closed window: the viewer is gone with the page
+      const forget = () => imageViewerContents.delete(sender.id);
+      sender.once('destroyed', forget);
+      sender.once('did-start-loading', forget);
+    }
+  } else {
+    imageViewerContents.delete(sender.id);
+  }
+});
+/** Zoom from the View menu: the focused window's image when its viewer is active, else the interface. */
+function menuZoom(direction) {
+  const win = BrowserWindow.getFocusedWindow();
+  if (win && !win.isDestroyed() && imageViewerContents.has(win.webContents.id)) {
+    win.webContents.send('image-viewer:zoom', direction);
+    return;
+  }
+  if (direction === 'reset') applyZoomFactor(RESET_ZOOM);
+  else stepZoomFactor(direction === 'in' ? 1 : -1);
+}
 
 ipcMain.handle('set-zoom-factor', (event, factor) => {
   const parsed = Number(factor);
@@ -582,6 +632,109 @@ function setShortcutOverrides(raw) {
 ipcMain.handle('get-shortcuts', () => shortcutState());
 ipcMain.handle('set-shortcuts', (event, overrides) => setShortcutOverrides(overrides));
 
+// ---------------------------------------------------------------------------
+// The File System library (Documents > Storage): Markdown files in a folder the
+// user picked, read and written here only (electron/fs-library.cjs), through
+// the narrow 'fs-library:*' channels of electron/fs-library-ipc.cjs. The
+// folder is chosen with the native picker in this process and remembered per
+// device in ui-settings.json; the app's own profile can never be that folder.
+// ---------------------------------------------------------------------------
+const fsLibraryIpc = require('./fs-library-ipc.cjs').installFsLibraryIpc(
+  {
+    ipcMain, dialog, shell,
+    windows: () => BrowserWindow.getAllWindows(),
+    windowOf: (event) => BrowserWindow.fromWebContents(event.sender),
+  },
+  {
+    readSettings: () => readUiSettings(uiSettingsPath()),
+    saveSettings: (partial) => saveUiSettings(partial),
+    forbidden: () => [app.getPath('userData')],
+    log: (line) => console.log(line),
+  },
+);
+app.on('will-quit', () => fsLibraryIpc.dispose());
+
+// ---------------------------------------------------------------------------
+// Quitting on a signal (Ctrl+C in the terminal ./run.sh was started from, SIGTERM):
+// electron/signal-quit.cjs has the rules. Cmd+Q and closing the window are not
+// touched by any of this.
+// ---------------------------------------------------------------------------
+const UNSAVED_FILES_QUESTION = {
+  type: 'warning',
+  buttons: ['Save All', "Don't Save", 'Cancel'],
+  defaultId: 0,
+  cancelId: 2,
+  message: 'Save changes to your files?',
+  detail: 'Files in the Files section have changes that are not saved. Your changes are lost if you do not save them.',
+};
+const signalQuit = require('./signal-quit.cjs').createSignalQuit({
+  quit: () => app.quit(),
+  exit: (code) => app.exit(code),
+  // (each by the handle this process holds: the backend it started, the Run panel's runs and terminals, the watcher)
+  cleanup: () => {
+    try { if (serverProcess) serverProcess.kill(); } catch { /* gone */ }
+    try { runIpc.dispose(); } catch { /* nothing running */ }
+    try { fsLibraryIpc.dispose(); } catch { /* not watching */ }
+  },
+  askUnsaved: async (signal) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return 'discard';
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    const { response } = await dialog.showMessageBox(mainWindow, { ...UNSAVED_FILES_QUESTION, signal });
+    return ['save', 'discard', 'cancel'][response] || 'cancel';
+  },
+  saveAll: () => new Promise((resolve) => {
+    if (!mainWindow || mainWindow.isDestroyed()) { resolve(false); return; }
+    const limit = setTimeout(() => { ipcMain.removeListener('files:save-all-done', done); resolve(false); }, 15000);
+    const done = (_event, ok) => { clearTimeout(limit); resolve(ok === true); };
+    ipcMain.once('files:save-all-done', done);
+    mainWindow.webContents.send('files:save-all');
+  }),
+  log: (line) => console.error(line),
+});
+// (once the app is ready, not before: Electron installs signal handlers of its own while it starts, after this
+// file has been read - a handler registered here at once would be replaced by them, and theirs quit past the
+// window's question about unsaved files while still asking the blocking one about running programs. Until the
+// app is ready, a signal is Electron's to handle: there is nothing to save or stop yet.)
+app.whenReady().then(() => {
+  for (const name of ['SIGINT', 'SIGTERM']) process.on(name, () => signalQuit.onSignal(name));
+});
+
+// ---------------------------------------------------------------------------
+// The Run panel (Documents > Files): running a file of the Files folder with an
+// interpreter, through the narrow 'run:*' channels of electron/run-ipc.cjs (its
+// header has the trust model). The file is confined to the Files folder by the
+// library itself; the environment is the user's login environment, never the
+// app's own settings (electron/launch-env.cjs).
+// ---------------------------------------------------------------------------
+const runTestMode = !app.isPackaged && launchEnvironment.launchEnv.JACARIUM_RUN_PATH_ONLY === '1';
+const runIpc = require('./run-ipc.cjs').installRunIpc(
+  {
+    ipcMain, dialog, app,
+    windows: () => BrowserWindow.getAllWindows(),
+    windowOf: (event) => BrowserWindow.fromWebContents(event.sender),
+  },
+  {
+    readSettings: () => readUiSettings(uiSettingsPath()),
+    saveSettings: (partial) => saveUiSettings(partial),
+    library: () => fsLibraryIpc.library(),
+    // (development only, for tests - JACARIUM_RUN_PATH_ONLY=1: the PATH the app was started with and nothing else,
+    // so a test's fake interpreters are the only ones found and this machine's are never asked; a small output cap)
+    loginEnv: (options) => (runTestMode
+      ? Promise.resolve({ env: launchEnvironment.cleaned(launchEnvironment.launchEnv), source: 'launch' })
+      : launchEnvironment.resolveLoginEnv(options)),
+    detectOptions: runTestMode ? { commonDirs: [] } : {},
+    // JACARIUM_RUN_SCAN=off: no scan for interpreters at all (the tests that are not about running code)
+    scanEnabled: String(launchEnvironment.launchEnv.JACARIUM_RUN_SCAN || '').toLowerCase() !== 'off',
+    unattendedQuit: () => signalQuit.unattended(),
+    // (code blocks of documents are run from a temporary file of the app's own: electron/run-blocks.cjs)
+    // (development only, for tests - JACARIUM_RUN_TEMP_DIR: a temp folder of the test's own instead)
+    tempDir: !app.isPackaged && launchEnvironment.launchEnv.JACARIUM_RUN_TEMP_DIR && path.isAbsolute(launchEnvironment.launchEnv.JACARIUM_RUN_TEMP_DIR) ? launchEnvironment.launchEnv.JACARIUM_RUN_TEMP_DIR : app.getPath('temp'),
+    managerOptions: !app.isPackaged && Number(launchEnvironment.launchEnv.JACARIUM_RUN_OUTPUT_LIMIT) > 0 ? { limitChars: Number(launchEnvironment.launchEnv.JACARIUM_RUN_OUTPUT_LIMIT) } : {},
+    log: (line) => console.log(line),
+  },
+);
+
 // Start the backend server (Flask in production, Node.js in development)
 function startBackendServer() {
   const isDevelopment = process.env.NODE_ENV === 'development' || !app.isPackaged;
@@ -725,6 +878,21 @@ function createWindow() {
       mainWindow.webContents.openDevTools();
     }
   }
+
+  // The page refuses to unload (closing the window, quitting, reloading) while a file of the Files section has
+  // edits that are not on disk: ask once - Save All / Don't Save / Cancel - instead of losing them or hanging.
+  mainWindow.webContents.on('will-prevent-unload', (event) => {
+    // (a quit asked for by a signal - Ctrl+C in the terminal: the same question, without blocking, so that a
+    // second signal can still be heard; electron/signal-quit.cjs)
+    const fromSignal = signalQuit.onUnsaved();
+    if (fromSignal !== 'normal') { if (fromSignal === 'unload') event.preventDefault(); return; }
+    const choice = dialog.showMessageBoxSync(mainWindow, UNSAVED_FILES_QUESTION);
+    if (choice === 1) { event.preventDefault(); return; }   // (preventDefault here means: unload anyway)
+    if (choice === 0) {
+      ipcMain.once('files:save-all-done', (_e, ok) => { if (ok === true && mainWindow && !mainWindow.isDestroyed()) mainWindow.close(); });
+      mainWindow.webContents.send('files:save-all');
+    }
+  });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -938,21 +1106,25 @@ function createApplicationMenu() {
         // one source of truth across every window. The accelerators come
         // from the registry (Cmd/Ctrl+0, += with a hidden Shift+= twin, +-
         // by default, as Electron assigns to the roles).
+        // (menuZoom: the image of the Files section's viewer while it is the active pane, else the interface)
         {
+          id: 'view-zoom-reset',
           label: 'Actual Size',
           ...accel('app.zoomReset'),
-          click: () => applyZoomFactor(RESET_ZOOM)
+          click: () => menuZoom('reset')
         },
         {
+          id: 'view-zoom-in',
           label: 'Zoom In',
           ...accel('app.zoomIn'),
-          click: () => stepZoomFactor(1)
+          click: () => menuZoom('in')
         },
-        ...aliasItems('app.zoomIn', { label: 'Zoom In', click: () => stepZoomFactor(1) }),
+        ...aliasItems('app.zoomIn', { label: 'Zoom In', click: () => menuZoom('in') }),
         {
+          id: 'view-zoom-out',
           label: 'Zoom Out',
           ...accel('app.zoomOut'),
-          click: () => stepZoomFactor(-1)
+          click: () => menuZoom('out')
         },
         { type: 'separator' },
         { role: 'togglefullscreen' }
@@ -1034,21 +1206,6 @@ function createApplicationMenu() {
 
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
-}
-
-// Linux Chromium lays out classic scrollbars that take horizontal space
-// (~10px for the app's `scrollbar-width: thin`), so every scrollable list -
-// e.g. the Documents sidebar once a category is expanded - lost that strip
-// on its right edge, while macOS overlay scrollbars take none. Opt Linux into
-// Chromium's overlay scrollbars so the hidden-until-hover scrollbar styling
-// in src/index.css behaves the same on every platform. Must run before
-// `ready`; merged with any enable-features already on the command line.
-if (process.platform === 'linux') {
-  const enabledFeatures = app.commandLine.getSwitchValue('enable-features');
-  app.commandLine.appendSwitch(
-    'enable-features',
-    [enabledFeatures, 'OverlayScrollbar'].filter(Boolean).join(',')
-  );
 }
 
 // ---------------------------------------------------------------------------

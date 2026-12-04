@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import ContentShell from './common/ContentShell';
 import { Trello, Copy, Trash } from 'lucide-react';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import useSyncedOpenTabs from '../hooks/useSyncedOpenTabs';
@@ -1550,7 +1551,7 @@ export default function KanbanPage() {
       )}
 
       {/* Main Board Area */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <ContentShell className="flex-1 flex flex-col overflow-hidden">
         {/* Tab Bar (on a phone it is the page header, tabs or not) */}
         {(openTabs.length > 0 || isMobile) && (
           <TabBar
@@ -1820,7 +1821,7 @@ export default function KanbanPage() {
             </div>
           </>
         )}
-      </div>
+      </ContentShell>
 
       {/* Confirmation Modal */}
       <ConfirmationModal

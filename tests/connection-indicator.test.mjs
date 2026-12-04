@@ -1,8 +1,9 @@
 /**
- * Guards the bottom-right connection indicator
+ * Guards the connection indicator
  * (src/components/common/ConnectionIndicator.jsx, pure state in
- * src/utils/connectionState.js) in the shared status corner
- * (src/components/common/StatusCorner.jsx) next to the debug status bar.
+ * src/utils/connectionState.js) in the app's status bar
+ * (src/components/common/AppStatusBar.jsx: one bar along the bottom of every
+ * window, on every page) next to the debug status bar.
  *
  * THE REQUIREMENT: "online" means this client is synchronising with its
  * home server, "offline" means it is not - and the tooltip says why. There
@@ -24,8 +25,10 @@
  *     back to online on 'online';
  *   - a click on the indicator synchronises now (the transport is called);
  *   - pure: pending changes show their count;
- *   - the corner: only StatusCorner is fixed, the indicator is its last
- *     child, the debug bar (toggled live) sits to its left, and nothing in
+ *   - the bar: every window is an AppFrame with the one AppStatusBar, shown
+ *     in the content column's place; the indicator is the last of its indicators, the
+ *     debug bar (toggled live) sits to its left, nothing is left in a
+ *     corner on the desktop, and nothing in
  *     src/ still refers to the removed Offline Mode.
  *
  * Run:  node tests/connection-indicator.test.mjs
@@ -53,12 +56,12 @@ const read = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8');
 
 // ---------- static structure ----------
 const appSrc = read('src/App.jsx');
-const cornerSrc = read('src/components/common/StatusCorner.jsx');
+const cornerSrc = read('src/components/common/AppStatusBar.jsx');
 const barSrc = read('src/components/common/DebugStatusBar.jsx');
 const iconSrc = read('src/components/common/ConnectionIndicator.jsx');
-check('App.jsx mounts StatusCorner in every window branch (9)', (appSrc.match(/<StatusCorner \/>/g) || []).length === 9);
-check('only StatusCorner is position: fixed', /\bfixed\b/.test(cornerSrc) && !/\bfixed\b/.test(barSrc.replace(/\/\/[^\n]*/g, '')) && !/\bfixed\b/.test(iconSrc.replace(/\/\/[^\n]*/g, '')));
-check('StatusCorner mounts ONE connection indicator (no separate sync / offline icons)', /<ConnectionIndicator \/>/.test(cornerSrc) && !/SyncIndicator|OfflineModeIndicator/.test(cornerSrc) && !fs.existsSync(path.join(REPO, 'src/components/common/SyncIndicator.jsx')) && !fs.existsSync(path.join(REPO, 'src/components/common/OfflineModeIndicator.jsx')));
+check('App.jsx: every window branch (9) is an AppFrame, and the frame mounts the one AppStatusBar', (appSrc.match(/<AppFrame>/g) || []).length === 9 && (appSrc.match(/<AppStatusBar \/>/g) || []).length === 1 && !/StatusCorner/.test(appSrc) && !fs.existsSync(path.join(REPO, 'src/components/common/StatusCorner.jsx')));
+check('nothing but the phone\'s badge (in the status bar\'s component) is position: fixed', /\bfixed\b/.test(cornerSrc) && !/\bfixed\b/.test(barSrc.replace(/\/\/[^\n]*/g, '')) && !/\bfixed\b/.test(iconSrc.replace(/\/\/[^\n]*/g, '')));
+check('the status bar mounts ONE connection indicator per layout - the bar, and the phone\'s badge above its navigation bar (no separate sync / offline icons)', (cornerSrc.match(/<ConnectionIndicator\b[^>]*\/>/g) || []).length === 2 && !/SyncIndicator|OfflineModeIndicator/.test(cornerSrc) && !fs.existsSync(path.join(REPO, 'src/components/common/SyncIndicator.jsx')) && !fs.existsSync(path.join(REPO, 'src/components/common/OfflineModeIndicator.jsx')));
 const sweep = [];
 const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) { if (!/whats-new|node_modules|venv|__pycache__|static/.test(p)) walk(p); } else if (/\.(jsx?|mjs|cjs|py)$/.test(e.name) && /Offline Mode|offlineMode|OfflineModeError|isOfflineMode|OFFLINE_MODE/.test(fs.readFileSync(p, 'utf8'))) sweep.push(path.relative(REPO, p)); } };
 for (const dir of ['src', 'electron', 'backend']) if (fs.existsSync(path.join(REPO, dir))) walk(path.join(REPO, dir));
@@ -96,7 +99,8 @@ const WORKDIR = fs.mkdtempSync(path.join(os.tmpdir(), 'connection-indicator-'));
 const ENTRY = path.join(WORKDIR, 'entry.mjs');
 const BUNDLE = path.join(WORKDIR, 'bundle.cjs');
 fs.writeFileSync(ENTRY, `
-  export { default as StatusCorner } from '@worktree/src/components/common/StatusCorner.jsx';
+  export { default as AppStatusBar } from '@worktree/src/components/common/AppStatusBar.jsx';
+  export { default as ContentShell } from '@worktree/src/components/common/ContentShell.jsx';
   export { connectionState } from '@worktree/src/utils/connectionState.js';
   export * as engine from '@worktree/src/sync/syncEngine.js';
   export * as React from 'react';
@@ -117,10 +121,15 @@ await build({
 const realLog = console.log; const realWarn = console.warn; const realError = console.error;
 const quiet = () => { console.log = () => {}; console.warn = () => {}; console.error = () => {}; };
 const loud = () => { console.log = realLog; console.warn = realWarn; console.error = realError; };
-const { StatusCorner, connectionState, engine, React, createRoot, act } = req(BUNDLE);
+const { AppStatusBar, ContentShell, connectionState, engine, React, createRoot, act } = req(BUNDLE);
+// A window as the app builds it: a page's content column (a ContentShell, which ends with the status bar's
+// place) and the one status bar, which moves itself into that place.
+const StatusCorner = () => React.createElement(React.Fragment, null, React.createElement(ContentShell, { className: 'flex flex-col', 'data-testid': 'content-column' }, React.createElement('div', null, 'page content')), React.createElement(AppStatusBar));
 
 const flush = (ms = 30) => act(async () => { await sleep(ms); });
-const corner = () => document.querySelector('[data-testid="status-corner"]');
+// (the indicators' place: the right end of the app's status bar)
+const corner = () => document.querySelector('[data-testid="app-status-bar"] [data-testid="status-bar-indicators"]');
+const statusBar = () => document.querySelector('[data-testid="app-status-bar"]');
 const icon = () => document.querySelector('[data-testid="connection-indicator"]');
 const state = () => icon()?.getAttribute('data-state');
 const reason = () => icon()?.getAttribute('data-reason');
@@ -154,11 +163,11 @@ try {
   await flush();
 
   // ---- 1. desktop, not linked ----
-  check('1. corner rendered with the indicator as its last child', Boolean(corner()) && corner()?.lastElementChild === icon());
+  check('1. the status bar rendered with the indicator as the last of its indicators', Boolean(corner()) && corner()?.lastElementChild === icon());
   check('1. desktop without a link: offline / not-linked, naming Settings > General > Home server', state() === 'offline' && reason() === 'not-linked' && /Not linked to a home server/.test(title()) && /Settings > General > Home server/.test(title()), `${state()} ${reason()} ${title()}`);
   check('1. ...a plain status (nothing to click), icon-only with the tooltip as aria-label', icon()?.tagName === 'DIV' && icon()?.getAttribute('role') === 'status' && icon()?.getAttribute('aria-label') === title() && Boolean(icon()?.querySelector('svg')) && (icon()?.textContent || '').trim() === '');
   check('1. ...changes are kept on this device', /kept on this device/.test(title()));
-  check('1. the container is pointer-events-none and the indicator opts back in', /pointer-events-none/.test(corner()?.className || '') && /pointer-events-auto/.test(icon()?.className || ''));
+  check('1. the bar is a labelled region in the content column\'s place (its last row), not fixed; nothing is rendered in a corner', statusBar()?.getAttribute('role') === 'region' && statusBar()?.getAttribute('aria-label') === 'Status bar' && !/\bfixed\b/.test(statusBar().className) && !!statusBar().closest('[data-testid="status-bar-place"]') && document.querySelector('[data-testid="content-column"]').lastElementChild === document.querySelector('[data-testid="status-bar-place"]') && !document.querySelector('[data-testid="status-corner"]') && document.querySelectorAll('[data-testid="connection-indicator"]').length === 1);
   check('1. the indicator does not position itself', !/\bfixed\b|bottom-|right-/.test(icon()?.className || ''));
 
   // ---- 2. browser, signed out ----

@@ -53,14 +53,15 @@ const TABS_DIR = path.join(REPO, 'backend', 'templates', 'tabs');
   check('the code viewer colours highlight.js tokens from the theme tokens (no highlight.js stylesheet)', /\.ui-code-view \.hljs-attr \{ color: var\(--link/.test(css) && !/highlight\.js\/styles/.test(read('src/components/DiagnosticsPage.jsx')));
   check('_ui.html has the detail_page() macro with the bar, the title, the findings slot and the body', /macro detail_page\(id, back='Back'\)/.test(read('backend/templates/tabs/_ui.html')) && /data-detail-back/.test(read('backend/templates/tabs/_ui.html')) && /ui-detail-findings/.test(read('backend/templates/tabs/_ui.html')));
   check('_detail.html carries the shared sections (conditions, events, containers, ownership, code, page)', /window\.k8sDetail = \{ page: page, ownerLink: ownerLink/.test(read('backend/templates/tabs/_detail.html')));
-  const DETAIL_TEMPLATES = ['mustgather_pod', 'mustgather_nodes', 'mustgather_deployment', 'mustgather_events', 'mustgather_daemonset', 'mustgather_statefulset', 'mustgather_replicaset', 'mustgather_pdb', 'mustgather_mcp', 'mustgather_csr', 'mustgather_tls_secrets', 'mustgather_alerts', 'mustgather_system'];
+  const DETAIL_TEMPLATES = ['mustgather_pod', 'mustgather_nodes', 'mustgather_deployment', 'mustgather_events', 'mustgather_daemonset', 'mustgather_statefulset', 'mustgather_replicaset', 'mustgather_pdb', 'mustgather_mcp', 'mustgather_csr', 'mustgather_tls_secrets', 'mustgather_alerts', 'mustgather_system', 'mustgather_configmap', 'mustgather_secret'];
   const wrong = [];
   for (const t of DETAIL_TEMPLATES) {
     const src = fs.readFileSync(path.join(TABS_DIR, t + '.html'), 'utf8');
     if (!/\{% import "tabs\/_detail\.html" as detail %\}/.test(src)) wrong.push(t + ': no _detail import');
     if (!/ui\.detail_page\('/.test(src)) wrong.push(t + ': no detail_page()');
     if (!/detail\.k8s_detail_script\(\)/.test(src)) wrong.push(t + ': no shared script');
-    if (!/D\.register\(/.test(src) && !/diagDetail\.register\(/.test(src)) wrong.push(t + ': no diagDetail.register');
+    // k8sDetail.keyed registers for the pages of keyed values (Config Map, Secret)
+    if (!/D\.register\(/.test(src) && !/diagDetail\.register\(/.test(src) && !/K\.keyed\(\{/.test(src)) wrong.push(t + ': no diagDetail.register');
     if (!/data-detail/.test(src)) wrong.push(t + ': rows without data-detail');
   }
   check(`every must-gather detail page (${DETAIL_TEMPLATES.length}) is on the shared component`, wrong.length === 0, wrong.join(', '));

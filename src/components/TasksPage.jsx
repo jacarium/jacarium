@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import ContentShell from './common/ContentShell';
 import { CheckCircle, Circle, Plus, RefreshCw, Search, X, Database, AlertCircle, Download, Trash2, Play, Clock, Check, Filter, ChevronRight, BarChart3 } from 'lucide-react';
 import { useNotifications } from '../contexts/NotificationContext';
 import { useYjsTasks } from '../hooks/useYjsTasks';
@@ -1175,7 +1176,7 @@ export default function TasksPage() {
       )}
 
       {/* Main Task Area */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <ContentShell className="flex-1 flex flex-col overflow-hidden">
         {/* Tab Bar (on a phone it is the page header, tabs or not) */}
         {(openTabs.length > 0 || isMobile) && (
           <TabBar
@@ -1864,7 +1865,7 @@ export default function TasksPage() {
           />
         )}
 
-      </div>
+      </ContentShell>
     </div>
   );
 }

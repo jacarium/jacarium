@@ -26,8 +26,15 @@
  * KeyboardLayoutMap).
  *
  * Scopes, innermost first: 'editor' (the document editor's surface has
- * focus), 'workflow-canvas' (the workflow page, focus not in a field),
+ * focus), 'terminal' (a terminal of the Run panel has focus),
+ * 'workflow-canvas' (the workflow page, focus not in a field),
  * 'page:documents' / 'page:search' (that page is shown), 'global'.
+ *
+ * While a terminal has the focus the keys belong to the program in it
+ * (Ctrl+K, Ctrl+R, Ctrl+S ... are the shell's): only the 'terminal'
+ * actions, the actions marked `inTerminal` and - on a Mac, where the
+ * shell never sees Command - the Command chords are dispatched there
+ * (allowedInTerminal below; src/shortcuts/useShortcut.js applies it).
  *
  * Owner: 'renderer' - a window keydown handler fires it; 'menu' - the
  * desktop application menu's accelerator fires it (the renderer handles it
@@ -48,6 +55,7 @@ export const GROUPS = [
   { id: 'jql', label: 'JQL' },
   { id: 'panels', label: 'Panels' },
   { id: 'reading', label: 'Reading' },
+  { id: 'terminal', label: 'Terminal' },
 ];
 
 export const SCOPES = {
@@ -56,9 +64,10 @@ export const SCOPES = {
   'workflow-canvas': 'On the workflow canvas',
   'page:documents': 'On the Documents page',
   'page:search': 'On the JQL Search page',
+  terminal: 'When a terminal has focus',
 };
 
-const SCOPE_PRIORITY = { editor: 0, 'workflow-canvas': 1, 'page:documents': 2, 'page:search': 2, global: 3 };
+const SCOPE_PRIORITY = { editor: 0, terminal: 0, 'workflow-canvas': 1, 'page:documents': 2, 'page:search': 2, global: 3 };
 
 const PAGES = [
   ['documents', 'Documents'], ['calendars', 'Calendars'], ['kanban', 'Kanban'], ['tasks', 'Tasks'],
@@ -71,6 +80,9 @@ export const ACTIONS = [
   // --- App ---
   { id: 'app.palette', label: 'Command palette', group: 'app', scope: 'global', owner: 'renderer', defaults: same('Mod+KeyK') },
   { id: 'app.findInFiles', label: 'Find in files', group: 'app', scope: 'page:documents', owner: 'renderer', defaults: same('Mod+Shift+KeyF') },
+  // the Run panel under the Documents page's content (desktop only). Control+` as in editors: on a Mac that is the
+  // Control key (Command+` cycles the app's windows there), elsewhere Mod is Control
+  { id: 'app.runPanel', label: 'Show / hide the Run panel', group: 'app', scope: 'page:documents', owner: 'renderer', desktopOnly: true, inTerminal: true, defaults: { mac: 'Ctrl+Backquote', other: 'Mod+Backquote' } },
   { id: 'app.settings', label: 'Open Settings', group: 'app', scope: 'global', owner: 'menu', desktopOnly: true, defaults: same('Mod+Comma') },
   { id: 'app.toggleSidebar', label: 'Toggle sidebar', group: 'app', scope: 'global', owner: 'menu', desktopOnly: true, defaults: same('Mod+KeyB') },
   { id: 'app.zoomIn', label: 'Zoom in', group: 'app', scope: 'global', owner: 'menu', desktopOnly: true, defaults: same('Mod+Equal'), aliases: same(['Mod+Shift+Equal']) },
@@ -82,6 +94,14 @@ export const ACTIONS = [
   // --- Pages (unassigned by default: the former Ctrl/Cmd+Shift+<letter> chords collided with copy in Linux terminals) ---
   ...PAGES.map(([page, label]) => ({ id: `page.${page}`, label: `Open ${label}`, group: 'pages', scope: 'global', owner: 'menu', page, defaults: same(null) })),
   // --- Editor ---
+  { id: 'editor.save', label: 'Save', group: 'editor', scope: 'page:documents', owner: 'renderer', defaults: same('Mod+KeyS') },
+  { id: 'editor.saveAll', label: 'Save all', group: 'editor', scope: 'page:documents', owner: 'renderer', defaults: same('Mod+Alt+KeyS') },
+  // run the active file of the Files section with its interpreter (the desktop app only: a browser runs nothing).
+  // F5 is what editors use and is free in the app; Mod+Alt+R is the chord for keyboards whose F keys are media keys
+  { id: 'editor.runFile', label: 'Run file', group: 'editor', scope: 'page:documents', owner: 'renderer', desktopOnly: true, defaults: same('Mod+Alt+KeyR'), aliases: same(['F5']) },
+  // run the fenced code block the caret is in, in a Markdown document (the desktop app only; it is asked about first
+  // when the document's trust says so). Mod+Alt+Enter: free of the OS lists and of the editor's own keys
+  { id: 'editor.runBlock', label: 'Run the code block at the caret', group: 'editor', scope: 'editor', owner: 'renderer', desktopOnly: true, defaults: same('Mod+Alt+Enter') },
   { id: 'editor.find', label: 'Find in document', group: 'editor', scope: 'editor', owner: 'renderer', defaults: same('Mod+KeyF') },
   { id: 'editor.replace', label: 'Find and replace', group: 'editor', scope: 'editor', owner: 'renderer', defaults: same(null) },
   { id: 'editor.bold', label: 'Bold', group: 'editor', scope: 'editor', owner: 'renderer', defaults: same(null) },
@@ -131,7 +151,17 @@ export const ACTIONS = [
 ];
 
 /** Former action ids: a stored override under one of these is kept under the new id. */
+// (the terminal's actions are appended to ACTIONS just below, so the lists above keep their order)
 export const RENAMED_ACTIONS = { 'panel.aiChatRight': 'panel.aiChat', 'panel.quickNotesRight': 'panel.quickNotes', 'panel.teamChatRight': 'panel.teamChat' };
+
+// --- Terminal (the Run panel's Terminal tab; the desktop app only) ---
+// On a Mac, Command+C / V are the system's and reach the terminal through the Edit menu. Elsewhere Control+C is
+// the program's interrupt, so copy and paste are Control+Shift+C / V, as terminals have them.
+ACTIONS.push(
+  { id: 'terminal.new', label: 'New terminal', group: 'terminal', scope: 'page:documents', owner: 'renderer', desktopOnly: true, inTerminal: true, defaults: { mac: 'Ctrl+Shift+Backquote', other: 'Mod+Shift+Backquote' } },
+  { id: 'terminal.copy', label: 'Copy the selection', group: 'terminal', scope: 'terminal', owner: 'renderer', desktopOnly: true, defaults: { mac: null, other: 'Mod+Shift+KeyC' } },
+  { id: 'terminal.paste', label: 'Paste', group: 'terminal', scope: 'terminal', owner: 'renderer', desktopOnly: true, defaults: { mac: null, other: 'Mod+Shift+KeyV' } },
+);
 
 const BY_ID = Object.fromEntries(ACTIONS.map((a) => [a.id, a]));
 
@@ -334,7 +364,17 @@ export function scopePriority(scope) {
 export function scopesOverlap(a, b) {
   if (a === b || a === 'global' || b === 'global') return true;
   const pair = [a, b].sort().join('|');
-  return pair === 'editor|page:documents';
+  // (the editor and the Run panel's terminals live on the Documents page)
+  return pair === 'editor|page:documents' || pair === 'page:documents|terminal';
+}
+
+/**
+ * May this action fire while a terminal has the focus? Its own actions and the ones marked `inTerminal`
+ * always; on a Mac also any chord with Command (the program in the terminal never receives those).
+ */
+export function allowedInTerminal(action, chord, platform) {
+  if (action.scope === 'terminal' || action.inTerminal === true) return true;
+  return platform === 'mac' && /(^|\+)Mod(\+|$)/.test(String(chord || ''));
 }
 
 /**
@@ -390,6 +430,8 @@ const LINUX_HABITS = { 'Mod+Shift+KeyC': 'copy in Linux terminals', 'Mod+Shift+K
  * conflictId }: 'block' cannot be used, 'conflict' can replace the other
  * action's binding, 'warn' is allowed with the message shown.
  */
+const terminalOnly = (a, b) => a.scope === 'terminal' && b.scope !== 'terminal' && b.inTerminal !== true;
+
 export function validateChord(chord, { actionId, os, build, bindings }) {
   const action = actionById(actionId);
   const platform = platformOf(os);
@@ -412,6 +454,8 @@ export function validateChord(chord, { actionId, os, build, bindings }) {
     // a menu accelerator fires whatever has focus; a fixed role cannot move
     const menuWide = build === 'desktop' && other.owner === 'menu';
     if (!menuWide && !scopesOverlap(action.scope, other.scope)) continue;
+    // a terminal's own action and an action that is never dispatched while a terminal has the focus cannot meet
+    if (!menuWide && (terminalOnly(action, other) || terminalOnly(other, action))) continue;
     if (!isRebindable(other) || aliasesOf(other, platform).includes(chord)) {
       return { ok: false, level: 'block', message: `${formatChord(chord, { mac: os === 'mac' })} is ${other.label} and cannot be changed.`, conflictId: other.id };
     }

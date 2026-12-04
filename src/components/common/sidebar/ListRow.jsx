@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { useDragUnlessEditing } from '../../../hooks/useDragUnlessEditing';
+import { useLongPress } from '../../../hooks/useLongPress';
 
 /**
  * The sidebar list row every page uses (Documents and Kanban through
@@ -17,12 +18,16 @@ import { useDragUnlessEditing } from '../../../hooks/useDragUnlessEditing';
  * text instead of dragging the row (src/hooks/useDragUnlessEditing.js: the
  * `draggable` attribute itself goes off, which Safari needs). Every list
  * built on this row gets that; a row that is not draggable is untouched.
+ *
+ * `onLongPress` (a finger held on the row, src/hooks/useLongPress.js): the phone's way to start selecting
+ * several rows. A row without it is untouched.
  */
-export function ListRow({ as: Tag = 'div', className = '', children, draggable, ...props }) {
+export function ListRow({ as: Tag = 'div', className = '', children, draggable, onLongPress, ...props }) {
   const drag = useDragUnlessEditing(draggable);
+  const press = useLongPress(onLongPress);
   // (the handlers only when the row can be dragged at all)
   const guard = draggable ? drag.handlers : null;
-  return <Tag className={`sc-row rounded-none ${className}`} draggable={draggable === undefined ? undefined : drag.draggable} {...props} {...guard}>{children}</Tag>;
+  return <Tag className={`sc-row rounded-none ${className}`} draggable={draggable === undefined ? undefined : drag.draggable} {...props} {...(onLongPress ? press : null)} {...guard}>{children}</Tag>;
 }
 
 /** ItemList's default row classes for a row drawn outside ItemList, by state. */

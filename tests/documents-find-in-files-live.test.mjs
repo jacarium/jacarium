@@ -216,9 +216,11 @@ async function main() {
     const sidebarCategories = () => app.evaluate(`Array.from(document.querySelectorAll('[data-document-list] button[title="Expand"], [data-document-list] button[title="Collapse"]')).map((b) => b.parentElement.textContent.trim().replace(/\\d+$/, '').trim())`);
     let dd = await dropdown();
     check('a category dropdown sits under the search input, left-aligned and compact', dd && dd.belowInput && dd.leftAligned && dd.height <= 28, JSON.stringify(dd));
-    check('opened from the hamburger menu it is preset to "All categories"', dd && dd.value === '' && dd.options[0] === 'All categories');
+    check('opened from the hamburger menu it is preset to Everywhere', dd && dd.value === '' && dd.options[0] === 'Everywhere');
+    const scopeGroups = await app.evaluate(`Array.from(document.querySelectorAll('[data-find-category] optgroup')).map((g) => g.label + ':' + Array.from(g.querySelectorAll('option')).map((o) => o.textContent).slice(0, 1).join())`);
+    check('the Documents group starts with All Documents; with no Files folder there is no Files group', JSON.stringify(scopeGroups) === JSON.stringify(['Documents:All Documents']) && dd.options[1] === 'All Documents', JSON.stringify(scopeGroups));
     const sideCats = await sidebarCategories();
-    check('its entries are "All categories" + the sidebar\'s categories (same names, same order)', dd && dd.options.slice(1).join('|') === sideCats.join('|') && sideCats.length >= 1, `${JSON.stringify(dd && dd.options)} vs sidebar ${JSON.stringify(sideCats)}`);
+    check('its entries are Everywhere, All Documents + the sidebar\'s categories (same names, same order)', dd && dd.options.slice(2).join('|') === sideCats.join('|') && sideCats.length >= 1, `${JSON.stringify(dd && dd.options)} vs sidebar ${JSON.stringify(sideCats)}`);
     checkRatio('light', 'empty state', await measure(app, '[data-find-empty]'));
     await app.send('Input.insertText', { text: 'needle-alpha' });
     const got = await app.waitFor(`document.querySelectorAll('[data-result-index]').length === 4`, 15000);
@@ -358,7 +360,7 @@ async function main() {
     await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F', code: 'KeyF', windowsVirtualKeyCode: 70, modifiers: MOD_SHIFT });
     await sleep(400);
     dd = await dropdown();
-    check('Ctrl+Shift+F presets "All categories"', dd && dd.value === '');
+    check('Ctrl+Shift+F presets Everywhere', dd && dd.value === '');
     await app.send('Input.insertText', { text: 'needle-alpha' });
     await app.waitFor(`document.querySelectorAll('[data-result-index]').length === 4`, 15000);
     const firstCategory = sideCats[0];
@@ -368,7 +370,7 @@ async function main() {
     check(`picking "${firstCategory}" in the dropdown re-runs the search on the current query (all three documents live there)`, dd && dd.value === firstCategory && (await summaryText(app)) === '4 matches in 3 files' && (await rowCount(app)) === 4, `${dd && dd.value}: ${await summaryText(app)}`);
     await app.evaluate(`(() => { const s = document.querySelector('[data-find-category]'); s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await sleep(600);
-    check('back to "All categories" keeps the 4 matches', (await summaryText(app)) === '4 matches in 3 files');
+    check('back to Everywhere keeps the 4 matches', (await summaryText(app)) === '4 matches in 3 files');
     // React flushes the key's state update after the event, so read the row on the next frame
     const inputStillWorks = await app.evaluate(`(async () => { const i = document.querySelector('input[aria-label="Find in files"]'); i.focus(); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50))); const row = document.querySelector('[data-result-index="1"]'); return row ? row.getAttribute('aria-selected') : 'no row'; })()`);
     check('keyboard navigation from the input still works with the dropdown present', inputStillWorks === 'true');

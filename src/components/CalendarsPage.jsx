@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import ContentShell from './common/ContentShell';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import useSyncedOpenTabs from '../hooks/useSyncedOpenTabs';
 import { db as database } from '../db/database';
@@ -906,7 +907,7 @@ export default function CalendarsPage() {
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <ContentShell className="flex-1 flex flex-col overflow-hidden">
         {/* Tab Bar (on a phone: the page header naming the open calendar) */}
         {isMobile ? (
           <MobilePageHeader title={calendars.find((c) => c.id === activeCalendarTab)?.summary || 'Calendars'} subtitle="Calendars" />
@@ -977,7 +978,7 @@ export default function CalendarsPage() {
             <CalendarConnectState state={connectionState} onConnect={handleAuthenticate} connecting={connecting} />
           </div>
         )}
-      </div>
+      </ContentShell>
 
       {/* Calendar Event Modal */}
       {showEventModal && (

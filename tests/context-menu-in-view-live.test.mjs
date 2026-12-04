@@ -63,14 +63,17 @@ await context.addInitScript(() => {
 });
 // the desktop bridge's spelling part, installed once the app has booted as a browser (the boot calls the real bridge
 // without guards): the editor subscribes when it mounts, the test reports a word, "Add to dictionary" is recorded;
-// anything else asked of the bridge is a stub answering undefined
+// anything else asked of the bridge is a stub answering undefined - a function, and a namespace of such functions
+// too (the preload's `run`, `terminal`, `fsLibrary`... are objects: the Run panel under the Documents page calls
+// electronAPI.run.onEvent as soon as it sees electronAPI.run, and a bare function there broke the whole page)
 const fakeBridge = () => page.evaluate(() => {
   window.__spellAdded = [];
   const base = {
     onEditorContextMenu: (cb) => { window.__editorContextMenu = cb; return () => { window.__editorContextMenu = null; }; },
     spellcheck: { addWord: async (word) => { window.__spellAdded.push(word); return { ok: true }; } },
   };
-  window.electronAPI = new Proxy(base, { get: (t, k) => (k in t ? t[k] : (typeof k === 'string' ? () => Promise.resolve(undefined) : undefined)) });
+  const stub = new Proxy(() => Promise.resolve(undefined), { get: (t, k) => (k in t ? t[k] : (typeof k === 'string' && k !== 'then' ? stub : undefined)) });
+  window.electronAPI = new Proxy(base, { get: (t, k) => (k in t ? t[k] : (typeof k === 'string' ? stub : undefined)) });
 });
 await context.route('**/api/**', (r) => r.fulfill({ status: 404, json: { error: 'no backend in this test' } }));
 await context.route('**/socket.io/**', (r) => r.abort());

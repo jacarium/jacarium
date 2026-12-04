@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, Suspense } from 'react';
+import ContentShell from './common/ContentShell';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { usePopupPosition } from '../hooks/usePopupPosition.js';
 import useSyncedOpenTabs from '../hooks/useSyncedOpenTabs';
@@ -239,7 +240,7 @@ export default function ToolsPage() {
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <ContentShell className="flex-1 flex flex-col overflow-hidden">
         {/* Tab Bar (on a phone: the shared TabBar, which there is the page
             header naming the open tool with the "N open" menu - the open
             tools listed, the active one marked, each closable - as on the
@@ -294,7 +295,7 @@ export default function ToolsPage() {
             </div>
           </div>
         )}
-      </div>
+      </ContentShell>
 
       {/* Tab Context Menu */}
       {showTabContextMenu && (

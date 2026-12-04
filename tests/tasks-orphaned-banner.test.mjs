@@ -82,9 +82,9 @@ async function waitFor(fn, timeout = 8000) {
 report('\n--- 0. source: shared NoticeBanner ---');
 const editorSrc = fs.readFileSync(path.join(REPO, 'src/components/features/documents/DocumentEditor.jsx'), 'utf8');
 const tasksSrc = fs.readFileSync(path.join(REPO, 'src/components/TasksPage.jsx'), 'utf8');
-check('DocumentEditor renders its four notices (offline, read-only, server copy, sync) through NoticeBanner (no copied strip markup left)',
+check('DocumentEditor renders its five notices (offline, read-only, server copy, a file changed outside, sync) through NoticeBanner (no copied strip markup left)',
   /import NoticeBanner, \{ NoticeBannerAction \} from '\.\.\/\.\.\/common\/NoticeBanner'/.test(editorSrc) &&
-  (editorSrc.match(/<NoticeBanner /g) || []).length === 4 &&
+  (editorSrc.match(/<NoticeBanner /g) || []).length === 5 &&
   !/px-4 py-2 bg-(purple|orange|amber)-50 dark:bg-\1-900\/20 text-\1-700/.test(editorSrc));
 check('TasksPage renders the orphan banner through the same NoticeBanner + NoticeBannerAction',
   /import NoticeBanner, \{ NoticeBannerAction \} from '\.\/common\/NoticeBanner'/.test(tasksSrc) &&

@@ -24,6 +24,7 @@
  * a GUI app.
  */
 import { spawn, execFileSync } from 'node:child_process';
+import net from 'node:net';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -35,6 +36,19 @@ import { productionBuild } from './live-documents-app.mjs';
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const VITE_PORT = 5173;
+
+/** A port nobody listens on, from `base` upwards (so a test's own dev server is never somebody else's). */
+async function freePort(base) {
+  for (let port = base; port < base + 50; port++) {
+    const free = await new Promise((resolve) => {
+      const probe = net.createServer();
+      probe.once('error', () => resolve(false));
+      probe.listen(port, '127.0.0.1', () => probe.close(() => resolve(true)));
+    });
+    if (free) return port;
+  }
+  return null;
+}
 
 const stop = (child) => new Promise((resolve) => {
   if (!child || child.exitCode !== null || child.signalCode) return resolve();
@@ -79,20 +93,28 @@ async function ensurePlaywright() {
  *   close: () => Promise<void>,
  * }>}
  */
-export async function launchElectronApp({ profilePrefix = 'electron-test-', args = [], env = {}, expectWindow = null, userDataDir: preparedUserDataDir = null } = {}) {
+export async function launchElectronApp({ profilePrefix = 'electron-test-', args = [], env = {}, expectWindow = null, userDataDir: preparedUserDataDir = null, ownPort = process.env.JACARIUM_TEST_OWN_PORT || null } = {}) {
   if (process.env.SKIP_ELECTRON_TESTS) {
     return { skip: 'SKIP_ELECTRON_TESTS is set - not launching the Electron app.' };
   }
   const electron = await ensurePlaywright();
   if (!electron) return { skip: 'playwright-core is not available (npm install --no-save playwright-core failed) - Electron test skipped.' };
 
-  const url = `http://localhost:${VITE_PORT}/`;
+  // (JACARIUM_TEST_OWN_PORT=<base port> gives every test of a run its own dev server without the test asking:
+  // for a run beside another checkout's suite, which holds :5173)
+  // `ownPort` (a base port): the test gets a dev server of ITS OWN on the first free port from there - never one
+  // that is already running (it may be another checkout's, serving another tree, and it may stop mid-test) -
+  // and the app is told the port (JACARIUM_DEV_SERVER_PORT, honoured in development only).
+  const port = ownPort ? await freePort(Number(ownPort)) : VITE_PORT;
+  if (!port) return { skip: `no free port from ${ownPort} - Electron test skipped.` };
+  if (ownPort) env = { ...env, JACARIUM_DEV_SERVER_PORT: String(port) };
+  const url = `http://localhost:${port}/`;
   // A dev server already running on :5173 (a developer's `npm run dev`, or
   // one started by hand to read its output while debugging) is reused and
   // left running; otherwise one is started here and stopped on close().
   let vite = null;
   let ready = false;
-  try { ready = (await fetch(url)).ok; } catch { /* not running */ }
+  if (!ownPort) { try { ready = (await fetch(url)).ok; } catch { /* not running */ } }
   if (!ready) {
     // (dies with this process however it ends - tests/helpers/reap.mjs; the
     // Electron app itself is Playwright's child, which it kills likewise)
@@ -102,8 +124,8 @@ export async function launchElectronApp({ profilePrefix = 'electron-test-', args
     // the browser tests; the app's main process only knows the port.
     const build = process.env.LIVE_BUILD || 'dev';
     const viteArgs = build === 'production'
-      ? ['preview', '--outDir', await productionBuild(), '--port', String(VITE_PORT), '--strictPort']
-      : ['--port', String(VITE_PORT), '--strictPort'];
+      ? ['preview', '--outDir', await productionBuild(), '--port', String(port), '--strictPort']
+      : ['--port', String(port), '--strictPort'];
     vite = reapOnExit(spawn(process.execPath, [path.join(REPO, 'node_modules', 'vite', 'bin', 'vite.js'), ...viteArgs], { cwd: REPO, stdio: 'ignore' }));
     for (let i = 0; i < 240 && !ready; i++) {
       try { ready = (await fetch(url)).ok; } catch { await sleep(250); }
@@ -111,7 +133,7 @@ export async function launchElectronApp({ profilePrefix = 'electron-test-', args
   }
   if (!ready) {
     await stop(vite);
-    return { skip: `Vite dev server did not come up on :${VITE_PORT} (port in use?) - Electron test skipped.` };
+    return { skip: `Vite dev server did not come up on :${port} (port in use?) - Electron test skipped.` };
   }
 
   const userDataDir = preparedUserDataDir || mkdtempSync(path.join(tmpdir(), profilePrefix));

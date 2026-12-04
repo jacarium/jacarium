@@ -20,8 +20,8 @@
  *
  * The wordmark next to it is plain text in the brand font: <BrandWordmark />.
  *
- * Seasonal decorations (src/brand/seasonal/: the pumpkin, the Santa hat, the
- * New Year fireworks, the 4 May light sword, each with its dates):
+ * Seasonal decorations (src/brand/seasonal/: the pumpkin, the New Year
+ * fireworks, the 4 May light sword, each with its dates):
  * `seasonal` lets the mark follow the date (the top-left logo and
  * Settings > About do); `decoration` names
  * one outright ('pumpkin', ..., or 'none') for a static render or a test.

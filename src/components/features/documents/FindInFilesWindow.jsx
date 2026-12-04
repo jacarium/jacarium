@@ -4,7 +4,9 @@ import FloatingWindow from '../../common/FloatingWindow';
 import VerticalResizableDivider from '../../VerticalResizableDivider';
 import { useLocalStorage } from '../../../hooks/useLocalStorage';
 import { getDocuments } from '../../../utils/documents';
+import { middleEllipsis } from '../../../utils/middleEllipsis';
 import {
+  resolveFilesScope, ALL_DOCUMENTS_SCOPE, scopeLabel,
   buildMatcher,
   searchDocumentsAsync,
   formatSummary,
@@ -42,6 +44,11 @@ export const PREVIEW_SPLIT_KEY = 'findInFilesSplit';
  *   only its ids/updatedAt are read, to reload content when something changed
  * @param {function} onClose
  * @param {function} onOpenDocument - (docId, line, range) => void
+ * @param {string[]|null} [fileFolders] - the Files section is shown: the TOP-LEVEL folders of its folder. The
+ *   dropdown then has a "Files" group - All Files and one entry per top-level folder (a folder's scope covers
+ *   everything nested in it); nested folders and files are not listed, and a scope that points at one falls back
+ *   to its top-level folder, or to All Files (resolveFilesScope)
+ * @param {string} [filesRoot] - the scope of all Files ('Files'); a folder's is `${filesRoot}/<folder>`
  * @param {function} [loadDocuments] - async () => documents WITH content
  *   (defaults to getDocuments(); injectable for tests)
  */
@@ -54,6 +61,8 @@ export default function FindInFilesWindow({
   onClose,
   onOpenDocument,
   loadDocuments = getDocuments,
+  fileFolders = null,
+  filesRoot = 'Files',
 }) {
   const [query, setQuery] = useState('');
   const [options, setOptions] = useLocalStorage('findInFilesOptions', { matchCase: false, wholeWord: false, regex: false });
@@ -122,15 +131,17 @@ export default function FindInFilesWindow({
 
   // Debounced search over the loaded content; the result is tagged with the
   // key of the inputs it answers so a stale answer is never shown
-  const scopeCategory = scope?.category || null;
+  const scopeCategory = fileFolders ? resolveFilesScope(scope?.category || null, fileFolders, filesRoot) : (scope?.category || null);
+  const isFilesScope = !!fileFolders && !!scopeCategory && (scopeCategory === filesRoot || scopeCategory.startsWith(`${filesRoot}/`));
+  const fileFolderOptions = useMemo(() => (fileFolders ? [...new Set(fileFolders)].sort((a, b) => a.localeCompare(b)) : []), [fileFolders]);
   // Dropdown entries: the sidebar's categories in the sidebar's order
   // (CategoryList sorts them with localeCompare), plus the preset category
   // should it not be listed (a document-less category from another source)
   const categoryOptions = useMemo(() => {
     const names = new Set((categories || []).filter((c) => typeof c === 'string' && c));
-    if (scopeCategory) names.add(scopeCategory);
+    if (scopeCategory && !isFilesScope && scopeCategory !== ALL_DOCUMENTS_SCOPE) names.add(scopeCategory);
     return [...names].sort((a, b) => a.localeCompare(b));
-  }, [categories, scopeCategory]);
+  }, [categories, scopeCategory, isFilesScope]);
   const searchKey = `${loaded.signature}|${scopeCategory || ''}|${options.matchCase ? 1 : 0}${options.wholeWord ? 1 : 0}${options.regex ? 1 : 0}|${query}`;
   useEffect(() => {
     if (!open || !query || !docs || !matcherState.matcher) return undefined;
@@ -285,21 +296,35 @@ export default function FindInFilesWindow({
               </OptionToggle>
             </div>
           </div>
-          {/* Category scope, preset by the opener (category context menu ->
-              that category, everything else -> All categories) */}
+          {/* The scope, preset by the opener (a category's or a folder's context menu -> that one; everything
+              else -> Everywhere) */}
           <div className="mt-1.5 flex items-center gap-2">
             <select
               value={scopeCategory || ''}
               onChange={(e) => onScopeChange && onScopeChange(e.target.value ? { category: e.target.value } : null)}
-              aria-label="Category"
+              aria-label="Search in"
               title="Search in"
               data-find-category="true"
               className="max-w-[260px] px-2 py-1 text-xs rounded-sm border border-os-input-border bg-os-input-bg text-os-text-primary outline-hidden focus:border-os-blue focus:ring-1 focus:ring-os-blue"
             >
-              <option value="">All categories</option>
-              {categoryOptions.map((name) => (
-                <option key={name} value={name}>{name}</option>
-              ))}
+              {/* Everywhere (the default): Documents and Files. Then one group per library, built alike: the whole
+                  library first ("All Documents" / "All Files"), then its categories / its top-level folders. */}
+              <option value="">Everywhere</option>
+              <optgroup label="Documents" data-find-documents-group="true">
+                <option value={ALL_DOCUMENTS_SCOPE}>All Documents</option>
+                {categoryOptions.map((name) => (
+                  <option key={name} value={name} title={name}>{middleEllipsis(name, 36)}</option>
+                ))}
+              </optgroup>
+              {/* Files: the whole folder, and its top-level folders only (each covers what is nested in it) */}
+              {fileFolders && (
+                <optgroup label="Files" data-find-files-group="true">
+                  <option value={filesRoot}>All Files</option>
+                  {fileFolderOptions.map((name) => (
+                    <option key={name} value={`${filesRoot}/${name}`} title={name}>{middleEllipsis(name, 36)}</option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </div>
           {error && (
@@ -330,7 +355,7 @@ export default function FindInFilesWindow({
                 ) : error ? null : loading || searching ? (
                   <EmptyState>Searching...</EmptyState>
                 ) : results.length === 0 ? (
-                  <EmptyState>No matches{scope?.category ? ` in "${scope.category}"` : ''}</EmptyState>
+                  <EmptyState>No matches{scopeCategory ? ` in ${middleEllipsis(scopeLabel(scopeCategory, filesRoot), 44)}` : ''}</EmptyState>
                 ) : (
                   results.map((result, index) => (
                     <ResultRow

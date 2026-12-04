@@ -341,12 +341,12 @@
  ['Strategy', s.strategy ? s.strategy + (s.strategy === 'RollingUpdate' ? ' (max surge ' + n(s.max_surge) + ', max unavailable ' + n(s.max_unavailable) + ')' : '') : ''],
  ['Min ready', s.min_ready ? s.min_ready + ' s' : ''], ['Progress deadline', s.progress_deadline ? s.progress_deadline + ' s' : ''], ['Revision history', n(s.revision_history)],
  ['Revision', s.revision], ['Generation', s.generation !== undefined && s.generation !== null ? s.generation + (s.observed !== undefined && s.observed !== null ? ' (observed ' + s.observed + ')' : '') : ''],
- ['Paused', s.paused ? 'yes' : ''], ['Selector', K.labels(s.selector)],
+ ['Paused', s.paused ? 'yes' : ''], ['Selector', K.labels(s.selector)], ['Image pull secrets', K.pullSecrets(((raw.spec || {}).template || {}).spec, dep.namespace)],
  ['Age', s.age ? s.age + ' (created ' + D.when(s.created) + ')' : D.when(s.created)],
  ['Labels', K.labels(s.labels)], ['Annotations', s.annotations ? s.annotations + ' (in the JSON below)' : ''],
  ]), { open: true }));
  const cards = d.containers || [];
- body.appendChild(D.section('Pod template', K.containers(cards), { open: true, count: cards.length }));
+ body.appendChild(D.section('Pod template', K.containers(cards, dep.namespace), { open: true, count: cards.length }));
  body.appendChild(D.section('Conditions', K.conditions(d.conditions), { open: true, count: (d.conditions || []).length }));
  const rs = d.replicasets || [];
  body.appendChild(D.section('ReplicaSets', rs.length

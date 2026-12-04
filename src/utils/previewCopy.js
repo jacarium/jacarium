@@ -16,6 +16,7 @@
  * them, and written through the asynchronous Clipboard API, which takes its data as a promise.
  */
 import { virtualPreviewPages } from './previewVirtual.js';
+import { stripRunButtons } from './previewRunButtons.js';
 
 /** Blocks rendered inside the copy event itself; beyond it the copy is built in slices. */
 export const SYNC_BLOCKS = 3000;
@@ -99,7 +100,8 @@ export function virtualSelectionParts(container, range) {
     const part = doc.createRange();
     if (fromInside) part.setStart(range.startContainer, range.startOffset); else part.setStart(page.el, 0);
     if (toInside) part.setEnd(range.endContainer, range.endOffset); else part.setEnd(page.el, page.el.childNodes.length);
-    parts.push({ fragment: part.cloneContents() });
+    // (a code block's Run button is the app's, not the document's: never part of a copy)
+    parts.push({ fragment: stripRunButtons(part.cloneContents()) });
   }
   return parts;
 }

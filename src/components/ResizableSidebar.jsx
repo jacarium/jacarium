@@ -146,7 +146,8 @@ export default function ResizableSidebar({
   if (closeKey !== zenCloseOn) { setCloseKey(zenCloseOn); if (zenOpen) setZenOpen(false); }   // state adjusted during render
   useEffect(() => {
     if (!isPageSidebar) return undefined;
-    const onShortcut = () => setZenOpen((o) => !o);
+    // the shortcut toggles; zen's Navigation list asks for it open ({ detail: { open: true } }: choosing Documents there)
+    const onShortcut = (e) => setZenOpen((o) => (e?.detail?.open === true ? true : !o));
     window.addEventListener(ZEN_SHOW_SIDEBAR_EVENT, onShortcut);
     return () => window.removeEventListener(ZEN_SHOW_SIDEBAR_EVENT, onShortcut);
   }, [isPageSidebar]);

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import ContentShell from './common/ContentShell';
 import DropdownPanel from './common/menus/DropdownPanel';
 import { usePopupPosition } from '../hooks/usePopupPosition.js';
 import { scopedKey } from '../utils/accountStorage';
@@ -1089,7 +1090,7 @@ export default function AIChatPage() {
       )}
 
       {/* Main Chat Area */}
-      <div className={`flex-1 flex flex-col ${isMobile ? 'min-w-0 min-h-0' : ''}`}>
+      <ContentShell className={`flex-1 flex flex-col ${isMobile ? 'min-w-0 min-h-0' : ''}`}>
         {/* The phone header: the conversation and its model, the drawer button */}
         {isMobile && (
           <MobilePageHeader title={currentConversation?.name || 'Robin'} subtitle={currentModelOption?.label || 'Robin'} />
@@ -1529,7 +1530,7 @@ export default function AIChatPage() {
             )}
           </div>
         </div>
-      </div>
+      </ContentShell>
 
       {/* Context Menu */}
       {contextMenu && (

@@ -57,7 +57,10 @@ const PAGES = RAIL_PAGES.map((p) => p.label);
 const PANELS = [['aiChat', 'AI Chat'], ['draft', 'Quick Notes'], ['chat', 'Team Chat'], ['notification', 'Notifications']];
 const LAYOUT_KEYS = ['chatSidebarOpen', 'notificationSidebarOpen', 'draftSidebarOpen', 'aiChatSidebarOpen', 'innerSidebarVisible', 'notification-sidebar-width', 'chat-sidebar-width', 'draft-sidebar-width', 'aiChatSidebarWidth', 'document-sidebar-width'];
 const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, reducedMotion: 'reduce', colorScheme: 'dark' });
-await context.addInitScript(() => { try { localStorage.setItem('whatsNewLastSeen', '99.0.0'); localStorage.setItem('app-theme', 'dark'); } catch { /* storage */ } });
+// (the Documents sidebar shows Documents alone by default; this test has Templates turned on - the menus' View
+// submenu - so the overlay is checked with two sections; tests/documents-files-web-live.test.mjs covers the
+// View submenu itself)
+await context.addInitScript(() => { try { localStorage.setItem('whatsNewLastSeen', '99.0.0'); localStorage.setItem('app-theme', 'dark'); if (localStorage.getItem('documentSidebarTemplatesVisible') == null) localStorage.setItem('documentSidebarTemplatesVisible', 'true'); } catch { /* storage */ } });
 await context.route('**/api/**', (r) => r.fulfill({ status: 404, json: { error: 'no backend in this test' } }));
 await context.route('**/socket.io/**', (r) => r.abort());
 const page = await context.newPage();

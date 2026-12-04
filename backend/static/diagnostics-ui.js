@@ -436,7 +436,8 @@
   function clampCell(td) {
     if (td.querySelector(':scope > .ui-clamp')) return;
     var span = el('span', 'ui-clamp'); while (td.firstChild) span.appendChild(td.firstChild); td.appendChild(span);
-    span.addEventListener('click', function (e) { e.stopPropagation(); span.classList.toggle('ui-clamp-open'); });
+    // in a row that opens a detail page the click is the row's (it opens the detail, wherever in the row it lands)
+    span.addEventListener('click', function (e) { if (span.closest('tr[data-detail]')) return; e.stopPropagation(); span.classList.toggle('ui-clamp-open'); });
   }
   // a code block for a row's details or a detail page (a command line, a unit file): full width in its box, wrapping,
   // the Copy button in its corner; codeBlock(text, label) -> the element

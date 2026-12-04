@@ -1,5 +1,5 @@
 import { useContext } from 'react';
-import { Menu, Plus, Loader, ChevronLeft } from 'lucide-react';
+import { Menu, Plus, Loader, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useMobile, DrawerScopeContext } from '../../../contexts/MobileContext';
 
 /**
@@ -20,6 +20,11 @@ import { useMobile, DrawerScopeContext } from '../../../contexts/MobileContext';
  * @param {string} status - Optional status indicator ('checking', 'online', 'offline')
  * @param {string} statusTitle - Optional tooltip for status indicator
  * @param {string} className - Additional CSS classes
+ * @param {boolean} collapsed - with onToggleCollapsed: the section is folded to this header (the chevron
+ *   in front of the title, as on the Templates section)
+ * @param {function} onToggleCollapsed - makes the title a collapse / expand button
+ * @param {string} addTitle - tooltip and accessible name of the add button (default 'Add new')
+ * @param {string} testId - data-testid of the header
  */
 export default function SidebarHeader({
   title,
@@ -30,6 +35,10 @@ export default function SidebarHeader({
   status,
   statusTitle,
   className = '',
+  collapsed = false,
+  onToggleCollapsed,
+  addTitle = 'Add new',
+  testId,
 }) {
   // On a phone a panel that fills the screen (Team Chat, Notifications,
   // opened from "More") gets a back button here: the scope that forced it
@@ -38,7 +47,7 @@ export default function SidebarHeader({
   const drawerScope = useContext(DrawerScopeContext);
   const onBack = isMobile && drawerScope?.forced ? drawerScope.onBack : null;
   return (
-    <div className={`flex items-center justify-between p-4 border-b border-os-border bg-os-card ${className}`}>
+    <div data-testid={testId} className={`flex items-center justify-between p-4 border-b border-os-border bg-os-card ${className}`}>
       {/* Title */}
       <div className="flex items-center gap-2 flex-1 min-w-0">
         {onBack && (
@@ -46,10 +55,30 @@ export default function SidebarHeader({
             <ChevronLeft size={22} />
           </button>
         )}
-        {Icon && <Icon size={16} className="text-os-text-secondary shrink-0" />}
-        <h2 className="text-xs font-text font-semibold text-os-text-primary uppercase tracking-wide truncate">
-          {title}
-        </h2>
+        {onToggleCollapsed ? (
+          <button
+            type="button"
+            onClick={onToggleCollapsed}
+            aria-expanded={!collapsed}
+            aria-label={title}
+            title={collapsed ? `Show ${title}` : `Hide ${title}`}
+            data-testid={testId ? `${testId}-collapse` : undefined}
+            className="flex items-center gap-2 min-w-0 hover:bg-os-card-secondary transition-colors -ml-2 px-2 py-1 rounded-none"
+          >
+            {/* (the chevron and the title, as the Templates section's header: a text button carries no other icon) */}
+            <ChevronRight size={16} className={`text-os-text-secondary shrink-0 transition-transform ${collapsed ? '' : 'rotate-90'}`} aria-hidden="true" />
+            <h2 className="text-xs font-text font-semibold text-os-text-primary uppercase tracking-wide truncate">
+              {title}
+            </h2>
+          </button>
+        ) : (
+          <>
+            {Icon && <Icon size={16} className="text-os-text-secondary shrink-0" />}
+            <h2 className="text-xs font-text font-semibold text-os-text-primary uppercase tracking-wide truncate">
+              {title}
+            </h2>
+          </>
+        )}
         {status === 'checking' && (
           <Loader size={12} className="animate-spin text-os-text-muted shrink-0" title={statusTitle || 'Checking...'} />
         )}
@@ -69,7 +98,8 @@ export default function SidebarHeader({
           <button
             onClick={onAddClick}
             className="p-1.5 hover:bg-os-card-secondary rounded-sm transition-colors"
-            title="Add new"
+            title={addTitle}
+            aria-label={addTitle}
           >
             <Plus size={16} className="text-os-text-secondary" />
           </button>

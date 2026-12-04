@@ -70,6 +70,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire, isBuiltin } from 'node:module';
+import { viteImports } from './helpers/esbuild-vite-imports.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(here, '..');
@@ -441,7 +442,7 @@ async function buildBundle() {
     define: { 'process.env.NODE_ENV': '"development"' },
     resolveExtensions: ['.jsx', '.js', '.mjs', '.json'],
     nodePaths: [path.join(REPO, 'node_modules')],
-    plugins: [{
+    plugins: [viteImports({ repo: REPO }), {
       name: 'alias',
       setup(bld) {
         bld.onResolve({ filter: /^@worktree\// }, (args) => ({

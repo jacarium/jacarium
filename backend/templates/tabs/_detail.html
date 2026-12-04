@@ -84,16 +84,29 @@
     if (s.kind === 'terminated') return D.badge(s.exit_code === 0 ? 'muted' : 'bad', 'terminated' + (s.reason ? ': ' + s.reason : ''));
     return D.badge(/BackOff|Err|Error|Invalid/.test(s.reason || '') ? 'bad' : 'warn', 'waiting' + (s.reason ? ': ' + s.reason : ''));
   }
-  function envLine(e) {
+  // a config map's name -> a cross-link to its detail (Workloads > Config Map)
+  function configMapLink(name, ns) { return D.link(name, 'workloads', 'configmap', 'detail=' + ns + '/' + name, 'Open the config map'); }
+  // a secret's name -> a cross-link to its detail (Workloads > Secret)
+  function secretLink(name, ns) { return D.link(name, 'workloads', 'secret', 'detail=' + ns + '/' + name, 'Open the secret'); }
+  // "configmap <name>" / "secret <name>/<key>" (what the parser writes for an env source) with the name linked
+  // when the namespace is known; any other source as its text
+  function sourceNode(from, ns) {
+    var m = ns ? /^(configmap|secret) ([^\/\s]+)(\/.*)?$/.exec(from) : null;
+    if (!m) return document.createTextNode(from);
+    var span = D.el('span'); span.appendChild(document.createTextNode(m[1] + ' ')); span.appendChild((m[1] === 'secret' ? secretLink : configMapLink)(m[2], ns)); if (m[3]) span.appendChild(document.createTextNode(m[3]));
+    return span;
+  }
+  function envLine(e, ns) {
     var span = D.el('span'); span.appendChild(D.el('span', 'ui-mono', e.name));
-    if (e.from) span.appendChild(document.createTextNode(' ← ' + e.from));
+    if (e.from) { span.appendChild(document.createTextNode(' ← ')); span.appendChild(sourceNode(e.from, ns)); }
     else if (e.masked) { span.appendChild(document.createTextNode(' = ')); span.appendChild(D.masked(e.value)); }
     else if (e.value) span.appendChild(document.createTextNode(' = ' + e.value));
     return span;
   }
   function resources(map) { var keys = Object.keys(map || {}); return keys.length ? keys.sort().map(function (k) { return k + ' ' + map[k]; }).join(', ') : ''; }
   // one card per container: image, state and last state, restarts, ready, resources, ports, probes, mounts, env
-  function containers(cards) {
+  // ns (optional): the namespace of the object, so a config map an env reads is a link to it
+  function containers(cards, ns) {
     if (!cards || !cards.length) return D.el('p', 'ui-muted', 'No containers in the spec.');
     return D.cards(cards.map(function (c) {
       var badges = [stateBadge(c.state)];
@@ -109,7 +122,8 @@
         ['Ports', (c.ports || []).join(', ')],
         ['Liveness', (c.probes || {}).liveness], ['Readiness', (c.probes || {}).readiness], ['Startup', (c.probes || {}).startup],
         ['Mounts', c.mounts && c.mounts.length ? D.list(c.mounts) : ''],
-        ['Env', c.env && c.env.length ? D.list(c.env.map(envLine)) : ''], ['Env from', (c.env_from || []).join(', ')],
+        ['Env', c.env && c.env.length ? D.list(c.env.map(function (e) { return envLine(e, ns); })) : ''],
+        ['Env from', ns && (c.env_from || []).some(function (f) { return /^(configmap|secret) /.test(f); }) ? D.list(c.env_from.map(function (f) { return sourceNode(f, ns); })) : (c.env_from || []).join(', ')],
         ['Command', c.command, 'mono'], ['Args', c.args, 'mono'], ['Pull policy', c.pull_policy],
       ];
       return { title: c.name, badges: badges, body: D.kv(items) };
@@ -135,10 +149,12 @@
     return wrap;
   }
   // the JSON viewer, rendered the first time its section opens (diagCode)
-  function code(raw, kind, title) {
+  // opts (optional): more options for diagCode ({ mask: false } when the parser has masked the object already)
+  function code(raw, kind, title, opts) {
     var host = D.el('div');
     var done = false;
-    return D.section(title || (kind + ' JSON'), host, { onOpen: function () { if (done) return; done = true; window.diagCode.render(host, raw, { kind: kind }); } });
+    var o = { kind: kind }; Object.keys(opts || {}).forEach(function (k) { o[k] = opts[k]; });
+    return D.section(title || (kind + ' JSON'), host, { onOpen: function () { if (done) return; done = true; window.diagCode.render(host, raw, o); } });
   }
   function metadata(raw, d) {
     var meta = raw.metadata || {};
@@ -154,17 +170,119 @@
     var body = D.body(view);
     body.appendChild(D.section('Summary', D.kv(spec.summary), { open: true }));
     (spec.sections || []).forEach(function (s) { if (s) body.appendChild(D.section(s.title, s.content, { open: s.open !== false, count: s.count })); });
-    if (d.containers && d.containers.length) body.appendChild(D.section('Pod template', containers(d.containers), { open: true, count: d.containers.length }));
+    if (d.containers && d.containers.length) body.appendChild(D.section('Pod template', containers(d.containers, spec.raw.metadata && spec.raw.metadata.namespace), { open: true, count: d.containers.length }));
     // an empty Conditions section only where the kind reports conditions at all; an empty Events section only for a
     // namespaced object (a cluster-scoped kind's events live nowhere the gather lists)
     if (d.conditions && (d.conditions.length || (spec.raw.status && typeof spec.raw.status === 'object'))) body.appendChild(D.section('Conditions', conditions(d.conditions), { open: true, count: d.conditions.length }));
     if (d.events && (d.events.length || (spec.raw.metadata && spec.raw.metadata.namespace))) body.appendChild(D.section('Events', events(d.events, spec.name), { open: true, count: d.events.length }));
     if (d.ownership) body.appendChild(D.section('Field ownership', ownership(d.ownership), { count: d.ownership.total }));
     (spec.after || []).forEach(function (s) { if (s) body.appendChild(D.section(s.title, s.content, { open: s.open !== false, count: s.count })); });
-    body.appendChild(code(spec.raw, spec.kind, spec.codeTitle));
+    body.appendChild(code(spec.raw, spec.kind, spec.codeTitle, spec.codeOpts));
     return true;
   }
-  window.k8sDetail = { page: page, ownerLink: ownerLink, labels: labels, statusBadge: statusBadge, conditions: conditions, events: events, containers: containers, ownership: ownership, code: code, metadata: metadata, stateText: stateText, text: text };
+
+  // ---- the detail of an object that holds keyed values: a ConfigMap, a Secret. The page's records are the parser's
+  // (`raw` masked, `_detail` with the key records), so a row opens its detail at once, like every Workloads detail;
+  // only two buttons of the Data section ask the backend (o.route): "Reveal masked values" and "Show whole values".
+  // o: { id (the prefix of the section's ids and attributes), route, directory, list, view, byKey ("namespace/name"
+  //      -> record), noun ('config map'), value ('credential-like value': what a mask hides), empty (the text of an
+  //      object without keys), page(r, rec) -> the spec of page() for the record (name, kind, crumbs, badge,
+  //      actions, summary) }
+  function keyed(o) {
+    var FOLD_LINES = 40;   // a value longer than this starts folded
+    var shownKey = null;   // the detail on show
+    var seq = 0;           // the newest request of the two buttons: an older answer, or one for another detail, is dropped
+    var plural = function (n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); };
+    // one value: a short one as text, a multi-line one as the shared code block (a long one folded), a masked one as
+    // the mask, a binary one as its size, one the gather does not hold as that
+    function valueNode(k, value) {
+      if (k.collected === false) return D.el('span', 'ui-muted', 'not collected by must-gather');
+      if (k.kind === 'binaryData' || k.binary) return D.el('span', 'ui-muted', 'binary, ' + k.size_human);
+      if (k.masked) { var m = D.el('span', 'ui-masked'); m.appendChild(D.el('span', 'ui-masked-dots', value)); return m; }
+      if (value === '') return D.el('span', 'ui-muted', 'empty');
+      if (!(k.lines > 1 || value.length > 200)) return D.el('span', 'ui-mono', value);
+      var block = window.diagTables.codeBlock(value, 'Copy the value of ' + k.key);
+      var wrap = D.el('div', 'ui-detail-stack');
+      if (k.lines > FOLD_LINES) {
+        var fold = D.el('details', 'ui-details'); var sum = D.el('summary'); sum.appendChild(D.el('span', '', k.lines + ' lines')); fold.appendChild(sum); fold.appendChild(block);
+        wrap.appendChild(fold);
+      } else wrap.appendChild(block);
+      return wrap;
+    }
+    function ask(view, r, reveal, button, status) {
+      var mine = ++seq, key = r.namespace + '/' + r.name;
+      var api = window.diagnosticsApiRequest ? window.diagnosticsApiRequest : function (path, body) {
+        return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (res) { return res.json().catch(function () { return {}; }).then(function (json) { return { ok: res.ok, status: res.status, json: json }; }); });
+      };
+      button.disabled = true; button.classList.add('ui-loading');
+      var failed = function (reason) { if (mine !== seq || shownKey !== key) return; button.disabled = false; button.classList.remove('ui-loading'); status.textContent = 'The ' + o.noun + ' could not be read' + (reason ? ': ' + reason : '') + '.'; };
+      api(o.route, { directory: o.directory, namespace: r.namespace, name: r.name, reveal: !!reveal }).then(function (res) {
+        if (mine !== seq || shownKey !== key || view.hidden) return;   // another detail is on show, the list is, or a newer click: this answer is dropped
+        if (res && res.ok && res.json && res.json.raw && res.json._detail) { res.json.whole = true; show(view, r, res.json); }
+        else failed(res && res.json && res.json.error);
+      }).catch(function () { failed(''); });
+    }
+    function dataSection(view, r, rec) {
+      var d = rec._detail || {}, keys = d.keys || [], raw = rec.raw || {};   // a value is in the object, once
+      var wrap = D.el('div', 'ui-detail-stack');
+      if (d.credential || d.cut) {
+        var bar = D.el('div', 'ui-filterbar');
+        var parts = [];
+        if (d.credential) parts.push(d.revealed ? plural(d.credential, o.value) + ' shown' : plural(d.masked, o.value) + ' masked');
+        if (d.cut && !rec.whole) parts.push(plural(d.cut, 'long value') + ' cut');
+        var status = D.el('span', 'ui-status', parts.join(', '));
+        if (d.credential) {
+          var b = D.el('button', 'btn btn-secondary btn-sm', d.revealed ? 'Hide values' : 'Reveal masked values'); b.type = 'button'; b.setAttribute('data-' + o.id + '-reveal', d.revealed ? 'hide' : 'reveal');
+          b.title = d.revealed ? 'Mask the values again' : 'Show the masked values (here and in the JSON below)';
+          // Hide needs no request: the page's own record is the masked one
+          b.addEventListener('click', function () { if (d.revealed) { seq++; show(view, r, r); } else ask(view, r, true, b, status); });
+          bar.appendChild(b);
+        }
+        if (d.cut && !rec.whole) {
+          var w = D.el('button', 'btn btn-secondary btn-sm', 'Show whole values'); w.type = 'button'; w.setAttribute('data-' + o.id + '-whole', '');
+          w.title = 'Read the long values whole (the page holds their beginning)';
+          w.addEventListener('click', function () { ask(view, r, false, w, status); });
+          bar.appendChild(w);
+        }
+        bar.appendChild(status);
+        wrap.appendChild(bar);
+      }
+      if (d.not_collected) wrap.appendChild(D.el('p', 'ui-muted', (d.not_collected === keys.length ? 'The values were' : plural(d.not_collected, 'value') + ' of ' + keys.length + (d.not_collected === 1 ? ' was' : ' were')) + ' not collected by must-gather: it empties the values of a ' + o.noun + ' before it writes it. The key names and their metadata are what the gather holds.'));
+      if (!keys.length) { wrap.appendChild(D.el('p', 'ui-muted', o.empty)); return wrap; }
+      wrap.appendChild(D.table([{ text: 'Key', w: 'narrow' }, { text: 'Size', w: 'num' }, { text: 'Value', w: 'wrap' }],
+        keys.map(function (k) { return [D.el('span', 'ui-mono', k.key), k.collected === false ? '' : k.size_human, valueNode(k, String(k.kind === 'binaryData' ? '' : (raw[k.kind] || {})[k.key]))]; }), { id: o.id + '-keys' }));
+      return wrap;
+    }
+    // rec: the page's own record (r) or the backend's answer to one of the two buttons
+    function show(view, r, rec) {
+      var spec = o.page(r, rec), d = rec._detail || {};
+      spec.raw = rec.raw; spec.d = d;
+      spec.sections = [{ title: 'Data', content: dataSection(view, r, rec), count: (d.keys || []).length }].concat(spec.sections || []);
+      spec.codeOpts = { mask: false };   // the parser has masked the object already (the same values as the table): the viewer's own key masking is off
+      return page(view, spec);
+    }
+    function render(key, view) {
+      var r = o.byKey[key];
+      if (!r || !r.raw) return false;
+      shownKey = key; seq++;   // a request still on its way belongs to the detail before this one
+      return show(view, r, r);   // from the page's own record: masked, every time a detail opens
+    }
+    D.register(o.list, o.view, { rows: 'tbody tr[data-detail]', render: render });
+    // back on the list: an answer on its way is dropped, and the hidden view goes back to the page's own masked record
+    // (its bar's Copy JSON, its Findings and its body), so nothing revealed stays in the page
+    new MutationObserver(function () { if (!o.view.hidden) return; seq++; var r = o.byKey[shownKey]; if (r) show(o.view, r, r); }).observe(o.view, { attributes: true, attributeFilter: ['hidden'] });
+  }
+  // the owners of a record (_detail.owners) for a Summary: one link, a list of links, or nothing
+  function ownerList(list) {
+    var nodes = (list || []).map(function (x) { var link = ownerLink(x); return link instanceof Node ? link : document.createTextNode(link); });
+    return nodes.length === 1 ? nodes[0] : nodes.length ? D.list(nodes) : '';
+  }
+  // spec.imagePullSecrets of a pod (or of a pod template) as links to the secrets, or nothing
+  function pullSecrets(spec, ns) {
+    var names = ((spec || {}).imagePullSecrets || []).map(function (s) { return s && s.name; }).filter(Boolean);
+    return names.length ? D.list(names.map(function (n) { return ns ? secretLink(n, ns) : document.createTextNode(n); })) : '';
+  }
+  window.k8sDetail = { page: page, ownerLink: ownerLink, keyed: keyed, ownerList: ownerList, configMapLink: configMapLink, secretLink: secretLink, pullSecrets: pullSecrets, labels: labels, statusBadge: statusBadge, conditions: conditions, events: events, containers: containers, ownership: ownership, code: code, metadata: metadata, stateText: stateText, text: text };
 })();
 </script>
 {%- endmacro %}

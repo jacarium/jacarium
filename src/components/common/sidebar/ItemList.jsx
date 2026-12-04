@@ -1,4 +1,4 @@
-import { CheckSquare, Lock, EyeOff } from 'lucide-react';
+import { CheckSquare, Square, Lock, EyeOff } from 'lucide-react';
 import { ListRow } from './ListRow';
 import RowMenuButton from '../../mobile/RowMenuButton';
 import { useMobile } from '../../../contexts/MobileContext';
@@ -21,7 +21,13 @@ import { useMobile } from '../../../contexts/MobileContext';
  * @param {function} isItemActive - Function to check if item is active
  * @param {function} isItemSelected - Function to check if item is selected
  * @param {boolean} selectionMode - Enable selection mode
- * @param {boolean} showCheckboxes - Show checkboxes in selection mode
+ * @param {boolean} showCheckboxes - Show checkboxes in selection mode (each is a focusable checkbox: Space toggles
+ *   the row, as a click on the row does)
+ * @param {function} onItemLongPress - a finger held on the row (item, point): the phone's way to start selecting
+ * @param {function} getItemKey - the row's data-key ("<kind>:<id>"): a tree (useTreeSelection) finds its rows by it
+ * @param {function} isItemCurrent - (item) => the tree's ONE selected row: the row says so (data-selected, aria-current)
+ * @param {function} getItemSelectId - the id the row carries as data-item-id (default: item.id); the section reads
+ *   the rows' order from it for a Shift-click range
  * @param {string} emptyMessage - Message when no items
  * @param {string} className - Additional CSS classes
  */
@@ -43,6 +49,10 @@ export default function ItemList({
   draggable = false,
   onDragStart,
   onDragEnd,
+  onItemLongPress,
+  getItemSelectId,
+  getItemKey,
+  isItemCurrent,
 }) {
   // (a phone: the row gets a chevron at its right edge that opens its
   // context menu; the desktop keeps the row markup it always had)
@@ -107,17 +117,32 @@ export default function ItemList({
             onClick={(e) => handleItemClick(item, e)}
             onContextMenu={(e) => handleItemContextMenu(item, e)}
             onDoubleClick={(e) => handleItemDoubleClick(item, e)}
+            onLongPress={onItemLongPress ? (point) => onItemLongPress(item, point) : undefined}
             className={itemClassName}
             style={itemStyle}
+            data-item-id={getItemSelectId ? getItemSelectId(item) ?? undefined : item.id}
+            data-multi-selected={selectionMode && isSelected ? 'true' : undefined}
+            // (a phone: while rows are being selected a tap ticks the row - it is not a pick that closes the drawer)
+            data-drawer-keep={selectionMode ? 'true' : undefined}
+            data-key={getItemKey ? getItemKey(item) ?? undefined : undefined}
+            data-selected={isItemCurrent ? String(!!isItemCurrent(item)) : undefined}
+            aria-current={isItemCurrent && isItemCurrent(item) ? 'true' : undefined}
           >
-            {/* Selection checkbox */}
-            {selectionMode && showCheckboxes && (
-              <div className="absolute left-2 top-1/2 -translate-y-1/2">
-                <CheckSquare
-                  size={16}
-                  className={isSelected ?'text-os-blue':'text-os-text-muted'}
-                />
-              </div>
+            {/* Selection checkbox: a real one for the keyboard and a screen reader (Tab reaches it, Space toggles
+                it - its click is the row's click) */}
+            {selectionMode && showCheckboxes && (!getItemSelectId || getItemSelectId(item) != null) && (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={!!isSelected}
+                aria-label={`Select ${item.name || item.title || 'item'}`}
+                data-testid="row-select"
+                className="absolute left-2 top-1/2 -translate-y-1/2 p-0 flex rounded-sm focus:outline-hidden focus-visible:ring-2 focus-visible:ring-os-blue/60"
+              >
+                {isSelected
+                  ? <CheckSquare size={16} className="text-os-blue" aria-hidden="true" />
+                  : <Square size={16} className="text-os-text-muted" aria-hidden="true" />}
+              </button>
             )}
 
             {/* Content (on a phone the chevron at the right opens the row's context menu) */}
