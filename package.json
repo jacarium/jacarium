@@ -201,7 +201,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^5.1.1",
+    "@vitejs/plugin-react": "^6.3.0",
     "chart.js": "^4.6.1",
     "concurrently": "^8.2.2",
     "electron": "45.6.1",
