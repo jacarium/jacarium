@@ -77,14 +77,18 @@ const STATUS_ITEM = 'whitespace-nowrap shrink-0 rounded-sm hover:text-os-text-pr
 export function RunInterpreterItem({ documentId }) {
   const { config, resolutions } = useRunStore();
   const path = pathOfDocument(documentId);
-  const runnable = runPanelAvailable() && canRun(path, config);
+  // (on a server also a file of a known language that nothing runs NOW: its interpreter may be missing, and that is said)
+  const known = !!path && !!config && config.remote === true && ['text', 'markdown'].includes(fileKindOfPath(path))
+    && (config.languages || []).some((l) => l.id !== 'markdown' && l.extensions.some((ext) => path.toLowerCase().endsWith(ext)));
+  const runnable = runPanelAvailable() && (canRun(path, config) || known);
   const resolution = runnable ? resolutions[path] : null;
   const asked = !!path && path in resolutions;
   useEffect(() => { if (runnable && !asked) resolveInterpreter(path); }, [runnable, asked, path]);
   const [picker, setPicker] = useState(null);   // { x, y } while the picker is open
   const button = useRef(null);
   if (!runnable || !resolution) return null;
-  const label = resolution.interpreter ? resolution.interpreter.label : 'No interpreter';
+  const missing = !resolution.interpreter && resolution.missing ? resolution.missing : null;
+  const label = resolution.interpreter ? resolution.interpreter.label : missing ? `${missing.path} (missing)` : 'No interpreter';
   const openPicker = () => {
     const rect = button.current?.getBoundingClientRect();
     setPicker(rect ? { x: Math.round(rect.left), y: Math.round(rect.top) - 4 } : { x: 0, y: 0 });
@@ -102,6 +106,7 @@ export function RunInterpreterItem({ documentId }) {
         data-testid="status-bar-interpreter"
         data-interpreter-id={resolution.interpreter?.id || ''}
         data-reason={resolution.reason}
+        data-missing={missing ? 'true' : undefined}
       >
         {label}
       </button>
@@ -168,6 +173,7 @@ function InterpreterPicker({ path, resolution, x, y, onClose, opener }) {
   return (
     <ContextMenu ref={menu} isVisible x={x} y={y} onClose={onClose} label={`Interpreter for ${nameOf(path)}`} testId="interpreter-picker" className="max-w-md">
       <ContextMenuLabel label={`Interpreter for ${nameOf(path)}`} />
+      {resolution.missing && <ContextMenuItem label={`Missing: ${resolution.missing.path}`} hint="The interpreter chosen here is not in the server's runner any more" disabled onClick={() => {}} testId="interpreter-missing" />}
       {resolution.candidates.length === 0 && <ContextMenuItem label={`No interpreter was found for ${files}`} disabled onClick={() => {}} testId="interpreter-none" />}
       {resolution.candidates.map((candidate) => (
         <ContextMenuItem

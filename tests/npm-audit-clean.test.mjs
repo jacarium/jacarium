@@ -37,8 +37,9 @@
  * later (GHSA-ch52-4w7c-c8xp through electron-builder > @electron/get > got >
  * cacheable-request; the fix stays inside package-lock.json - no override, no
  * electron-builder bump), and the minimatch override (GHSA-g3hv-75wg-m249)
- * stays targeted and exact: the 9.x / 10.x copies are 11.0.8 (11.0.3 until
- * 2026-12-01; GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75),
+ * stays targeted and exact: the 9.x / 10.x copies are 11.0.10 (11.0.3 until
+ * 2026-12-01; GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75;
+ * 11.0.8 until 2026-12-05; GHSA-3924-r96c-gp9w),
  * glob 7's 3.1.5 and filelist's 5.1.9 untouched (minimatch 11 removed what
  * glob 7 reads); and every ws copy in both locks is 8.23.0 or later
  * (GHSA-37g9-w4hg-h9qr: an override under engine.io-client in the root, whose
@@ -372,8 +373,8 @@ const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf
   check('root: package-lock.json resolves http-cache-semantics to 4.3.0 or later everywhere (GHSA-ch52-4w7c-c8xp)', hcs.length > 0 && hcs.every((c) => atLeast(c.version, '4.3.0')), hcs.map((c) => `${c.key}@${c.version}`).join(', '));
   const mm = copiesOf(rootLock, 'minimatch');
   const mmOverride = rootPkg.overrides && rootPkg.overrides['minimatch@>=9.0.0'];
-  check('root: package.json overrides minimatch@>=9.0.0 to exactly 11.0.8 (the override of the security-lane install of 2026-11-03, moved on 2026-12-01; a range would float to a version younger than the lanes allow)', mmOverride === '11.0.8', JSON.stringify(mmOverride));
-  check('root: every minimatch copy from the 9.x / 10.x lines is 11.0.8, and the 3.x / 5.x copies glob 7, dir-compare and filelist read are untouched', mm.length > 0 && mm.every((c) => c.version === '11.0.8' || c.version.startsWith('3.') || c.version.startsWith('5.')) && mm.some((c) => c.version === '11.0.8'), mm.map((c) => `${c.key}@${c.version}`).join(', '));
+  check('root: package.json overrides minimatch@>=9.0.0 to exactly 11.0.10 (the override of the security-lane install of 2026-11-03, moved on 2026-12-01 and on 2026-12-05; a range would float to a version younger than the lanes allow)', mmOverride === '11.0.10', JSON.stringify(mmOverride));
+  check('root: every minimatch copy from the 9.x / 10.x lines is 11.0.10, and the 3.x / 5.x copies glob 7, dir-compare and filelist read are untouched', mm.length > 0 && mm.every((c) => c.version === '11.0.10' || c.version.startsWith('3.') || c.version.startsWith('5.')) && mm.some((c) => c.version === '11.0.10'), mm.map((c) => `${c.key}@${c.version}`).join(', '));
   check('root: every minimatch copy is a dev dependency in the lock (nothing shipped uses it)', mm.length > 0 && mm.every((c) => c.dev), mm.filter((c) => !c.dev).map((c) => c.key).join(', '));
   const cs = copiesOf(rootLock, 'cross-spawn');
   check('root: package-lock.json resolves cross-spawn to 7.1.1 or later everywhere, dev only (GHSA-ghv9-86vm-4v8m, GHSA-w3gc-668g-rf8f; the exact override)', cs.length > 0 && cs.every((c) => atLeast(c.version, '7.1.1') && c.dev) && /^\d+\.\d+\.\d+$/.test(String(rootPkg.overrides && rootPkg.overrides['cross-spawn'])), cs.map((c) => `${c.key}@${c.version}`).join(', '));

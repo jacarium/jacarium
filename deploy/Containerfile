@@ -216,6 +216,14 @@ LABEL org.opencontainers.image.title="Jacarium" \
 # not_affected statement for CVE-2026-119586 in vex/decisions.yaml rests on.
 # libatomic: the nodejs.org Node 26 binary copied below links it
 # (libatomic.so.1; the 24 binary did not), and minimal does not carry it.
+# git-core: git for the people who use Files and running code on a server (clone, commit, push from the runner's
+# terminal, as their own uid there). The core package only - not the `git` meta package, which brings Perl
+# (perl-Git, git-svn and the rest); the build asserts that neither `git` nor any Perl is in the image, the way it
+# asserts the packages the base was chosen to be rid of. nss_wrapper-libs: one small library, used in the runner
+# only. A runner user's uid has no line in /etc/passwd (the uids are handed out at run time, the root file system
+# is read-only), and ssh refuses to start for a uid it cannot look up ("No user exists for uid ..."), so git
+# over ssh would not work: the runner's supervisor writes each user a two-line passwd file in its own /tmp and
+# preloads this library into that user's programs (backend/runner/supervisor.py). The console never loads it.
 #
 # The security lane's mechanism: a package raised past the base is named with its exact version-release in
 # SECURITY_LANE_EVRS (space-separated name-version-release, e.g. "glibc-2.34-290.el9_9 glibc-common-2.34-290.el9_9"),
@@ -250,7 +258,7 @@ ARG LANE_BASE_EVRS="krb5-libs-1.21.1-10.el9_9.2 rpm-4.16.1.3-43.el9_9 rpm-libs-4
 # central server and Caddy never do, the container runs as uid 1001 without CAP_SYS_ADMIN), so the bit comes off
 # both and the build asserts it - a mount flaw then has no privileged entry point here at all.
 ARG UTIL_LINUX_MIN=2.37.4-28.el9_9.1
-RUN microdnf -y --setopt=install_weak_deps=0 --nodocs install python3.14 python3.14-pip-wheel openssh-clients sshpass openssl libatomic \
+RUN microdnf -y --setopt=install_weak_deps=0 --nodocs install python3.14 python3.14-pip-wheel openssh-clients sshpass openssl libatomic git-core nss_wrapper-libs \
  && { [ -z "${SECURITY_LANE_EVRS}" ] || microdnf -y --setopt=install_weak_deps=0 --nodocs upgrade ${SECURITY_LANE_EVRS}; } \
  && { [ -z "${SECURITY_LANE_EVRS}" ] || rpm -q ${SECURITY_LANE_EVRS}; } \
  && { [ -z "${LANE_BASE_EVRS}" ] || rpm -q ${LANE_BASE_EVRS}; } \
@@ -258,6 +266,8 @@ RUN microdnf -y --setopt=install_weak_deps=0 --nodocs install python3.14 python3
  && chmod u-s /usr/bin/mount /usr/bin/umount && test ! -u /usr/bin/mount && test ! -u /usr/bin/umount \
  && test "$(rpm -q python3 python3-libs python3-urllib3 python3-pip libbrotli brotli brotli-devel dnf nodejs npm 2>&1 | grep -vc 'is not installed')" = 0 \
  && ! command -v sqlite3 >/dev/null 2>&1 && ! rpm -q sqlite >/dev/null 2>&1 \
+ && rpm -q git-core nss_wrapper-libs >/dev/null && test -x /usr/bin/git && test -e /usr/lib64/libnss_wrapper.so \
+ && test "$(rpm -q git perl-interpreter perl-libs perl-Git nss_wrapper 2>&1 | grep -vc 'is not installed')" = 0 && ! command -v perl >/dev/null 2>&1 \
  && microdnf clean all \
  && rm -rf /var/cache/yum /var/cache/dnf /var/log/dnf* /var/log/hawkey.log /var/lib/dnf/history.sqlite* /var/log/rhsm /var/lib/dnf/repos/*/countme /var/cache/ldconfig/aux-cache
 

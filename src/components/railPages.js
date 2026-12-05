@@ -1,4 +1,5 @@
-import { Activity, Bot, Calendar, CheckSquare, FileText, Search, Trello, Workflow, Wrench } from 'lucide-react';
+import { Activity, Bot, Calendar, CheckSquare, FileText, Search, Workflow, Wrench } from 'lucide-react';
+import { Trello } from './ui/icons.js';
 
 /**
  * The app's pages in the rail's order - the one source for the rail

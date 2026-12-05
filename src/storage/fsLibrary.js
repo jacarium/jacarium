@@ -1,6 +1,6 @@
 /**
  * The File System library, as the renderer sees it: the files of the
- * folder the user picked (the desktop app only), reached through the
+ * folder the user picked (the desktop app; on a self-hosted server with Files on, the user's folder there), reached through the
  * preload's `fsLibrary` bridge (electron/fs-library-ipc.cjs). No path of the
  * disk is built here: a file is named by its path RELATIVE to the folder,
  * and the main process checks every one.
@@ -31,6 +31,8 @@
  */
 import { readFrontMatter } from './frontMatter.js';
 import { fileKindOfPath, isViewerKind } from '../utils/fileKinds.js';
+import { hostFsLibrary, hostKind } from '../transport/hostBridge.js';
+import { filesUnavailable } from '../utils/filesAvailability.js';
 
 export const FS_PREFIX = 'fs:';
 export const isFsId = (id) => typeof id === 'string' && id.startsWith(FS_PREFIX);
@@ -41,7 +43,8 @@ export const nameOf = (path) => path.slice(path.lastIndexOf('/') + 1);
 /** 'Runbooks/' - a folder as the tabs and the status bar show it ('' = the library folder: its own name). */
 export const folderLabel = (folder, rootName = '') => (folder ? `${folder}/` : `${rootName || '.'}/`);
 
-// The bridge: the desktop app's preload. (window.__JACARIUM_TEST_FS_LIBRARY is the tests' seam, like
+// The bridge: the desktop app's preload - or, in a browser on a self-hosted server whose administrator enabled it,
+// the server's bridge with the same methods (src/transport/hostBridge.js). (window.__JACARIUM_TEST_FS_LIBRARY is the tests' seam, like
 // __JACARIUM_BACKEND_URL: a browser test hands in an in-memory stand-in with the bridge's methods, so the Files
 // UI can be measured in Chromium and WebKit. Nothing in the app sets it, and it reaches no disk.)
 // Only an object with the bridge's methods counts: a preload of an older build (or a partial stand-in) without
@@ -49,12 +52,12 @@ export const folderLabel = (folder, rootName = '') => (folder ? `${folder}/` : `
 const isBridge = (b) => !!b && typeof b === 'object' && ['state', 'list', 'read', 'write', 'onChanged', 'onStateChanged'].every((m) => typeof b[m] === 'function');
 const bridge = () => {
   if (typeof window === 'undefined') return undefined;
-  const real = window.electronAPI?.fsLibrary;
+  const real = hostFsLibrary();
   if (isBridge(real)) return real;
   const standIn = window.__JACARIUM_TEST_FS_LIBRARY;
   return isBridge(standIn) ? standIn : undefined;
 };
-/** The desktop app with the bridge: the only place a File System library exists. */
+/** Is there a File System library here? (The desktop app; a browser on a server that provides Files.) */
 export const isFsLibraryAvailable = () => !!bridge();
 
 export class FsLibraryError extends Error {
@@ -92,7 +95,7 @@ export function wasOwnChange(path) {
 /** Call the bridge; a refusal ({ ok: false }) becomes a thrown FsLibraryError. */
 async function call(method, ...args) {
   const api = bridge();
-  if (!api) throw new FsLibraryError('unavailable', 'The File System library is only available in the desktop app.');
+  if (!api) throw new FsLibraryError('unavailable', filesUnavailable().text || 'Files is not available here.');
   if (method in OWN_METHODS) { for (const i of OWN_METHODS[method] || []) noteOwnChange(args[i]); }
   const answer = await api[method](...args);
   if (!answer || answer.ok !== true) throw new FsLibraryError(answer?.code, answer?.message);
@@ -129,6 +132,8 @@ export async function refreshFsState() {
   try { setState((await call('state')).state); } catch { setState(EMPTY_STATE); }
   return state;
 }
+/** Are the files on a server (the user's folder there) and not on this computer? */
+export const isFsLibraryRemote = () => state.remote === true || (hostKind() === 'server' && !window.__JACARIUM_TEST_FS_LIBRARY);
 /** Is the FILES section showing a usable folder? */
 export const isFsLibraryOpen = () => state.visible && !!state.root && !state.missing;
 /** Is this relative path a Markdown file of the library (by its extension)? */
@@ -275,7 +280,7 @@ export async function getFsDocument(id) {
  */
 export async function readFsImage(id) {
   const api = bridge();
-  if (!api || typeof api.readImage !== 'function') throw new FsLibraryError('unavailable', 'Images can only be shown in the desktop app.');
+  if (!api || typeof api.readImage !== 'function') throw new FsLibraryError('unavailable', 'Images of the Files folder cannot be shown here.');
   const image = (await call('readImage', fsPathOf(id))).image;
   knownVersions.set(id, image.version);
   return image;
@@ -293,7 +298,7 @@ export async function diskVersionOf(id) {
  */
 export async function readFsMedia(id) {
   const api = bridge();
-  if (!api || typeof api.readMedia !== 'function') throw new FsLibraryError('unavailable', 'This file can only be shown in the desktop app.');
+  if (!api || typeof api.readMedia !== 'function') throw new FsLibraryError('unavailable', 'This file of the Files folder cannot be shown here.');
   const media = (await call('readMedia', fsPathOf(id))).media;
   knownVersions.set(id, media.version);
   return media;

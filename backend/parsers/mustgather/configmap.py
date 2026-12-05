@@ -8,7 +8,9 @@ ones are counted as duplicates):
     namespaces/<ns>/configmaps/*.yaml           one object per file (kube-system/configmaps/cluster-config-v1.yaml)
 
 parse(directory) gives the page what every Workloads page gets: one record per object with the object itself
-(`raw`) and its `_detail`, so a row opens its detail at once from the page's own data, like a Stateful Set. What
+(`raw`) and its `_detail`, so a row opens its detail at once from the page's own data, like a Stateful Set. The
+`_detail` of a row also says who reads the config map (`used_by`: the namespace's workloads and pods, found by the
+shared _objects.namespace_users - at most PODS_SCANNED_MAX pod manifests a namespace, USERS_MAX users a row). What
 differs is what the object may hold, so `raw` is never the object as collected:
 
   - the value under a credential-like key (audit_bodies.CREDENTIAL_KEY: token, password, key, cert ...) and a
@@ -180,6 +182,13 @@ def parse(directory):
     if len(_INDEX) >= 4:
         _INDEX.clear()
     _INDEX[root] = index
+    # who reads each config map (the detail's Used by): a namespace's workloads and pods are read once, for its rows
+    users = {}
+    for r in rows:
+        ns_dir = index[(r['namespace'], r['name'])][2]
+        if ns_dir not in users:
+            users[ns_dir] = _objects.namespace_users(root, ns_dir, MAX_FILE_BYTES)
+        r['_detail']['used_by'] = _objects.used_by(users[ns_dir], ns_dir, 'configmap', r['name'])
     result = {
         'configmaps': rows, 'total': len(rows), 'namespaces': len({r['namespace'] for r in rows}),
         'duplicates': duplicates, '_unreadable': broken,

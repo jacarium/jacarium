@@ -77,7 +77,7 @@ for (const [name, cmd] of Object.entries(pkg.scripts)) {
 check('every file an npm script runs exists', missingFiles.length === 0, missingFiles.join(', '));
 
 // ---- 3. strict mode, shebang, shared helpers ----------------------------
-const selfHandled = new Set(['deploy/deploy-to-host.sh', 'deploy/remote-host.sh', 'deploy/prune-images.sh', 'scripts/privacy-scan.sh', 'tests/run-all.sh']);   // they report and continue
+const selfHandled = new Set(['deploy/deploy-to-host.sh', 'deploy/jacarium-server', 'deploy/prune-images.sh', 'scripts/privacy-scan.sh', 'tests/run-all.sh']);   // they report and continue
 const noStrict = []; const noShebang = [];
 for (const f of shellScripts) {
   const text = read(f);
@@ -90,7 +90,7 @@ check(`every tracked .sh (${shellScripts.length}) has a bash shebang`, noShebang
 check('...and set -euo pipefail (scripts that report and continue: set -uo pipefail)', noStrict.length === 0, noStrict.join(', '));
 const sharing = ['run.sh', 'rebuild.sh', 'start-backend.sh', 'scripts/build-ui.sh', 'deploy/deploy-podman.sh'];
 check('the entry points source scripts/lib.sh', sharing.every((f) => /\blib\.sh"/.test(read(f))), sharing.filter((f) => !/\blib\.sh"/.test(read(f))).join(', '));
-check('deploy-to-host.sh and remote-host.sh stay self-contained (no lib.sh)', !/lib\.sh/.test(read('deploy/deploy-to-host.sh')) && !/lib\.sh/.test(read('deploy/remote-host.sh')));
+check('deploy-to-host.sh and jacarium-server stay self-contained (no lib.sh)', !/lib\.sh/.test(read('deploy/deploy-to-host.sh')) && !/lib\.sh/.test(read('deploy/jacarium-server')));
 
 // ---- 4. --help: exit 0, a usage text, no side effects ------------------
 const helpers = ['run.sh', 'rebuild.sh', 'start-backend.sh', 'scripts/build-ui.sh', 'scripts/privacy-scan.sh', 'scripts/brand-icons.sh',

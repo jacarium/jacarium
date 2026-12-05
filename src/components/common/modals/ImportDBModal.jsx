@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import BaseModal from './BaseModal';
-import { Upload, X, FileJson, Database, FileText, Search, AlertCircle, Workflow, Trello, Bookmark, Terminal, FileCode, CheckSquare, Folder, Grid3x3, Brain, Image, SpellCheck, Palette } from 'lucide-react';
+import { Upload, X, FileJson, Database, FileText, Search, AlertCircle, Workflow, Bookmark, Terminal, FileCode, CheckSquare, Folder, Grid3x3, Brain, Image, SpellCheck, Palette } from 'lucide-react';
+import { Trello } from '../../ui/icons.js';
 import { readCustomWordsSection } from '../../../utils/customWords';
 import { readCustomThemesSection } from '../../../utils/customThemes';
 import ImportStats from '../ImportStats';

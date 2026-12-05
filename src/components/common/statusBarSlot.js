@@ -21,12 +21,19 @@ import { useSyncExternalStore } from 'react';
  *    is not synchronised by Jacarium instead of showing the account's sync
  *    state. A page sets it while it is mounted and clears it when it goes.
  *
+ * 4. `selection`: a list of the page is selecting several rows. The list says
+ *    so through the shared selection hook (src/hooks/useMultiSelect.js:
+ *    useSelectionStatus, which useMultiSelect and useSelectionKeys call); the
+ *    bar shows "3 selected · Esc to cancel" at its left
+ *    (SelectionStatusItem.jsx) - the same on every page with a selection.
+ *
  * So the bar knows nothing of the pages and a page nothing of the bar's
  * markup (the same idea as zenGoToSlot.js).
  */
 let places = [];          // the registered places, the newest last
 let itemsSlot = null;
 let library = null;
+let selection = null;   // { section, count } while a list is selecting
 const listeners = new Set();
 const emit = () => { for (const fn of listeners) fn(); };
 
@@ -51,10 +58,24 @@ export function setStatusBarLibrary(next) {
   emit();
 }
 
+/** A list: `section` is selecting, `count` rows are selected. */
+export function setStatusBarSelection(section, count) {
+  if (selection && selection.section === section && selection.count === count) return;
+  selection = { section, count };
+  emit();
+}
+/** A list: `section` no longer selects (another section that started meanwhile keeps its own). */
+export function clearStatusBarSelection(section) {
+  if (!selection || selection.section !== section) return;
+  selection = null;
+  emit();
+}
+
 const subscribe = (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 const getPlace = () => places[places.length - 1] || null;
 const getItemsSlot = () => itemsSlot;
 const getLibrary = () => library;
+const getSelection = () => selection;
 
 /** The place the bar belongs in now, live (null: none). */
 export function useStatusBarPlace() {
@@ -67,4 +88,8 @@ export function useStatusBarItemsSlot() {
 /** The library the status bar's indicator speaks for, live. */
 export function useStatusBarLibrary() {
   return useSyncExternalStore(subscribe, getLibrary, getLibrary);
+}
+/** The selection the bar speaks of, live ({ section, count } | null). */
+export function useStatusBarSelection() {
+  return useSyncExternalStore(subscribe, getSelection, getSelection);
 }

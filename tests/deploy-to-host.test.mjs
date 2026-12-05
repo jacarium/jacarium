@@ -29,7 +29,7 @@
  *      container is left alone when it was built from the same inputs (a
  *      label on the image), whatever the image id; sign-in is on by default;
  *   3. an update with a changed image: the new image runs, the previous one
- *      is kept as :previous, a marker file, the certificate and the central
+ *      is kept as :previous-<instance>, a marker file, the certificate and the central
  *      keys survive untouched;
  *   4. rollback: a broken image (its entrypoint exits) is deployed with
  *      --no-build; the script reports the rollback and the previous image is
@@ -38,7 +38,20 @@
  *   5. reboot survival: the unit is enabled in default.target, lingering is
  *      on, a container killed under systemd's feet is brought back, and the
  *      central server killed inside the container is restarted in place;
- *   6. uninstall keeps the state, uninstall --purge removes it.
+ *   5d. Files and running code: --files-run on installs the runner's unit and
+ *      the console's drop-in, the console (UserNS=keep-id:uid=1001,gid=0)
+ *      reaches the runner and a signed-in user's file runs there under a uid
+ *      of its own; a redeploy without the option keeps all of it and does not
+ *      restart the runner; off removes the runner, the unit, the drop-in and
+ *      the socket's volume and keeps the users' files; on again finds them;
+ *   6. uninstall keeps the state and the users' files, uninstall --purge
+ *      removes them.
+ *
+ * THE IMAGE STORE IS SHARED with whoever uses this machine (the "target" is
+ * their podman machine). Every image that is there before the run is written
+ * down and held (tests/helpers/image-guard.mjs); the run removes only the
+ * tags of its own instance, never by force; and it FAILS when an image that
+ * was there before has moved or gone (after putting it back).
  *
  * The Docker path cannot run here (the VM's `docker` is podman's alias);
  * it is checked against a real Docker host by hand.
@@ -52,6 +65,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { guardImages, removeOwnTag } from './helpers/image-guard.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(REPO, 'deploy', 'deploy-to-host.sh');
@@ -77,7 +91,10 @@ const rssh = (cmd) => spawnSync('ssh', [...SSH_OPTS, '-o', 'BatchMode=yes', TARG
 const remote = (cmd) => (rssh(cmd).stdout || '').trim();
 const deployWith = (script, args, extraEnv = {}) => {
   const r = spawnSync('bash', [script, TARGET, ...args, '--instance', INSTANCE, '--tag', INSTANCE, '--yes'], { encoding: 'utf8', env: { ...env, ...extraEnv }, maxBuffer: 64 * 1024 * 1024 });
-  return { status: r.status, out: strip(r.stdout) + strip(r.stderr) };
+  const out = strip(r.stdout) + strip(r.stderr);
+  // DEPLOY_TEST_LOG=<file>: every run's whole output, for looking into a failed check (the checks print one line of it)
+  if (process.env.DEPLOY_TEST_LOG) fs.appendFileSync(process.env.DEPLOY_TEST_LOG, `\n===== ${args.join(' ') || '(deploy)'} -> ${r.status}\n${out}\n`);
+  return { status: r.status, out };
 };
 const deploy = (args, extraEnv = {}) => deployWith(SCRIPT, args, extraEnv);
 const stateDir = `~/.config/jacarium/instances/${INSTANCE}`;
@@ -92,12 +109,23 @@ const health = (name) => remote(`podman inspect --format '{{.State.Health.Status
 const sleep = (ms) => spawnSync('sleep', [String(ms / 1000)]);
 const waitFor = (fn, tries = 90) => { let v = ''; for (let i = 0; i < tries; i++) { v = fn(); if (v) return v; sleep(1000); } return v; };
 
+// The image store is shared with whoever uses this machine: every image that is there before this run is written
+// down and held, and only the tags of this run's own instance are ever removed (tests/helpers/image-guard.mjs).
+const ownImages = (instance) => [`localhost/jacarium:${instance}`, `localhost/jacarium-central:${instance}`, `localhost/jacarium:${instance}-broken`,
+  `localhost/jacarium:previous-${instance}`, `localhost/jacarium:failed-${instance}`];
+const guard = guardImages({ own: (name) => ownImages(INSTANCE).includes(name) });
+let imageReport = null;
+console.log(`image guard: ${guard.before.size} tag(s) that were here before this run are held (${guard.held} image(s))`);
+
 const OLD = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-310-'));
 const cleanup = () => {
   spawnSync('bash', [SCRIPT, TARGET, 'uninstall', '--instance', INSTANCE, '--purge', '--yes'], { env, stdio: 'ignore' });
   // (the 3.1 shape's leftovers, should the upgrade have failed half-way)
+  rssh(`systemctl --user disable --now ${CONSOLE}-runner.service >/dev/null 2>&1; rm -f ~/.config/containers/systemd/${CONSOLE}-runner.container; rm -rf ~/.config/containers/systemd/${CONSOLE}.container.d; podman rm -f ${CONSOLE}-runner >/dev/null 2>&1; podman volume rm ${CONSOLE}-files ${CONSOLE}-runner-socket >/dev/null 2>&1; rm -f /tmp/jacarium-${INSTANCE}.jar`);
   rssh(`systemctl --user disable --now ${CENTRAL}.service >/dev/null 2>&1; rm -f ~/.config/containers/systemd/${CENTRAL}.container; systemctl --user daemon-reload; podman rm -f ${CENTRAL} >/dev/null 2>&1; podman network rm jacarium-${INSTANCE} >/dev/null 2>&1; rm -rf ${stateDir}; true`);
-  spawnSync('podman', ['rmi', '-f', `localhost/jacarium:${INSTANCE}`, `localhost/jacarium-central:${INSTANCE}`, `localhost/jacarium:${INSTANCE}-broken`], { stdio: 'ignore' });
+  // (the images this run made, each by its own tag and never by force: see tests/helpers/image-guard.mjs)
+  for (const name of ownImages(INSTANCE)) removeOwnTag(name);
+  imageReport = imageReport || guard.release();
   spawnSync('bash', [path.join(REPO, 'deploy', 'prune-images.sh'), '--component', 'deploy'], { stdio: 'ignore' });
   spawnSync('bash', [path.join(REPO, 'deploy', 'prune-images.sh'), '--component', 'central'], { stdio: 'ignore' });
   fs.rmSync(OLD, { recursive: true, force: true });
@@ -117,7 +145,7 @@ for (const name of remote(`ls ~/.config/containers/systemd/ 2>/dev/null`).split(
   if (!m || m[1] === INSTANCE || isAlive(Number(m[2]))) continue;
   console.log(`removing the leftover test instance ${m[1]} (its run is gone)`);
   spawnSync('bash', [SCRIPT, TARGET, 'uninstall', '--instance', m[1], '--purge', '--yes'], { env, stdio: 'ignore' });
-  spawnSync('podman', ['rmi', '-f', `localhost/jacarium:${m[1]}`, `localhost/jacarium-central:${m[1]}`, `localhost/jacarium:${m[1]}-broken`], { stdio: 'ignore' });
+  for (const image of ownImages(m[1])) removeOwnTag(image);
 }
 
 try {
@@ -245,7 +273,7 @@ try {
   check('...sent the image (forced) and restarted the container with it', /console: sending image/.test(r.out) && /console: \(re\)starting/.test(r.out) && /console: healthy/.test(r.out));
   const newImage = imageOf(CONSOLE);
   check('...the container runs the new image', newImage !== oldImage && newImage === localImageId(INSTANCE), `${oldImage.slice(0, 12)} -> ${newImage.slice(0, 12)}`);
-  check('...the previous image is kept as :previous', remote(`podman image inspect --format '{{.Id}}' localhost/jacarium:previous`) === oldImage);
+  check('...the previous image is kept under this instance\'s own tag (previous-<instance>)', remote(`podman image inspect --format '{{.Id}}' localhost/jacarium:previous-${INSTANCE}`) === oldImage);
   check('...the data dir marker survived', remote(`test -f ${stateDir}/console-data/reports/synthetic-marker && echo yes`) === 'yes');
   check('...the certificate and the central keys were not regenerated', sha(`${stateDir}/console-data/certs/cert.pem`) === certBefore && sha(`${stateDir}/console-data/central/keys/yjs-encryption.key`) === before.yjs && sha(`${stateDir}/console-data/central/keys/account-ticket.key`) === before.ticket);
   check('...and the identity shared before the upgrade is still there', remote(`cat ${stateDir}/console-data/central/data/clients.json`).includes(ticketOld.identity));
@@ -260,7 +288,7 @@ try {
   check('deploying the broken image fails', r.status !== 0);
   check('...and reports the rollback', /ROLLED BACK/.test(r.out), r.out.split('\n').filter((l) => /ROLLED|not become|failed/.test(l)).join(' / '));
   check('...the previous image is running and healthy again', imageOf(CONSOLE) === good && health(CONSOLE) === 'healthy');
-  check('...the failed image is kept as :failed for inspection', remote(`podman image inspect --format '{{.Id}}' localhost/jacarium:failed`) !== '');
+  check('...the failed image is kept as failed-<instance> for inspection', remote(`podman image inspect --format '{{.Id}}' localhost/jacarium:failed-${INSTANCE}`) !== '');
   // a broken image over a 3.1-style state dir: the central state must go back where it was
   console.log('--- rollback of the migration (broken image over a 3.1-style state dir)');
   // (the rollback above re-tagged the good image on the shared storage: the broken one goes back under the deploy tag)
@@ -317,18 +345,91 @@ try {
   check('publishing the same files again sends nothing', r.status === 0 && new RegExp(`0 sent, ${expectedFiles} unchanged`).test(r.out), r.out.slice(-200));
   fs.rmSync(dlDir, { recursive: true, force: true });
 
+  // ---- 5d. Files and running code: --files-run on, a redeploy, off, on again ----------------
+  console.log('--- files and running code (--files-run on / redeploy / off / on)');
+  const RUNNER = `${CONSOLE}-runner`;
+  const FILES_VOLUME = `${CONSOLE}-files`;
+  const SOCKET_VOLUME = `${CONSOLE}-runner-socket`;
+  const dropIn = `~/.config/containers/systemd/${CONSOLE}.container.d/files-run.conf`;
+  const runnerUnit = `~/.config/containers/systemd/${RUNNER}.container`;
+  const jar = `/tmp/jacarium-${INSTANCE}.jar`;
+  const api = (method, p, body) => {
+    const out = remote(`curl -sk -m 60 -c ${jar} -b ${jar} -X ${method} -H 'X-Requested-With: Jacarium' -H 'Origin: https://127.0.0.1:${CONSOLE_PORT}' ${body ? `-H 'Content-Type: application/json' -d '${JSON.stringify(body)}'` : ''} -w '\\n%{http_code}' 'https://127.0.0.1:${CONSOLE_PORT}${p}'`);
+    const at = out.lastIndexOf('\n');
+    let json = {};
+    try { json = JSON.parse(out.slice(0, at)); } catch { /* not JSON */ }
+    return { status: Number(out.slice(at + 1)), ...json };
+  };
+  const filesCall = (channel, ...args) => api('POST', '/api/server-files/call', { channel, args });
+  const mounts = (name) => remote(`podman inspect --format '{{range .Mounts}}{{.Type}}:{{.Name}}:{{.Destination}} {{end}}' ${name}`).split(' ').filter(Boolean).sort();
+  const envOf = (name) => remote(`podman inspect --format '{{range .Config.Env}}{{.}} {{end}}' ${name}`);
+  const volumes = () => remote(`podman volume ls --format '{{.Name}}' | grep '^${CONSOLE}-' | sort | tr '\\n' ' '`).trim();
+  check('before: no runner, no drop-in, no volume of the feature, and the status says off', remote(`ls ${runnerUnit} ${dropIn} 2>/dev/null | wc -l`) === '0' && volumes() === '' && /files and running code: off/.test(deploy(['status']).out));
+  r = deploy(['--no-build', '--files-run', 'bogus']);
+  check('--files-run takes on or off', r.status !== 0 && /--files-run takes on or off/.test(r.out), r.out.slice(-200));
+  r = deploy(['--no-build', '--files-run', 'on', '--auth-mode', 'none']);
+  check('...and is refused without sign-in, changing nothing', r.status !== 0 && /needs sign-in/.test(r.out) && remote(`ls ${runnerUnit} 2>/dev/null | wc -l`) === '0', r.out.slice(-300));
+  r = deploy(['--no-build', '--files-run', 'on']);
+  check('--files-run on: the deploy succeeds and the runner is healthy', r.status === 0 && /runner: healthy/.test(r.out) && health(RUNNER) === 'healthy', r.out.split('\n').filter((l) => /runner|ERROR|WARNING/.test(l)).join(' / ').slice(-900));
+  check('...it says what was turned on', /Files and running code are ON/.test(r.out) && /Files and running code: ON/.test(r.out));
+  const dropInText = remote(`cat ${dropIn}`);
+  check('...the console got the drop-in: the switch and the socket\'s volume, nothing else', dropInText.split('\n').filter((l) => l && !l.startsWith('#')).join('|') === `[Container]|Environment=JACARIUM_FILES_RUN=on|Volume=${SOCKET_VOLUME}:/run/jacarium-runner:z`, dropInText);
+  const runnerText = remote(`cat ${runnerUnit}`);
+  check('...the runner\'s unit is installed: the deployed image, four capabilities after dropping all, no new privileges, read-only, never pulled',
+    new RegExp(`^Image=localhost/jacarium:${INSTANCE}$`, 'm').test(runnerText) && /^Pull=never$/m.test(runnerText) && /^DropCapability=all$/m.test(runnerText) && /^AddCapability=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_KILL$/m.test(runnerText)
+    && /^NoNewPrivileges=true$/m.test(runnerText) && /^ReadOnly=true$/m.test(runnerText) && /^Restart=always$/m.test(runnerText) && !/UserNS|Publish|podman\.sock|docker\.sock|console-data/.test(runnerText), runnerText);
+  check('...the console still runs as its unit says (UserNS=keep-id:uid=1001,gid=0, uid 1001) and has the switch and the socket - and NOT the users\' files',
+    /^UserNS=keep-id:uid=1001,gid=0$/m.test(remote(`cat ~/.config/containers/systemd/${CONSOLE}.container`)) && remote(`podman exec ${CONSOLE} id -u`) === '1001' && /JACARIUM_FILES_RUN=on/.test(envOf(CONSOLE))
+    && mounts(CONSOLE).includes(`volume:${SOCKET_VOLUME}:/run/jacarium-runner`) && !mounts(CONSOLE).some((m) => /:\/files$/.test(m)), `${envOf(CONSOLE).slice(0, 200)} ${mounts(CONSOLE)}`);
+  check('...the runner mounts the two volumes and nothing else (no anonymous volume, not the console\'s data)', JSON.stringify(mounts(RUNNER)) === JSON.stringify([`volume:${FILES_VOLUME}:/files`, `volume:${SOCKET_VOLUME}:/run/jacarium-runner`].sort()), mounts(RUNNER).join(' '));
+  check('...with exactly the four capabilities', remote(`podman exec ${RUNNER} grep -E '^(CapEff|CapBnd)' /proc/1/status | tr -s '\\t\\n ' ' '`).trim() === 'CapEff: 00000000000000e1 CapBnd: 00000000000000e1');
+  check('...the console is healthy with it', waitFor(() => (health(CONSOLE) === 'healthy' ? 'healthy' : ''), 120) === 'healthy');
+  const login = api('POST', '/api/auth/login', { username: 'alice', password: 'alices password 1' });
+  const reach = waitFor(() => { const s = api('GET', '/api/server-files/status'); return s.runner && s.runner.reachable ? JSON.stringify(s) : ''; }, 40);
+  check('a signed-in user: the console (keep-id, uid 1001) reaches the runner over the shared socket, per-user uids', login.status === 200 && /"enabled": ?true/.test(reach) && /"isolation": ?"uid"/.test(reach), `${login.status} ${reach.slice(0, 300)} ${remote(`podman logs --tail 5 ${RUNNER} 2>&1`)}`);
+  const made = filesCall('fs.createFile', '', 'who.sh', 'id -u > uid.txt\n');
+  const ran = filesCall('run.start', 'who.sh', { trustFolder: true });
+  const uid = waitFor(() => { const got = filesCall('fs.read', 'uid.txt'); return got.ok ? String((got.file || got).content || '').trim() : ''; }, 30);
+  check('...a file is made and run in the runner, under a uid of the account\'s own', made.ok === true && ran.ok === true && Number(uid) >= 20000, `${JSON.stringify(made).slice(0, 200)} ${JSON.stringify(ran).slice(0, 200)} ${uid}`);
+  check('...the status shows the runner', /files and running code: on/.test(deploy(['status']).out));
+  // a redeploy without the option
+  const runnerStarted = remote(`podman inspect --format '{{.State.StartedAt}}' ${RUNNER}`);
+  r = deploy(['--no-build']);
+  check('a redeploy without the option keeps it: remembered, the drop-in and the unit unchanged, the runner not restarted', r.status === 0 && /runner: unchanged/.test(r.out) && remote(`cat ${dropIn}`) === dropInText && remote(`cat ${runnerUnit}`) === runnerText
+    && remote(`podman inspect --format '{{.State.StartedAt}}' ${RUNNER}`) === runnerStarted && remote(`grep -c '^FILES_RUN=on$' ~/.config/jacarium/deploy-to-host.${INSTANCE}.conf`) === '1' && /JACARIUM_FILES_RUN=on/.test(envOf(CONSOLE)), r.out.split('\n').filter((l) => /runner|drop-in|ERROR/.test(l)).join(' / '));
+  // off
+  r = deploy(['--no-build', '--files-run', 'off']);
+  check('--files-run off: the runner, its unit, the drop-in and the socket\'s volume are removed', r.status === 0 && remote(`ls ${runnerUnit} ${dropIn} 2>/dev/null | wc -l`) === '0' && remote(`test -d ~/.config/containers/systemd/${CONSOLE}.container.d || echo gone`) === 'gone'
+    && remote(`podman ps -a --format '{{.Names}}' | grep -c '^${RUNNER}$'`) === '0' && remote(`systemctl --user is-active ${RUNNER}.service`) !== 'active' && volumes() === FILES_VOLUME, `${r.out.split('\n').filter((l) => /runner|files|ERROR/.test(l)).join(' / ')} | ${volumes()}`);
+  check('...the users\' files are kept, and the script says where', /files are kept in the volume/.test(r.out));
+  check('...the console runs without the switch and the socket, healthy', waitFor(() => (health(CONSOLE) === 'healthy' ? 'healthy' : ''), 120) === 'healthy' && !/JACARIUM_FILES_RUN/.test(envOf(CONSOLE)) && !mounts(CONSOLE).some((m) => /jacarium-runner/.test(m)), mounts(CONSOLE).join(' '));
+  api('POST', '/api/auth/login', { username: 'alice', password: 'alices password 1' });
+  check('...and the feature is not there for a signed-in user (404)', filesCall('fs.state').status === 404);
+  r = deploy(['--no-build']);
+  check('a redeploy keeps it off', r.status === 0 && remote(`ls ${runnerUnit} ${dropIn} 2>/dev/null | wc -l`) === '0' && remote(`grep -c '^FILES_RUN=off$' ~/.config/jacarium/deploy-to-host.${INSTANCE}.conf`) === '1');
+  // on again: the files are still there
+  r = deploy(['--no-build', '--files-run', 'on']);
+  api('POST', '/api/auth/login', { username: 'alice', password: 'alices password 1' });
+  const again = waitFor(() => { const got = filesCall('fs.read', 'uid.txt'); return got.ok ? String((got.file || got).content || '').trim() : ''; }, 40);
+  check('on again: the same files, the same uid', r.status === 0 && health(RUNNER) === 'healthy' && again === uid, `${again} ${uid}`);
+  remote(`rm -f ${jar}`);
+
   // ---- 6. uninstall ------------------------------------------------------------------------
   console.log('--- uninstall');
   r = deploy(['uninstall']);
   check('uninstall removes the container and the unit', r.status === 0 && remote(`podman ps -a --format '{{.Names}}' | grep -c ${INSTANCE}`) === '0' && remote(`ls ~/.config/containers/systemd/ | grep -c ${INSTANCE}`) === '0');
+  check('...the runner and the socket\'s volume too; the users\' files are kept', remote(`ls ~/.config/containers/systemd/ | grep -c ${INSTANCE}`) === '0' && volumes() === FILES_VOLUME && /users' files kept/.test(r.out), `${volumes()} ${r.out.slice(-300)}`);
   check('...but keeps the state (the central server\'s included)', remote(`test -f ${stateDir}/console-data/central/keys/yjs-encryption.key && test -f ${stateDir}/console-data/reports/synthetic-marker && echo kept`) === 'kept');
   r = deploy(['uninstall', '--purge']);
+  check('uninstall --purge removes the users\' files', volumes() === '', volumes());
   check('uninstall --purge removes the state and the config', remote(`test -e ${stateDir} || test -e ~/.config/jacarium/deploy-to-host.${INSTANCE}.conf || echo gone`) === 'gone');
 } catch (error) {
   check('the run completed', false, error.stack || error.message);
 } finally {
   cleanup();
 }
+// (the 3.1.0 scripts this test runs on purpose prune as they did: what they moved is put back and said here)
+check('every image that was on this machine before the run is still there, under the tags it had', !!imageReport && imageReport.moved.length === 0 && imageReport.missing.length === 0, JSON.stringify(imageReport));
 
 const failed = results.filter((x) => !x.pass);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

@@ -4,7 +4,7 @@
  *   db  Local Database - IndexedDB (src/utils/documents.js), as before:
  *       categories, locks, sharing, home-server sync, attachments, AI index.
  *   fs  File System    - Markdown files in a folder (src/storage/fsLibrary.js,
- *       the desktop app only): folders instead of categories, the file name is
+ *       the desktop app, or a self-hosted server with Files on): folders instead of categories, the file name is
  *       the document's name, nothing is synchronised by Jacarium.
  *
  * They are SEPARATE libraries: nothing here copies, merges or moves a

@@ -9,7 +9,11 @@
  * the default view lists the newest 200 with the visuals from the cached
  * scan; the one search box (time text too), the status and Category
  * selects (categories counted over every event, beyond the scan's sample),
- * removable filter chips, clicks on the bars and the histogram; Load older;
+ * removable filter chips, clicks on the bars and the histogram; the page bar
+ * (the shared pager in its sequential mode over the server's pages: Next,
+ * Prev, Last, First, the range and the total, a row opened in place keeps
+ * the page, a filter or a page size goes back to page 1, a partial count
+ * and Count all);
  * the SA tag, the raw JSON, masked bodies with Reveal; the Changes category
  * with chips, diffs, group by object, the changed-field and change-type
  * filters; the two-window must-gather (the broken axis, the fills after five
@@ -93,7 +97,7 @@ let GAP_HTML = {};
 // The Events search runs for real: the route goes to the Flask test client over the synthetic must-gather (tests/helpers/diagnostics-api.py);
 // the busy-state checks delay the answer (searchDelay ms) or fail it (searchError), and count the Cancel button's /audit_events_cancel calls
 const searches = [];
-let searchDelay = 0, searchError = null;
+let searchDelay = 0, searchError = null, searchPartial = false;   // searchPartial: a first answer says its count stopped at the budget
 const cancels = [];
 async function answerSearch(route) {
   let body = {}; try { body = route.request().postDataJSON() || {}; } catch { /* no body */ }
@@ -106,6 +110,8 @@ async function answerSearch(route) {
   fs.unlinkSync(tmp);
   let parsed = { status: 500, json: { error: (out.stderr || '').slice(-300) } };
   try { parsed = JSON.parse(out.stdout); } catch { /* the error above */ }
+  const asked = body.query || {};
+  if (searchPartial && parsed.status === 200 && !asked.cursor && !asked.back && !asked.count_all && asked.count !== false) { parsed.json.partial = true; parsed.json.has_more = true; }
   route.fulfill({ status: parsed.status, json: parsed.json });
 }
 const tabs = JSON.parse(fs.readFileSync(path.join(HTML_DIR, 'tabs.json'), 'utf8'));
@@ -395,17 +401,22 @@ try {
       const above = []; for (let el = card.previousElementSibling; el; el = el.previousElementSibling) if (!['STYLE', 'SCRIPT'].includes(el.tagName)) above.push(el.tagName + ':' + el.textContent.trim().slice(0, 30));
       // the cards around the search box: the ancestors between #diagnostics-content and the input that draw a border and round corners
       const bordered = []; for (let el = document.getElementById('ae-q').parentElement; el && el.id !== 'diagnostics-content'; el = el.parentElement) { const cs = getComputedStyle(el); if (parseFloat(cs.borderTopWidth) > 0 && parseFloat(cs.borderTopLeftRadius) > 0) bordered.push(el.id || el.className.split(' ')[0]); }
-      const searchBtn = document.getElementById('ae-search').getBoundingClientRect(), limitSel = document.getElementById('ae-limit').getBoundingClientRect();
+      const searchBtn = document.getElementById('ae-search').getBoundingClientRect(), lastSel = document.getElementById('ae-ctype').getBoundingClientRect();
+      const limit = document.getElementById('ae-limit'), bar = limit.closest('.ui-pagebar');
       const rule = Array.from(document.styleSheets).some((sh) => { try { return Array.from(sh.cssRules).some((r) => /calendar-picker-indicator/.test(r.selectorText || '') && /display: none/.test(r.style ? r.style.cssText : '')); } catch (e) { return false; } });
       return { above, order: Array.from(card.children).map((c) => c.id || c.className.split(' ')[0]), extras: root.querySelectorAll('h2, .au-break, .au-table, table:not(.au-diff), #audit-profile, .au-strip, #audit-events-presets, #audit-events-advanced, details.au-advanced, #ae-group, .au-f-from, input[placeholder="HH:MM"]').length,
         moreFilters: /More filters/.test(root.textContent), category: Array.from(document.querySelectorAll('#ae-category option')).map((o) => o.value + (o.disabled ? '(off)' : '')), selects: document.querySelectorAll('select').length,
         inputsVisible: ['ae-q', 'ae-user', 'ae-verb', 'ae-resource', 'ae-namespace', 'ae-name', 'ae-status', 'ae-category', 'ae-range', 'ae-apiserver', 'ae-node', 'ae-ip', 'ae-agent', 'ae-text', 'ae-limit', 'ae-stage', 'ae-hasbody', 'ae-field', 'ae-ctype', 'ae-search'].filter((id) => { const el = document.getElementById(id); const r = el && el.getBoundingClientRect(); return !(r && r.width > 0 && r.height > 0); }),
-        datalistRule: rule, scope: root.dataset.scope, bordered, searchRow: Math.abs(searchBtn.top - limitSel.top) < 4 && searchBtn.left > limitSel.left, frameWidth: document.documentElement.clientWidth };
+        datalistRule: rule, scope: root.dataset.scope, bordered, searchRow: Math.abs(searchBtn.top - lastSel.top) < 4 && searchBtn.left > lastSel.left,
+        pagebar: { inBar: !!bar && !!limit.closest('.ui-pagebar-right') && !!bar.querySelector('#audit-events-pager.ui-pager') && !!bar.querySelector('#audit-events-page-status.ui-status'), label: limit.closest('label') ? limit.closest('label').textContent.replace(/\s+/g, ' ').trim().slice(0, 13) : '', sizes: Array.from(limit.options).map((o) => o.value).join(), size: limit.value, below: bar && bar.getBoundingClientRect().top >= document.getElementById('audit-events-list').getBoundingClientRect().bottom - 1, loadOlder: !!document.getElementById('audit-events-more') || /Load older/.test(root.textContent) },
+        frameWidth: document.documentElement.clientWidth };
     });
-    check(`${theme}: nothing above the content card (the app's title is the only heading; no h2 in the page); the order is filter rows, chips, status line, visuals, note, sort-by (narrow), header, table, footer; every filter visible at once (no "More filters" toggle), no group toggle, no profile / strip / tables / From-To`,
-      shape.above.length === 0 && shape.order.join() === 'audit-events-form,audit-events-chips,audit-events-status,audit-events-visuals,audit-events-note,audit-events-sort-narrow,audit-events-head,audit-events-list,ae-foot' && shape.extras === 0 && !shape.moreFilters && shape.inputsVisible.length === 0 && shape.datalistRule, JSON.stringify(shape));
+    check(`${theme}: nothing above the content card (the app's title is the only heading; no h2 in the page); the order is filter rows, chips, status line, visuals, note, sort-by (narrow), header, table, page bar, footer; every filter visible at once (no "More filters" toggle), no group toggle, no profile / strip / tables / From-To`,
+      shape.above.length === 0 && shape.order.join() === 'audit-events-form,audit-events-chips,audit-events-status,audit-events-visuals,audit-events-note,audit-events-sort-narrow,audit-events-head,audit-events-list,ui-pagebar,ae-foot' && shape.extras === 0 && !shape.moreFilters && shape.inputsVisible.length === 0 && shape.datalistRule, JSON.stringify(shape));
     check(`${theme}: exactly one card between the page and the search box (the frame's tab panel; the Audit content draws none of its own) and the Search button shares the last filter row at ${shape.frameWidth}px`,
       shape.bordered.length === 1 && shape.bordered[0] === 'audit-events' && shape.searchRow && shape.frameWidth >= 900, JSON.stringify({ bordered: shape.bordered, searchRow: shape.searchRow, w: shape.frameWidth }));
+    check(`${theme}: the page bar under the table is the shared one (ui-pagebar: the range on the left, "Rows per page" 100 / 200 / 500 / 1000 with 200 chosen and the pager on the right); no "Load older" anywhere`,
+      shape.pagebar.inBar && shape.pagebar.label === 'Rows per page' && shape.pagebar.sizes === '100,200,500,1000' && shape.pagebar.size === '200' && shape.pagebar.below && !shape.pagebar.loadOlder, JSON.stringify(shape.pagebar));
     check(`${theme}: the Category select offers the classified categories (sensitive deletes, RBAC changes, secret reads, impersonation, deprecated, changes) and the Changes option is live on this bodies fixture`,
       shape.category.join() === ',sensitive_deletes,rbac_changes,secret_reads,impersonation,deprecated,changes', JSON.stringify(shape.category));
 
@@ -535,7 +546,7 @@ try {
       even(ev.histCleared.geo) && ev.histCleared.geo.bars >= 100 && ev.histCleared.geo.bars <= 120 && even(ev.threeMin.geo) && ev.threeMin.geo.bars === 37 && /per 5 s/.test(ev.threeMin.step) && /^[A-Z][a-z]{2} \d{1,2} \d\d:\d\d:\d\d$/.test(ev.threeMin.geo.ticks[0]) && ev.threeMin.geo.ticks.slice(1).every((t) => /^\d\d:\d\d:\d\d$/.test(t)) && /^Events: 4 match/.test(ev.threeMin.status)
       && even(ev.hour.geo) && ev.hour.geo.bars === 60 && /per 1 min/.test(ev.hour.step), JSON.stringify({ all: ev.histCleared.geo, three: ev.threeMin, hour: ev.hour }));
 
-    // Load older, the SA tag, the raw JSON, a masked body and Reveal
+    // The pages, the SA tag, the raw JSON, a masked body and Reveal
     const more = await frame.evaluate(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const status = document.getElementById('audit-events-status');
@@ -543,14 +554,41 @@ try {
       const settle = async (before) => { for (let i = 0; i < 240; i++) { if (!status.classList.contains('ui-busy') && status.textContent !== before && !/^(Searching|Loading)/.test(status.textContent)) return; await wait(250); } };
       const clearAll = async () => { for (let i = 0; i < 20 && document.querySelector('#audit-events-chips .au-chip'); i++) { const b = status.textContent; document.querySelector('#audit-events-chips .au-chip').click(); await settle(b); } };
       const out = {};
+      const root = document.getElementById('audit-events'), pager = document.getElementById('audit-events-pager'), pstatus = document.getElementById('audit-events-page-status');
+      const btn = (k) => pager.querySelector('.ui-pager-' + k);
+      const pg = () => ({ label: (pager.querySelector('.ui-pager-compact') || {}).textContent || '', hidden: pager.hidden, off: ['first', 'prev', 'next', 'last'].filter((k) => btn(k) && btn(k).disabled).join(), numbers: pager.querySelectorAll('.ui-pager-page, .ui-pager-goto').length,
+        range: pstatus.textContent, status: status.textContent, ids: rows().map((r) => r.dataset.auditId), page: root.dataset.page, pages: root.dataset.pages, countAll: !document.getElementById('audit-events-count-all').hidden,
+        allSa: rows().every((r) => r.dataset.user.startsWith('system:serviceaccount')), desc: rows().every((r, i, a) => i === 0 || a[i - 1].dataset.ts >= r.dataset.ts), firstTs: rows().length ? rows()[0].dataset.ts : '', lastTs: rows().length ? rows()[rows().length - 1].dataset.ts : '' });
+      const go = async (k) => { const b = status.textContent; btn(k).click(); await settle(b); return pg(); };
       document.getElementById('ae-user').value = 'system:serviceaccount'; document.getElementById('ae-limit').value = '100';
       let before = status.textContent; document.getElementById('ae-search').click(); await settle(before);
-      const firstPage = rows().map((r) => r.dataset.auditId);
-      const more = document.getElementById('audit-events-more');
-      out.moreShown = !more.hidden;
-      before = status.textContent; more.click(); await settle(before);
-      const all = rows().map((r) => r.dataset.auditId);
-      out.older = { rows: all.length, unique: new Set(all).size, desc: rows().every((r, i, a) => i === 0 || a[i - 1].dataset.ts >= r.dataset.ts), firstKept: all.slice(0, firstPage.length).join() === firstPage.join(), status: status.textContent, allSa: rows().every((r) => r.dataset.user.startsWith('system:serviceaccount')) };
+      const P = {};
+      P.p1 = pg();
+      P.p2 = await go('next');
+      // a row opened in place (the facts, the raw event) and closed again: the page on show stays
+      const opened = rows()[2]; opened.open = true; await wait(50);
+      P.open = { raw: (opened.querySelector('.au-raw:not(.au-body-text)') || {}).textContent || '', label: pg().label, same: pg().ids.join() === P.p2.ids.join() };
+      opened.open = false; await wait(50);
+      P.closed = { label: pg().label, same: pg().ids.join() === P.p2.ids.join(), page: root.dataset.page };
+      P.p3 = await go('next');
+      P.back2 = await go('prev');
+      P.last = await go('last');
+      P.beforeLast = await go('prev');
+      P.first = await go('first');
+      // a filter while on page 2: back to page 1, the page count follows the filtered result
+      await go('next');
+      before = status.textContent; { const sel = document.getElementById('ae-verb'); sel.value = 'get'; sel.dispatchEvent(new Event('change')); } await settle(before);
+      P.filtered = Object.assign(pg(), { allGet: rows().every((r) => r.dataset.verb === 'get'), chips: Array.from(document.querySelectorAll('#audit-events-chips .au-chip')).map((c) => c.dataset.filter + '=' + c.dataset.value) });
+      // the page size from page 2: back to page 1, the page count follows the size
+      await go('next');
+      before = status.textContent; { const sel = document.getElementById('ae-limit'); sel.value = '200'; sel.dispatchEvent(new Event('change')); } await settle(before);
+      P.sized = pg();
+      // a sort from page 2: back to page 1 as well
+      await go('next');
+      before = status.textContent; document.querySelector('#audit-events-head .lc-sort[data-sort="user"]').click(); await settle(before);
+      P.sorted = pg();
+      before = status.textContent; { const sel = document.getElementById('ae-sort'); sel.value = 'time'; sel.dispatchEvent(new Event('change')); } await settle(before);
+      out.pages = P;
       // the user filter also matches groups and the impersonated identity: a group match says so, an impersonation shows its "acting as" line
       await clearAll();
       document.getElementById('ae-user').value = 'system:nodes';
@@ -564,9 +602,6 @@ try {
       await clearAll();
       document.getElementById('ae-user').value = 'system:serviceaccount'; document.getElementById('ae-limit').value = '100';
       before = status.textContent; document.getElementById('ae-search').click(); await settle(before);
-      const firstPage2 = rows().map((r) => r.dataset.auditId);
-      before = status.textContent; document.getElementById('audit-events-more').click(); await settle(before);
-      out.older.firstKept = rows().map((r) => r.dataset.auditId).slice(0, firstPage2.length).join() === firstPage2.join();
       const sa = rows()[0].querySelector('.au-who-main .au-who-name');
       out.sa = { text: sa.textContent, title: sa.title, tag: !!sa.querySelector('.au-sa') };
       rows()[0].open = true;
@@ -589,12 +624,72 @@ try {
       await clearAll();
       return out;
     });
-    check(`${theme}: Load older continues the service-account search: 200 rows after two pages of 100, no duplicates, newest first, the first page kept, all service accounts`,
-      more.moreShown && more.older.rows === 200 && more.older.unique === 200 && more.older.desc && more.older.firstKept && more.older.allSa, JSON.stringify(more.older));
+    {
+      const P = more.pages;
+      const num = (t) => Number(String(t).replace(/,/g, ''));
+      const T = num((/^Events: ([\d,]+) match/.exec(P.p1.status) || [])[1] || 0), M = Math.ceil(T / 100), rest = T % 100 || 100;
+      const fmt = (n) => n.toLocaleString('en-US');
+      check(`${theme}: page 1 of the service-account search (${fmt(T)} events, pages of 100): the shared pager in its sequential mode says "Page 1 of ${M}" with First / Prev off and no page numbers or go-to box, the range reads "Showing 1–100 of ${fmt(T)} events", the status line still "showing the newest 100"`,
+        T > 300 && P.p1.label === `Page 1 of ${M}` && !P.p1.hidden && P.p1.off === 'first,prev' && P.p1.numbers === 0 && P.p1.range === `Showing 1–100 of ${fmt(T)} events` && /showing the newest 100 /.test(P.p1.status) && P.p1.ids.length === 100 && P.p1.page === '1' && P.p1.pages === String(M) && P.p1.allSa && !P.p1.countAll, JSON.stringify({ ...P.p1, ids: P.p1.ids.length }));
+      check(`${theme}: Next loads page 2 from the server (rows 101–200: none of page 1's, continuing right after it, newest first, all service accounts), every button on; Next again page 3`,
+        P.p2.label === `Page 2 of ${M}` && P.p2.off === '' && P.p2.range === `Showing 101–200 of ${fmt(T)} events` && /^Events: [\d,]+ match · showing 101–200 · scanned/.test(P.p2.status) && P.p2.ids.length === 100 && !P.p2.ids.some((id) => P.p1.ids.includes(id)) && P.p2.firstTs <= P.p1.lastTs && P.p2.desc && P.p2.allSa && P.p2.page === '2'
+        && P.p3.label === `Page 3 of ${M}` && P.p3.range === `Showing 201–300 of ${fmt(T)} events` && !P.p3.ids.some((id) => P.p1.ids.includes(id) || P.p2.ids.includes(id)) && P.p3.firstTs <= P.p2.lastTs, JSON.stringify({ p2: { ...P.p2, ids: P.p2.ids.length }, p3: { ...P.p3, ids: P.p3.ids.length } }));
+      check(`${theme}: a row opened on page 2 shows its raw event in place and closing it leaves page 2 on show (same rows, "Page 2 of ${M}")`,
+        P.open.raw.includes('"auditID"') && P.open.label === `Page 2 of ${M}` && P.open.same && P.closed.label === `Page 2 of ${M}` && P.closed.same && P.closed.page === '2', JSON.stringify({ open: { ...P.open, raw: P.open.raw.slice(0, 30) }, closed: P.closed }));
+      check(`${theme}: Prev from page 3 is page 2 again, row for row; Last is page ${M} with the ${rest} rows left over and Next / Last off; Prev from it is page ${M - 1} (a full page); First is page 1 again, row for row`,
+        P.back2.label === `Page 2 of ${M}` && P.back2.ids.join() === P.p2.ids.join() && P.last.label === `Page ${M} of ${M}` && P.last.off === 'next,last' && P.last.ids.length === rest && P.last.range === `Showing ${fmt((M - 1) * 100 + 1)}–${fmt(T)} of ${fmt(T)} events` && P.last.desc && P.last.allSa
+        && P.beforeLast.label === `Page ${M - 1} of ${M}` && P.beforeLast.ids.length === 100 && !P.beforeLast.ids.some((id) => P.last.ids.includes(id)) && P.beforeLast.lastTs >= P.last.firstTs && P.first.label === `Page 1 of ${M}` && P.first.ids.join() === P.p1.ids.join() && P.first.off === 'first,prev',
+        JSON.stringify({ back2: P.back2.label, last: { ...P.last, ids: P.last.ids.length }, beforeLast: { ...P.beforeLast, ids: P.beforeLast.ids.length }, first: P.first.label }));
+      const T2 = num((/^Events: ([\d,]+) match/.exec(P.filtered.status) || [])[1] || 0), M2 = Math.ceil(T2 / 100);
+      const T3 = num((/^Events: ([\d,]+) match/.exec(P.sized.status) || [])[1] || 0);
+      check(`${theme}: a filter picked on page 2 (verb get) starts again at page 1 and the page count follows the filtered result (${fmt(T2)} events: "Page 1 of ${M2}"); 200 rows per page from page 2: page 1 of ${Math.ceil(T2 / 200)}; a sort from page 2: page 1 too`,
+        T2 > 200 && T2 < T && P.filtered.label === `Page 1 of ${M2}` && P.filtered.page === '1' && P.filtered.range === `Showing 1–100 of ${fmt(T2)} events` && P.filtered.allGet && P.filtered.allSa && P.filtered.chips.join() === 'user=system:serviceaccount,verbs=get'
+        && T3 === T2 && P.sized.label === `Page 1 of ${Math.ceil(T2 / 200)}` && P.sized.ids.length === 200 && P.sized.range === `Showing 1–200 of ${fmt(T2)} events` && P.sorted.label === `Page 1 of ${Math.ceil(T2 / 200)}` && P.sorted.page === '1' && /sorted by user/.test(P.sorted.status),
+        JSON.stringify({ filtered: { ...P.filtered, ids: P.filtered.ids.length }, sized: { ...P.sized, ids: P.sized.ids.length }, sorted: { ...P.sorted, ids: P.sorted.ids.length } }));
+    }
     check(`${theme}: the User filter always matches groups and the impersonated identity (no checkbox): system:nodes (nobody's username) lists the node users through their group, each row with a "via group system:nodes" hint; demo-app:default lists bob-admin's impersonations with their "acting as" line`,
       more.viaGroup.rows > 0 && more.viaGroup.hints === more.viaGroup.rows && more.viaGroup.hint === 'via group system:nodes' && more.viaGroup.nonNodeUsers === 0 && more.viaImp.rows === 4 && more.viaImp.impRows === 4 && /^Events: 4 match/.test(more.viaImp.status) && more.viaImp.noCheckbox, JSON.stringify({ g: more.viaGroup, i: more.viaImp }));
     check(`${theme}: a service account shows as namespace:name behind an SA tag with the full name in the title; a row opens to its raw JSON; a Secret write shows a masked request body and Reveal replaces it through the proxy; no placeholder value in the page`,
       more.sa.tag && !more.sa.text.startsWith('system:serviceaccount:') && more.sa.title.startsWith('system:serviceaccount:') && more.raw.includes('"auditID"') && more.bodyRow && /•••• \(\d+ bytes\)/.test(more.masked) && more.revealed.startsWith('REVEALED-request-') && more.revealLabel === 'Hide values' && more.htmlClean, JSON.stringify({ sa: more.sa, raw: more.raw.slice(0, 40), bodyRow: more.bodyRow, masked: (more.masked || '').slice(0, 60), revealed: (more.revealed || '').slice(0, 40), label: more.revealLabel, clean: more.htmlClean }));
+
+    // A count that stopped at its budget (the first answer says partial): the pages have no end to show until Count all
+    {
+      const partial = (step) => frame.evaluate(async (step) => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const root = document.getElementById('audit-events'), status = document.getElementById('audit-events-status'), pager = document.getElementById('audit-events-pager'), countAll = document.getElementById('audit-events-count-all');
+        const rows = () => Array.from(document.querySelectorAll('#audit-events-list .au-ev'));
+        const settle = async (before) => { for (let i = 0; i < 240; i++) { if (!status.classList.contains('ui-busy') && status.textContent !== before && !/^(Searching|Loading|Counting)/.test(status.textContent)) return; await wait(250); } };
+        const btn = (k) => pager.querySelector('.ui-pager-' + k);
+        const pg = () => ({ label: (pager.querySelector('.ui-pager-compact') || {}).textContent || '', off: ['first', 'prev', 'next', 'last'].filter((k) => btn(k) && btn(k).disabled).join(), lastTitle: btn('last') ? btn('last').title : '', range: document.getElementById('audit-events-page-status').textContent,
+          status: status.textContent, ids: rows().map((r) => r.dataset.auditId), countAll: !countAll.hidden, pages: root.dataset.pages });
+        const out = {};
+        let before = status.textContent;
+        if (step === 'search') {
+          document.getElementById('ae-user').value = 'system:serviceaccount'; document.getElementById('ae-limit').value = '100';
+          document.getElementById('ae-search').click(); await settle(before);
+          out.p1 = pg();
+          before = status.textContent; btn('next').click(); await settle(before);
+          out.p2 = pg();
+        } else {
+          countAll.click(); await settle(before);
+          out.counted = pg();
+          document.getElementById('ae-limit').value = '200';   // the page size the checks below expect
+          for (let i = 0; i < 20 && document.querySelector('#audit-events-chips .au-chip'); i++) { const b = status.textContent; document.querySelector('#audit-events-chips .au-chip').click(); await settle(b); }
+        }
+        return out;
+      }, step);
+      searchPartial = true;
+      const { p1, p2 } = await partial('search');
+      searchPartial = false;
+      const { counted } = await partial('count');
+      const T = Number(((/^Events: ([\d,]+) match/.exec(counted.status) || [])[1] || '0').replace(/,/g, ''));
+      check(`${theme}: a partial count is shown as one: "Page 1" without a page count, "of at least N events", Last off (its title says why), Next on, Count all offered; Next still walks to "Page 2"`,
+        p1.label === 'Page 1' && p1.off === 'first,prev,last' && /once every match is counted/.test(p1.lastTitle) && /^Showing 1–100 of at least [\d,]+ events$/.test(p1.range) && /^Events: at least [\d,]+ match/.test(p1.status) && p1.countAll && p1.pages === ''
+        && p2.label === 'Page 2' && p2.off === 'last' && /^Showing 101–200 of at least [\d,]+ events$/.test(p2.range) && p2.countAll && p2.ids.length === 100 && !p2.ids.some((id) => p1.ids.includes(id)), JSON.stringify({ p1: { ...p1, ids: p1.ids.length }, p2: { ...p2, ids: p2.ids.length } }));
+      check(`${theme}: Count all from page 2 brings the exact total (${T.toLocaleString('en-US')}) and the page count ("Page 2 of ${Math.ceil(T / 100)}", Last on) and leaves page 2's rows on show; the button goes`,
+        T > 200 && counted.label === `Page 2 of ${Math.ceil(T / 100)}` && counted.off === '' && counted.range === `Showing 101–200 of ${T.toLocaleString('en-US')} events` && /^Events: [\d,]+ match · showing 101–200 · /.test(counted.status) && counted.ids.join() === p2.ids.join() && !counted.countAll && counted.pages === String(Math.ceil(T / 100)),
+        JSON.stringify({ ...counted, ids: counted.ids.length }));
+    }
 
     // The table header: sticky, every column a sort button; the sorts run server-side over all matches; the narrow "Sort by" select; non-resource rows show the URI path
     const srt = await frame.evaluate(async () => {
@@ -609,9 +704,10 @@ try {
       out.latency = { status: status.textContent, aria: aria(), first: rows().slice(0, 3).map((r) => r.querySelector('.au-latency').textContent), sel: document.getElementById('ae-sort').value, watches: rows().filter((r) => r.dataset.verb === 'watch').length, marker: getComputedStyle(head.querySelector('button[data-sort="latency"]'), '::after').content };
       before = status.textContent; head.querySelector('button[data-sort="latency"]').click(); await settle(before);
       out.latencyAsc = { status: status.textContent, aria: aria(), first: rows().slice(0, 3).map((r) => r.querySelector('.au-latency').textContent), sel: document.getElementById('ae-sort').value, marker: getComputedStyle(head.querySelector('button[data-sort="latency"]'), '::after').content };
-      before = status.textContent; document.getElementById('audit-events-more').click(); await settle(before);
-      const ids = rows().map((r) => r.dataset.auditId);
-      out.more = { rows: ids.length, unique: new Set(ids).size, ordered: rows().every((r, i, a) => i === 0 || (parseFloat(a[i - 1].querySelector('.au-latency').textContent) || 0) <= (parseFloat(r.querySelector('.au-latency').textContent) || 0) || a[i - 1].querySelector('.au-latency').textContent.endsWith('ms') && !r.querySelector('.au-latency').textContent.endsWith('ms')) };
+      const sortPage1 = rows().map((r) => r.dataset.auditId);
+      before = status.textContent; document.querySelector('#audit-events-pager .ui-pager-next').click(); await settle(before);
+      const ids = sortPage1.concat(rows().map((r) => r.dataset.auditId));
+      out.more = { label: document.querySelector('#audit-events-pager .ui-pager-compact').textContent, status: status.textContent, rows: ids.length, unique: new Set(ids).size, ordered: rows().every((r, i, a) => i === 0 || (parseFloat(a[i - 1].querySelector('.au-latency').textContent) || 0) <= (parseFloat(r.querySelector('.au-latency').textContent) || 0) || a[i - 1].querySelector('.au-latency').textContent.endsWith('ms') && !r.querySelector('.au-latency').textContent.endsWith('ms')) };
       before = status.textContent; head.querySelector('button[data-sort="user"]').click(); await settle(before);
       out.user = { status: status.textContent, aria: aria(), ordered: rows().every((r, i, a) => i === 0 || a[i - 1].dataset.user.toLowerCase() <= r.dataset.user.toLowerCase()) };
       before = status.textContent; const sel = document.getElementById('ae-sort'); sel.value = 'status'; sel.dispatchEvent(new Event('change')); await settle(before);
@@ -626,9 +722,9 @@ try {
     });
     check(`${theme}: the events table has a sticky header (When · Who · Verb · Object · Latency · Status · From) with the time column marked newest-first; Latency is its own right-aligned column, no chip inside Object; the narrow "Sort by" select is hidden at this width`,
       srt.sticky === 'sticky' && srt.top === '0px' && srt.cells.join() === 'When,Who,Verb,Object,Latency,Status,From' && srt.aria.join() === 'time:descending' && srt.narrowSel === 'none' && typeof srt.latencyCol === 'string' && !srt.latencyChip, JSON.stringify({ sticky: srt.sticky, cells: srt.cells, aria: srt.aria, narrow: srt.narrowSel, lat: srt.latencyCol }));
-    check(`${theme}: a click on Latency sorts ALL matches server-side (the planted 8.5 s, 6.2 s, 3.2 s first: the slowest of the whole capture, not of the newest 200), aria-sort descending with a ▾ marker, the status line says "sorted by latency, slowest first", no watches among the rows; a second click reverses (fastest first, ▴); Load older continues the order without duplicates`,
+    check(`${theme}: a click on Latency sorts ALL matches server-side (the planted 8.5 s, 6.2 s, 3.2 s first: the slowest of the whole capture, not of the newest 200), aria-sort descending with a ▾ marker, the status line says "sorted by latency, slowest first", no watches among the rows; a second click reverses (fastest first, ▴); Next continues the order on page 2 without duplicates`,
       /sorted by latency, slowest first · showing 200/.test(srt.latency.status) && srt.latency.first.join() === '8.5 s,6.2 s,3.2 s' && srt.latency.aria.join() === 'latency:descending' && /25BE|▾/.test(srt.latency.marker) && srt.latency.sel === 'latency' && srt.latency.watches === 0
-      && /sorted by latency, fastest first/.test(srt.latencyAsc.status) && srt.latencyAsc.aria.join() === 'latency:ascending' && /25B4|▴/.test(srt.latencyAsc.marker) && srt.latencyAsc.first.every((t) => /^1 ms$/.test(t)) && srt.latencyAsc.sel === 'latency_asc' && srt.more.rows === 400 && srt.more.unique === 400 && srt.more.ordered, JSON.stringify({ l: srt.latency, a: srt.latencyAsc, m: srt.more }));
+      && /sorted by latency, fastest first/.test(srt.latencyAsc.status) && srt.latencyAsc.aria.join() === 'latency:ascending' && /25B4|▴/.test(srt.latencyAsc.marker) && srt.latencyAsc.first.every((t) => /^1 ms$/.test(t)) && srt.latencyAsc.sel === 'latency_asc' && srt.more.rows === 400 && srt.more.unique === 400 && srt.more.ordered && /^Page 2 of \d+$/.test(srt.more.label) && /sorted by latency, fastest first · showing 201–400/.test(srt.more.status), JSON.stringify({ l: srt.latency, a: srt.latencyAsc, m: srt.more }));
     check(`${theme}: Who sorts by user (A to Z), the narrow select sorts by status (highest first), and "newest first" restores the time order with its marker`,
       /sorted by user, user A to Z/.test(srt.user.status) && srt.user.aria.join() === 'user:ascending' && srt.user.ordered && /sorted by status, highest status first/.test(srt.statusSort.status) && srt.statusSort.ordered && srt.statusSort.aria.join() === 'status:descending' && !/sorted by/.test(srt.back.status) && srt.back.aria.join() === 'time:descending', JSON.stringify({ u: srt.user, s: srt.statusSort, b: srt.back }));
     check(`${theme}: non-resource requests show their URI path as the object ("get /metrics", the full URI in the title), never "(none)"`,
@@ -669,11 +765,14 @@ try {
       const head = document.getElementById('audit-events-head'), list = document.getElementById('audit-events-list'), pill = document.getElementById('ui-busy-pill'), narrow = document.getElementById('audit-events-sort-narrow');
       const bar = (el) => { const b = getComputedStyle(el, '::before'); return { h: b.height, bg: b.backgroundColor, img: b.backgroundImage.slice(0, 30) }; };
       const loading = Array.from(document.querySelectorAll('.ui-loading')).map((e) => e.id || e.dataset.sort || e.className);
-      const spinner = (b) => b ? getComputedStyle(b, '::after').width : null;
+      // the sort marker of a header button (its ::after) and the button itself: what is drawn and whether anything moves
+      const marker = (b) => { if (!b) return null; const a = getComputedStyle(b, '::after'), o = getComputedStyle(b); const still = (cs) => cs.animationName === 'none' && parseFloat(cs.transitionDuration) === 0 && cs.transform === 'none' && (cs.rotate === undefined || cs.rotate === 'none');
+        return { content: a.content, still: still(a) && still(o), spinner: parseFloat(a.borderTopWidth) > 0 || a.borderRadius === '50%', cls: b.className, style: b.getAttribute('style') || '', aria: b.closest('.au-th').getAttribute('aria-sort') || '' }; };
+      const markers = Object.fromEntries(Array.from(head.querySelectorAll('.lc-sort[data-sort]')).map((b) => [b.dataset.sort, marker(b)]));
       return { loading, busy: list.getAttribute('aria-busy'), headBar: bar(head), narrowBar: bar(narrow), headShift: head.style.transform, headTop: head.getBoundingClientRect().top, narrowTop: narrow.getBoundingClientRect().top, headDisplay: getComputedStyle(head).display,
         pill: { hidden: pill.hidden, text: pill.textContent.trim(), cls: pill.className, top: pill.getBoundingClientRect().top, bottom: pill.getBoundingClientRect().bottom, cancel: !document.getElementById('ui-busy-cancel').hidden, retry: !document.getElementById('ui-busy-retry').hidden },
         rows: Array.from(document.querySelectorAll('#audit-events-list .au-ev')).map((r) => r.dataset.auditId), status: document.getElementById('audit-events-status').textContent, live: document.getElementById('ui-busy-live').textContent,
-        trigger: spinner(document.querySelector('#audit-events-head .lc-sort.ui-loading')), more: { text: document.getElementById('audit-events-more').textContent, disabled: document.getElementById('audit-events-more').disabled, hidden: document.getElementById('audit-events-more').hidden },
+        markers, pager: (document.querySelector('#audit-events-pager .ui-pager-compact') || {}).textContent || '',
         search: { cls: document.getElementById('ae-search').className, disabled: document.getElementById('ae-search').disabled, spin: getComputedStyle(document.getElementById('ae-search'), '::before').width } };
     };
     const headY = await frame.evaluate(() => document.getElementById('audit-events-head').getBoundingClientRect().top);
@@ -688,8 +787,8 @@ try {
     await settled(frame, 'audit-events-status', b0.status); await sleep(300);
     const b3 = await frame.evaluate(busyProbe); const pane3 = await paneBox(page);
     const inView = (pane, y) => pane.frameTop + y >= pane.top - 1 && pane.frameTop + y <= pane.bottom;
-    check(`${theme}: a header click while scrolled past the table top: at once the clicked header shows a spinner for its marker, the table is aria-busy and dimmed with the old rows kept, the progress bar runs along the top of the header, which follows the view's top (in view at ${Math.round(pane1.frameTop + b1.headTop - pane1.top)} px from the pane's top); no pill yet`,
-      b1.loading.includes('latency') && b1.trigger === '9px' && b1.busy === 'true' && b1.rows.join() === b0.rows.join() && b1.rows.length > 0 && b1.headBar.h === '2px' && b1.headBar.bg !== 'rgba(0, 0, 0, 0)' && b0.headBar.bg === 'rgba(0, 0, 0, 0)' && b1.headShift.startsWith('translateY(') && inView(pane1, b1.headTop) && pane1.frameTop + b1.headTop - pane1.top < 12 && b1.pill.hidden && b1.live === 'Searching' && /^Searching/.test(b1.status),
+    check(`${theme}: a header click while scrolled past the table top: at once the clicked header is marked busy (no spinner), the table is aria-busy and dimmed with the old rows kept, the progress bar runs along the top of the header, which follows the view's top (in view at ${Math.round(pane1.frameTop + b1.headTop - pane1.top)} px from the pane's top); no pill yet`,
+      b1.loading.includes('latency') && b1.busy === 'true' && b1.rows.join() === b0.rows.join() && b1.rows.length > 0 && b1.headBar.h === '2px' && b1.headBar.bg !== 'rgba(0, 0, 0, 0)' && b0.headBar.bg === 'rgba(0, 0, 0, 0)' && b1.headShift.startsWith('translateY(') && inView(pane1, b1.headTop) && pane1.frameTop + b1.headTop - pane1.top < 12 && b1.pill.hidden && b1.live === 'Searching' && /^Searching/.test(b1.status),
       JSON.stringify({ b1, pane1 }).slice(0, 1200));
     check(`${theme}: after 300 ms the floating pill "Searching… N s" with Cancel sits inside the pane's viewport, near its bottom`,
       !b2.pill.hidden && /^Searching… \d+\.\d s/.test(b2.pill.text) && b2.pill.cancel && !b2.pill.retry && inView(pane2, b2.pill.top) && inView(pane2, b2.pill.bottom) && pane2.bottom - (pane2.frameTop + b2.pill.bottom) < 40 && b2.busy === 'true',
@@ -697,13 +796,43 @@ try {
     check(`${theme}: on completion everything clears (no spinner, aria-busy false, no bar, no pill, "N events loaded" announced) and the view stays at the table: the header at the top of the pane (${Math.round(pane3.frameTop + b3.headTop - pane3.top)} px), not the top of the page`,
       b3.loading.length === 0 && b3.busy === 'false' && b3.headBar.bg === 'rgba(0, 0, 0, 0)' && b3.pill.hidden && /^\d+ events loaded$/.test(b3.live) && /sorted by latency/.test(b3.status) && Math.abs(pane3.frameTop + b3.headTop - pane3.top) <= 3 && pane3.scrollTop > 100 && b3.rows.join() !== b0.rows.join(),
       JSON.stringify({ b3, pane3 }).slice(0, 1200));
-    // Load older: the button itself says Loading…
-    await frame.evaluate(() => document.getElementById('audit-events-more').click()); await sleep(120);
+    // The sort marker never moves: no spinner, animation, transition or rotation on any header while a sort runs or after it; during the
+    // sort it is what it was, when the sort lands it is the new direction at once
+    {
+      const all = (b) => Object.values(b.markers);
+      const calm = (b) => all(b).every((m) => m.still && !m.spinner && !/spin|rotate|anim|transition/i.test(m.cls) && !/anim|transition|transform|rotate/i.test(m.style));
+      const down = /25BE|▾/, up = /25B4|▴/;
+      check(`${theme}: the sort marker is static while the Latency sort runs: no spinner in its place, no animation, transition, transform or rotation on any header's marker or button (class or style), during the sort (at 120 ms and 620 ms) and after it; the column sorted before (When) keeps its ▾ meanwhile and Latency shows none yet`,
+        calm(b0) && calm(b1) && calm(b2) && calm(b3) && down.test(b0.markers.time.content) && down.test(b1.markers.time.content) && down.test(b2.markers.time.content) && b1.markers.time.aria === 'descending' && b1.markers.latency.content === 'none' && b2.markers.latency.content === 'none' && b1.markers.latency.cls.includes('ui-loading'),
+        JSON.stringify({ b0: b0.markers.time, b1: b1.markers, b2: b2.markers.latency }).slice(0, 1400));
+      check(`${theme}: when the sort lands the marker shows the direction at once: Latency ▾ (aria-sort descending), When none, nothing else marked`,
+        down.test(b3.markers.latency.content) && b3.markers.latency.aria === 'descending' && !b3.markers.latency.cls.includes('ui-loading') && Object.entries(b3.markers).every(([k, m]) => k === 'latency' || (m.content === 'none' && m.aria === '')), JSON.stringify(b3.markers).slice(0, 1200));
+      // the same column again: ▾ stays still while the reverse sort runs, then ▴; and back, ▴ still, then ▾
+      await frame.evaluate(() => document.querySelector('#audit-events-head .lc-sort[data-sort="latency"]').click()); await sleep(400);
+      const r1 = await frame.evaluate(busyProbe);
+      await settled(frame, 'audit-events-status', b3.status); await sleep(200);
+      const r2 = await frame.evaluate(busyProbe);
+      await frame.evaluate(() => document.querySelector('#audit-events-head .lc-sort[data-sort="latency"]').click()); await sleep(400);
+      const r3 = await frame.evaluate(busyProbe);
+      await settled(frame, 'audit-events-status', r2.status); await sleep(300);
+      const r4 = await frame.evaluate(busyProbe);
+      check(`${theme}: reversing the sorted column: the ▾ stands still while the sort runs (busy, no motion), then ▴ with aria-sort ascending; reversing again: ▴ still, then ▾ descending`,
+        r1.busy === 'true' && calm(r1) && down.test(r1.markers.latency.content) && r1.markers.latency.aria === 'descending' && r2.busy === 'false' && calm(r2) && up.test(r2.markers.latency.content) && r2.markers.latency.aria === 'ascending'
+        && r3.busy === 'true' && calm(r3) && up.test(r3.markers.latency.content) && r4.busy === 'false' && calm(r4) && down.test(r4.markers.latency.content) && r4.markers.latency.aria === 'descending' && r4.rows.join() === b3.rows.join(),
+        JSON.stringify({ r1: r1.markers.latency, r2: r2.markers.latency, r3: r3.markers.latency, r4: r4.markers.latency }));
+    }
+    // A page from the pager: the table dims with the old rows kept, the bar runs, then the new page stands with the header at the top of the view
+    await scrollFrameTo(page, headY + 2000); await sleep(300);
+    await frame.evaluate(() => document.querySelector('#audit-events-pager .ui-pager-next').click()); await sleep(120);
     const m1 = await frame.evaluate(busyProbe);
-    await settled(frame, 'audit-events-status', b3.status); await sleep(200);
-    const m2 = await frame.evaluate(busyProbe);
-    check(`${theme}: Load older turns into "Loading…" with a spinner, disabled, while the older page loads, then reads Load older again`,
-      m1.more.text === 'Loading…' && m1.more.disabled && !m1.more.hidden && m1.loading.includes('audit-events-more') && m1.busy === 'true' && m2.more.text === 'Load older' && !m2.more.disabled && m2.rows.length === b3.rows.length * 2, JSON.stringify({ m1: m1.more, m2: m2.more, rows: [b3.rows.length, m2.rows.length] }));
+    await sleep(500);
+    const m1b = await frame.evaluate(busyProbe);
+    await settled(frame, 'audit-events-status', b3.status); await sleep(300);
+    const m2 = await frame.evaluate(busyProbe); const pane4 = await paneBox(page);
+    check(`${theme}: Next in the pager while page 2 loads: the table is aria-busy and dimmed with page 1's rows kept, the status and the live region say "Loading page 2", after 300 ms the pill "Loading page 2… N s" with Cancel; then page 2 stands (other rows, "Page 2 of M"), nothing busy, and the view is back at the table's header`,
+      m1.busy === 'true' && m1.rows.join() === b3.rows.join() && /^Loading page 2/.test(m1.status) && m1.live === 'Loading page 2' && m1.loading.length === 0 && m1.headBar.bg !== 'rgba(0, 0, 0, 0)' && !m1b.pill.hidden && /^Loading page 2… \d+\.\d s/.test(m1b.pill.text) && m1b.pill.cancel
+      && m2.busy === 'false' && m2.pill.hidden && m2.rows.length === b3.rows.length && !m2.rows.some((id) => b3.rows.includes(id)) && /^Page 2 of \d+$/.test(m2.pager) && /^Page 2: \d+ events$/.test(m2.live) && Math.abs(pane4.frameTop + m2.headTop - pane4.top) <= 3,
+      JSON.stringify({ m1: { busy: m1.busy, status: m1.status, live: m1.live, loading: m1.loading }, pill: m1b.pill, m2: { busy: m2.busy, pager: m2.pager, live: m2.live, rows: m2.rows.length, top: pane4.frameTop + m2.headTop - pane4.top } }).slice(0, 1200));
     // Cancel: the pill's button drops the search at once, the rows stay, the backend is told, the late answer is ignored
     const cancelsBefore = cancels.length;
     await frame.evaluate(() => document.querySelector('#audit-events-head .lc-sort[data-sort="user"]').click()); await sleep(450);
@@ -714,6 +843,7 @@ try {
     const c3 = await frame.evaluate(busyProbe);
     check(`${theme}: Cancel in the pill aborts the search: the pill goes, the busy state clears, the rows and the sort marker stay as they were, the status says cancelled, /audit_events_cancel was called once, and the answer arriving later changes nothing`,
       !c1.pill.hidden && c2.pill.hidden && c2.busy === 'false' && c2.loading.length === 0 && c2.rows.join() === m2.rows.join() && /^Search cancelled/.test(c2.status) && cancels.length === cancelsBefore + 1 && c3.rows.join() === m2.rows.join() && c3.status === c2.status && c3.pill.hidden
+      && c3.pager === m2.pager
       && await frame.evaluate(() => document.querySelector('#audit-events-head .au-th[aria-sort]').textContent.trim() === 'Latency' && document.getElementById('ae-sort').value === 'latency'), JSON.stringify({ c1: c1.pill, c2: { pill: c2.pill, busy: c2.busy, status: c2.status, loading: c2.loading }, cancels: cancels.length - cancelsBefore, c3: c3.status }));
     // An error: the same pill with Retry, which repeats the request
     searchDelay = 0; searchError = 'boom';
@@ -751,8 +881,8 @@ try {
       await sleep(600);
       const w1 = await frame.evaluate(busyProbe); const pw = await paneBox(page);
       await page.screenshot({ path: path.join(OUT, `audit-busy-${fw}-${theme}.png`), clip: { x: pw.left, y: pw.top, width: pw.right - pw.left, height: pw.bottom - pw.top } }); console.log(`  screenshot: ${path.join(OUT, `audit-busy-${fw}-${theme}.png`)}`);
-      const barOk = fw === 420 ? (w1.headDisplay === 'none' && w1.narrowBar.h === '2px' && w1.narrowBar.bg !== 'rgba(0, 0, 0, 0)' && inView(pw, w1.narrowTop)) : (w1.headBar.h === '2px' && w1.headBar.bg !== 'rgba(0, 0, 0, 0)' && inView(pw, w1.headTop) && w1.loading.includes('latency'));
-      check(`${theme}: at ${fw} px the busy state is in view while scrolled to the table: ${fw === 420 ? 'the progress bar and spinner on the "Sort by" row (the header hidden)' : 'the progress bar on the header and the spinner on the clicked column'}, the pill inside the pane`,
+      const barOk = fw === 420 ? (w1.headDisplay === 'none' && w1.narrowBar.h === '2px' && w1.narrowBar.bg !== 'rgba(0, 0, 0, 0)' && inView(pw, w1.narrowTop)) : (w1.headBar.h === '2px' && w1.headBar.bg !== 'rgba(0, 0, 0, 0)' && inView(pw, w1.headTop) && w1.loading.includes('latency') && Object.values(w1.markers).every((m) => m.still && !m.spinner));
+      check(`${theme}: at ${fw} px the busy state is in view while scrolled to the table: ${fw === 420 ? 'the progress bar and spinner on the "Sort by" row (the header hidden)' : 'the progress bar on the header, the clicked column\'s marker still'}, the pill inside the pane`,
         barOk && w1.busy === 'true' && !w1.pill.hidden && inView(pw, w1.pill.top) && inView(pw, w1.pill.bottom) && (w1.pill.bottom + pw.frameTop) <= pw.bottom, JSON.stringify({ w1, pw }).slice(0, 1000));
       await settled(frame, 'audit-events-status', before); await sleep(300);
     }

@@ -22,7 +22,7 @@ import { RunFileMenuItem } from '../../run/RunControls';
 import PathText from '../../../common/PathText';
 import { middleEllipsis } from '../../../../utils/middleEllipsis';
 import { FILE_TYPE_ICONS, FILE_TYPE_NAMES, fileKind } from '../../../../utils/fileTypeIcons';
-import NameDialog from './NameDialog';
+import NameDialog from '../../../common/modals/NameDialog';
 import ViewMenu from './ViewMenu';
 import { plural, revealLabel } from './storageText';
 import { FILES_DRAG_TYPE, NOTES_DRAG_TYPE } from './dragTypes';
@@ -107,6 +107,9 @@ export default function FilesSidebar({
   onBulkDelete,            // (items) => Promise
 }) {
   const { fs } = storage;
+  // Delete: the system trash on the desktop; on a server (no system trash there) the .trash folder inside the user's own folder
+  const trashName = fs.remote ? 'the trash of your folder on the server' : 'the system trash';
+  const trashRestore = (what) => (fs.remote ? `It is not deleted: you can move ${what} back from the .trash folder with a terminal.` : `You can restore ${what} from there.`);
   const [expanded, setExpanded] = useLocalStorage('expandedFileFolders', []);
   const [scroll, setScroll] = useState({ top: 0, height: 800 }); // the tree's scroll position and height: which rows are rendered
   const [rowHeight, setRowHeight] = useState({ folder: 36, file: 44 });   // measured from the rows (they follow the interface size)
@@ -504,11 +507,11 @@ export default function FilesSidebar({
               <EmptyState
                 compact icon={Folder} testId="files-empty"
                 title="No files yet"
-                description="Create a file, or open a folder that has some."
+                description={fs.remote ? 'Your folder on this server is empty. Create a file; what you run and the terminals work in this folder.' : 'Create a file, or open a folder that has some.'}
                 action={(
                   <div className="flex items-center justify-center gap-2">
                     <Button size="sm" variant="primary" onClick={() => createFileIn(TOP)}>New File</Button>
-                    <Button size="sm" onClick={storage.chooseFolder}>Open a folder…</Button>
+                    {!fs.remote && <Button size="sm" onClick={storage.chooseFolder}>Open a folder…</Button>}
                   </div>
                 )}
               />
@@ -521,10 +524,11 @@ export default function FilesSidebar({
                   : <ItemList key={`file:${row.id}`} className="shrink-0" items={[tree.byPath.get(row.id)]} {...itemListProps(row.depth)} />))}
                 <div aria-hidden="true" className="shrink-0" style={{ height: offsets[flatRows.length] - offsets[range.end] }} data-testid="files-rows-after" />
                 {/* The folder itself: the strip under the last row is always there, however long the tree is. A click
-                    selects the root (new items then go to the top level), a file dropped here moves to the top level;
-                    selected, it is tinted quietly. */}
+                    selects the root (new items then go to the top level), a file dropped here moves to the top level.
+                    Selected, it looks as it does at rest - the list's own surface (no row is marked, the + and the
+                    menu name the target); only a file dragged over it tints it, as a folder row under a drag. */}
                 <div
-                  className={`flex-1 min-h-8 shrink-0 transition-colors ${rootSelected && !selectionMode ? 'bg-os-card-secondary' : ''} ${dragOver === TOP ? 'bg-os-blue/20' : ''}`}
+                  className={`flex-1 min-h-8 shrink-0 transition-colors ${dragOver === TOP ? 'bg-os-blue/20' : ''}`}
                   title="The folder itself: new files and folders go to the top level"
                   onClick={() => { if (selectionMode) onExitSelection?.(); else select('root', TOP); }}
                   {...dropProps(TOP)}
@@ -591,7 +595,7 @@ export default function FilesSidebar({
             <ContextMenuDivider />
             {menuTarget.markdown !== false && <ContextMenuItem action="preview" label="Preview" onClick={() => { onSelectDocument?.(menuTarget); setTimeout(() => onPreview?.(menuTarget), 50); closeContextMenu(); }} />}
             <ContextMenuItem action="rename" label="Rename" onClick={() => { setEditingId(menuTarget.id); closeContextMenu(); }} testId="files-rename" />
-            <ContextMenuItem action="revealInFolder" label={revealLabel()} onClick={() => { storage.reveal('fs', menuTarget.id); closeContextMenu(); }} />
+            {!fs.remote && <ContextMenuItem action="revealInFolder" label={revealLabel()} onClick={() => { storage.reveal('fs', menuTarget.id); closeContextMenu(); }} />}
             <ContextMenuDivider />
             <ContextMenuItem action="delete" danger label="Delete File" onClick={() => { setDeleting({ kind: 'file', doc: menuTarget }); closeContextMenu(); }} testId="files-delete" />
           </>
@@ -604,7 +608,7 @@ export default function FilesSidebar({
             <ContextMenuItem action="findInFiles" label="Find in Files" onClick={() => { onFindInFiles?.({ category: menuTarget, library: 'fs' }); closeContextMenu(); }} />
             <ContextMenuDivider />
             <ContextMenuItem action="rename" label="Rename Folder" onClick={() => { setEditingFolder(menuTarget); closeContextMenu(); }} testId="files-rename-folder" />
-            <ContextMenuItem action="revealInFolder" label={revealLabel()} onClick={() => { storage.reveal('fs', menuTarget); closeContextMenu(); }} />
+            {!fs.remote && <ContextMenuItem action="revealInFolder" label={revealLabel()} onClick={() => { storage.reveal('fs', menuTarget); closeContextMenu(); }} />}
             <ContextMenuDivider />
             <ContextMenuItem action="delete" danger label="Delete Folder" onClick={async () => { const folder = menuTarget; closeContextMenu(); const count = await storage.countPaths?.([folder]); setDeleting({ kind: 'folder', folder, count }); }} testId="files-delete-folder" />
           </>
@@ -621,8 +625,9 @@ export default function FilesSidebar({
         <ViewMenu view={view} onDone={closeMenu} />
         <HamburgerMenuDivider />
         {/* the folder: this section's own actions */}
-        <HamburgerMenuItem icon={MENU_ICONS.chooseFolder} label="Change folder…" onClick={() => { storage.chooseFolder(); closeMenu(); }} />
-        <HamburgerMenuItem icon={MENU_ICONS.revealInFolder} label={revealLabel()} disabled={fs.missing} onClick={() => { storage.reveal('fs'); closeMenu(); }} />
+        {/* (on a server the folder is the one the server gives the user: nothing to choose, no file manager to show it in) */}
+        {!fs.remote && <HamburgerMenuItem icon={MENU_ICONS.chooseFolder} label="Change folder…" onClick={() => { storage.chooseFolder(); closeMenu(); }} />}
+        {!fs.remote && <HamburgerMenuItem icon={MENU_ICONS.revealInFolder} label={revealLabel()} disabled={fs.missing} onClick={() => { storage.reveal('fs'); closeMenu(); }} />}
         <HamburgerMenuItem icon={MENU_ICONS.closeFolder} label="Close folder" onClick={() => { storage.toggleFiles(); closeMenu(); }} />
         <HamburgerMenuDivider />
         <div className="px-4 py-2 max-w-64 text-xs text-os-text-muted" data-testid="files-menu-folder-line">
@@ -657,7 +662,7 @@ export default function FilesSidebar({
             onExitSelection?.();
           }}
           title="Delete Selected"
-          message={`Move ${bulkDeleting.summary || 'the selection'} to the system trash?\n\nYou can restore them from there.`}
+          message={`Move ${bulkDeleting.summary || 'the selection'} to ${trashName}?\n\n${trashRestore('them')}`}
           confirmText="Move to Trash"
           dangerous={true}
         />
@@ -673,8 +678,8 @@ export default function FilesSidebar({
           }}
           title={deleting.kind === 'file' ? 'Delete File' : 'Delete Folder'}
           message={deleting.kind === 'file'
-            ? `Move "${middleEllipsis(deleting.doc.title, 48)}" to the system trash?\n\nYou can restore it from there.`
-            : `Move the folder "${middleEllipsis(deleting.folder, 48)}" and everything in it${deleting.count ? ` (${deleting.count.capped ? 'at least ' : ''}${plural(deleting.count.inside, 'file')})` : ''} to the system trash?\n\nYou can restore it from there.`}
+            ? `Move "${middleEllipsis(deleting.doc.title, 48)}" to ${trashName}?\n\n${trashRestore('it')}`
+            : `Move the folder "${middleEllipsis(deleting.folder, 48)}" and everything in it${deleting.count ? ` (${deleting.count.capped ? 'at least ' : ''}${plural(deleting.count.inside, 'file')})` : ''} to ${trashName}?\n\n${trashRestore('it')}`}
           confirmText="Move to Trash"
           dangerous={true}
         />

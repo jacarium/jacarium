@@ -186,9 +186,10 @@ On a phone:
 ## Files and running code (desktop app)
 
 The desktop app can show a folder of your disk next to your documents, and
-run the code in it. Both are desktop-only: in the browser build Files is
-disabled in the menu, and a browser and the phone layout have no Run button
-and no terminal.
+run the code in it. A browser has neither by itself: there Files is
+disabled in the menu and there is no Run button and no terminal - unless
+the self-hosted server it is signed in to provides them (below). The phone
+layout never has them.
 
 - **Files**: the section's menu > View > Files, then pick a folder. The tree
   is the folder tree, at any depth and with no limit on the number of files:
@@ -236,6 +237,20 @@ or terminal in a folder asks whether code from it may run. The details are
 in [docs/DESKTOP.md](docs/DESKTOP.md#files-the-files-of-a-folder) (Files)
 and [docs/DESKTOP.md](docs/DESKTOP.md#running-code-the-run-panel) (the Run
 panel, code blocks, and what running code means).
+
+**On a self-hosted server** (off by default): an administrator can turn
+Files, the Run panel and the terminals on for every signed-in user of the
+instance. The UI is the same; what differs is where things are. Each user
+gets a folder of their own on the server instead of choosing one, and
+programs run in a separate *runner* container - with that user's rights
+there, not in the app container and not on your computer. That is remote
+code execution for everyone with an account, by design, and not a sandbox:
+a program reaches the user's own folder and the runner's network, and not
+other users' folders or the app's data. The interpreters are the runner's
+(bash, sh, Python, Node.js); the Run panel shows whether your session in
+the runner is running, with Start, Stop and Restart. If the runner is not
+there, nothing runs anywhere else. Setting it up, and what exactly users
+can reach: [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md#files-and-running-code).
 
 | | |
 |---|---|
@@ -328,16 +343,36 @@ Get it from the [latest release](https://github.com/jacarium/jacarium/releases/l
 
 You can also build it from source: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-**Self-hosted.** Run the container on your own server, such as a
-Raspberry Pi, open it in your web browser, write your first note. A home
-server also keeps your devices in sync. The image is published on Quay for
-amd64 and arm64:
+**Self-hosted.** Run it on your own server, such as a Raspberry Pi, open it
+in your web browser, write your first note. A home server also keeps your
+devices in sync. Three steps, on the server (Linux, with podman or Docker):
+
+```bash
+# 1. get the server command of the release and check it against the release's checksums
+V=4.7.0
+curl -fsSLO https://github.com/jacarium/jacarium/releases/download/v$V/jacarium-server
+curl -fsSLO https://github.com/jacarium/jacarium/releases/download/v$V/SHA256SUMS.txt
+sha256sum --check --ignore-missing SHA256SUMS.txt      # must say:  jacarium-server: OK
+mkdir -p ~/.local/bin && install -m 755 jacarium-server ~/.local/bin/
+
+# 2. install: asks for the address and port, pulls the signed image, prints the address and the setup code
+jacarium-server install
+
+# 3. open the address in a browser, enter the setup code, create your account
+```
+
+`jacarium-server update`, `backup`, `restore`, `users` and `doctor` look
+after it from then on. Already running Jacarium in a container?
+`jacarium-server adopt` takes it over with its data, address and certificate;
+it also keeps working as it is. All of it:
+[docs/SELF_HOSTING.md](docs/SELF_HOSTING.md#quick-start-jacarium-server).
+
+By hand instead, in two lines (the image is published on Quay for amd64 and
+arm64):
 
 ```bash
 mkdir -p ~/.config/jacarium/server/data
-podman run -d --name jacarium --hostname jacarium --restart unless-stopped \
-  -p 127.0.0.1:8443:8443 -v ~/.config/jacarium/server/data:/data:Z,U \
-  quay.io/zerodayz/jacarium:latest
+podman run -d --name jacarium --hostname jacarium --restart unless-stopped -p 127.0.0.1:8443:8443 -v ~/.config/jacarium/server/data:/data:Z,U quay.io/zerodayz/jacarium:latest
 podman logs jacarium   # prints the one-time setup code for the first account
 ```
 

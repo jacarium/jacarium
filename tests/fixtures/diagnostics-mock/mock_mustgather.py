@@ -552,6 +552,8 @@ def write_workload_namespaces(t, rnd):
     # detail's "Used by", the Pod detail's links to it)
     pods[0]["spec"]["containers"][0]["env"] = [{"name": "LOG_LEVEL", "valueFrom": {"configMapKeyRef": {"key": "LOG_LEVEL", "name": "payments-config"}}}]
     pods[0]["spec"]["volumes"].append({"name": "config", "configMap": {"name": "payments-config", "defaultMode": 420}})
+    # its service account volume projects the namespace's CA bundle, as every pod's does on a cluster
+    pods[0]["spec"]["volumes"][0]["projected"]["sources"].append({"configMap": {"name": "kube-root-ca.crt", "items": [{"key": "ca.crt", "path": "ca.crt"}]}})
     # and the namespace's secrets (the Secret page's links): a key in an env, a whole secret as env, a mounted
     # certificate and the pull secret
     pods[0]["spec"]["containers"][0]["env"].append({"name": "API_TOKEN", "valueFrom": {"secretKeyRef": {"key": "api-token", "name": "payments-api-secrets"}}})
@@ -598,7 +600,7 @@ def write_workload_namespaces(t, rnd):
         event(ns, "postgres-demo.17f3b8", "Normal", "SuccessfulCreate", "create Pod postgres-demo-0 in StatefulSet postgres-demo successful", "StatefulSet", "postgres-demo", ago(days=30), 1, "statefulset-controller", 418),
     ]})
     t.yaml(f"namespaces/{ns}/apps/deployments.yaml", {"apiVersion": "apps/v1", "kind": "DeploymentList", "metadata": {"resourceVersion": ""}, "items": [
-        reads_secrets(deployment(ns, "payments-api", 2, 2, 2, img["api"], "api", 211)), deployment(ns, "payments-worker", 1, 1 if QUIET else 0, 1, img["worker"], "worker", 212, managed_fields=managed([
+        reads_config(reads_secrets(deployment(ns, "payments-api", 2, 2, 2, img["api"], "api", 211))), deployment(ns, "payments-worker", 1, 1 if QUIET else 0, 1, img["worker"], "worker", 212, managed_fields=managed([
             ("kubectl-create", "Update", "", ago(days=9), {"f:metadata": {"f:labels": {".": {}, "f:app": {}}}, "f:spec": {"f:replicas": {}, "f:selector": {}, "f:strategy": {}, "f:template": {"f:metadata": {"f:labels": {}}, "f:spec": {"f:containers": {"k:{\"name\":\"worker\"}": {".": {}, "f:image": {}, "f:name": {}, "f:ports": {}}}}}}}),
             ("kubectl-edit", "Update", "", ago(minutes=12), {"f:spec": {"f:template": {"f:spec": {"f:containers": {"k:{\"name\":\"worker\"}": {"f:env": {".": {}, "k:{\"name\":\"DATABASE_URL\"}": {".": {}, "f:name": {}, "f:valueFrom": {}}}}}}}}}),   # planted: the edit that broke the worker
             ("kube-controller-manager", "Update", "status", ago(minutes=3), {"f:status": {"f:availableReplicas": {}, "f:conditions": {}, "f:observedGeneration": {}, "f:replicas": {}, "f:unavailableReplicas": {}, "f:updatedReplicas": {}}}),
@@ -678,6 +680,15 @@ def reads_secrets(dep):
     spec["containers"][0]["env"] = [{"name": "API_TOKEN", "valueFrom": {"secretKeyRef": {"key": "api-token", "name": "payments-api-secrets"}}}]
     spec["containers"][0]["envFrom"] = [{"secretRef": {"name": "payments-api-secrets"}}]
     spec["imagePullSecrets"] = [{"name": "payments-pull-secret"}]
+    return dep
+
+
+def reads_config(dep):
+    """The deployment with a pod template that reads the payments-config config map (the Config Map detail's "Used
+    by", the Deployment detail's links to it): the whole map as env, and a projected volume of it with a secret."""
+    spec = dep["spec"]["template"]["spec"]
+    spec["containers"][0]["envFrom"].append({"configMapRef": {"name": "payments-config"}})
+    spec["volumes"] = [{"name": "settings", "projected": {"defaultMode": 420, "sources": [{"configMap": {"name": "payments-config"}}, {"secret": {"name": "payments-api-tls"}}]}}]
     return dep
 
 

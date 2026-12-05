@@ -22,16 +22,22 @@ import { answerBlockConfirm, useBlockConfirm } from '../../../utils/runBlocks';
 export default function RunBlockConfirm() {
   const pending = useBlockConfirm();
   if (!pending) return null;
-  const { request, title, resolved, always, foreign, why, lines, more } = pending;
+  const { request, title, resolved, always, foreign, why, lines, more, where } = pending;
+  // (a server keeps the answer per account; the desktop app on the device)
+  const server = where === 'this server';
+  const scope = server ? 'for your account on this server' : 'on this device';
+  const rights = server ? 'It runs as a program in the server\'s runner, with your rights there: it can read, change and delete everything in your folder on the server, and use the network the runner has. Only run code you trust.' : 'It runs as a program with your rights: it can read, change and delete what you can. Only run code you trust.';
   const who = foreign && foreign.by ? foreign.by : '';
   const reason = foreign
-    ? (foreign.reason === 'shared'
-      ? `This document is shared with you${who ? ` by ${who}` : ''}: its code was not written on this device. It is asked about every time.`
+    ? (foreign.reason === 'unknown'
+      ? 'The server has not received this document yet (it is synchronised a moment after a change), so it cannot tell whose it is. It is asked about every time until it has.'
+      : foreign.reason === 'shared'
+      ? `This document is shared with you${who ? ` by ${who}` : ''}: its code was not written ${server ? 'by you' : 'on this device'}. It is asked about every time.`
       : `This document was last edited by ${who || 'someone else (another person or device)'}. It is asked about every time until you edit it yourself.`)
     : why === 'changed'
       ? 'This code block is new or has changed since you allowed this document\'s code.'
-      : 'This is the first time code from this document is run on this device.';
-  const alwaysNote = 'Always: do not ask again, on this device, for this document\'s code blocks as they are now. A block that changes is asked about again.';
+      : `This is the first time code from this document is run ${scope}.`;
+  const alwaysNote = `Always: do not ask again, ${scope}, for this document's code blocks as they are now. A block that changes is asked about again.`;
   return (
     <BaseModal isOpen onClose={() => answerBlockConfirm(null)} testId="run-block-confirm" ariaLabel="Run this code block?" className="max-w-xl w-full rounded-lg" zIndex={DIALOG_Z_INDEX} trapFocus>
       <div className="p-6" data-testid="run-block-confirm-body" data-foreign={foreign ? foreign.reason : undefined} data-why={why}>
@@ -46,7 +52,7 @@ export default function RunBlockConfirm() {
                 <span className="text-os-text-primary">{title}</span>{` › block ${request.ordinal} (${request.info})`}
               </p>
               <p data-testid="run-block-confirm-reason">{reason}</p>
-              <p>It runs as a program with your rights: it can read, change and delete what you can. Only run code you trust.</p>
+              <p data-testid="run-block-confirm-rights">{rights}</p>
             </div>
           </div>
         </div>

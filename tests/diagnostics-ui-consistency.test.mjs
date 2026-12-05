@@ -807,7 +807,20 @@ try {
           check(`${tag}: the %CPU header explains the lifetime average, the Top CPU card says "average since start", an opened row's threads carry their TIDs (the fixture's ps axo ... lwp capture), sort by %CPU descending with the marker, and the note explains the thread figures`, /average since the process started/.test(pr.tip) && /average since start/.test(pr.sub) && pr.heads[0] === 'TID' && pr.tids.length > 0 && pr.tids.some((t) => /^\d+$/.test(t)) && pr.sorted && pr.marker === 'descending' && /averaged over each thread/.test(pr.note) && !/not captured/.test(pr.note), JSON.stringify(pr).slice(0, 600));
         }
         if (key === 'processes' || key === 'events') { const bs = await barSizingCheck(frame); check(`${tag}: the shared bar sizing on 1 / 2 / 3 / 5 / 16 / 64 / 256 categories: bars at least 2 px wide, never touching, no wider with more categories, a 1 next to 100,000 still 2 px tall`, bs.length === 0, bs.join(' | ')); }
-        if (key === 'log_viewer') { const shapes = await pagerShapes(frame); check(`${tag}: the shared pager on 27,527 rows: [1] 2 3 … 276 on page 1, 1 … 136 137 [138] 139 140 … 276 in the middle, 1 … 274 275 [276] at the end with Next / Last disabled, the go-to box jumps on Enter, one page hides it`, shapes.length === 0, shapes.join(' | ')); }
+        if (key === 'log_viewer') {
+          // a click anywhere on the page reaches the Log Viewer's document click handlers: they must not throw, also
+          // on a report without log files (no file picker, no calendar on the page)
+          const clicks = await frame.evaluate(() => {
+            const thrown = []; const on = (e) => thrown.push(String(e.message)); window.addEventListener('error', on);
+            [document.body, document.querySelector('#diagnostics-content'), document.querySelector('.ui-findings, h1, h2, p, div')].forEach((el) => { if (el) el.click(); });
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            window.removeEventListener('error', on);
+            return { thrown, picker: !!document.getElementById('log-file-dropdown-panel') };
+          });
+          check(`${tag}: clicks on the page and Escape throw nothing (${clicks.picker ? 'with' : 'without'} the file picker)`, clicks.thrown.length === 0, clicks.thrown.slice(0, 3).join(' | '));
+          if (rep.note === 'no data') check(`${tag}: the report without log files has no file picker (the case the click check is for)`, !clicks.picker);
+        }
+        if (key === 'log_viewer') { const shapes = await pagerShapes(frame); check(`${tag}: the shared pager on 27,527 rows: [1] 2 3 … 276 on page 1, 1 … 136 137 [138] 139 140 … 276 in the middle, 1 … 274 275 [276] at the end with Next / Last disabled, the go-to box jumps on Enter, one page hides it; the sequential mode (server-side pages): First / Prev / "Page N of M" / Next / Last with go(page, how), "Page N" and no Last while the total is unknown`, shapes.length === 0, shapes.join(' | ')); }
       }
       // back to the report list for the next report
       await page.evaluate(() => { const b = Array.from(document.querySelectorAll('button')).find((el) => /Load different report/.test(el.textContent) && el.offsetParent); if (b) b.click(); });

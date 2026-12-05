@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
-import { Search, FileText, Activity, Workflow, FileText as NotesIcon, Bot, Brain, Bell, MessageSquare, Menu, Trello, CheckSquare, Calendar, Wrench, MoreHorizontal, ExternalLink, PanelLeft, PanelRight, Trash2 } from 'lucide-react';
+import { Search, FileText, Activity, Workflow, FileText as NotesIcon, Bot, Brain, Bell, MessageSquare, Menu, CheckSquare, Calendar, Wrench, MoreHorizontal, ExternalLink, PanelLeft, PanelRight, Trash2 } from 'lucide-react';
+import { Trello } from './ui/icons.js';
 import { isDesktopApp, openStandalonePage } from '../utils/platform';
 import BrandMark from '../brand/BrandMark';
 import { openAppSettings } from '../utils/openSettings';

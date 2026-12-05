@@ -20,13 +20,14 @@
  *     open-external check: http, https and mailto). Output is never trusted to open anything by itself.
  */
 import { useSyncExternalStore } from 'react';
+import { hostTerminal } from '../transport/hostBridge.js';
 
 const SCROLLBACK = 5000;
 const PENDING_CAP = 1024 * 1024;
 // The preload's `terminal` bridge, when it is one (the calls the store starts on are there); see runPanel.js.
 const BRIDGE_NEEDS = ['onEvent', 'all'];
 const bridge = () => {
-  const api = typeof window !== 'undefined' && window.electronAPI ? window.electronAPI.terminal : null;
+  const api = typeof window !== 'undefined' ? hostTerminal() : null;
   return api && BRIDGE_NEEDS.every((name) => typeof api[name] === 'function') ? api : null;
 };
 export const terminalsAvailable = () => !!bridge();

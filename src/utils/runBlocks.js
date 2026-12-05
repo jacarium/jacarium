@@ -1,5 +1,5 @@
 /**
- * Running the fenced code blocks of a Markdown document (the desktop app only): which blocks there are, what a
+ * Running the fenced code blocks of a Markdown document (the desktop app, and a self-hosted server with Files on): which blocks there are, what a
  * block's exact text is, and the question that is asked before a document's code is run.
  *
  * THE BLOCKS come from the Markdown syntax tree (Lezer: FencedCode with its CodeMark / CodeInfo children) - the
@@ -41,6 +41,7 @@ import { parser, GFM } from '@lezer/markdown';
 import { codeBlocksAvailable, getRunPanelState, setBlockRerun, startBlockRun, showBlockRun, subscribeRunPanel } from './runPanel.js';
 import { getTerminalsState, subscribeTerminals } from './runTerminals.js';
 import { remoteEditOf, resetRemoteEditsForTests } from './runBlockEdits.js';
+import { hostPlace, hostRun } from '../transport/hostBridge.js';
 
 const TRUST_KEY = 'run-block-trust';
 const MAX_DOCUMENTS = 300;
@@ -176,7 +177,8 @@ const writeJson = (key, value) => { try { localStorage.setItem(key, JSON.stringi
  * Must this run be asked about, and may "Always" be offered?
  * @param {object|null} record  what is remembered for the document ({ hashes })
  * @param {string} hash         hashBlock() of the block
- * @param {object} trust        { foreign: null | { reason: 'shared' | 'edited', by } }
+ * @param {object} trust        { foreign: null | { reason: 'shared' | 'edited' | 'unknown', by } } ('unknown': a server
+ *                              that has not been given the document yet cannot tell whose it is)
  */
 export function trustDecision(record, hash, { foreign = null } = {}) {
   if (foreign) return { ask: true, always: false, why: foreign.reason };
@@ -238,7 +240,7 @@ function ask(details) {
 const lastRequests = new Map();   // run key -> the request it was started with ("Run again" in the panel)
 const MAX_REQUESTS = 64;
 
-const bridge = () => (typeof window !== 'undefined' && window.electronAPI ? window.electronAPI.run : null);
+const bridge = () => (typeof window !== 'undefined' ? hostRun() : null);
 
 /** Is the block's run going on (in the Output tab or in a terminal)? */
 export function isBlockRunning(key) {
@@ -286,7 +288,7 @@ export function blockViewState(value) {
  *   ordinal  the block's number in the document (from 1)
  *   info     the fence's info string
  *   text     the block's text (blockOfNode)
- *   trust    { docKey, foreign: null | { reason, by }, hashes: () => Promise<string[]> }
+ *   trust    { docKey, stableId, foreign: null | { reason, by }, hashes: () => Promise<string[]> }
  *            docKey: the document on this device; hashes: the hashes of the document's blocks as they are now
  */
 export async function runCodeBlock(request) {
@@ -296,26 +298,42 @@ export async function runCodeBlock(request) {
   const key = blockRunKey(request.source, request.ordinal);
   if (isBlockRunning(key)) { showBlockRun(key); return false; }
   const trust = request.trust || {};
-  const wire = { source: request.source, ordinal: request.ordinal, info: language, text: request.text };
+  // Where the document's "Always" is remembered: on this device (the desktop app), or - on a server - by the
+  // server, per account: its bridge has blockTrust(). The server also decides WHOSE the document is, from its own
+  // records (the account's synchronised data, the central server's owners): it is told the document's lasting id
+  // (stableId) to look it up by, and what this page thinks can only add to its answer.
+  const kept = typeof api.blockTrust === 'function';
+  const source = kept && request.source.kind === 'document' && trust.stableId ? { ...request.source, stableId: String(trust.stableId) } : request.source;
+  const wire = { source, ordinal: request.ordinal, info: language, text: request.text };
   const hash = await hashBlock(language, request.text);
-  const decision = trustDecision(trust.docKey ? blockTrustRecord(trust.docKey) : null, hash, trust);
+  let record = !kept && trust.docKey ? blockTrustRecord(trust.docKey) : null;
+  let foreign = trust.foreign || null;
+  if (kept) {
+    const answer = await api.blockTrust(wire.source).catch(() => null);
+    record = answer && answer.ok ? answer.record : null;
+    // (no answer: nothing is known about the document - asked, and "Always" not offered)
+    foreign = (answer && answer.ok ? answer.foreign : { reason: 'unknown', by: '' }) || foreign;
+  }
+  const decision = trustDecision(record, hash, { foreign });
+  let consent = null;
   if (decision.ask) {
     const answer = await api.resolveBlock({ source: wire.source, ordinal: wire.ordinal, info: wire.info }).catch(() => null);
     if (!answer || !answer.ok || !answer.block.runnable) {
-      return startBlockRun(wire, { failure: (answer && !answer.ok && answer.message) || `No interpreter for ${language} code blocks was found on this computer. Settings > Interpreters can add one.` });
+      return startBlockRun(wire, { failure: (answer && !answer.ok && answer.message) || (kept ? `No interpreter for ${language} code blocks is in this server's runner.` : `No interpreter for ${language} code blocks was found on this computer. Settings > Interpreters can add one.`) });
     }
-    const choice = await ask({ request: wire, title: request.source.title || (request.source.path || '').split('/').pop() || 'Document', resolved: answer.block, always: decision.always, foreign: trust.foreign || null, why: decision.why, ...previewLines(request.text) });
+    const choice = await ask({ where: hostPlace(), request: wire, title: request.source.title || (request.source.path || '').split('/').pop() || 'Document', resolved: answer.block, always: decision.always, foreign, why: decision.why, ...previewLines(request.text) });
     if (!choice) return false;
-    if (choice === 'always' && decision.always && trust.docKey) {
+    consent = { consent: 'once' };
+    if (choice === 'always' && decision.always && (trust.docKey || kept)) {
       let hashes = [hash];
       if (typeof trust.hashes === 'function') { try { hashes = [...(await trust.hashes()), hash]; } catch { /* this block alone */ } }
-      rememberBlockTrust(trust.docKey, hashes);
+      if (kept) consent = { consent: 'always', hashes }; else rememberBlockTrust(trust.docKey, hashes);
     }
   }
   lastRequests.delete(key);
   lastRequests.set(key, request);
   for (const old of [...lastRequests.keys()].slice(0, Math.max(0, lastRequests.size - MAX_REQUESTS))) lastRequests.delete(old);
-  return startBlockRun(wire);
+  return kept ? startBlockRun(wire, { options: { ...(consent || {}), foreign: !!foreign } }) : startBlockRun(wire);
 }
 
 // "Run again" in the panel: the same block, with the same text - through the same question

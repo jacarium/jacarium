@@ -6,7 +6,8 @@
  * Static: the tab is registered under Workloads with an icon the sidebar maps; the frame bridge allow-lists the
  * route; the template is on the shared pieces (the Findings strip, the filter bar, the pager, diagDetail, the shared
  * code block and the JSON viewer) with no styling of its own (no style attribute, no colour, no <style>); the Pod and
- * Deployment details link a config map an env or a volume reads.
+ * Deployment details link a config map an env or a volume reads; Used by and the Volumes table are the shared detail's
+ * (k8sDetail.usedBy, k8sDetail.volumes), drawn from the page's own record.
  *
  * Browser (the app in Vite, playwright-core, the synthetic must-gather rendered through Flask like
  * diagnostics-detail-pages.test.mjs; the route answered by the real backend code through the Flask test client):
@@ -16,12 +17,14 @@
  * from the page's own (masked) record, without a request - the
  * breadcrumb, the key-count badge, the quick actions, the Findings, the Summary (owner linked, labels and
  * annotations as chips), the Data table (a multi-line value in the shared code block, binaryData as its size, the
- * credential-like values masked), Events, Field ownership and the JSON viewer with the
+ * credential-like values masked), Used by (the deployment and the pod that read it, each with how, each a link that
+ * opens its detail; still there after a Reveal; a sentence for a config map nothing reads), Events, Field ownership and the JSON viewer with the
  * same masks and no reveal of its own; "Reveal masked values" asks the route with reveal: true and shows the
  * values there and in the JSON, "Hide values" masks them again (no request), a reopened detail is masked; "Open
  * pods" searches the Pods page for the config map; Back returns to the
  * list; the cross-link query "detail=<ns>/<name>" opens a detail; no horizontal overflow at 1360 and 420; the Pod
- * detail's env source and configMap volume are links that open the config map's detail; dark and light.
+ * detail's env source, configMap volume and projected volume are links that open the config map's detail, and so
+ * are the Deployment detail's (its pod template's envFrom and its Volumes); dark and light.
  *
  * Nothing here copies to the clipboard, and the only processes started are this test's own Vite and Chromium.
  *
@@ -67,7 +70,13 @@ const TOKEN = 'PLACEHOLDER-not-a-real-token';
     /var rows = \{\{ data\.configmaps \| tojson \}\};/.test(tpl) && /route: '\/mustgather_configmap'/.test(tpl) && !/api\(|fetch\(/.test(tpl) && /api\(o\.route, \{ directory: o\.directory, namespace: r\.namespace, name: r\.name, reveal: !!reveal \}\)/.test(keyed) && (keyed.match(/api\(o\.route/g) || []).length === 1 && (keyed.match(/\bask\(view, r, (true|false), /g) || []).length === 2 && !/\{\{ data \| tojson \}\}/.test(tpl));
   const shared = read('backend/templates/tabs/_detail.html');
   check('the shared detail links a config map an env or envFrom reads (k8sDetail.configMapLink), and the Pod detail its configMap volumes',
-    /function configMapLink\(name, ns\) \{ return D\.link\(name, 'workloads', 'configmap', 'detail=' \+ ns \+ '\/' \+ name/.test(shared) && /configMapLink: configMapLink/.test(shared) && /K\.configMapLink\(v\.source, pod\.namespace\)/.test(read('backend/templates/tabs/mustgather_pod.html')));
+    /function configMapLink\(name, ns\) \{ return D\.link\(name, 'workloads', 'configmap', 'detail=' \+ ns \+ '\/' \+ name/.test(shared) && /configMapLink: configMapLink/.test(shared) && /K\.volumes\(vols, pod\.namespace\)/.test(read('backend/templates/tabs/mustgather_pod.html')) && /\(v\.kind === 'secret' \? secretLink : configMapLink\)\(v\.source, ns\)/.test(shared));
+  check('Used by and the Volumes table are the shared detail\'s, for every kind: k8sDetail.usedBy in the keyed detail (from the page\'s own record, never the route\'s answer), k8sDetail.volumes in the Pod, the Deployment and the shared page; the template draws neither itself',
+    /var used = \(r\._detail \|\| \{\}\)\.used_by;/.test(shared) && /usedBy\(used, o\.noun, o\.id \+ '-used-by'\)/.test(shared) && /volumes: volumes, usedBy: usedBy/.test(shared) && /D\.section\('Volumes', volumes\(d\.volumes,/.test(shared)
+    && /K\.volumes\(d\.volumes, dep\.namespace\)/.test(read('backend/templates/tabs/mustgather_deployment.html')) && !/used_by|Used by/.test(tpl) && !/used_by|Used by/.test(read('backend/templates/tabs/mustgather_secret.html')));
+  check('the reference finding is one helper for config maps and secrets (detail.pod_references, _objects.namespace_users), bounded: the pod manifests read per namespace, the users listed',
+    /def pod_references\(spec\):/.test(read('backend/parsers/mustgather/detail.py')) && /detail\.pod_references\(spec\)/.test(read('backend/parsers/mustgather/_objects.py')) && /pods\[:PODS_SCANNED_MAX\]/.test(read('backend/parsers/mustgather/_objects.py')) && /found\[:USERS_MAX\]/.test(read('backend/parsers/mustgather/_objects.py'))
+    && /_objects\.namespace_users\(root, ns_dir, MAX_FILE_BYTES\)/.test(read('backend/parsers/mustgather/configmap.py')) && !/configMapKeyRef|configMapRef/.test(read('backend/parsers/mustgather/configmap.py')));
   check('the parser masks by the audit pages\' rule; the files are read only inside the gather, up to a size limit (the reading shared with the Secrets)', /audit_bodies\.is_credential_key\(key\)/.test(read('backend/parsers/mustgather/configmap.py')) && /def inside\(root, path\)/.test(read('backend/parsers/mustgather/_objects.py')) && /if st\.st_size > max_bytes:/.test(read('backend/parsers/mustgather/_objects.py')) && /MAX_FILE_BYTES = /.test(read('backend/parsers/mustgather/configmap.py')));
 }
 if (process.env.SKIP_BROWSER_TESTS) { console.log(failed ? `\n${failed} check(s) failed` : '\nAll static checks passed (browser part skipped)'); process.exit(failed ? 1 : 0); }
@@ -83,10 +92,10 @@ const gen = spawnSync(PYTHON, [path.join(REPO, 'tests', 'fixtures', 'diagnostics
 if (gen.status !== 0) { console.log('SKIP: could not build the synthetic diagnostics fixtures: ' + (gen.stderr || '').slice(0, 200)); process.exit(failed ? 1 : 0); }
 const NAME = 'must-gather.local.1234567890';
 const GATHER = path.join(work, NAME);
-const KEYS = ['configmap', 'pod'];
+const KEYS = ['configmap', 'pod', 'deployment'];
 const htmlDir = path.join(work, 'html');
 const ren = spawnSync(PYTHON, [path.join(REPO, 'tests', 'helpers', 'diagnostics-render.py'), '--out', htmlDir, '--fixture', GATHER, '--report-type', 'mustgather', '--tabs', ...KEYS], { encoding: 'utf8' });
-check('the Config Map and Pods tabs render through Flask over the synthetic must-gather', ren.status === 0, (ren.stderr || '').slice(-400));
+check('the Config Map, Pods and Deployment tabs render through Flask over the synthetic must-gather', ren.status === 0, (ren.stderr || '').slice(-400));
 if (ren.status !== 0) { console.log(`\n${failed} check(s) failed`); process.exit(1); }
 const report = { name: NAME, path: '/tmp/mustgather-configmap/' + NAME, type: 'mustgather', modified: 1760000000, html: Object.fromEntries(KEYS.map((k) => [k, fs.readFileSync(path.join(htmlDir, `${k}.html`), 'utf8')])), tabs: JSON.parse(fs.readFileSync(path.join(htmlDir, 'tabs.json'), 'utf8')) };
 check('the rendered page holds the masked records: the plain values, the masks - neither a credential nor a binary', report.html.configmap.includes('ledger-export') && report.html.configmap.includes('(31 bytes)') && !report.html.configmap.includes(PASSWORD) && !report.html.configmap.includes(TOKEN) && !report.html.configmap.includes('iVBORw0KGgo'));
@@ -196,6 +205,7 @@ const detail = (frame) => frame.evaluate(() => {
     open: true, title: v.querySelector('.ui-detail-title').textContent, crumbs: Array.from(v.querySelectorAll('.ui-detail-crumb')).map((c) => c.textContent), badge: v.querySelector('.ui-detail-badge').textContent.trim(),
     actions: Array.from(v.querySelectorAll('.ui-detail-actions button')).map((b) => b.textContent.trim()), pos: v.querySelector('.ui-detail-pos').textContent,
     sections: Array.from(v.querySelectorAll('details.ui-detail-section > summary')).map((s) => s.textContent.trim()), findings: Array.from(v.querySelectorAll('.ui-finding-title')).map((f) => f.textContent),
+    usedBy: (() => { const sec = section('Used by'); if (!sec) return null; return { open: sec.open, text: sec.querySelector('p.ui-muted') ? sec.querySelector('p.ui-muted').textContent : '', rows: Array.from(sec.querySelectorAll('#configmap-used-by tbody tr')).map((r) => { const b = r.cells[1].querySelector('button.ui-link'); return [r.cells[0].textContent.trim(), b ? [b.textContent.trim(), b.getAttribute('data-tab'), b.getAttribute('data-sub-tab'), b.getAttribute('data-query')].join('|') : r.cells[1].textContent.trim(), Array.from(r.cells[2].querySelectorAll('li')).map((li) => li.textContent).join('; ')].join('|'); }) }; })(),
     kv, keys, reveal: reveal ? { text: reveal.textContent.trim(), status: data.querySelector('.ui-filterbar .ui-status').textContent.trim() } : null,
     owner: sum ? Array.from(sum.querySelectorAll('button.ui-link[data-tab]')).map((b) => [b.textContent.trim(), b.getAttribute('data-tab'), b.getAttribute('data-sub-tab'), b.getAttribute('data-query')].join('|')) : [],
     chips: sum ? Array.from(sum.querySelectorAll('.ui-chip')).map((c) => c.textContent.trim()) : [],
@@ -263,7 +273,10 @@ try {
     check(`${theme}: a click on the name in the row opens the detail at once, whole (the Data table in it), without asking the backend`, d.open && Object.keys(d.keys).length === 6 && calls.length === 0, JSON.stringify({ open: d.open, calls }));
     check(`${theme}: the detail's bar: the title, the breadcrumb Config Maps / namespace / name, the key-count badge, the quick actions, Previous / Next; the list is hidden`,
       d.open && d.title === 'payments-config' && d.crumbs.join('/') === 'Config Maps/payments-demo/payments-config' && d.badge === '6 keys' && d.actions.join(',') === 'Copy name,Copy JSON,Open pods,Open events,Previous,Next'.split(',').slice(0, 4).join(',') && d.pos === '4 of 4' && d.listHidden, JSON.stringify({ t: d.title, c: d.crumbs, b: d.badge, a: d.actions, p: d.pos }));
-    check(`${theme}: the sections, in the order of every Workloads detail: Summary, Data, Events, Field ownership, ConfigMap JSON`, d.open && d.sections.join(' | ') === 'Summary | Data 6 | Events 0 | Field ownership 2 | ConfigMap JSON', d.open && d.sections.join(' | '));
+    check(`${theme}: the sections, in the order of every Workloads detail: Summary, Data, Used by, Events, Field ownership, ConfigMap JSON`, d.open && d.sections.join(' | ') === 'Summary | Data 6 | Used by 2 | Events 0 | Field ownership 2 | ConfigMap JSON', d.open && d.sections.join(' | '));
+    check(`${theme}: Used by, open, from the page's own record: the deployment whose pod template reads the config map, then the pod, each a link to its detail with how it reads it`,
+      !!d.usedBy && d.usedBy.open && d.usedBy.rows.join('\n') === ['Deployment|payments-api|workloads|deployment|detail=payments-demo/payments-api|projected volume settings; envFrom (api)',
+        'Pod|payments-api-5f6d7c8b9-uvwxy|workloads|pod|detail=payments-demo/payments-api-5f6d7c8b9-uvwxy|volume config; env LOG_LEVEL (api): key LOG_LEVEL'].join('\n') && calls.length === 0, JSON.stringify(d.usedBy));
     check(`${theme}: the config map's own Findings: the masked values named, the person's edit before the gather`, d.open && d.findings.includes('2 values masked') && d.findings.some((f) => f.startsWith('Edited by kubectl-edit 20 min before the gather')), d.open && d.findings.join(' | '));
     check(`${theme}: the Summary: namespace, the keys, the size, created, the owner as a link to the Deployment, the UID, the file, labels and annotations as chips`,
       d.kv.Namespace === 'payments-demo' && d.kv.Keys === '5 data, 1 binary' && d.kv.Size === '279 B' && d.kv.Created === '2026-10-03 14:40:12 (9 d before the gather)' && d.owner.includes('Deployment payments-api|workloads|deployment|payments-api') && /^000000da-/.test(d.kv.UID)
@@ -297,6 +310,7 @@ try {
     check(`${theme}: "Reveal masked values" asks the route with reveal: true and shows the values; the button turns to "Hide values"; the finding about masked values is gone`,
       calls.length === 1 && calls[0].reveal === true && calls[0].namespace === 'payments-demo' && calls[0].name === 'payments-config' && d.keys.db_password.text === PASSWORD && d.keys['api-token'].text === TOKEN && !d.keys.db_password.masked && d.reveal && d.reveal.text === 'Hide values' && d.reveal.status === '2 credential-like values shown' && !d.findings.includes('2 values masked')
       && d.keys['logo.png'].text === 'binary, 70 B', JSON.stringify({ calls, k: d.keys.db_password, r: d.reveal }));
+    check(`${theme}: Used by stays as it was after a Reveal (it is the page's record, the route's answer is the values)`, !!d.usedBy && d.usedBy.rows.length === 2 && d.sections.includes('Used by 2'), JSON.stringify(d.usedBy));
     json = await jsonText(frame);
     parsed = null; try { parsed = JSON.parse(json.text); } catch { /* checked below */ }
     check(`${theme}: after Reveal the JSON viewer shows the values too (binaryData still its size)`, !!parsed && parsed.data.db_password === PASSWORD && parsed.data['api-token'] === TOKEN && parsed.binaryData['logo.png'] === '(binary, 70 B)', json.text.slice(0, 300));
@@ -321,16 +335,45 @@ try {
     await frame.waitForFunction(() => { const v = document.querySelector('.ui-detail:not([hidden])'); return v && v.querySelector('.ui-detail-title').textContent === 'kube-root-ca.crt' && !!v.querySelector('#configmap-keys'); }, null, { timeout: 30000 }).catch(() => {});
     d = await detail(frame);
     check(`${theme}: Previous opens the config map before it: a CA bundle under ca.crt is shown (a certificate is not a credential), no Reveal`, d.open && d.title === 'kube-root-ca.crt' && d.pos === '3 of 4' && d.keys['ca.crt'].pre && /^-----BEGIN CERTIFICATE-----\n/.test(d.keys['ca.crt'].text) && d.reveal === null, JSON.stringify({ t: d.title, p: d.pos, k: d.keys, s: d.sections }).slice(0, 600));
+    check(`${theme}: the CA bundle is used by the pod whose service account volume projects it`, !!d.usedBy && d.usedBy.rows.join('\n') === 'Pod|payments-api-5f6d7c8b9-uvwxy|workloads|pod|detail=payments-demo/payments-api-5f6d7c8b9-uvwxy|projected volume kube-api-access-x1y2z', JSON.stringify(d.usedBy));
     await frame.evaluate(() => window.diagDetail.back()); await sleep(400);
     // the cross-link query
     await frame.evaluate(() => window.diagLinks.applyQuery('detail=kube-system/cluster-config-v1'));
     await frame.waitForFunction(() => { const v = document.querySelector('.ui-detail:not([hidden])'); return v && v.querySelector('.ui-detail-title').textContent === 'cluster-config-v1' && !!v.querySelector('#configmap-keys'); }, null, { timeout: 30000 }).catch(() => {});
     d = await detail(frame);
     check(`${theme}: the cross-link query "detail=<ns>/<name>" opens that detail (the one-object file's config map, its install-config multi-line)`, d.open && d.title === 'cluster-config-v1' && d.kv.File === 'namespaces/kube-system/configmaps/cluster-config-v1.yaml' && d.keys['install-config'].pre && /networkType: OVNKubernetes/.test(d.keys['install-config'].text), JSON.stringify({ t: d.title, kv: d.kv }).slice(0, 500));
+    check(`${theme}: a config map nothing reads says so in Used by (count 0), never an empty table`, !!d.usedBy && d.usedBy.rows.length === 0 && d.usedBy.text === 'No pod and no workload of kube-system in the gather mounts or reads this config map.' && d.sections.includes('Used by 0'), JSON.stringify(d.usedBy));
     await frame.evaluate(() => window.diagDetail.back()); await sleep(300);
     // a config map the gather does not hold: the route's 404 reads as a sentence, never a stack
     const missing = await frame.evaluate(async () => { const r = await window.diagnosticsApiRequest('/mustgather_configmap', { directory: 'x', namespace: 'payments-demo', name: 'nope' }); return { ok: r.ok, status: r.status, error: r.json && r.json.error }; });
     check(`${theme}: the frame's request for an unknown config map is answered 404 with a readable reason`, missing.ok === false && missing.status === 404 && missing.error === 'no such config map in this must-gather', JSON.stringify(missing));
+
+    // ---- Used by's links open the user's detail; the Deployment detail links back (its pod template's envFrom, its Volumes)
+    const linksOf = (f, name) => f.evaluate((name) => { const v = document.querySelector('.ui-detail:not([hidden])'); const sec = v && Array.from(v.querySelectorAll('details.ui-detail-section')).find((x) => x.querySelector('summary').textContent.trim().startsWith(name)); if (!sec) return null; return { rows: Array.from(sec.querySelectorAll('tbody tr')).map((r) => Array.from(r.cells).map((c) => c.textContent.trim()).join('|')), links: Array.from(sec.querySelectorAll('button.ui-link[data-sub-tab="configmap"], button.ui-link[data-sub-tab="secret"]')).map((b) => [b.textContent.trim(), b.getAttribute('data-sub-tab'), b.getAttribute('data-query')].join('|')) }; }, name);
+    const titled = (f, title) => (f ? f.waitForFunction((title) => { const v = document.querySelector('.ui-detail:not([hidden])'); return !!v && v.querySelector('.ui-detail-title').textContent === title; }, title, { timeout: 30000 }).then(() => true).catch(() => false) : false);
+    await frame.evaluate(() => window.diagLinks.applyQuery('detail=payments-demo/payments-config'));
+    await titled(frame, 'payments-config');
+    await frame.evaluate(() => { document.querySelector('#configmap-used-by button.ui-link[data-sub-tab="deployment"]').click(); });
+    const deps = await frameFor(page, 'deployment');
+    const onDep = await titled(deps, 'payments-api');
+    const depVols = onDep ? await linksOf(deps, 'Volumes') : null;
+    const depEnv = onDep ? await linksOf(deps, 'Pod template') : null;
+    check(`${theme}: the Deployment link of Used by opens Workloads > Deployment on that deployment's detail`, onDep, JSON.stringify({ onDep }));
+    check(`${theme}: the Deployment detail links back: its pod template's envFrom names the config map as a link, and its Volumes (the projected one) link the config map and the secret it projects`,
+      !!depVols && !!depEnv && depEnv.links.includes('payments-config|configmap|detail=payments-demo/payments-config') && depVols.rows.join('\n') === 'settings|projected|configmap payments-configsecret payments-api-tls'
+      && depVols.links.join(',') === 'payments-config|configmap|detail=payments-demo/payments-config,payments-api-tls|secret|detail=payments-demo/payments-api-tls', JSON.stringify({ depVols, depEnv }));
+    if (onDep) {
+      const before = calls.length;
+      await deps.evaluate(() => { const v = document.querySelector('.ui-detail:not([hidden])'); const sec = Array.from(v.querySelectorAll('details.ui-detail-section')).find((x) => x.querySelector('summary').textContent.trim().startsWith('Volumes')); sec.open = true; sec.querySelector('button.ui-link[data-sub-tab="configmap"]').click(); });
+      const again = await frameFor(page, 'configmap');
+      const landed = await titled(again, 'payments-config');
+      check(`${theme}: that link opens the config map's detail again, from the page's record (no request)`, landed && calls.length === before && (await detail(again)).usedBy.rows.length === 2, JSON.stringify({ landed, calls: calls.length - before }));
+      if (landed) {
+        await again.evaluate(() => { document.querySelector('#configmap-used-by button.ui-link[data-sub-tab="pod"]').click(); });
+        const onPod = await titled(await frameFor(page, 'pod'), 'payments-api-5f6d7c8b9-uvwxy');
+        check(`${theme}: the Pod link of Used by opens Workloads > Pod on that pod's detail`, onPod);
+      }
+    }
 
     // ---- the Pod detail links the config map its env and its volume read
     const pods = await openTab(page, 'Workloads', 'Pod', 'pod');
@@ -338,10 +381,10 @@ try {
     if (pods) {
       await pods.evaluate(() => { document.querySelector('tr[data-detail="payments-demo/payments-api-5f6d7c8b9-uvwxy"]').click(); }); await sleep(900);
       const links = await pods.evaluate(() => { const v = document.querySelector('.ui-detail:not([hidden])'); if (!v) return null; const sec = (name) => Array.from(v.querySelectorAll('details.ui-detail-section')).find((d) => d.querySelector('summary').textContent.trim().startsWith(name)); const of = (s) => (s ? Array.from(s.querySelectorAll('button.ui-link[data-sub-tab="configmap"]')).map((b) => [b.textContent.trim(), b.getAttribute('data-tab'), b.getAttribute('data-query')].join('|')) : []); const env = Array.from(sec('Containers').querySelectorAll('.ui-kv > div')).find((x) => x.querySelector('dt').textContent === 'Env'); return { env: of(sec('Containers')), envText: env ? env.querySelector('dd').textContent.trim() : '', vol: of(sec('Volumes')), volRows: Array.from(sec('Volumes').querySelectorAll('tbody tr')).map((r) => Array.from(r.cells).map((c) => c.textContent.trim()).join('|')) }; });
-      check(`${theme}: the Pod detail: the env's source reads "configmap payments-config/LOG_LEVEL" with the name a link to the config map, and the configMap volume's source is the same link (the projected volume stays text)`,
-        !!links && links.env.join(',') === 'payments-config|workloads|detail=payments-demo/payments-config' && links.envText.startsWith('LOG_LEVEL ← configmap payments-config/LOG_LEVEL') && links.vol.join(',') === 'payments-config|workloads|detail=payments-demo/payments-config' && links.volRows.includes('config|configMap|payments-config') && links.volRows.some((r) => /^kube-api-access-x1y2z\|projected\|/.test(r)), JSON.stringify(links));
+      check(`${theme}: the Pod detail: the env's source reads "configmap payments-config/LOG_LEVEL" with the name a link to the config map, the configMap volume's source is the same link, and the projected volume links the config map it projects beside its other sources as text`,
+        !!links && links.env.join(',') === 'payments-config|workloads|detail=payments-demo/payments-config' && links.envText.startsWith('LOG_LEVEL ← configmap payments-config/LOG_LEVEL') && links.vol.join(',') === 'kube-root-ca.crt|workloads|detail=payments-demo/kube-root-ca.crt,payments-config|workloads|detail=payments-demo/payments-config' && links.volRows.includes('config|configMap|payments-config') && links.volRows.includes('kube-api-access-x1y2z|projected|configmap kube-root-ca.crtserviceAccountToken'), JSON.stringify(links));
       const before = calls.length;
-      await pods.evaluate(() => { const v = document.querySelector('.ui-detail:not([hidden])'); const sec = Array.from(v.querySelectorAll('details.ui-detail-section')).find((d) => d.querySelector('summary').textContent.trim().startsWith('Volumes')); sec.open = true; sec.querySelector('button.ui-link[data-sub-tab="configmap"]').click(); });
+      await pods.evaluate(() => { const v = document.querySelector('.ui-detail:not([hidden])'); const sec = Array.from(v.querySelectorAll('details.ui-detail-section')).find((d) => d.querySelector('summary').textContent.trim().startsWith('Volumes')); sec.open = true; sec.querySelector('button.ui-link[data-sub-tab="configmap"][data-query="detail=payments-demo/payments-config"]').click(); });
       const target = await frameFor(page, 'configmap');
       const landed = target ? await target.waitForFunction(() => { const v = document.querySelector('.ui-detail:not([hidden])'); return !!v && v.querySelector('.ui-detail-title').textContent === 'payments-config' && !!v.querySelector('#configmap-keys'); }, null, { timeout: 30000 }).then(() => true).catch(() => false) : false;
       const td = landed ? await detail(target) : { open: false };

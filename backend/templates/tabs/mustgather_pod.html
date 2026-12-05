@@ -567,7 +567,7 @@
  body.appendChild(D.section('Conditions', K.conditions(d.conditions), { open: true, count: (d.conditions || []).length }));
  // Volumes
  const vols = d.volumes || [];
- body.appendChild(D.section('Volumes', vols.length ? D.table([{ text: 'Name', w: 'narrow' }, { text: 'Kind', w: 'status' }, { text: 'Source', w: 'wrap' }], vols.map((v) => [v.name, v.kind, v.kind === 'configMap' && v.source ? K.configMapLink(v.source, pod.namespace) : v.kind === 'secret' && v.source ? K.secretLink(v.source, pod.namespace) : v.source])) : 'No volumes.', { count: vols.length }));
+ body.appendChild(D.section('Volumes', K.volumes(vols, pod.namespace), { count: vols.length }));
  // Scheduling: node selector, tolerations, affinity (folded)
  const sc = d.scheduling || {};
  const sel = Object.keys(sc.node_selector || {});

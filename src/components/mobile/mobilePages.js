@@ -1,4 +1,5 @@
-import { FileText, Workflow, Trello, CheckSquare, Bot, Calendar, Search, Activity, Wrench } from 'lucide-react';
+import { FileText, Workflow, CheckSquare, Bot, Calendar, Search, Activity, Wrench } from 'lucide-react';
+import { Trello } from '../ui/icons.js';
 
 /**
  * The phone layout's pages: the four in the bottom bar, and the ones behind

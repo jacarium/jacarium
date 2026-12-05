@@ -31,6 +31,12 @@ import { useNotifications } from '../../contexts/NotificationContext';
 import { EmptyState } from '../ui';
 import { MenuItemIcon } from '../common/menus/MenuItemIcon';
 import { MENU_ICONS } from '../common/menus/menuIcons';
+import CategorySubmenu from '../common/menus/CategorySubmenu';
+import { ContextMenuLabel } from '../common/menus/ContextMenu';
+import NameDialog from '../common/modals/NameDialog';
+import { SELECTED_ROW } from '../common/sidebar/selectionStyle';
+import { useMultiSelect, useSelectionState } from '../../hooks/useMultiSelect';
+import { bulkMoveTargets } from '../../utils/multiSelect';
 
 export default function TaskInstanceList({
   instances,
@@ -88,6 +94,16 @@ export default function TaskInstanceList({
   // Download .json runs today's exportToJSON(data, base) (the same file and name)
   const [jsonExport, setJsonExport] = useState(null);
   const openJsonExport = (data, base) => setJsonExport({ data, base, text: JSON.stringify(data, null, 2), filename: `${base}-${dateStamp()}.json` });
+
+  // Selecting several instances: the same gestures as the Documents sidebar (Cmd / Ctrl-click, Shift-click, the
+  // menu's "Select multiple"); a right-click on a selected row opens the selection's menu
+  const selection = useSelectionState();
+  const multi = useMultiSelect({
+    scope: 'task-instances', selecting: selection.selecting, selected: selection.selected, onChange: selection.change, onEnd: selection.end,
+    allIds: () => instances.map(instance => instance.id),
+  });
+  const selectedInstances = instances.filter(instance => selection.selected.includes(instance.id));
+  const [bulkNewCategory, setBulkNewCategory] = useState(null);   // "Create New": the name dialog is open, prefilled with this
 
   // Toggle category expansion
   const toggleCategory = (categoryName) => {
@@ -177,6 +193,45 @@ export default function TaskInstanceList({
           title: 'Delete Failed',
           message: `Error: ${error.message}`
         });
+      }
+    }
+  };
+
+  // the selection's "Move to Category": every selected instance, then selecting ends
+  const handleBulkMove = async (category) => {
+    if (!category || selectedInstances.length === 0) return;
+    try {
+      for (const instance of selectedInstances) {
+        await updateInstance(instance.id, { category });
+      }
+      selection.end();
+      onRefresh && onRefresh();
+    } catch (error) {
+      console.error('Error moving instances:', error);
+      addNotification({ type: 'error', title: 'Move Failed', message: `Error: ${error.message}` });
+    }
+  };
+
+  // the selection's "Delete Selected": asked once, with the count
+  const handleBulkDelete = async () => {
+    const targets = selectedInstances;
+    if (targets.length === 0) return;
+    if (await confirm({
+      title: 'Delete Instances',
+      message: `Delete ${targets.length} instance${targets.length !== 1 ? 's' : ''}? This will also delete all associated tasks and reports.`,
+      type: 'danger',
+      confirmLabel: 'Delete',
+    })) {
+      try {
+        for (const instance of targets) {
+          await deleteInstance(instance.id);
+        }
+        selection.end();
+        onInstanceDelete && onInstanceDelete();
+        onRefresh && onRefresh();
+      } catch (error) {
+        console.error('Error deleting instances:', error);
+        addNotification({ type: 'error', title: 'Delete Failed', message: `Error: ${error.message}` });
       }
     }
   };
@@ -408,7 +463,7 @@ export default function TaskInstanceList({
       />
 
       {/* Instance List */}
-      <div className="flex-1 overflow-y-auto bg-os-card">
+      <div className="flex-1 overflow-y-auto bg-os-card" {...multi.scopeProps}>
         {instances.length === 0 ? (
           <EmptyState compact icon={CheckSquare} title="No instances yet" description="Create your first TaskWarrior instance" />
         ) : (
@@ -426,10 +481,18 @@ export default function TaskInstanceList({
               cat ? startEditingCategory(cat) : cancelEditingCategory();
             }}
             itemListProps={{
-              onItemClick: (instance) => handleInstanceClick(instance),
+              // Cmd / Ctrl-click toggles a row, Shift-click selects a range (either starts selecting); while
+              // selecting a plain click toggles; otherwise a click opens the instance, as ever
+              onItemClick: (instance, e) => { if (!multi.click(e, instance.id)) handleInstanceClick(instance); },
+              // a selected row: the selection's menu; another row: its own menu (and it becomes the selection)
               onItemContextMenu: (instance, e) => {
-                openContextMenu(e, 'instance', instance);
+                if (multi.menuFor(instance.id) === 'bulk') openContextMenu(e, 'bulk', selection.selected);
+                else openContextMenu(e, 'instance', instance);
               },
+              // a phone: a long press starts selecting with that row; on a selected row it opens the selection's menu
+              onItemLongPress: (instance, point) => { if (multi.longPress(instance.id) === 'bulk') openContextMenu(point, 'bulk', selection.selected); },
+              selectionMode: selection.selecting,
+              isItemSelected: selection.selecting ? (instance) => selection.selected.includes(instance.id) : undefined,
               renderItem: (instance) => {
                 const isActive = activeInstance?.id === instance.id;
                 const isCloudInstance = instance.inCloud === 1;
@@ -470,9 +533,13 @@ export default function TaskInstanceList({
                   </div>
                 );
               },
-              getItemClassName: (instance) => {
+              getItemClassName: (instance, { isSelected }) => {
                 const isActive = activeInstance?.id === instance.id;
                 const isCloudInstance = instance.inCloud === 1;
+
+                if (selection.selecting && isSelected) {
+                  return `group relative px-4 py-3 cursor-pointer transition-colors border-l-4 ${SELECTED_ROW}`;
+                }
 
                 // Cloud instances
                 if (isCloudInstance) {
@@ -561,6 +628,12 @@ export default function TaskInstanceList({
             </button>
           </div>
         </div>
+        <HamburgerMenuDivider />
+        <HamburgerMenuItem
+          icon={MENU_ICONS.selectMultiple}
+          label={selection.selecting ? 'Cancel selection' : 'Select multiple'}
+          onClick={() => { selection.toggleMode(); closeMenu(); }}
+        />
         <HamburgerMenuDivider />
         <HamburgerMenuItem
           icon={MENU_ICONS.import}
@@ -654,6 +727,38 @@ export default function TaskInstanceList({
             </>
           )}
 
+          {contextMenu.type === 'bulk' && (
+            <>
+              <div className="border-b border-os-border" data-testid="bulk-menu-count">
+                <ContextMenuLabel label={`${selection.selected.length} selected`} />
+              </div>
+              <button
+                onClick={() => { openJsonExport(selectedInstances, `task-instances-export-${selectedInstances.length}-items`); closeContextMenu(); }}
+                className="w-full px-4 py-2 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2"
+              >
+                <MenuItemIcon action="exportJson" />
+                Export Selected (JSON)
+              </button>
+              {/* the same submenu as the Documents' "Move to Category": search, the categories, Create New */}
+              <CategorySubmenu
+                label="Move to Category"
+                icon={MENU_ICONS.moveToCategory}
+                testId="task-instances-bulk-move"
+                categories={bulkMoveTargets(getCategoriesFromItems(instances), selectedInstances)}
+                onSelect={(category) => { closeContextMenu(); handleBulkMove(category); }}
+                onCreateNew={(query) => { closeContextMenu(); setBulkNewCategory(query.trim()); }}
+              />
+              <div className="border-t border-os-border my-1"></div>
+              <button
+                onClick={() => { closeContextMenu(); handleBulkDelete(); }}
+                className="w-full px-4 py-2 text-left text-sm text-(--chart-bad) hover:bg-os-card-secondary flex items-center gap-2"
+              >
+                <MenuItemIcon action="delete" danger />
+                Delete Selected
+              </button>
+            </>
+          )}
+
           {contextMenu.type === 'category' && (
             <>
               <button
@@ -667,6 +772,19 @@ export default function TaskInstanceList({
           )}
         </div>
       )}
+
+      {/* Move to Category > Create New (the selection): the new category's name; the instances move once it is given */}
+      <NameDialog
+        isOpen={bulkNewCategory !== null}
+        title="New Category"
+        label="Category name"
+        hint={`${selectedInstances.length} instance${selectedInstances.length !== 1 ? 's' : ''} will move to it`}
+        confirmText="Create and Move"
+        initialValue={bulkNewCategory || ''}
+        testId="task-instances-bulk-new-category"
+        onClose={() => setBulkNewCategory(null)}
+        onConfirm={handleBulkMove}
+      />
 
       {/* Task Instance Modal */}
       <TaskInstanceModal

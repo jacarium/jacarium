@@ -18,6 +18,7 @@
 import { useSyncExternalStore } from 'react';
 import { createAnsiParser } from './runAnsi.js';
 import { getTerminalsState, showRunTerminal, showTerminal } from './runTerminals.js';
+import { hostRun } from '../transport/hostBridge.js';
 
 const OPEN_KEY = 'run-panel-open';
 const TAB_KEY = 'run-panel-tab';
@@ -30,10 +31,10 @@ export const RUN_TABS = ['output', 'terminal'];
 // name (a partial bridge, a stand-in) means "no Run panel here", never a crash of the page the panel sits under.
 const BRIDGE_NEEDS = ['onEvent', 'onStateChanged', 'status', 'runs'];
 const bridge = () => {
-  const api = typeof window !== 'undefined' && window.electronAPI ? window.electronAPI.run : null;
+  const api = typeof window !== 'undefined' ? hostRun() : null;
   return api && BRIDGE_NEEDS.every((name) => typeof api[name] === 'function') ? api : null;
 };
-/** Is there a Run panel in this build? (The desktop app; a browser and the phone layout have none.) */
+/** Is there a Run panel here? (The desktop app, and a browser on a server that provides it; the phone layout has none.) */
 export const runPanelAvailable = () => !!bridge();
 /** Can the code blocks of a Markdown document be run here? (The same desktop app, with the block channels.) */
 export const codeBlocksAvailable = () => { const api = bridge(); return !!api && typeof api.startBlock === 'function' && typeof api.resolveBlock === 'function'; };
@@ -280,7 +281,7 @@ export function showBlockRun(key) {
  * process takes ({ source, ordinal, info, text }). `failure`: the run is not started - the panel says why.
  * Returns whether it started.
  */
-export async function startBlockRun(wire, { failure = null } = {}) {
+export async function startBlockRun(wire, { failure = null, options = null } = {}) {
   const api = bridge();
   if (!api || typeof api.startBlock !== 'function') return false;
   const source = wire.source;
@@ -289,7 +290,8 @@ export async function startBlockRun(wire, { failure = null } = {}) {
   setRunPanelOpen(true);
   if (!state.config || state.config.runIn !== 'terminal') setRunPanelTab('output');
   if (failure) { setRunPanelTab('output'); failedRun(key, failure, title); return false; }
-  const answer = await api.startBlock(wire).catch(() => ({ ok: false, code: 'error', message: 'The program could not be started.' }));
+  // (`options`: a server's bridge is told the document's answer - it keeps the trust, not this page)
+  const answer = await (options ? api.startBlock(wire, options) : api.startBlock(wire)).catch(() => ({ ok: false, code: 'error', message: 'The program could not be started.' }));
   if (answer.ok && (answer.terminal || answer.existing)) {
     setRunPanelTab('terminal');
     if (answer.terminal) showRunTerminal(answer.terminal); else showTerminal(answer.existing);

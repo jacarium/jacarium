@@ -10,7 +10,10 @@ is computed from that plan: exact totals with no filter and per filter
 class, exact code, time range in both notations, IP, agent, apiserver,
 node, stage, URI text, the one search box incl. time text, the Security
 presets), successes present, newest first, pagination without gaps or
-duplicates, files skipped by the time range, the time budget / partial
+duplicates, the keyset pages behind the page bar (Next, Prev, Last: forward
+and backward the same pages, the boundaries, with filters, the total from
+the first answer, a large synthetic log staying bounded), files skipped by
+the time range, the time budget / partial
 flag and count_all, the aggregates, masking (the fake secret never in the
 JSON) with Reveal through the body store, hostile strings, validation
 (400), containment, cancellation, the registry.
@@ -171,7 +174,7 @@ check("capture bounds: the first day and the first timestamp come from the per-f
 r3 = search(root, {"from": "14:30"})
 check("from only: the open end reaches the capture's last event", r3["total"] == expect(lambda e: ts_text(e) >= "2026-10-12 14:30:00") and r3["events"][0]["ts"] == max(ts_text(e) for e in complete))
 
-# ---- pagination: Load older walks the whole set without gaps or duplicates ----
+# ---- pagination: Next after Next walks the whole set without gaps or duplicates ----
 seen, keys, cursor, pages = [], [], "", 0
 while True:
     page = search(root, {"limit": 500, "cursor": cursor})
@@ -187,6 +190,172 @@ p2 = search(root, {"user": "alice", "limit": 5})
 p3 = search(root, {"user": "alice", "limit": 5, "cursor": p2["cursor"]})
 check("pagination keeps the filters: the second page of alice's events continues right after the first, all alice",
       p2["has_more"] and all("alice" in e["user"] for e in p3["events"]) and p3["events"][0]["ts_sort"] <= p2["events"][-1]["ts_sort"] and not set(e["audit_id"] for e in p3["events"]) & set(e["audit_id"] for e in p2["events"]))
+
+# ---- pages: the keyset pages behind the page bar (First / Prev / Next / Last), forward and backward ----
+def walk_forward(base, size):
+    """Every page from the first, by each answer's `cursor` (Next)."""
+    first = search(root, dict(base, limit=size))
+    out, cur = [first], first["cursor"]
+    while sum(len(p["events"]) for p in out) < first["total"] and len(out) < 200:
+        nxt = search(root, dict(base, limit=size, cursor=cur))
+        if not nxt["events"]:
+            break
+        out.append(nxt)
+        cur = nxt["cursor"]
+    return first["total"], out
+
+
+def walk_backward(base, size, total):
+    """Every page from the last (back without a cursor, as many rows as the last page holds), by each answer's `cursor_first` (Prev)."""
+    last = search(root, dict(base, limit=(total % size) or size, back=True))
+    out, cur = [last], last["cursor_first"]
+    while sum(len(p["events"]) for p in out) < total and len(out) < 200:
+        prev = search(root, dict(base, limit=size, cursor=cur, back=True))
+        if not prev["events"]:
+            break
+        out.insert(0, prev)
+        cur = prev["cursor_first"]
+    return out
+
+
+def ids(page):
+    return [e["audit_id"] for e in page["events"]]
+
+
+for base, size, what in (({}, 250, "newest first"), ({"sort": "time_asc"}, 250, "oldest first"), ({"sort": "latency"}, 300, "slowest first"), ({"sort": "user"}, 300, "user A to Z"), ({"sort": "status_asc"}, 400, "status, lowest first"), ({"sort": "object_desc"}, 400, "object Z to A")):
+    total, fwd = walk_forward(base, size)
+    bwd = walk_backward(base, size, total)
+    want_pages = (total + size - 1) // size
+    check(f"pages, {what}: {want_pages} pages of {size} walked forward (Next) and backward from the last page (Last, then Prev) are the same pages, every event once",
+          total == ALL and len(fwd) == want_pages == len(bwd) and [ids(p) for p in fwd] == [ids(p) for p in bwd] and len(set(i for p in fwd for i in ids(p))) == ALL,
+          f"total={total} fwd={len(fwd)} bwd={len(bwd)} same={[ids(a) == ids(b) for a, b in zip(fwd, bwd)]}")
+total, fwd = walk_forward({}, 250)
+last_rows = total % 250 or 250
+tail = search(root, {"limit": last_rows, "back": True})
+check(f"page boundaries: the last page holds the {last_rows} rows left over ({ALL:,} = {len(fwd) - 1} x 250 + {last_rows}), ends at the capture's oldest event and is in the sort's own order (newest first)",
+      len(fwd[-1]["events"]) == last_rows == len(tail["events"]) and ids(tail) == ids(fwd[-1]) and tail["events"][-1]["ts"] == min(ts_text(e) for e in complete) and all(tail["events"][i]["ts_sort"] >= tail["events"][i + 1]["ts_sort"] for i in range(last_rows - 1)))
+before_first = search(root, {"limit": 250, "cursor": fwd[0]["cursor_first"], "back": True})
+after_last = search(root, {"limit": 250, "cursor": fwd[-1]["cursor"]})
+check("page boundaries: nothing before the first page (Prev from its first row) and nothing after the last (Next from its last row), neither says there is more",
+      before_first["ok"] and before_first["events"] == [] and not before_first["has_more"] and before_first["cursor"] == "" and before_first["cursor_first"] == ""
+      and after_last["ok"] and after_last["events"] == [] and not after_last["has_more"], str({k: (before_first[k], after_last[k]) for k in ("returned", "has_more", "cursor")}))
+p3_back = search(root, {"limit": 250, "cursor": fwd[3]["cursor_first"], "back": True})
+p2_first = search(root, {"limit": 250, "cursor": fwd[0]["cursor"]})
+check("page navigation: Prev from page 4 is page 3 exactly, Next from page 1 is page 2 exactly; an answer carries both cursors (its first and its last row) and says it is a backward page",
+      ids(p3_back) == ids(fwd[2]) and ids(p2_first) == ids(fwd[1]) and p3_back["back"] is True and p2_first["back"] is False and p3_back["cursor_first"] == fwd[2]["cursor_first"] and p3_back["cursor"] == fwd[2]["cursor"]
+      and fwd[0]["cursor_first"] != fwd[0]["cursor"])
+check("the total: the first answer counts every match (the page count comes from it), every later page (Next, Prev, Last) skips the count",
+      fwd[0]["counted"] and fwd[0]["total"] == ALL and not fwd[0]["partial"] and not fwd[1]["counted"] and not p3_back["counted"] and not tail["counted"])
+# a full last page: the total a multiple of the page size
+t_alice = search(root, {"user": "alice", "limit": 1})["total"]
+size = next(n for n in range(2, t_alice) if t_alice % n == 0) if t_alice > 3 and any(t_alice % n == 0 for n in range(2, t_alice)) else t_alice
+total, fwd_a = walk_forward({"user": "alice"}, size)
+bwd_a = walk_backward({"user": "alice"}, size, total)
+check(f"page boundaries: a total that is a multiple of the page size ({t_alice} of alice's events in pages of {size}): {t_alice // size} full pages, the last one full, nothing after it",
+      total == t_alice and len(fwd_a) == t_alice // size and all(len(p["events"]) == size for p in fwd_a) and [ids(p) for p in fwd_a] == [ids(p) for p in bwd_a] and search(root, {"user": "alice", "limit": size, "cursor": fwd_a[-1]["cursor"]})["events"] == [])
+# filters and pages together
+for base, pred, what in (({"verbs": "get"}, lambda e: e["verb"] == "get", "verb get"), ({"status": "error", "sort": "user"}, lambda e: e["code"] >= 400, "errors by user"), ({"namespace": "demo-app", "sort": "latency_asc"}, lambda e: "demo-app" in e["namespace"], "namespace demo-app, fastest first")):
+    total, fwd_f = walk_forward(base, 60)
+    bwd_f = walk_backward(base, 60, total)
+    rows = [e for p in fwd_f for e in p["events"]]
+    check(f"filter + pages ({what}): the total ({total:,}) follows the filter, {(total + 59) // 60} pages of 60 hold exactly the matches, forward and backward alike, every row a match",
+          0 < total < ALL and len(fwd_f) == (total + 59) // 60 and len(rows) == total == len(set(e["audit_id"] for e in rows)) and all(pred(e) for e in rows) and [ids(p) for p in fwd_f] == [ids(p) for p in bwd_f], f"total={total} rows={len(rows)} pages={len(fwd_f)}/{len(bwd_f)}")
+spans_before = dict(audit_logs.file_spans(audit_logs.find_files(root)))
+search(root, {"user": "alice"}); search(root, {"q": "bob-admin", "sort": "latency"})
+check("a filtered search leaves the files' noted time spans alone (it reads only the lines that can match, and a narrower span would let a later page skip a file wrongly)",
+      all(spans_before.values()) and dict(audit_logs.file_spans(audit_logs.find_files(root))) == spans_before and ids(search(root, {"limit": 250})) == ids(fwd[0]))
+q_back, err_back = audit_search.validate({"back": True, "limit": 48}, base_day, first_ts)
+check("validation: back is a boolean (anything else refused); a backward page skips the count unless asked; a cursor of one sort is refused for a backward page of another",
+      err_back is None and q_back["back"] is True and not q_back["count"] and audit_search.validate({"back": "sideways"})[0] is None and "back" in (audit_search.validate({"back": "sideways"})[1] or "")
+      and audit_search.validate({"back": True, "count": True}, base_day, first_ts)[0]["count"] and audit_search.validate({}, base_day, first_ts)[0]["back"] is False
+      and "cursor" in (audit_search.validate({"cursor": fwd[0]["cursor_first"], "back": True, "sort": "latency"})[1] or ""))
+
+# ---- a large audit log: a page costs its own rows, however deep it is ----
+import heapq as real_heapq  # noqa: E402
+import tracemalloc  # noqa: E402
+from datetime import datetime, timedelta  # noqa: E402
+
+BIG_NODES, BIG_PER_FILE = 3, 10000
+big_root = os.path.join(WORKDIR, "big")
+big_dir = os.path.join(big_root, IMAGE, "audit_logs", "kube-apiserver")
+os.makedirs(big_dir)
+os.makedirs(os.path.join(big_root, IMAGE, "namespaces"))
+big_start = datetime(2026, 10, 12, 8, 0, 0)
+big_bytes = 0
+for node in range(BIG_NODES):
+    for half, fname in ((0, f"node-{node}.example.com-audit-2026-10-12T09-00-00.000.log"), (1, f"node-{node}.example.com-audit.log")):
+        with open(os.path.join(big_dir, fname), "w", encoding="utf-8") as fh:
+            for i in range(BIG_PER_FILE):
+                n = half * BIG_PER_FILE + i
+                at = big_start + timedelta(milliseconds=n * 300 + node * 100)   # the three nodes interleave; the rotated file is the first half of the span
+                stamp = at.strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"
+                fh.write(json.dumps({"kind": "Event", "apiVersion": "audit.k8s.io/v1", "level": "Metadata", "auditID": f"big-{node}-{n:06d}", "stage": "ResponseComplete",
+                                     "requestURI": f"/api/v1/namespaces/ns-{n % 7}/pods/pod-{n}", "verb": ("get", "list", "update", "delete")[n % 4],
+                                     "user": {"username": f"user-{n % 13}@example.com", "groups": ["system:authenticated"]}, "sourceIPs": [f"192.0.2.{n % 250 + 1}"], "userAgent": "example-client/1.0",
+                                     "objectRef": {"resource": "pods", "namespace": f"ns-{n % 7}", "name": f"pod-{n}", "apiVersion": "v1"}, "responseStatus": {"metadata": {}, "code": 403 if n % 50 == 0 else 200},
+                                     "requestReceivedTimestamp": stamp, "stageTimestamp": stamp}, separators=(",", ":")) + "\n")
+        big_bytes += os.path.getsize(os.path.join(big_dir, fname))
+BIG_TOTAL = BIG_NODES * 2 * BIG_PER_FILE
+
+
+class HeapSpy:
+    """heapq for audit_search, noting the largest heap a search ever held."""
+
+    def __init__(self):
+        self.largest = 0
+
+    def heappush(self, heap, item):
+        real_heapq.heappush(heap, item)
+        self.largest = max(self.largest, len(heap))
+
+    def heapreplace(self, heap, item):
+        return real_heapq.heapreplace(heap, item)
+
+
+def big(raw):
+    """(the answer, the largest heap, the peak of traced memory in bytes) of one search over the large log."""
+    b_day, b_first = audit_search.capture_bounds(big_root)
+    q, err = audit_search.validate(raw, b_day, b_first)
+    assert err is None, (raw, err)
+    spy = HeapSpy()
+    audit_search.heapq = spy
+    tracemalloc.start()
+    try:
+        res = audit_search.search(big_root, q)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+        audit_search.heapq = real_heapq
+    return res, spy.largest, peak
+
+
+SIZE = 100
+b1, h1, _m1 = big({"limit": SIZE})
+check(f"a large log ({BIG_TOTAL:,} events, {big_bytes // (1024 * 1024)} MB in 6 files): the first page counts them all and returns {SIZE} rows",
+      b1["ok"] and b1["total"] == BIG_TOTAL and not b1["partial"] and b1["returned"] == SIZE and b1["has_more"] and h1 <= SIZE, f"total={b1['total']} heap={h1}")
+bounded, cur, deep = [], b1["cursor"], None
+for n in range(2, 8):   # pages 2 ... 7 by Next
+    deep, h, m = big({"limit": SIZE, "cursor": cur})
+    bounded.append((n, h, m, deep["returned"], deep["lines"], deep["scanned_files"]))
+    cur = deep["cursor"]
+b_last, h_last, m_last = big({"limit": BIG_TOTAL % SIZE or SIZE, "back": True})
+b_prev, h_prev, m_prev = big({"limit": SIZE, "cursor": b_last["cursor_first"], "back": True})
+check(f"a large log: no page holds more than its own {SIZE} rows in the search's heap, whether it is page 2 ... 7 by Next, the last page (page {BIG_TOTAL // SIZE:,}) or the one before it by Prev",
+      all(h <= SIZE and ret == SIZE for _n, h, _m, ret, _l, _s in bounded) and h_last <= SIZE and h_prev <= SIZE and b_last["returned"] == SIZE and b_prev["returned"] == SIZE, str([(n, h) for n, h, *_ in bounded] + [("last", h_last), ("prev", h_prev)]))
+limit_mem = big_bytes // 4
+check(f"a large log: a page's peak memory stays far under the log's size (under {limit_mem // (1024 * 1024)} MB of {big_bytes // (1024 * 1024)} MB), the deepest pages included: nothing is loaded whole to page",
+      all(m < limit_mem for _n, _h, m, *_ in bounded) and m_last < limit_mem and m_prev < limit_mem, str([m // 1024 for _n, _h, m, *_ in bounded] + [m_last // 1024, m_prev // 1024]) + " KiB")
+check("a large log: a page after the first reads only the files that can hold its rows (the newest for Next, the oldest for Last and Prev), not the whole log again",
+      all(lines < BIG_TOTAL and files < b1["files"] for _n, _h, _m, _r, lines, files in bounded) and b_last["lines"] < BIG_TOTAL and b_last["scanned_files"] < b_last["files"] and b_prev["lines"] < BIG_TOTAL,
+      str([(lines, files) for *_x, lines, files in bounded] + [(b_last["lines"], b_last["scanned_files"]), (b_prev["lines"], b_prev["scanned_files"])]))
+oldest_id = "big-0-000000"
+check("a large log: the last page ends at the log's oldest event and Prev continues right before it, no row twice; the caps stand (a page of more than 1000 rows is refused)",
+      b_last["events"][-1]["audit_id"] == oldest_id and not set(ids(b_last)) & set(ids(b_prev)) and b_prev["events"][-1]["ts_sort"] >= b_last["events"][0]["ts_sort"]
+      and audit_search.validate({"limit": audit_search.LIMIT_MAX + 1})[0] is None and audit_search.LIMIT_MAX == 1000)
+b403, h403, _m = big({"status": "403", "limit": SIZE})
+b403_last, h403_last, _m = big({"status": "403", "limit": b403["total"] % SIZE or SIZE, "back": True})
+check(f"a large log with a filter: {BIG_TOTAL // 50:,} forbidden events in {BIG_TOTAL // 50 // SIZE} pages; the last page is all 403 and bounded",
+      b403["total"] == BIG_TOTAL // 50 and h403 <= SIZE and h403_last <= SIZE and b403_last["returned"] == (b403["total"] % SIZE or SIZE) and all(e["code"] == 403 for e in b403_last["events"]))
 
 # ---- the time budget, partial counts, count_all ----
 saved = audit_search.BUDGET_SECONDS
@@ -384,7 +553,7 @@ check("the page module: the vocabulary for the filter bar (verbs, apiservers, no
 pages = {}
 html = (client.post("/load_tab", json={"report_type": "mustgather", "directory": root, "tab": "audit"}).get_json() or {}).get("html", "")
 check("the Audit page: the filter bar with the Category select (sensitive deletes, RBAC changes, secret reads, impersonation, deprecated, changes), no From/To, no presets, no breakdowns, no profile, no innerHTML",
-      all(s in html for s in ('id="ae-q"', 'id="ae-category"', '<option value="sensitive_deletes">', '<option value="rbac_changes">', '<option value="secret_reads">', '<option value="impersonation">', '<option value="deprecated">', '<option value="changes">', 'id="audit-events-status"', 'id="audit-events-hist"', 'id="audit-events-codes"', 'id="audit-events-verbs"', 'id="audit-events-list"', 'id="audit-events-more"'))
+      all(s in html for s in ('id="ae-q"', 'id="ae-category"', '<option value="sensitive_deletes">', '<option value="rbac_changes">', '<option value="secret_reads">', '<option value="impersonation">', '<option value="deprecated">', '<option value="changes">', 'id="audit-events-status"', 'id="audit-events-hist"', 'id="audit-events-codes"', 'id="audit-events-verbs"', 'id="audit-events-list"', 'id="audit-events-pager"', 'id="audit-events-page-status"', 'id="ae-limit"', 'aria-label="Rows per page"')) and 'id="audit-events-more"' not in html and 'Load older' not in html
       and not any(s in html for s in ("au-f-from", 'placeholder="HH:MM"', "data-preset=", "au-break", 'id="audit-profile"', "innerHTML")), html[:200])
 ca = search(root, {"category": "forbidden"})
 check("`category` is the preset's alias for the Category select", ca["total"] == scan["totals"]["forbidden"] and ca["preset"] == "forbidden")

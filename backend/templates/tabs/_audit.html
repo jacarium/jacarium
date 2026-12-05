@@ -74,6 +74,12 @@
 .au-ev-head { position: sticky; top: 0; z-index: 2; margin: 0 1px 0 3px; padding: 0 10px; align-items: stretch; background: var(--os-card-secondary, #f0f0f0); }
 .au-ev-head .au-th { margin: 0 -10px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .au-ev-head .lc-sort { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
+/* The Audit header's sort runs on the server, so its button is the busy state's trigger (diagBusy) and the shared .ui-loading::after would
+   draw its spinner where the sort marker stands. Here the marker stays still instead: while the sort runs it is what it was (none on a column
+   that was not sorted), with no spinner, animation, transition or rotation; when the sort lands it shows the new direction at once. The dimmed
+   table (aria-busy), the progress bar and the pill say busy. Only this header: the other tables' rules are untouched. */
+#diagnostics-content .au-ev-head .lc-sort::after, #diagnostics-content .au-ev-head .lc-sort.ui-loading::after { display: inline; width: auto; height: auto; margin-left: 0; border: 0; border-radius: 0; vertical-align: baseline; animation: none; transition: none; transform: none; }
+#diagnostics-content .au-ev-head .lc-sort.ui-loading:not(.lc-sorted)::after { content: none; }
 .au-ev-head .au-num, .au-ev .au-cell.au-latency { text-align: right; font-variant-numeric: tabular-nums; }
    dims under a thin progress bar along the top of the sticky header (the narrow "Sort by" row when the header is hidden), and after 300 ms a
    floating pill at the bottom of the pane says how long the search has run, with Cancel; an error lands in the same pill with Retry */

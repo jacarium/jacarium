@@ -44,10 +44,11 @@ def read(rel):
 
 
 # ---------------------------------------------------------------- 1. every build / pull names its platform
-files = sorted(set(glob.glob(os.path.join(REPO, 'deploy', '*.sh')) + glob.glob(os.path.join(REPO, 'scripts', '*.sh')) + glob.glob(os.path.join(REPO, 'scripts', '*.cjs'))
+files = sorted(set(glob.glob(os.path.join(REPO, 'deploy', '*.sh')) + [os.path.join(REPO, 'deploy', 'jacarium-server')] + glob.glob(os.path.join(REPO, 'scripts', '*.sh')) + glob.glob(os.path.join(REPO, 'scripts', '*.cjs'))
                    + [os.path.join(REPO, 'rebuild.sh')] + glob.glob(os.path.join(REPO, 'tests', '*.mjs')) + [p for p in glob.glob(os.path.join(REPO, 'tests', 'helpers', '*')) if os.path.isfile(p)]
                    + glob.glob(os.path.join(REPO, '.github', 'workflows', '*.yml'))))
-BUILD = re.compile(r'(podman|docker|\$CONTAINER_RUNTIME|"\$CONTAINER_RUNTIME"|\$\{CONTAINER_RUNTIME\})\s+(build|pull)\b')
+# "$E" is the engine of deploy/jacarium-server (podman or docker, whichever the host has)
+BUILD = re.compile(r'(podman|docker|\$CONTAINER_RUNTIME|"\$CONTAINER_RUNTIME"|\$\{CONTAINER_RUNTIME\}|"\$E"|\$E|\$\{E\})\s+(build|pull)\b')
 COMMENT = re.compile(r'^\s*(#|//|\*|\'|`|-\s+`|\\`)')
 offenders, found = [], 0
 for f in files:
@@ -61,7 +62,7 @@ for f in files:
         # a build written as an argument list (the container test's spawnSync) names the flag as a string
         if '--platform' not in line and "'--platform'" not in line and '"--platform"' not in line:
             offenders.append(f'{rel}:{lineno}: {line.strip()[:100]}')
-check(f'every image build / pull in deploy, scripts, rebuild.sh, tests and the workflows names --platform ({found} sites: deploy-podman.sh, deploy-to-host.sh, rebuild.sh, build.yml, reproducible.yml)', found >= 5 and not offenders, offenders)
+check(f'every image build / pull in deploy, scripts, rebuild.sh, tests and the workflows names --platform ({found} sites: deploy-podman.sh, deploy-to-host.sh, jacarium-server, rebuild.sh, build.yml, reproducible.yml)', found >= 6 and not offenders, offenders)
 
 # ---------------------------------------------------------------- 2. the architecture checks
 lib = read('scripts/lib.sh')
@@ -78,6 +79,8 @@ check('build.yml: the image job builds with --platform "linux/${ARCH}" and still
 rp = read('.github/workflows/reproducible.yml')
 check('reproducible.yml: --platform from the runner and an architecture check per build', 'podman build --platform "$platform"' in rp and '[ "$got" = "${platform#linux/}" ]' in rp)
 ct = read('tests/container-deploy.test.mjs')
+js = read('deploy/jacarium-server')
+check("jacarium-server pulls the release image with --platform for the host's architecture and refuses an architecture no release is published for", '"$E" pull --platform "$platform" "$ref"' in js and 'platform="$(host_platform)" || die' in js and 'host_platform() {' in js)
 check("the container test builds with --platform for this machine and checks the image's architecture", "'--platform', PLATFORM" in ct and "{{.Architecture}}" in ct)
 
 # ---------------------------------------------------------------- 3. the helpers, with a stubbed podman

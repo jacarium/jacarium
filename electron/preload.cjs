@@ -271,7 +271,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('update-available', listener);
   },
   onCheckForUpdates: (callback) => {
-    const listener = () => callback();
+    // Confirmed to the main process, which answers with a native dialog
+    // when no window does (electron/help-menu.cjs)
+    const listener = () => { ipcRenderer.send('check-for-updates:received'); callback(); };
     ipcRenderer.on('check-for-updates', listener);
     return () => ipcRenderer.removeListener('check-for-updates', listener);
   },

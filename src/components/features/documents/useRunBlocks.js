@@ -74,14 +74,15 @@ export function useRunBlocks({ targetId, document: row, enabled = true, surfaceR
     const cloud = doc && doc.runTrust ? doc.runTrust : doc || {};
     // (the document's own lasting id when it has one: the row's number can be another document's after an import)
     const docKey = `doc:${cloud.stableId || src.id}`;
-    if (!cloud.inCloud) return { docKey, foreign: null, hashes };
+    const stableId = cloud.stableId || null;   // (what a server knows the document by)
+    if (!cloud.inCloud) return { docKey, stableId, foreign: null, hashes };
     // a cloud document: someone else's (shared with the user), or last edited by someone else - always asked
     let machineId = null;
     try { machineId = await getMachineId(); } catch { /* not known: treated as someone else's */ }
     let foreign = null;
     if (cloud.ownerId && cloud.ownerId !== machineId) foreign = { reason: 'shared', by: String(cloud.ownerId).split('@')[0] };
     else { const edit = remoteEditOf(src.id); if (edit) foreign = { reason: 'edited', by: edit.by || '' }; }
-    return { docKey, foreign, hashes };
+    return { docKey, stableId, foreign, hashes };
   }, []);
 
   const run = useCallback(async (block, text = null) => {

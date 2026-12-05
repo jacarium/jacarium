@@ -8,7 +8,16 @@
   axis across holes) and the slim status / verb bars (clickable: a
   filter), the event rows (newest first; expand to the facts, the
   what-changed chips and diffs, the masked bodies with Reveal, the raw
-  event), "Load older".
+  event), the page bar (the shared ui.pagebar: "Showing 201-400 of N
+  events", rows per page, the pager).
+
+  The pages are the server's (the audit log never comes to the browser
+  whole): the shared diagPager in its sequential mode over the keyset
+  cursors of audit_search.py. First / Prev / "Page N of M" / Next / Last;
+  the total (so M and Last) is the first answer's count, exact unless the
+  count ran out of its budget ("Page N", "of at least N events", Count
+  all). A new search, filter, sort or page size starts at page 1; a row
+  opens in place, so the page on show stays.
 
   Every filter is a set of values (OR within a field, AND across fields):
   a text box takes `create,delete` or `"a b","c, d"` (quotes for spaces or
@@ -36,6 +45,7 @@
 #audit-events #ae-search { margin-left: auto; }
 #audit-events .ae-rows { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 #audit-events .ae-foot { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+#audit-events .ui-pagebar { margin: 0; }
 #audit-events .ae-note { font-size: 12px; color: var(--os-text-secondary, #6a6e73); }
 #audit-events .ae-what { align-items: center; }
 </style>
@@ -87,7 +97,6 @@
         <label class="au-check{% if not e.bodies %} au-off{% endif %}"{% if not e.bodies %} title="{{ notip }}"{% endif %}><input class="ui-check" type="checkbox" id="ae-hasbody"{% if not e.bodies %} disabled{% endif %}> has a body</label>
         <label class="ui-field"{% if not e.bodies %} title="{{ notip }}"{% endif %}>{{ au.icon('search') }}<input type="search" class="ui-input" id="ae-field" placeholder="changed field (spec.replicas, image)" aria-label="Changed field"{% if not e.bodies %} disabled{% endif %}></label>
         <label class="ui-select-wrap au-narrow"{% if not e.bodies %} title="{{ notip }}"{% endif %}><select class="ui-select" id="ae-ctype" aria-label="Change type"{% if not e.bodies %} disabled{% endif %}><option value="">Any change type</option>{% for ct in e.change_types %}<option value="{{ ct }}">{{ ct }}</option>{% endfor %}</select>{{ au.icon('select') }}</label>
-        <label class="ui-select-wrap au-narrow"><select class="ui-select" id="ae-limit" aria-label="Newest N"><option value="100">newest 100</option><option value="200" selected>newest 200</option><option value="500">newest 500</option><option value="1000">newest 1000</option></select>{{ au.icon('select') }}</label>
         <button type="button" class="btn btn-secondary btn-sm" id="ae-search">Search</button>
       </div>
     </div>
@@ -121,9 +130,9 @@
       <span class="au-th" role="columnheader">From</span>
     </div>
     <div class="au-events" id="audit-events-list" aria-busy="false"></div>
+    {% call ui.pagebar('audit-events-page-status', 'audit-events-pager') %}<select class="ui-select" id="ae-limit" aria-label="Rows per page">{% for n in (100, 200, 500, 1000) %}{% if n <= e.limit_max %}<option value="{{ n }}"{% if n == e.limit %} selected{% endif %}>{{ n }}</option>{% endif %}{% endfor %}</select>{% endcall %}
     <div class="ae-foot">
-      <button type="button" class="btn btn-secondary btn-sm" id="audit-events-more" hidden>Load older</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="audit-events-count-all" hidden>Count all</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="audit-events-count-all" title="Count every match (no time budget): the exact total and the last page" hidden>Count all</button>
     </div>
       </div>
   {{ au.chart_script() }}
@@ -136,7 +145,7 @@
     // the whole capture's aggregates from the cached scan: the visuals until a filter is set
     const SCAN = {{ {'timeline': e.timeline, 'codes': e.scan.codes, 'verbs': e.scan.verbs} | tojson }};
     const $ = (id) => document.getElementById(id);
-    const list = $('audit-events-list'), status = $('audit-events-status'), more = $('audit-events-more'), countAll = $('audit-events-count-all'), note = $('audit-events-note'), chips = $('audit-events-chips');
+    const list = $('audit-events-list'), status = $('audit-events-status'), countAll = $('audit-events-count-all'), pager = $('audit-events-pager'), pageStatus = $('audit-events-page-status'), note = $('audit-events-note'), chips = $('audit-events-chips');
     const head = $('audit-events-head'), narrow = $('audit-events-sort-narrow'), searchBtn = $('ae-search');
     // The filter model: every field a list of values (OR within, AND across); the text boxes feed it on Enter / Search, the selects on a pick
     const TEXT = { q: 'ae-q', user: 'ae-user', resource: 'ae-resource', namespace: 'ae-namespace', name: 'ae-name', ip: 'ae-ip', agent: 'ae-agent', text: 'ae-text', changed_field: 'ae-field' };
@@ -146,7 +155,7 @@
     const tags = {};
     Object.keys(TEXT).concat(Object.keys(PICK)).forEach((k) => { tags[k] = []; });
     let range = null;   // {from, to} from a histogram click or the quick range, shown as from / to tags
-    let sort = 'time';  // 'time' | 'time_asc' | 'latency' | 'latency_asc' | 'status' ... the server sorts ALL matches, the page shows the best N
+    let sort = 'time';  // 'time' | 'time_asc' | 'latency' | 'latency_asc' | 'status' ... the server sorts ALL matches, the pages walk them in that order
     let shownSort = 'time';   // the sort of the rows on show: the header goes back to it when a sort's search is cancelled or fails
     const DEFAULT_DIR = { time: 'desc', latency: 'desc', status: 'desc', user: 'asc', verb: 'asc', object: 'asc' };
     const showSort = () => {
@@ -158,7 +167,22 @@
       const sel = $('ae-sort'); const want = field + (asc ? '_asc' : '_desc'); const opt = Array.from(sel.options).find((o) => o.value === want || (o.value === field && (dir || DEFAULT_DIR[field]) === DEFAULT_DIR[field]));
       sel.value = opt ? opt.value : field;
     };
-    let cursor = '', lastQuery = null, shown = 0, lastRes = null, lastHist = null;
+    let shown = 0, lastRes = null, lastHist = null;
+    // The page on show: the query its rows came from (every page repeats it), its number, the cursors of its first and last rows (Prev and
+    // Next start from them), the exact total (null while the count is partial: no page count, no Last) and, without a total, whether Next has rows
+    let shownQuery = null;
+    const P = { page: 1, size: 200, total: null, first: '', last: '', hasNext: false };
+    const pageCount = () => (P.total === null ? null : Math.max(1, Math.ceil(P.total / P.size)));
+    // The query of a neighbour page: Next = the rows after this page's last row, Prev = the rows before its first (page 1 needs no cursor),
+    // Last = the end of the result, as many rows as the last page holds; none of them counts again
+    const pageQuery = (nav) => {
+      const q = Object.assign({}, shownQuery);
+      if (nav.how === 'last') { q.back = true; q.limit = (P.total % P.size) || P.size; }
+      else if (nav.page === 1) q.count = false;
+      else if (nav.how === 'prev') { q.cursor = P.first; q.back = true; }
+      else q.cursor = P.last;
+      return q;
+    };
     // 'create,delete' / '"a b","c, d"' -> the values (the backend splits the same way)
     const splitValues = (text) => {
       const out = []; let cur = '', quoted = false;
@@ -256,66 +280,98 @@
       head.style.transform = shift > 0 ? 'translateY(' + shift + 'px)' : '';
     };
     window.addEventListener('diagnosticsviewport', stick);
-    // The busy state is the shared diagBusy (backend/static/diagnostics-ui.js): the clicked header's marker becomes a spinner, Load older /
-    // Count all read "Loading…", Search shows one, the table dims under the progress bar of the sticky header (the Sort by row when the
+    // The busy state is the shared diagBusy (backend/static/diagnostics-ui.js): the clicked header keeps its marker still (no spinner: _audit.html), Count all
+    // reads "Loading…", Search shows one, the table dims under the progress bar of the sticky header (the Sort by row when the
     // header is hidden), after 300 ms the floating pill with the elapsed time and Cancel, errors in the same pill with Retry, the live region
     let busyHandle = null, lastOpts = null;
     const busy = (on, opts) => {
       const trigger = opts && opts.trigger;
       if (!on) { if (busyHandle) { busyHandle.done(''); busyHandle = null; } return; }
-      const triggerEl = trigger instanceof Element ? trigger : trigger === 'search' ? searchBtn : trigger === 'more' ? more : trigger === 'countAll' ? countAll : trigger === 'narrow' ? narrow.querySelector('.au-label') : null;
-      if (trigger === 'more' || trigger === 'countAll') triggerEl.hidden = false;
-      busyHandle = window.diagBusy.start(triggerEl, { label: opts && opts.append ? 'Loading older events…' : 'Searching…', table: list, bar: head.offsetHeight ? head : narrow, cancel: () => E.cancel(), scroll: opts && opts.keepHead ? (head.offsetHeight ? head : narrow) : null });
+      const triggerEl = trigger instanceof Element ? trigger : trigger === 'search' ? searchBtn : trigger === 'countAll' ? countAll : trigger === 'narrow' ? narrow.querySelector('.au-label') : null;
+      if (trigger === 'countAll') triggerEl.hidden = false;
+      const label = opts && opts.nav ? 'Loading page ' + E.fmt(opts.nav.page) + '…' : opts && opts.countAll ? 'Counting every match…' : 'Searching…';
+      busyHandle = window.diagBusy.start(triggerEl, { label, table: list, bar: head.offsetHeight ? head : narrow, cancel: () => E.cancel(), scroll: opts && opts.keepHead ? (head.offsetHeight ? head : narrow) : null });
     };
+    // The page bar: "Showing 201–400 of 3,048 events" and the shared pager (sequential: the server's pages are walked from their neighbours)
+    const pageRange = () => { const start = (P.page - 1) * P.size + 1; return { start, end: start + shown - 1 }; };
+    const drawPages = () => {
+      const r = pageRange(), known = P.total !== null;
+      const low = known ? P.total : Math.max((lastRes && lastRes.json.total) || 0, r.end);   // a partial count: a lower bound
+      window.diagPager.render(pager, { sequential: true, page: P.page, pageSize: P.size, total: shown ? P.total : 0, hasNext: P.hasNext, go: (p, how) => run({ nav: { page: p, how }, keepHead: true }) });
+      window.diagPager.status(pageStatus, { start: r.start, end: r.end, total: shown ? low : 0, unit: 'events', atLeast: !known });
+      countAll.hidden = !(lastRes && lastRes.json.partial);
+      root.dataset.page = String(P.page); root.dataset.pages = known ? String(pageCount()) : '';
+    };
+    // run(): a new search (page 1, counted); run({nav}): a neighbour page of the rows on show; run({countAll}): the exact total for
+    // the rows on show (the page stays)
     async function run(opts) {
-      const append = !!(opts && opts.append);
+      const nav = opts && opts.nav, counting = !!(opts && opts.countAll && shownQuery);
+      const fresh = !nav && !counting;
       if (opts && opts.sort) sort = opts.sort;   // Retry: the sort the failed search was asked for
       lastOpts = Object.assign({}, opts, { sort });
-      if (!append) takeText();
+      if (fresh) takeText();
       markPicked();
-      const q = append ? Object.assign({}, lastQuery, { cursor }) : query();
-      if (opts && opts.countAll) { q.count_all = true; q.count = true; }
-      if (!append) { lastQuery = q; cursor = ''; shown = 0; describe(q); }
-      status.classList.add('ui-busy'); status.textContent = append ? 'Loading older events…' : 'Searching…'; more.hidden = true; countAll.hidden = true;
+      const q = nav ? pageQuery(nav) : counting ? Object.assign({}, shownQuery, { count_all: true, count: true, limit: 1 }) : query();
+      if (fresh) describe(q);
+      status.classList.add('ui-busy'); status.textContent = nav ? 'Loading page ' + E.fmt(nav.page) + '…' : counting ? 'Counting every match…' : 'Searching…'; countAll.hidden = true;
       busy(true, opts);
       const res = await E.search(q);
       if (res.stale) return;
       status.classList.remove('ui-busy');
       if (res.cancelled) {
         if (busyHandle) { busyHandle.cancel(); busyHandle = null; }
-        status.textContent = 'Search cancelled.' + (shown ? ' The earlier rows stay.' : '');
-        if (append) more.hidden = false; if (opts && opts.countAll) countAll.hidden = false;
+        status.textContent = (nav ? 'Page load cancelled.' : counting ? 'Count cancelled.' : 'Search cancelled.') + (shown ? ' The earlier rows stay.' : '');
+        countAll.hidden = !(lastRes && lastRes.json.partial);
         sort = shownSort; showSort();
         return;
       }
       if (!res.ok) {
-        const msg = (res.json && (res.json.error || res.json.message)) ? 'Search failed: ' + (res.json.message || res.json.error) : 'Search failed (' + res.status + ')';
+        const what = nav ? 'Page load' : counting ? 'Count' : 'Search';
+        const msg = (res.json && (res.json.error || res.json.message)) ? what + ' failed: ' + (res.json.message || res.json.error) : what + ' failed (' + res.status + ')';
         status.textContent = msg;
         if (busyHandle) { busyHandle.fail(msg, () => run(lastOpts)); busyHandle = null; }
-        if (append) more.hidden = false; if (opts && opts.countAll) countAll.hidden = false;
+        countAll.hidden = !(lastRes && lastRes.json.partial);
         sort = shownSort; showSort();
         return;
       }
       const j = res.json;
-      E.render(list, j.events, { append });
-      shown += j.events.length;
-      if (!shown) list.appendChild(E.el('div', 'au-list-empty', 'No event matches these filters.'));
-      lastRes = append ? Object.assign({}, lastRes, { json: Object.assign({}, lastRes.json, { scanned_files: j.scanned_files, seconds: j.seconds }) }) : res;
-      const label = (q.category && q.category.length === 1) ? (LABELS[q.category[0]] || 'Events') : 'Events';
-      status.textContent = E.statusText(lastRes, label, shown).replace(' · showing the newest ', j.sort === 'time_desc' ? ' · showing the newest ' : j.sort === 'time_asc' ? ' · showing the oldest ' : ' · showing ').replace(' · showing', (j.sort_text && j.sort !== 'time_desc' ? ' · ' + j.sort_text : '') + ' · showing');
-      shownSort = sort; showSort();
-      if (!append) {
-        if (filtered(q)) visuals(j.histogram, j.codes, j.verbs, 'the ' + E.fmt(j.total) + ' matches' + (j.partial ? ' counted so far' : ''));
-        else visuals(scanHistogram(), SCAN.codes, SCAN.verbs, '');
-        root.dataset.scope = filtered(q) ? 'search' : 'scan';
+      if (counting) {
+        // the rows and the page stay; the total, the page count and the visuals follow the full count
+        lastRes = Object.assign({}, res, { json: Object.assign({}, j, { limit: P.size }) });
+        P.total = j.partial ? null : j.total;
+      } else if (nav) {
+        if (j.events.length) {
+          E.render(list, j.events);
+          shown = j.events.length;
+          P.page = nav.how === 'last' ? pageCount() : nav.page;
+          P.first = j.cursor_first || ''; P.last = j.cursor || '';
+          P.hasNext = nav.how === 'last' ? false : nav.how === 'prev' ? true : !!j.has_more;
+        } else P.hasNext = false;   // no total yet and the rows ended exactly at this page: it is the last one
+        lastRes = Object.assign({}, lastRes, { json: Object.assign({}, lastRes.json, { scanned_files: j.scanned_files, skipped_files: j.skipped_files, seconds: j.seconds }) });
+      } else {
+        E.render(list, j.events);
+        shown = j.events.length;
+        if (!shown) list.appendChild(E.el('div', 'au-list-empty', 'No event matches these filters.'));
+        lastRes = res; shownQuery = q;
+        P.page = 1; P.size = q.limit; P.total = j.partial ? null : j.total; P.first = j.cursor_first || ''; P.last = j.cursor || ''; P.hasNext = !!j.has_more;
       }
-      cursor = j.cursor;
-      more.hidden = !(j.has_more && j.events.length);
-      countAll.hidden = !(lastRes.json.partial && !append);
-      note.textContent = j.stage === 'all' ? 'All stages: watches appear twice (started and completed).' : ''; note.hidden = !note.textContent;
-      // a sort from the header: the view stays at the table, the header at its top (diagBusy's scroll option)
+      const lj = lastRes.json, sq = shownQuery;
+      const label = (sq.category && sq.category.length === 1) ? (LABELS[sq.category[0]] || 'Events') : 'Events';
+      let text = E.statusText(lastRes, label, shown).replace(' · showing the newest ', lj.sort === 'time_desc' ? ' · showing the newest ' : lj.sort === 'time_asc' ? ' · showing the oldest ' : ' · showing ').replace(' · showing', (lj.sort_text && lj.sort !== 'time_desc' ? ' · ' + lj.sort_text : '') + ' · showing');
+      const r = pageRange();
+      if (P.page > 1) text = text.replace(/ · showing (?:all |the newest |the oldest )?[\d,]+/, ' · showing ' + E.fmt(r.start) + '–' + E.fmt(r.end));
+      status.textContent = text;
+      shownSort = sort; showSort();
+      if (!nav) {
+        if (filtered(sq)) visuals(j.histogram, j.codes, j.verbs, 'the ' + E.fmt(j.total) + ' matches' + (j.partial ? ' counted so far' : ''));
+        else visuals(scanHistogram(), SCAN.codes, SCAN.verbs, '');
+        root.dataset.scope = filtered(sq) ? 'search' : 'scan';
+      }
+      drawPages();
+      note.textContent = lj.stage === 'all' ? 'All stages: watches appear twice (started and completed).' : ''; note.hidden = !note.textContent;
+      // a sort from the header, a page from the pager: the view goes to the table, the header at its top (diagBusy's scroll option)
       head.style.transform = '';
-      if (busyHandle) { busyHandle.done(E.fmt(shown) + ' events loaded'); busyHandle = null; }
+      if (busyHandle) { busyHandle.done(nav ? 'Page ' + E.fmt(P.page) + ': ' + E.fmt(shown) + ' events' : counting ? E.fmt(lj.total) + ' events match' : E.fmt(shown) + ' events loaded'); busyHandle = null; }
       stick();
       root.dataset.loaded = String(shown);
     }
@@ -345,7 +401,6 @@
     $('ae-sort').addEventListener('change', () => { const v = $('ae-sort').value; const [field, dir] = v.split('_'); sort = field + '_' + (dir || DEFAULT_DIR[field]); run({ trigger: 'narrow', keepHead: true }); });
     showSort();
     root.querySelectorAll('#audit-events-bodyfilters input[type="checkbox"]').forEach((c) => c.addEventListener('change', () => run()));
-    more.addEventListener('click', () => run({ append: true, trigger: 'more' }));
     countAll.addEventListener('click', () => run({ countAll: true, trigger: 'countAll' }));
     window.auTags = tags;
     run();

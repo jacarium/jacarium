@@ -18,6 +18,7 @@ const { loadEnvironmentVariables } = require('./load-env.cjs');
 const { readUiSettings, persistUiSettings } = require('./ui-settings.cjs');
 const { readShortcutOverrides, writeShortcutOverrides, validateShortcutOverrides, menuAccelerators } = require('./shortcuts.cjs');
 const { createUpdateChecker } = require('./update-check.cjs');
+const { helpMenuItems, giveFeedback, createManualUpdateCheck } = require('./help-menu.cjs');
 const { installNavigationGuards } = require('./navigation-guard.cjs');
 const { installPdfExport } = require('./pdf-export.cjs');
 const spellcheck = require('./spellcheck.cjs');
@@ -1148,59 +1149,22 @@ function createApplicationMenu() {
       ]
     },
 
-    // Help Menu
+    // Help Menu (electron/help-menu.cjs)
     {
       label: 'Help',
-      submenu: [
-        {
-          label: 'What\'s New',
-          click: () => {
-            // Send event to renderer to show What's New window
-            const focusedWindow = BrowserWindow.getFocusedWindow();
-            if (focusedWindow) {
-              focusedWindow.webContents.send('show-whats-new');
-            }
+      submenu: helpMenuItems({
+        version: app.getVersion(),
+        showWhatsNew: () => {
+          // Send event to renderer to show What's New window
+          const focusedWindow = BrowserWindow.getFocusedWindow();
+          if (focusedWindow) {
+            focusedWindow.webContents.send('show-whats-new');
           }
         },
-        {
-          // One request to GitHub on this click (works with the automatic
-          // check off); the renderer runs it and shows the result.
-          label: 'Check for Updates...',
-          click: () => {
-            const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
-            if (win && !win.isDestroyed()) win.webContents.send('check-for-updates');
-          }
-        },
-        {
-          label: 'Give Feedback',
-          click: () => {
-            const { dialog } = require('electron');
-
-            // The contact is package.json's author (a project address, no
-            // person): the same thing `npm pkg get author` shows.
-            const author = require('../package.json').author || {};
-            const contact = typeof author === 'string' ? author : [author.name, author.email && `Email: ${author.email}`].filter(Boolean).join('\n');
-
-            dialog.showMessageBox({
-              type: 'info',
-              title: 'Give Feedback',
-              message: 'Contact',
-              detail: (contact ? contact + '\n\n' : '') +
-                      'We appreciate your feedback, bug reports, and feature suggestions!\n\n' +
-                      'You can also:\n' +
-                      '• Request new features\n' +
-                      '• Report bugs or problems\n' +
-                      '• Share your ideas for improvements',
-              buttons: ['OK']
-            });
-          }
-        },
-        { type: 'separator' },
-        {
-          label: `Version ${app.getVersion()}`,
-          enabled: false
-        }
-      ]
+        checkForUpdates: () => { getManualUpdateCheck().click().catch((error) => console.error('[UpdateCheck] manual check:', error)); },
+        // The issues page in the default browser - that one address only
+        giveFeedback: () => { giveFeedback({ shell, dialog, log: (message) => console.log(message) }); }
+      })
     }
   ];
 
@@ -1438,6 +1402,24 @@ function getUpdateChecker() {
   return updateChecker;
 }
 ipcMain.handle('update-check:status', () => getUpdateChecker().status());
+// Help > Check for Updates... (electron/help-menu.cjs): the main window
+// shows the check when it is in front, a native dialog answers otherwise.
+let manualUpdateCheck = null;
+function getManualUpdateCheck() {
+  if (!manualUpdateCheck) {
+    manualUpdateCheck = createManualUpdateCheck({
+      getMainWindow: () => mainWindow,
+      getFocusedWindow: () => BrowserWindow.getFocusedWindow(),
+      runCheck: () => getUpdateChecker().check({ manual: true }),
+      dialog,
+      openExternal: openExternalUrl,
+      log: (message) => console.log(message)
+    });
+  }
+  return manualUpdateCheck;
+}
+// (the window's listener confirms every 'check-for-updates' it receives)
+ipcMain.on('check-for-updates:received', () => { getManualUpdateCheck().rendererReceived(); });
 ipcMain.handle('update-check:run', () => getUpdateChecker().check({ manual: true }));
 ipcMain.handle('update-check:set-auto', (event, enabled) => getUpdateChecker().setAutoCheck(enabled === true));
 ipcMain.handle('update-check:dismiss', (event, version) => getUpdateChecker().dismiss(String(version || '')));

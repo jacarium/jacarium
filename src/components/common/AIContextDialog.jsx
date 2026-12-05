@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
-import { Eye, EyeOff, FileText, Trello, GitBranch } from 'lucide-react';
+import { Eye, EyeOff, FileText, GitBranch } from 'lucide-react';
+import { Trello } from '../ui/icons.js';
 import BaseModal from './modals/BaseModal';
 import ConfirmationModal from './modals/ConfirmationModal';
 import { Badge, Button, Note, SubTabs, Toggle } from '../ui/primitives';

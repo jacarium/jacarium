@@ -1,9 +1,11 @@
-import { Workflow, SquareCheckBig, Cloud, Crown } from 'lucide-react';
+import { Workflow, Cloud, Crown } from 'lucide-react';
 import { ListRow } from '../common/sidebar/ListRow';
 import InlineEdit from '../common/inputs/InlineEdit';
 import { getUserBorderStyle } from '../../utils/userColors';
 import { isSharedWorkflow } from '../../utils/workflowSharing';
 import RowMenuButton from '../mobile/RowMenuButton';
+import RowSelectBox from '../common/sidebar/RowSelectBox';
+import { SELECTED_ROW } from '../common/sidebar/selectionStyle';
 
 /**
  * One workflow in the list. Click opens it (or toggles it in selection
@@ -24,6 +26,7 @@ export default function WorkflowRow({
   onRename,
   onStopEditing,
   onContextMenu,
+  onLongPress,
   onDragStart,
   onDragEnd
 }) {
@@ -63,16 +66,21 @@ export default function WorkflowRow({
   }
 
   return (
-    <ListRow role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } }}
+    <ListRow role="button" tabIndex={0} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click(); } }}
       draggable={!selectionMode}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onClick={onClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
+      onLongPress={onLongPress}
+      data-item-id={workflow.id}
+      data-multi-selected={selectionMode && isSelected ? 'true' : undefined}
+      // (a phone: while rows are being selected a tap ticks the row - it is not a pick that closes the drawer)
+      data-drawer-keep={selectionMode ? 'true' : undefined}
       className={`flex items-center px-4 py-3 text-sm transition-colors border-l-4 cursor-pointer ${
  isSelected
- ?'bg-os-blue/10 border-os-blue'
+ ? SELECTED_ROW
  : isActive && isShared
  ?'bg-(--status-brand-bg) hover:bg-(--status-brand-border)'
  : isActive
@@ -85,12 +93,7 @@ export default function WorkflowRow({
     >
       <div className="flex items-center justify-between w-full">
         <div className="flex items-center gap-2 flex-1 min-w-0">
-          {selectionMode && (
-            <SquareCheckBig
-              size={16}
-              className={`shrink-0 ${isSelected ?'text-os-text-primary':'text-os-text-muted'}`}
-            />
-          )}
+          {selectionMode && <RowSelectBox checked={isSelected} label={workflow.title || 'Untitled'} className="shrink-0" />}
           <Workflow
             size={14}
             className={`shrink-0 ${

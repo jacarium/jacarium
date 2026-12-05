@@ -96,6 +96,19 @@ async function start() {
       setAccountScope(homeStatus.userId);
     }
   }
+  // Files and the Run panel in a browser: a self-hosted server whose administrator enabled them provides the
+  // desktop's bridges over HTTP (src/transport/serverBridge.js). Installed BEFORE the app is loaded, so every
+  // "is there a Run panel here?" is answered once and for all.
+  if (!isDesktopApp() && info?.capabilities?.serverFiles?.enabled) {
+    try {
+      const [{ serverBridgeFor }, { installServerBridge }] = await Promise.all([import('./transport/serverBridge.js'), import('./transport/hostBridge.js')]);
+      const bridge = await serverBridgeFor(info);
+      installServerBridge(bridge);
+      if (bridge) (await import('./shortcuts/registry.js')).setWebRunHost(true);   // (the Run panel's shortcuts exist here)
+    } catch (error) {
+      console.error('[Server files] the bridge could not be installed:', error);
+    }
+  }
   const { default: App } = await import('./App.jsx');
   render(<ErrorBoundary scope="app"><App /></ErrorBoundary>);
   // The account's data synchronises with this server (src/sync/syncEngine.js)

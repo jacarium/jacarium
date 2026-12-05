@@ -6,7 +6,7 @@ A signed-in user is recognised by the central server through a ticket, and
 nothing else: this module mints a short-lived ticket naming the account's
 identity on the central server (`<username>@account-<id>`, the formula
 src/utils/cloudCentralSync.js uses), signed with a key the two share
-(generated at deploy time by deploy/remote-host.sh). jacarium-central/
+(generated at deploy time by deploy/jacarium-server). jacarium-central/
 account-tickets.js verifies exactly this format:
 
     v1.<base64url(payload JSON)>.<base64url(HMAC-SHA256(key, "v1." + payload))>

@@ -43,6 +43,8 @@
  * so its chord counts as taken. `desktopOnly` marks the menu actions that
  * have no counterpart in a browser at all (Settings, Toggle sidebar, zoom,
  * the roles): a browser neither lists them nor counts their chords.
+ * `runHost` marks the desktop-only actions of the Run panel and its terminals: a browser has them too when its
+ * server runs code for it (src/transport/hostBridge.js) - setWebRunHost(true), said once at startup.
  */
 export const SCHEMA_VERSION = 1;
 export const STORAGE_KEY = 'jacarium.shortcuts';
@@ -82,7 +84,7 @@ export const ACTIONS = [
   { id: 'app.findInFiles', label: 'Find in files', group: 'app', scope: 'page:documents', owner: 'renderer', defaults: same('Mod+Shift+KeyF') },
   // the Run panel under the Documents page's content (desktop only). Control+` as in editors: on a Mac that is the
   // Control key (Command+` cycles the app's windows there), elsewhere Mod is Control
-  { id: 'app.runPanel', label: 'Show / hide the Run panel', group: 'app', scope: 'page:documents', owner: 'renderer', desktopOnly: true, inTerminal: true, defaults: { mac: 'Ctrl+Backquote', other: 'Mod+Backquote' } },
+  { id: 'app.runPanel', label: 'Show / hide the Run panel', group: 'app', scope: 'page:documents', owner: 'renderer', desktopOnly: true, inTerminal: true, defaults: { mac: 'Ctrl+Backquote', other: 'Mod+Backquote' }, runHost: true },
   { id: 'app.settings', label: 'Open Settings', group: 'app', scope: 'global', owner: 'menu', desktopOnly: true, defaults: same('Mod+Comma') },
   { id: 'app.toggleSidebar', label: 'Toggle sidebar', group: 'app', scope: 'global', owner: 'menu', desktopOnly: true, defaults: same('Mod+KeyB') },
   { id: 'app.zoomIn', label: 'Zoom in', group: 'app', scope: 'global', owner: 'menu', desktopOnly: true, defaults: same('Mod+Equal'), aliases: same(['Mod+Shift+Equal']) },
@@ -96,12 +98,12 @@ export const ACTIONS = [
   // --- Editor ---
   { id: 'editor.save', label: 'Save', group: 'editor', scope: 'page:documents', owner: 'renderer', defaults: same('Mod+KeyS') },
   { id: 'editor.saveAll', label: 'Save all', group: 'editor', scope: 'page:documents', owner: 'renderer', defaults: same('Mod+Alt+KeyS') },
-  // run the active file of the Files section with its interpreter (the desktop app only: a browser runs nothing).
+  // run the active file of the Files section with its interpreter (the desktop app, or a server that runs code for the browser: a browser itself runs nothing).
   // F5 is what editors use and is free in the app; Mod+Alt+R is the chord for keyboards whose F keys are media keys
-  { id: 'editor.runFile', label: 'Run file', group: 'editor', scope: 'page:documents', owner: 'renderer', desktopOnly: true, defaults: same('Mod+Alt+KeyR'), aliases: same(['F5']) },
-  // run the fenced code block the caret is in, in a Markdown document (the desktop app only; it is asked about first
+  { id: 'editor.runFile', label: 'Run file', group: 'editor', scope: 'page:documents', owner: 'renderer', desktopOnly: true, defaults: same('Mod+Alt+KeyR'), aliases: same(['F5']), runHost: true },
+  // run the fenced code block the caret is in, in a Markdown document (the desktop app, and a browser on a server with Files on; it is asked about first
   // when the document's trust says so). Mod+Alt+Enter: free of the OS lists and of the editor's own keys
-  { id: 'editor.runBlock', label: 'Run the code block at the caret', group: 'editor', scope: 'editor', owner: 'renderer', desktopOnly: true, defaults: same('Mod+Alt+Enter') },
+  { id: 'editor.runBlock', label: 'Run the code block at the caret', group: 'editor', scope: 'editor', owner: 'renderer', desktopOnly: true, defaults: same('Mod+Alt+Enter'), runHost: true },
   { id: 'editor.find', label: 'Find in document', group: 'editor', scope: 'editor', owner: 'renderer', defaults: same('Mod+KeyF') },
   { id: 'editor.replace', label: 'Find and replace', group: 'editor', scope: 'editor', owner: 'renderer', defaults: same(null) },
   { id: 'editor.bold', label: 'Bold', group: 'editor', scope: 'editor', owner: 'renderer', defaults: same(null) },
@@ -154,13 +156,13 @@ export const ACTIONS = [
 // (the terminal's actions are appended to ACTIONS just below, so the lists above keep their order)
 export const RENAMED_ACTIONS = { 'panel.aiChatRight': 'panel.aiChat', 'panel.quickNotesRight': 'panel.quickNotes', 'panel.teamChatRight': 'panel.teamChat' };
 
-// --- Terminal (the Run panel's Terminal tab; the desktop app only) ---
+// --- Terminal (the Run panel's Terminal tab: the desktop app, and a browser on a server that runs code) ---
 // On a Mac, Command+C / V are the system's and reach the terminal through the Edit menu. Elsewhere Control+C is
 // the program's interrupt, so copy and paste are Control+Shift+C / V, as terminals have them.
 ACTIONS.push(
-  { id: 'terminal.new', label: 'New terminal', group: 'terminal', scope: 'page:documents', owner: 'renderer', desktopOnly: true, inTerminal: true, defaults: { mac: 'Ctrl+Shift+Backquote', other: 'Mod+Shift+Backquote' } },
-  { id: 'terminal.copy', label: 'Copy the selection', group: 'terminal', scope: 'terminal', owner: 'renderer', desktopOnly: true, defaults: { mac: null, other: 'Mod+Shift+KeyC' } },
-  { id: 'terminal.paste', label: 'Paste', group: 'terminal', scope: 'terminal', owner: 'renderer', desktopOnly: true, defaults: { mac: null, other: 'Mod+Shift+KeyV' } },
+  { id: 'terminal.new', label: 'New terminal', group: 'terminal', scope: 'page:documents', owner: 'renderer', desktopOnly: true, inTerminal: true, defaults: { mac: 'Ctrl+Shift+Backquote', other: 'Mod+Shift+Backquote' }, runHost: true },
+  { id: 'terminal.copy', label: 'Copy the selection', group: 'terminal', scope: 'terminal', owner: 'renderer', desktopOnly: true, defaults: { mac: null, other: 'Mod+Shift+KeyC' }, runHost: true },
+  { id: 'terminal.paste', label: 'Paste', group: 'terminal', scope: 'terminal', owner: 'renderer', desktopOnly: true, defaults: { mac: null, other: 'Mod+Shift+KeyV' }, runHost: true },
 );
 
 const BY_ID = Object.fromEntries(ACTIONS.map((a) => [a.id, a]));
@@ -345,9 +347,15 @@ export function resolveBindings(overrides, platform) {
   return out;
 }
 
+let webRunHost = false;
+/** A browser whose server provides the Run panel (main.jsx, with the server's bridge): its actions exist there too. */
+export function setWebRunHost(value) { webRunHost = value === true; }
+/** Is this action absent from this build? (A browser has no menu, and - without a server that runs code - no Run panel.) */
+const absentIn = (action, build) => build === 'web' && !!action.desktopOnly && !(action.runHost && webRunHost);
+
 /** The actions that exist in this build (a browser has no menu: no Settings / Toggle sidebar / zoom / roles). */
 export function actionsForBuild(build) {
-  return build === 'web' ? ACTIONS.filter((a) => !a.desktopOnly) : ACTIONS;
+  return ACTIONS.filter((a) => !absentIn(a, build));
 }
 
 /** The actions a chord fires on this platform (bindings and fixed aliases), innermost scope first. */
@@ -448,7 +456,7 @@ export function validateChord(chord, { actionId, os, build, bindings }) {
   if (build === 'web' && BROWSER_RESERVED.includes(chord)) return { ok: false, level: 'block', message: `${formatChord(chord, { mac: os === 'mac' })} belongs to the browser (tabs, windows, developer tools): the page cannot take it.` };
   for (const other of ACTIONS) {
     if (other.id === action.id) continue;
-    if (build === 'web' && other.desktopOnly) continue;   // no menu in a browser: those chords are free there
+    if (absentIn(other, build)) continue;   // no menu in a browser: those chords are free there
     const taken = bindings[other.id] === chord || aliasesOf(other, platform).includes(chord);
     if (!taken) continue;
     // a menu accelerator fires whatever has focus; a fixed role cannot move

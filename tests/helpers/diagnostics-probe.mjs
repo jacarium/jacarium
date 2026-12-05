@@ -211,7 +211,22 @@ export const probeComponents = (frame, opts) => frame.evaluate((opts) => {
     btns.forEach((b) => { if (b.getBoundingClientRect().width < 28) why.push('"' + (b.textContent.trim() || b.title) + '" narrower than 28'); if (!/\bbtn\b/.test(b.className)) why.push('a bare button'); });
     const pages = btns.filter((b) => b.classList.contains('ui-pager-page'));
     const current = pages.filter((b) => b.getAttribute('aria-current') === 'page');
-    if (width > 640) {
+    if (p.classList.contains('ui-pager-sequential')) {
+      // server-side pages: walked, not jumped to. "Page N of M" (or "Page N" while the total is unknown) at every width, no numbers, no go-to box
+      const label = p.querySelector('.ui-pager-compact');
+      const m = label && vis(label) ? /^Page ([\d,]+)(?: of ([\d,]+))?$/.exec(label.textContent.trim()) : null;
+      if (!m) why.push('no "Page N of M" label');
+      if (pages.length || p.querySelector('.ui-pager-goto')) why.push('page numbers or a go-to box on a sequential pager');
+      const first = p.querySelector('.ui-pager-first'), prev = p.querySelector('.ui-pager-prev'), next = p.querySelector('.ui-pager-next'), last = p.querySelector('.ui-pager-last');
+      if (!first || !prev || !next || !last) why.push('First / Prev / Next / Last missing');
+      else if (m) {
+        const cur = parseInt(m[1].replace(/,/g, ''), 10), of = m[2] ? parseInt(m[2].replace(/,/g, ''), 10) : 0;
+        if (cur === 1 && !(first.disabled && prev.disabled)) why.push('First / Prev enabled on page 1');
+        if (of && cur === of && !(next.disabled && last.disabled)) why.push('Next / Last enabled on the last page');
+        if (!of && !last.disabled) why.push('Last enabled without a known total');
+      }
+      if (!p.querySelector('.ui-pager-prev svg') || !p.querySelector('.ui-pager-next svg')) why.push('Prev / Next without chevron icons');
+    } else if (width > 640) {
       if (pages.length < 2) why.push('shown with ' + pages.length + ' page button(s)');
       if (current.length !== 1) why.push(current.length + ' current pages');
       else if (!current[0].classList.contains('btn-selected')) why.push('the current page is not btn-selected');
@@ -473,6 +488,27 @@ export const pagerShapes = (frame) => frame.evaluate(() => {
   }
   window.diagPager.render(nav, { total: 50, pageSize: 100, page: 1, go: () => {} });
   if (!nav.hidden) out.push('a one-page pager is not hidden');
+  // the sequential mode (server-side pages): the same buttons around "Page N of M", go(page, how), an unknown total
+  const seq = (o) => {
+    const went = [];
+    window.diagPager.render(nav, Object.assign({ sequential: true, pageSize: 100, go: (p, how) => went.push(how + ':' + p) }, o));
+    const b = (k) => nav.querySelector('.ui-pager-' + k);
+    const state = { hidden: nav.hidden, cls: nav.classList.contains('ui-pager-sequential'), label: (nav.querySelector('.ui-pager-compact') || {}).textContent || '', numbers: nav.querySelectorAll('.ui-pager-page, .ui-pager-goto').length,
+      off: ['first', 'prev', 'next', 'last'].filter((k) => b(k) && b(k).disabled).join() };
+    ['first', 'prev', 'next', 'last'].forEach((k) => { if (b(k) && !b(k).disabled) b(k).click(); });   // the enabled ones; a real (bubbling) click: the page's own document click handlers must stand it
+    state.went = went.join(' ');
+    return state;
+  };
+  const q1 = seq({ total: 27527, page: 1 }), q2 = seq({ total: 27527, page: 138 }), q3 = seq({ total: 27527, page: 276 });
+  if (!(q1.cls && !q1.hidden && q1.label === 'Page 1 of 276' && q1.numbers === 0 && q1.off === 'first,prev' && q1.went === 'next:2 last:276')) out.push('sequential, page 1: ' + JSON.stringify(q1));
+  if (!(q2.label === 'Page 138 of 276' && q2.off === '' && q2.went === 'first:1 prev:137 next:139 last:276')) out.push('sequential, a middle page: ' + JSON.stringify(q2));
+  if (!(q3.label === 'Page 276 of 276' && q3.off === 'next,last' && q3.went === 'first:1 prev:275')) out.push('sequential, the last page: ' + JSON.stringify(q3));
+  const u1 = seq({ total: null, page: 1, hasNext: true }), u2 = seq({ total: null, page: 3, hasNext: false }), u3 = seq({ total: null, page: 1, hasNext: false }), one = seq({ total: 80, page: 1 });
+  if (!(u1.label === 'Page 1' && u1.off === 'first,prev,last' && u1.went === 'next:2')) out.push('sequential, total unknown, page 1: ' + JSON.stringify(u1));
+  if (!(u2.label === 'Page 3' && u2.off === 'next,last' && u2.went === 'first:1 prev:2')) out.push('sequential, total unknown, the end: ' + JSON.stringify(u2));
+  if (!u3.hidden || !one.hidden) out.push('a one-page sequential pager is not hidden');
+  window.diagPager.render(nav, { total: 27527, pageSize: 100, page: 1, go: () => {} });
+  if (nav.classList.contains('ui-pager-sequential') || !nav.querySelector('.ui-pager-numbers')) out.push('a pager drawn after a sequential one keeps the sequential look');
   nav.remove();
   return out;
 });

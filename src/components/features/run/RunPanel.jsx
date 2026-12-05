@@ -7,6 +7,7 @@ import { clearRun, endLabel, rerunFile, setRunPanelOpen, setRunPanelTab, showRun
 import { closeTerminal, focusTerminal, newTerminal, renameTerminal, showTerminal, startTerminals, terminalsAvailable, useTerminals } from '../../../utils/runTerminals';
 import OutputView from './OutputView';
 import TerminalView from './TerminalView';
+import RunnerStatus from './RunnerStatus';
 
 /** The panel's tabs: Output (what Run printed) and Terminal (shells, and the runs sent to a terminal). */
 const PANEL_TABS = [
@@ -22,6 +23,7 @@ const PANEL_TABS = [
  *   Terminal  which terminal is shown when there are several, New terminal, Rename, Close terminal (which ends
  *             its shell and what runs in it);
  *
+ * then - on a self-hosted server - the runner's indicator with the user's session controls (RunnerStatus),
  * and Close panel. A run's start and its end are said in a polite status line (visually hidden: the Output
  * shows the same words); the stream of output itself is not announced (OutputView says why).
  *
@@ -103,6 +105,8 @@ export default function RunPanel({ folder = '' }) {
             <IconButton icon={Trash2} label={terminal && terminal.kind === 'run' && terminal.running ? 'Stop and close terminal' : 'Close terminal'} onClick={() => terminal && closeTerminal(terminal.id)} disabled={!terminal} data-testid="terminal-close" />
           </>
         )}
+        {/* a server's runner: is it there, the user's session in it, start / stop / restart (nothing on the desktop) */}
+        <RunnerStatus />
         <IconButton icon={X} label={`Close panel${hint}`} onClick={() => setRunPanelOpen(false)} data-testid="run-panel-close" />
       </div>
       {/* said politely: a run started / how it ended (the output itself is not announced) */}

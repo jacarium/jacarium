@@ -9,12 +9,18 @@ audit pages' mask, the decoded size), whatever its key, and the last-applied-con
 whole, so no value is in what parse() returns (the page's HTML reads it); a value must-gather emptied is "not
 collected", counted and said in the Findings; ai_context() - what /get_tab_data gives - has no object at all;
 detail_of(reveal=True): text values decoded, bytes that are not text as a size; the service account of a token
-secret; the certificate the TLS Secret Expiration page lists; the Findings; the Workloads group page.
+secret; the certificate the TLS Secret Expiration page lists; the Findings; the Workloads group page; Used by: the
+deployment and the pods that read a secret, each with how it reads it (envFrom, an env key, a volume, a projected
+volume, the image pull secret) - names only, never a value.
 
 Over gathers built here (made-up names, placeholder values): the three layouts and their dedupe, stringData, a value
 that is not base64, a revealed value cut at VALUE_MAX, a file over MAX_FILE_BYTES and a symlink out of the gather
 refused and named, an unreadable file, a gather without secrets, a namespace an object states that points out of
-the gather.
+the gather; Used by over every way a pod spec reads a secret (a volume, a projected volume, envFrom, an env key - in
+a container and an init container - imagePullSecrets), the four workload kinds before the pods, an old ReplicaSet
+left out, another namespace's and a config map's same name not counted, the bounds (pod manifests read per
+namespace, users and ways listed), a pod file that is a link out of the gather, and no value anywhere in it: neither
+the secret's own nor a plain env value of the pod that reads it (built at run time).
 
 The route: 400 without a name, 404 for an unknown one, the shared directory containment, masked by default, the
 values only with the boolean "reveal": true; the tab is registered under Workloads after Config Map.
@@ -34,7 +40,7 @@ REPO = os.path.abspath(os.path.join(HERE, ".."))
 BACKEND = os.path.join(REPO, "backend")
 sys.path.insert(0, BACKEND)
 
-from parsers.mustgather import configmap, secret, statefulset, workloads  # noqa: E402
+from parsers.mustgather import _objects, configmap, secret, statefulset, workloads  # noqa: E402
 
 FAILED = 0
 
@@ -94,6 +100,21 @@ check("a secret whose every value was emptied: nothing to reveal, the size zero,
 tls = rows["payments-demo/payments-api-tls"]
 check("a certificate secret: the expiry its annotation states and that the TLS Secret Expiration page lists it (it is in the namespace's list file); another secret has none",
       tls["type"] == "kubernetes.io/tls" and tls["certificate"] == {"not_after": "2026-11-05T14:40:12Z", "listed": True} and ps["certificate"] is None and tls["raw"]["data"] == {"tls.crt": "•••• (8 bytes)", "tls.key": "•••• (8 bytes)"})
+
+# ---------------------------------------------------------------- Used by (the page's own data)
+API_POD = "payments-api-5f6d7c8b9-uvwxy"
+USES = ["envFrom (api)", "env API_TOKEN (api): key api-token"]
+check("Used by: the deployment whose pod template reads the secret, then the pod, each with how (envFrom, the env and the key's name); the namespace the links use",
+      d["used_by"] == {"namespace": "payments-demo", "total": 2, "pods_unread": 0, "items": [{"kind": "Deployment", "name": "payments-api", "uses": USES}, {"kind": "Pod", "name": API_POD, "uses": USES}]}, d["used_by"])
+check("Used by: the pull secret by the deployment and the pod that name it in imagePullSecrets, said as 'image pull secret'",
+      pull["_detail"]["used_by"]["items"] == [{"kind": "Deployment", "name": "payments-api", "uses": ["image pull secret"]}, {"kind": "Pod", "name": API_POD, "uses": ["image pull secret"]}], pull["_detail"]["used_by"])
+check("Used by: a TLS secret by the deployment's projected volume and the pod's volume - and it still has its certificate for the TLS Secret Expiration link; a secret read through one env key",
+      tls["_detail"]["used_by"]["items"] == [{"kind": "Deployment", "name": "payments-api", "uses": ["projected volume settings"]}, {"kind": "Pod", "name": API_POD, "uses": ["volume tls"]}] and tls["certificate"]["listed"] is True
+      and rows["payments-demo/postgres-demo-credentials"]["_detail"]["used_by"]["items"] == [{"kind": "Pod", "name": "payments-worker-7b8c9d0e1-efghi", "uses": ["env DATABASE_URL (worker): key url"]}], tls["_detail"]["used_by"])
+check("Used by: a secret no pod spec names (the service account's token secret) has an empty list; every record has the section",
+      sa["_detail"]["used_by"] == {"namespace": "payments-demo", "items": [], "total": 0, "pods_unread": 0} and all("used_by" in r["_detail"] for r in data["secrets"]), sa["_detail"]["used_by"])
+used_dump = json.dumps([r["_detail"]["used_by"] for r in data["secrets"]], ensure_ascii=False)
+check("Used by names only: no value, no mask and no size of any secret, and nothing of a pod but its name, is in it", TOKEN not in used_dump and b64(TOKEN) not in used_dump and CLIENT not in used_dump and "••••" not in used_dump and "bytes" not in used_dump and "image:" not in used_dump and "registry" not in used_dump, used_dump[:400])
 ctx = secret.ai_context(data)
 ctx_dump = json.dumps(ctx, ensure_ascii=False)
 check("ai_context(): the rows as the list shows them, without the objects - no value of any secret, masked or not",
@@ -108,6 +129,7 @@ check("the Workloads group page sums the Secret findings with the others (prefix
 # ---------------------------------------------------------------- the route's record: masked, revealed
 m = secret.detail_of(GATHER, "payments-demo", "payments-api-secrets")
 check("detail_of (masked): the record of the page again, with its name and namespace; no value in it", m is not None and m["namespace"] == "payments-demo" and m["name"] == "payments-api-secrets" and m["raw"] == obj and m["_detail"]["keys"] == d["keys"] and TOKEN not in json.dumps(m))
+check("the route's record (masked or revealed) is the values only: Used by stays in the page's own record", "used_by" not in m["_detail"] and "used_by" not in secret.detail_of(GATHER, "payments-demo", "payments-api-secrets", reveal=True)["_detail"])
 r = secret.detail_of(GATHER, "payments-demo", "payments-api-secrets", reveal=True)
 rk = {k["key"]: k for k in r["_detail"]["keys"]}
 check("reveal=True: a text value decoded, a multi-line one with its lines, bytes that are not text as their size only, the emptied one still not collected; the last-applied copy as collected",
@@ -240,6 +262,84 @@ check("a gather without secrets: no records, one INFO finding that says where th
       d5["secrets"] == [] and d5["total"] == 0 and [x["severity"] for x in secret.findings(G5)] == ["info"] and "namespaces/*/core/secrets.yaml" in secret.findings(G5)[0]["detail"])
 check("a path that is not a gather at all gives an empty list, never an error", secret.parse(os.path.join(WORK, "no-such-directory"))["secrets"] == [])
 
+# ---------------------------------------------------------------- Used by: every way, every kind, the bounds
+def pod_yaml(name, ns, spec):
+    return f"apiVersion: v1\nkind: Pod\nmetadata:\n  name: {name}\n  namespace: {ns}\nspec:\n{spec}"
+
+
+def workload(kind, name, ns, spec, replicas=1):
+    return f"apiVersion: apps/v1\nkind: {kind}\nmetadata:\n  name: {name}\n  namespace: {ns}\nspec:\n  replicas: {replicas}\n  template:\n    spec:\n" + "".join("      " + line + "\n" for line in spec.splitlines())
+
+
+def workload_list(kind, *items):
+    return f"apiVersion: apps/v1\nkind: {kind}List\nitems:\n" + "".join("- " + it.replace("\n", "\n  ").rstrip(" ") for it in items)
+
+
+def users_of(result, name, ns="shop-demo"):
+    return [x for x in result["secrets"] if x["namespace"] == ns and x["name"] == name][0]["_detail"]["used_by"]
+
+
+# made up here, at run time: what the secret holds and what a pod that reads it has as a plain env value
+HELD = "-".join(("made", "up", "value", str(os.getpid())))
+PLAIN_ENV = "-".join(("plain", "env", "value", str(os.getpid())))
+ENV_FROM = "  containers:\n  - name: web\n    envFrom:\n    - secretRef:\n        name: {name}\n"
+PULL = "  imagePullSecrets:\n  - name: shop-pull\n"
+G6 = gather("used-by")
+put(G6, "namespaces/shop-demo/core/secrets.yaml", sec_list(sec("shop-login", "shop-demo", f"  password: {b64(HELD)}\n"), sec("shop-routes", "shop-demo"), sec("shop-pull", "shop-demo", kind="kubernetes.io/dockerconfigjson"), sec("unused", "shop-demo"), sec("many", "shop-demo")))
+put(G6, "namespaces/other-demo/core/secrets.yaml", sec_list(sec("shop-login", "other-demo")))
+# web-0 reads shop-login every way a pod spec can, in an init container too, and a config map of the same name
+put(G6, "namespaces/shop-demo/pods/web-0/web-0.yaml", pod_yaml("web-0", "shop-demo",
+    PULL
+    + "  volumes:\n  - name: creds\n    secret:\n      secretName: shop-login\n  - name: v\n    projected:\n      sources:\n      - serviceAccountToken:\n          path: token\n      - secret:\n          name: shop-login\n"
+    "  - name: conf\n    configMap:\n      name: shop-routes\n"
+    "  initContainers:\n  - name: setup\n    env:\n    - name: DB_PASSWORD\n      valueFrom:\n        secretKeyRef:\n          name: shop-login\n          key: password\n"
+    "  containers:\n  - name: web\n    envFrom:\n    - secretRef:\n        name: shop-login\n    - configMapRef:\n        name: shop-routes\n"
+    f"    env:\n    - name: PLAIN\n      value: shop-login\n    - name: OTHER\n      value: {PLAIN_ENV}\n    - name: ROUTE\n      valueFrom:\n        secretKeyRef:\n          name: shop-routes\n          key: upstream\n"))
+put(G6, "namespaces/shop-demo/pods/idle-0/idle-0.yaml", pod_yaml("idle-0", "shop-demo", "  containers:\n  - name: idle\n"))
+put(G6, "namespaces/shop-demo/pods/broken-0/broken-0.yaml", "spec:\n  volumes: [unclosed\n")
+put(OUTSIDE, "linked.yaml", pod_yaml("linked-0", "shop-demo", ENV_FROM.format(name="shop-login")))
+os.makedirs(os.path.join(G6, "namespaces", "shop-demo", "pods", "linked-0"))
+os.symlink(os.path.join(OUTSIDE, "linked.yaml"), os.path.join(G6, "namespaces", "shop-demo", "pods", "linked-0", "linked-0.yaml"))
+put(G6, "namespaces/other-demo/pods/web-9/web-9.yaml", pod_yaml("web-9", "other-demo", ENV_FROM.format(name="shop-login")))
+for kind, plural in (("Deployment", "deployments"), ("StatefulSet", "statefulsets"), ("DaemonSet", "daemonsets")):
+    put(G6, f"namespaces/shop-demo/apps/{plural}.yaml", workload_list(kind, workload(kind, "shop-" + plural[:-1], "shop-demo", ENV_FROM.format(name="shop-login") + PULL), workload(kind, "plain-" + plural[:-1], "shop-demo", "  containers:\n  - name: c\n")))
+put(G6, "namespaces/shop-demo/apps/replicasets.yaml", workload_list("ReplicaSet", workload("ReplicaSet", "shop-deployment-new", "shop-demo", ENV_FROM.format(name="shop-login")),
+                                                                    workload("ReplicaSet", "shop-deployment-old", "shop-demo", ENV_FROM.format(name="shop-login"), replicas=0)))
+# "many": one pod that reads 15 keys of it, and seven pods that read it once each
+put(G6, "namespaces/shop-demo/pods/keys-0/keys-0.yaml", pod_yaml("keys-0", "shop-demo", "  containers:\n  - name: c\n    env:\n" + "".join(f"    - name: K{i}\n      valueFrom:\n        secretKeyRef:\n          name: many\n          key: k{i}\n" for i in range(15))))
+for i in range(7):
+    put(G6, f"namespaces/shop-demo/pods/many-{i}/many-{i}.yaml", pod_yaml(f"many-{i}", "shop-demo", ENV_FROM.format(name="many")))
+d6 = secret.parse(G6)
+u6 = users_of(d6, "shop-login")
+check("Used by: the workloads first (Deployment, StatefulSet, DaemonSet, ReplicaSet), then the pods; a workload that does not read it is not listed, a ReplicaSet scaled to zero (an old revision) neither",
+      [(x["kind"], x["name"]) for x in u6["items"]] == [("Deployment", "shop-deployment"), ("StatefulSet", "shop-statefulset"), ("DaemonSet", "shop-daemonset"), ("ReplicaSet", "shop-deployment-new"), ("Pod", "web-0")]
+      and u6["total"] == 5 and u6["items"][0]["uses"] == ["envFrom (web)"], u6)
+check("Used by: every way a pod spec reads a secret, in the spec's order - a volume, a projected volume, an init container's env key, envFrom; a plain value that is its name and a config map of its name are not uses",
+      u6["items"][-1]["uses"] == ["volume creds", "projected volume v", "env DB_PASSWORD (setup): key password", "envFrom (web)"], u6["items"][-1])
+check("Used by: imagePullSecrets, of a workload's pod template and of a pod, read 'image pull secret'",
+      users_of(d6, "shop-pull")["items"] == [{"kind": k, "name": n, "uses": ["image pull secret"]} for k, n in (("Deployment", "shop-deployment"), ("StatefulSet", "shop-statefulset"), ("DaemonSet", "shop-daemonset"), ("Pod", "web-0"))], users_of(d6, "shop-pull"))
+check("Used by is per namespace and per kind: the same name in another namespace has its own pod; a secret read through one env key (the config map of its name is not it); one nothing reads",
+      users_of(d6, "shop-login", "other-demo")["items"] == [{"kind": "Pod", "name": "web-9", "uses": ["envFrom (web)"]}]
+      and users_of(d6, "shop-routes")["items"] == [{"kind": "Pod", "name": "web-0", "uses": ["env ROUTE (web): key upstream"]}] and users_of(d6, "unused") == {"namespace": "shop-demo", "items": [], "total": 0, "pods_unread": 0}, users_of(d6, "shop-routes"))
+check("Used by: a pod file that is a link out of the gather is not read, a broken one is skipped (the Pods page names it), the rest still lists",
+      "linked-0" not in json.dumps(d6) and "broken-0" not in json.dumps([x["_detail"]["used_by"] for x in d6["secrets"]]) and not d6["_unreadable"])
+dump6 = json.dumps(d6, ensure_ascii=False)
+check("Used by never shows a value: neither what the secret holds (nor its base64) nor a plain env value of a pod that reads it is anywhere in the page's data; the key's name is",
+      HELD not in dump6 and b64(HELD) not in dump6 and PLAIN_ENV not in dump6 and "key password" in dump6 and [x for x in d6["secrets"] if x["namespace"] == "shop-demo" and x["name"] == "shop-login"][0]["raw"]["data"]["password"] == f"•••• ({len(HELD)} bytes)", dump6[:300])
+many = users_of(d6, "many")
+check("Used by: the ways one user reads it are listed up to USES_MAX, the rest counted", many["items"][0]["name"] == "keys-0" and len(many["items"][0]["uses"]) == _objects.USES_MAX + 1 and many["items"][0]["uses"][-1] == "… 3 more", many["items"][0])
+old_bounds = (_objects.PODS_SCANNED_MAX, _objects.USERS_MAX)
+_objects.PODS_SCANNED_MAX, _objects.USERS_MAX = 6, 2
+try:
+    b6 = secret.parse(G6)
+finally:
+    _objects.PODS_SCANNED_MAX, _objects.USERS_MAX = old_bounds
+bm = users_of(b6, "many")
+check("the bounds, the Config Maps': at most PODS_SCANNED_MAX pod manifests of a namespace are read (by name; the rest counted), at most USERS_MAX users listed (the total says the rest)",
+      [x["name"] for x in bm["items"]] == ["keys-0", "many-0"] and bm["total"] == 3 and bm["pods_unread"] == 6 and users_of(b6, "shop-login")["total"] == 4, bm)
+r6 = secret.detail_of(G6, "shop-demo", "shop-login", reveal=True)
+check("the route's record (Reveal) is the values only - Used by stays in the page's own record - and the AI context has no Used by", "used_by" not in r6["_detail"] and r6["raw"]["data"]["password"] == HELD and "used_by" not in json.dumps(secret.ai_context(d6)))
+
 # ---------------------------------------------------------------- the registry and the route
 from flask import Flask  # noqa: E402
 import log_viewer  # noqa: E402
@@ -260,6 +360,7 @@ check("/load_tab renders the page on the shared pieces: the Findings strip, the 
 check("the page's HTML holds masks and sizes only: no placeholder, no base64 of one, no certificate text", "\\u2022\\u2022\\u2022\\u2022 (32 bytes)" in html and TOKEN not in html and b64(TOKEN) not in html and CLIENT not in html and "BEGIN CERTIFICATE" not in html and "UkVEQUNURUQ" not in html and "REDACTED" not in html)
 res = client.post("/get_tab_data", json={"report_type": "mustgather", "tab": "workloads", "sub_tab": "secret", "directory": GATHER})
 ctx = res.get_json()
+check("the page's HTML carries Used by in its records (the detail draws it without a request): who and how, no value", '"used_by"' in html and '"image pull secret"' in html and '"env API_TOKEN (api): key api-token"' in html)
 check("/get_tab_data (the AI context) is ai_context(): the rows, no object and no value of any secret (masked or not)",
       ctx["data"]["total"] == 12 and len(ctx["data"]["secrets"]) == 12 and "raw" not in ctx["data"]["secrets"][0] and "\\u2022" not in res.get_data(as_text=True) and "••••" not in res.get_data(as_text=True) and TOKEN not in res.get_data(as_text=True))
 res = client.post("/mustgather_secret", json={"directory": GATHER, "namespace": "payments-demo", "name": "payments-api-secrets"})

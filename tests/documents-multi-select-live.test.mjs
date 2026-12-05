@@ -164,7 +164,7 @@ function on(page) {
   const fileRow = (rel) => page.locator(`[data-testid="files-section"] .sc-row:has([data-file-path="${rel}"])`).first();
   const folder = (rel) => page.locator(`[data-testid="files-folder"][data-key="folder:${rel}"]`).first();
   const selectedIn = (scope) => page.evaluate((s) => Array.from(document.querySelectorAll(`[data-select-scope="${s}"] [data-multi-selected="true"]`)).map((el) => { const key = el.dataset.key || el.querySelector('[data-key]')?.dataset.key; return (key && !key.startsWith('document:') ? key : el.querySelector('span.truncate, .truncate')?.textContent || el.textContent).trim(); }), scope);
-  const hint = () => page.evaluate(() => { const el = document.querySelector('[data-testid="status-bar-selection"]'); return el ? { text: el.textContent.trim(), section: el.dataset.section || null, live: el.getAttribute('aria-live'), role: el.getAttribute('role'), visible: !el.classList.contains('sr-only'), inBar: !!el.closest('[data-testid="app-status-bar"]') } : null; });
+  const hint = () => page.evaluate(() => { const el = document.querySelector('[data-testid="status-bar-selection"]'); return el ? { text: el.textContent.trim(), section: el.dataset.section || null, live: el.getAttribute('aria-live'), role: el.getAttribute('role'), visible: !el.classList.contains('sr-only'), inBar: !!el.closest('[data-testid="app-status-bar"]') && el.closest('[data-testid="status-bar-items"]')?.firstElementChild === el } : null; });
   const checkboxes = (scope) => page.locator(`[data-select-scope="${scope}"] [data-testid="row-select"]`).count();
   const bulk = () => page.evaluate(() => {
     const count = document.querySelector('[data-testid="bulk-menu-count"]');
@@ -282,8 +282,8 @@ try {
     await h.docRow('Doc C').click({ modifiers: [MOD] });
     await h.docRow('Doc B').click({ button: 'right' });
     await page.locator('.fixed button', { hasText: 'Move to Category' }).first().click();
-    await page.locator('.sc-modal-panel select').selectOption('Work');
-    await page.locator('.sc-modal-panel button', { hasText: 'Move Documents' }).click();
+    await page.locator('.fixed button', { hasText: 'Move to Category' }).first().hover();   // (the same submenu as one document's: no modal)
+    await page.locator('.sc-submenu [role="menuitem"]', { hasText: /^Work$/ }).first().click();
     await sleep(800);
     const moved = await page.evaluate(async () => { const { db } = await import('/src/db/database.js'); return (await db.documents.toArray()).map((d) => `${d.title}:${d.category}`).sort(); });
     check('bulk Move to Category still moves the selected documents', moved.includes('Doc B:Work') && moved.includes('Doc C:Work') && moved.includes('Doc A:General') && moved.includes('Doc D:General'), moved.join(', '));
@@ -589,8 +589,8 @@ try {
     await h.docRow('Doc C').click({ modifiers: [MOD] });
     await h.docRow('Doc B').click({ button: 'right' });
     await page.locator('.fixed button', { hasText: 'Move to Category' }).first().click();
-    await page.locator('.sc-modal-panel select').selectOption('Work');
-    await page.locator('.sc-modal-panel button', { hasText: 'Move Documents' }).click();
+    await page.locator('.fixed button', { hasText: 'Move to Category' }).first().hover();   // (the same submenu as one document's: no modal)
+    await page.locator('.sc-submenu [role="menuitem"]', { hasText: /^Work$/ }).first().click();
     await sleep(800);
     check('documents: a completed bulk action (Move to Category) leaves nothing selected', (await h.selectedIn('documents')).length === 0 && !(await h.hint()).visible);
     await sections.documents.start();

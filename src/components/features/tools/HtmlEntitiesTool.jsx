@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import he from 'he';
+import { decode, encode } from 'he';
 import { Code } from 'lucide-react';
 
 export default function HtmlEntitiesTool() {
@@ -27,7 +27,7 @@ export default function HtmlEntitiesTool() {
   }, [showSamples]);
 
   const handleConvert = () => {
-    setOutput(mode === 'encode' ? he.encode(input) : he.decode(input));
+    setOutput(mode === 'encode' ? encode(input) : decode(input));
   };
 
   const samples = [

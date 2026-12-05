@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import BaseModal from '../../../common/modals/BaseModal';
-import { Button, Field, ModalFooter, ModalHeader, TextInput } from '../../../ui';
+import BaseModal from './BaseModal';
+import { Button, Field, ModalFooter, ModalHeader, TextInput } from '../../ui';
 
 /**
- * A one-field dialog that asks for a name (the Files section's "New Folder"): Enter confirms, Escape cancels,
+ * A one-field dialog that asks for a name (the Files section's "New Folder", the new category of "Move to
+ * Category" > "Create New" in the Workflows and Kanban lists): Enter confirms, Escape cancels,
  * a refusal from the caller (the name exists, a character that is not allowed) is shown under the field and the
  * dialog stays open.
  *

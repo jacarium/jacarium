@@ -5,6 +5,7 @@ import DebugStatusBar from './DebugStatusBar';
 import ConnectionIndicator from './ConnectionIndicator';
 import HomeServerVersionNotice, { useHomeServerVersionNotice } from './HomeServerVersionNotice';
 import ZenBadge from './ZenBadge';
+import SelectionStatusItem from './SelectionStatusItem';
 import { useZenMode } from './ReadingAidsSurface';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { setStatusBarItemsSlot, useStatusBarLibrary, useStatusBarPlace } from './statusBarSlot';
@@ -35,7 +36,9 @@ import { setStatusBarItemsSlot, useStatusBarLibrary, useStatusBarPlace } from '.
  *   left   the page's own items, through <StatusBarItems> (StatusBarItems.jsx).
  *          Documents shows the editor's line (Ln, Col, the language, the
  *          encoding, "N files changed outside Jacarium"); the other pages
- *          nothing yet.
+ *          nothing yet. Before them, the bar's own: "3 selected · Esc to
+ *          cancel" while a list of the page is selecting several rows
+ *          (SelectionStatusItem.jsx) - on every page with such a list.
  *
  * Zen mode: the page's chrome steps aside; THIS bar stays, whole - the same
  * element, the same items on the left (the editor's line, the interpreter,
@@ -138,7 +141,12 @@ export default function AppStatusBar() {
         {/* (relative: the bar is the containing block of what is positioned inside it - the screen-reader-only
             live regions, the version notice - so a narrow window clips them with the content, never widens the page) */}
         {/* the page's items (when the bar is too narrow for everything they are cut: the indicators always stay whole) */}
-        <div ref={itemsRef} className="sc-status-bar-items flex flex-1 items-center gap-3 min-w-0 overflow-hidden" data-testid="status-bar-items" />
+        <div className="sc-status-bar-items flex flex-1 items-center gap-3 min-w-0 overflow-hidden" data-testid="status-bar-items">
+          {/* a list of the page is selecting: "3 selected · Esc to cancel", first - the same item on every page */}
+          <SelectionStatusItem />
+          {/* (contents: the page's items are laid out as this row's own) */}
+          <div ref={itemsRef} className="contents" data-testid="status-bar-page-items" />
+        </div>
         <div className="sc-status-bar-indicators flex items-center gap-1 shrink-0" data-testid="status-bar-indicators">
           <VersionNoticeItem />
           <DebugStatusBar />

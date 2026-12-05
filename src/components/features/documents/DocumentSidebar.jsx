@@ -23,7 +23,8 @@ import CalendarEventModal from '../../common/modals/CalendarEventModal';
 import MediaLibraryModal from '../../common/modals/MediaLibraryModal';
 import { useNotifications } from '../../../contexts/NotificationContext';
 import { FileText, Edit, Upload, Copy, Lock, Unlock, X, Calendar, Cloud, Crown, AlertCircle } from 'lucide-react';
-import { multiSelectClick, visibleOrder } from '../../../utils/multiSelect';
+import { bulkMoveTargets } from '../../../utils/multiSelect';
+import { useMultiSelect } from '../../../hooks/useMultiSelect';
 import { useTreeSelection } from '../../../hooks/useTreeSelection';
 import { middleEllipsis } from '../../../utils/middleEllipsis';
 import SelectableTree from '../../common/sidebar/SelectableTree';
@@ -150,8 +151,7 @@ export default function DocumentSidebar({
       if (!selectionMode || row.kind !== 'document') return false;
       const doc = docOf(row.id);
       if (!doc) return false;
-      setSelectAnchor(doc.id);
-      onSelectionChange?.(selectedDocuments.includes(doc.id) ? selectedDocuments.filter((x) => x !== doc.id) : [...selectedDocuments, doc.id]);
+      multi.toggle(doc.id);
       return true;
     },
   });
@@ -186,9 +186,11 @@ export default function DocumentSidebar({
   const [base64Merge, setBase64Merge] = useState(false); // same default as ImportDBModal (not remembered)
   const [showPermissionsModal, setShowPermissionsModal] = useState(false);
   const [moveDocAfterCategoryCreate, setMoveDocAfterCategoryCreate] = useState(null);
+  const [bulkMoveAfterCategoryCreate, setBulkMoveAfterCategoryCreate] = useState(null);   // the selected ids to move into the category being created
   const [permissionsDocument, setPermissionsDocument] = useState(null);
   const [permissionsDocuments, setPermissionsDocuments] = useState(null); // For bulk operations
-  const [selectAnchor, setSelectAnchor] = useState(null);                 // the row a Shift-click range starts from
+  // selecting several documents: the shared gestures (the page keeps the selection, and the keys, for its three sections)
+  const multi = useMultiSelect({ scope: 'documents', selecting: selectionMode, selected: selectedDocuments, onChange: onSelectionChange, onEnd: onExitSelection, keys: false });
   const [showNewCategoryModal, setShowNewCategoryModal] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const creatingCategoryRef = useRef(false); // in-flight guard for handleCreateCategory
@@ -935,6 +937,11 @@ export default function DocumentSidebar({
         await onUpdateDocumentCategory(moveDocAfterCategoryCreate, categoryName);
         setMoveDocAfterCategoryCreate(null);
       }
+      // ...or the selection ("Move to Category" > "Create New" with several documents selected)
+      if (bulkMoveAfterCategoryCreate) {
+        if (onBulkMove) await onBulkMove(categoryName, bulkMoveAfterCategoryCreate);
+        setBulkMoveAfterCategoryCreate(null);
+      }
 
       setShowNewCategoryModal(false);
       setNewCategoryName('');
@@ -1075,9 +1082,7 @@ export default function DocumentSidebar({
         className="bg-os-card"
         data-testid="documents-tree"
         data-document-list="true"
-        data-select-scope="documents"
-        // (while selecting, a plain click on the empty area ends it)
-        onClick={(e) => { if (selectionMode && e.target === e.currentTarget) onExitSelection?.(); }}
+        {...multi.scopeProps}
         onDragOver={(e) => { if (isFileDrag(e)) { e.dataTransfer.dropEffect = 'none'; setForeignDrag(true); } }}
         onDragLeave={() => setForeignDrag(false)}
         onDrop={() => setForeignDrag(false)}
@@ -1277,11 +1282,10 @@ export default function DocumentSidebar({
               // Cmd / Ctrl-click toggles a row, Shift-click selects a range (either starts selecting); while
               // selecting a plain click toggles; otherwise a click opens the document, as ever
               onItemClick: (doc, e) => {
-                const next = onSelectionChange ? multiSelectClick({ event: e, id: doc.id, selected: selectionMode ? selectedDocuments : [], selecting: selectionMode, anchor: selectionMode ? selectAnchor : null, order: () => visibleOrder(e.currentTarget) }) : null;
+                const selectionClick = multi.click(e, doc.id);
                 nav.select('document', doc.id);
-                if (next) {
-                  setSelectAnchor(next.anchor);
-                  onSelectionChange(next.selected);
+                if (selectionClick) {
+                  // (the selection changed: nothing else happens)
                 } else if (selectionMode && onToggleDocumentSelection) {
                   onToggleDocumentSelection(doc.id);
                 } else if (onSelectDocument) {
@@ -1290,9 +1294,7 @@ export default function DocumentSidebar({
               },
               // a phone: a long press starts selecting with that row; on a selected row it opens the selection's menu
               onItemLongPress: (doc, point) => {
-                if (selectionMode && selectedDocuments.includes(doc.id)) { openContextMenu(point, 'bulk', selectedDocuments); return; }
-                setSelectAnchor(doc.id);
-                onSelectionChange?.(selectionMode ? [...selectedDocuments, doc.id] : [doc.id]);
+                if (multi.longPress(doc.id) === 'bulk') openContextMenu(point, 'bulk', selectedDocuments);
               },
               onItemDoubleClick: (doc, e) => {
                 e.stopPropagation();
@@ -1307,12 +1309,8 @@ export default function DocumentSidebar({
               onItemContextMenu: (doc, e) => {
                 // A selected row: the menu acts on the whole selection. Another row while a selection exists:
                 // the selection becomes that row, and its own menu shows (as a file explorer does).
-                if (selectionMode && selectedDocuments.includes(doc.id)) {
-                  openContextMenu(e, 'bulk', selectedDocuments);
-                } else {
-                  if (selectionMode && selectedDocuments.length > 0) { setSelectAnchor(doc.id); onSelectionChange?.([doc.id]); }
-                  openContextMenu(e, 'document', doc);
-                }
+                if (multi.menuFor(doc.id) === 'bulk') openContextMenu(e, 'bulk', selectedDocuments);
+                else openContextMenu(e, 'document', doc);
               },
               isItemActive: (doc) => !selectionMode && currentDocument?.id === doc.id,
               isItemSelected: selectionMode ? (doc) => selectedDocuments.includes(doc.id) : undefined,
@@ -1389,6 +1387,7 @@ export default function DocumentSidebar({
                     closeContextMenu();
                   }}
                   onCreateNew={(query) => {
+                    setBulkMoveAfterCategoryCreate(null);
                     setMoveDocAfterCategoryCreate(freshDoc);
                     setNewCategoryName(query.trim());
                     setShowNewCategoryModal(true);
@@ -1581,16 +1580,27 @@ export default function DocumentSidebar({
                 <MenuItemIcon action="exportBase64" />
                 Export as Base64
               </button>
-              <button
-                onClick={() => {
-                  onBulkMove && onBulkMove();
+              {/* Move to Category: the same submenu as one document's menu (search, Create New), for the whole selection */}
+              <CategorySubmenu
+                label="Move to Category"
+                icon={MENU_ICONS.moveToCategory}
+                testId="bulk-move-to-category"
+                // (a category every selected document is already in is no target; the selected category first, as for one document)
+                categories={bulkMoveTargets(categories, documents.filter(doc => selectedDocuments.includes(doc.id))).sort((a, b) => Number(b === targetCategory) - Number(a === targetCategory))}
+                onSelect={async (cat) => {
+                  const ids = [...selectedDocuments];
+                  closeContextMenu();
+                  if (onBulkMove) await onBulkMove(cat, ids);
+                }}
+                onCreateNew={(query) => {
+                  // (the selection as it is now: the New Category modal moves these once the category exists)
+                  setBulkMoveAfterCategoryCreate([...selectedDocuments]);
+                  setMoveDocAfterCategoryCreate(null);
+                  setNewCategoryName(query.trim());
+                  setShowNewCategoryModal(true);
                   closeContextMenu();
                 }}
-                className="w-full px-4 py-2 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2"
-              >
-                <MenuItemIcon action="moveToCategory" />
-                Move to Category
-              </button>
+              />
 
               {/* Sharing: what does not apply to the mix of selected documents is disabled, with the reason */}
               {(() => {
@@ -2195,6 +2205,7 @@ export default function DocumentSidebar({
             setShowNewCategoryModal(false);
             setNewCategoryName('');
             setMoveDocAfterCategoryCreate(null);
+            setBulkMoveAfterCategoryCreate(null);
           }}
           className="max-w-md w-full rounded-lg"
         >
@@ -2208,6 +2219,7 @@ export default function DocumentSidebar({
                   setShowNewCategoryModal(false);
                   setNewCategoryName('');
                   setMoveDocAfterCategoryCreate(null);
+                  setBulkMoveAfterCategoryCreate(null);
                 }}
                 className="p-1 hover:bg-os-card-secondary rounded-sm transition-colors"
               >
@@ -2233,6 +2245,7 @@ export default function DocumentSidebar({
                     setShowNewCategoryModal(false);
                     setNewCategoryName('');
                     setMoveDocAfterCategoryCreate(null);
+                    setBulkMoveAfterCategoryCreate(null);
                   }
                 }}
               />
@@ -2244,6 +2257,7 @@ export default function DocumentSidebar({
                   setShowNewCategoryModal(false);
                   setNewCategoryName('');
                   setMoveDocAfterCategoryCreate(null);
+                  setBulkMoveAfterCategoryCreate(null);
                 }}
                 className="px-4 py-2 bg-os-card border border-os-input-border text-os-text-primary text-sm hover:bg-os-card-secondary transition-colors rounded-sm"
               >

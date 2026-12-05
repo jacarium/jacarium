@@ -80,6 +80,7 @@ from parallel_settings import parallel_settings_api
 from sync_api import sync_api
 from account_data import account_data
 from downloads import downloads
+from server_files import server_files_api   # Files and the Run panel in a browser: passes on to the runner container, runs nothing
 _log_timing("import rag_chat", _t)
 
 _t = _time.time()
@@ -110,6 +111,7 @@ app.register_blueprint(auth_api)
 app.register_blueprint(sync_api)
 app.register_blueprint(account_data)
 app.register_blueprint(downloads)
+app.register_blueprint(server_files_api)
 _log_timing("register blueprints", _t)
 
 if extensions.ACCOUNTS:

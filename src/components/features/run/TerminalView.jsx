@@ -3,6 +3,9 @@ import { Plus, SquareTerminal } from 'lucide-react';
 import { Button, EmptyState, Note } from '../../ui';
 import ContextMenu, { ContextMenuDivider, ContextMenuItem } from '../../common/menus/ContextMenu';
 import { useShortcut, useShortcutLabel } from '../../../shortcuts/useShortcut';
+import { hostKind } from '../../../transport/hostBridge';
+import { runnerUnavailableHint } from '../../../utils/filesAvailability';
+import FilesUnavailableText from '../../common/FilesUnavailableText';
 import {
   clearTerminal, copyTerminalSelection, fitTerminal, focusTerminal, mountTerminal, newTerminal, pasteIntoTerminal, selectAllInTerminal, terminalSelection, useTerminals,
 } from '../../../utils/runTerminals';
@@ -50,14 +53,17 @@ export default function TerminalView({ folder = '' }) {
   if (available === false) {
     return (
       <div className="flex-1 min-h-0 overflow-auto p-3" data-testid="terminal-unavailable">
-        <Note tone="warning">{reason || 'Terminals are not available on this computer.'} Run still works: its output shows in the Output tab.</Note>
+        {/* (the desktop: no terminal component, Run still works. A server: its runner is away, and nothing runs) */}
+        {hostKind() === 'server'
+          ? <Note tone="warning">{reason || 'The server\'s runner is not reachable.'} <FilesUnavailableText reason={runnerUnavailableHint()} /></Note>
+          : <Note tone="warning">{reason || 'Terminals are not available on this computer.'} Run still works: its output shows in the Output tab.</Note>}
       </div>
     );
   }
   if (!active) {
     return (
       <div className="flex-1 min-h-0 overflow-auto flex flex-col items-center justify-center" data-testid="terminal-empty">
-        <EmptyState compact icon={SquareTerminal} title="No terminal is open" description="A terminal is your shell, started in the Files folder. What you type there runs with your rights." action={<Button onClick={() => newTerminal(folder)} data-testid="terminal-empty-new">New terminal</Button>} />
+        <EmptyState compact icon={SquareTerminal} title="No terminal is open" description={hostKind() === 'server' ? 'A terminal is a shell in the server\'s runner, started in your folder there. What you type runs with your rights there.' : 'A terminal is your shell, started in the Files folder. What you type there runs with your rights.'} action={<Button onClick={() => newTerminal(folder)} data-testid="terminal-empty-new">New terminal</Button>} />
         {error && <p className="text-xs text-(--chart-bad) px-3 pb-3" role="alert" data-testid="terminal-error">{error}</p>}
       </div>
     );

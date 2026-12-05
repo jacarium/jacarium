@@ -4,7 +4,7 @@
  * secret or the per-machine pairing secret.
  *
  * How: the console and this server share one random 256-bit key, generated
- * at deploy time on the host (deploy/remote-host.sh: <central state>/keys/
+ * at deploy time on the host (deploy/jacarium-server: <central state>/keys/
  * account-ticket.key, 0600) and handed to both containers through their
  * environment files (ACCOUNT_TICKET_KEY here, JACARIUM_CENTRAL_TICKET_KEY
  * there). The console mints a short-lived ticket for a signed-in user

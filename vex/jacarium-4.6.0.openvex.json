@@ -3,7 +3,7 @@
   "@id": "https://github.com/jacarium/jacarium/vex/jacarium-4.6.0.openvex.json",
   "author": "Jacarium maintainers (https://github.com/jacarium/jacarium)",
   "role": "Document creator",
-  "timestamp": "2026-12-04T11:15:00Z",
+  "timestamp": "2026-12-05T02:51:30Z",
   "version": 1,
   "tooling": "scripts/vex.py (jacarium)",
   "statements": [
@@ -3325,6 +3325,100 @@
       "status": "not_affected",
       "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
       "impact_statement": "The path reservations of an asynchronous extraction build every parent prefix of a link entry's linkpath, which has no depth limit (the limit covers the entry's path alone): a crafted archive with a very deep linkpath exhausts the heap and aborts the process. It needs an archive written by an attacker. The only tar code that runs in a build is app-builder-lib's extract() of electron-builder's own toolset archives, each checked against a sha256 written in electron-builder's code (pinned by package-lock.json) before it is extracted; node-gyp never runs (nothing packaged has a binding.gyp). tar is build tooling only, not shipped.",
+      "status_notes": "Decided by maintainer."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-9239-v992-p74f",
+        "aliases": [
+          "CVE-2026-140229"
+        ]
+      },
+      "timestamp": "2026-12-05T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:oci/jacarium?tag=4.6.0",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.24"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/jacarium?tag=4.6.0-amd64",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.24"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/jacarium?tag=4.6.0-arm64",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.24"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:generic/jacarium@4.6.0",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/tar@7.5.24"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The decompression-ratio limit is checked after zlib has already inflated a chunk, and input written after the end-of-archive marker is buffered without being drained, so a small crafted archive (zstd or brotli most of all) makes an extraction or a listing allocate the size its header declares. It needs an archive written by an attacker. The only tar code that runs in a build is app-builder-lib's extract() of electron-builder's own toolset archives, each checked against a sha256 written in electron-builder's code (pinned by package-lock.json) before it is extracted; node-gyp never runs (nothing packaged has a binding.gyp). tar is build tooling only, not shipped.",
+      "status_notes": "Decided by maintainer."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-c6wh-w8c3-cv3g",
+        "aliases": [
+          "CVE-2026-144291"
+        ]
+      },
+      "timestamp": "2026-12-05T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:oci/jacarium?tag=4.6.0",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/glob@7.2.3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/jacarium?tag=4.6.0-amd64",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/glob@7.2.3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/jacarium?tag=4.6.0-arm64",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/glob@7.2.3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:generic/jacarium@4.6.0",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/glob@7.2.3"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "glob 7.2.3 is only part of the installer tooling (rimraf under electron-winstaller's temp, and @electron/asar) and is not shipped in the desktop installers or the container image. The advisory needs an absolute pattern in glob's ignore option together with a root or working directory whose path has braces. None of these tools passes an ignore option: rimraf calls glob with nosort and silent alone, and @electron/asar's directory crawl is not the function app-builder-lib uses. glob 7 also compiles an ignore pattern as given, without pasting the root into it.",
       "status_notes": "Decided by maintainer."
     }
   ]

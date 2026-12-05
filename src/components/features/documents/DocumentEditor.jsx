@@ -3084,7 +3084,7 @@ export default function DocumentEditor({
   }, [awaitsIndex, deferredPreviewHtml, previewPending, isPreviewActive, indexedFor, documentId]);
   const previewHtml = deferredPreviewHtml ?? '';
 
-  // Running the document's fenced code blocks (the desktop app only): the editor's buttons, the preview's, the
+  // Running the document's fenced code blocks (the desktop app, and a self-hosted server with Files on): the editor's buttons, the preview's, the
   // shortcut and the menu item all go through this hook (and src/utils/runBlocks.js, which asks first).
   const runBlocksApi = useRunBlocks({
     targetId: sidePreview ? sidePreviewOf : documentId,
@@ -3458,7 +3458,7 @@ export default function DocumentEditor({
       >
         {codeMode && (
           <span className="sc-toolbar-group contents" data-testid="toolbar-group-code">
-            {/* Run / Stop, for a code file whose language has an interpreter on this computer (the desktop app) */}
+            {/* Run / Stop, for a code file whose language has an interpreter here (the desktop app, or a server's runner) */}
             <RunToolbarButton documentId={documentId} separator />
             <ToolbarButton Icon={Search} title={`Find${findHint}`} onClick={() => openFind(false)} testId="tb-find" />
             {canEdit && <ToolbarButton Icon={Replace} title={`Find and replace${replaceHint}`} onClick={() => openFind(true)} testId="tb-replace" />}

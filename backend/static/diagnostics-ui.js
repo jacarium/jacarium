@@ -1339,8 +1339,16 @@
   selected role with aria-current="page"; the ends are disabled on the first
   and the last page. Under 640px the numbers give way to "Page N of M" (CSS).
   Nothing is drawn when everything fits on one page.
-  diagPager.status(el, { start, end, total, unit, filteredFrom }) writes the
-  "Showing 1-100 of 27,527 lines" text.
+  Server-side pages (a list too large for the browser, the Audit page): the
+  same call with { sequential: true }. The server answers a page from its
+  neighbour's cursor, so pages are walked, not jumped to: First / Prev /
+  "Page N of M" / Next / Last, no numbers and no "Go to" box. go(page, how)
+  gets how = 'first' | 'prev' | 'next' | 'last' and loads that page. While
+  the total is not known ({ total: null }, the count still partial) the
+  label is "Page N", Next follows { hasNext } and Last is off.
+  diagPager.status(el, { start, end, total, unit, filteredFrom, atLeast })
+  writes the "Showing 1-100 of 27,527 lines" text ("of at least N" for a
+  partial server count).
 */
 (function () {
   var doc = document;
@@ -1360,20 +1368,31 @@
     container.classList.add('ui-pager');
     if (!container.getAttribute('aria-label')) container.setAttribute('aria-label', 'Pages');
     var pageSize = Number(opts.pageSize);
-    var pages = opts.pages !== undefined ? Number(opts.pages) : (pageSize > 0 ? Math.ceil(Number(opts.total || 0) / pageSize) : 1);
+    var sequential = !!opts.sequential;
+    // the total of a server-paged list may not be known yet: the pages then have no end to show
+    var open = sequential && opts.pages === undefined && (opts.total === undefined || opts.total === null);
+    var pages = open ? Infinity : opts.pages !== undefined ? Number(opts.pages) : (pageSize > 0 ? Math.ceil(Number(opts.total || 0) / pageSize) : 1);
     var page = Math.min(Math.max(1, Number(opts.page || 1)), Math.max(1, pages));
+    var atEnd = open ? !opts.hasNext : page === pages;
     container.innerHTML = '';
-    if (!(pages > 1)) { container.hidden = true; return; }
+    container.classList.toggle('ui-pager-sequential', sequential);
+    if (open ? (page === 1 && atEnd) : !(pages > 1)) { container.hidden = true; return; }
     container.hidden = false;
-    var go = function (p) { p = Math.min(Math.max(1, p), pages); if (p !== page && typeof opts.go === 'function') opts.go(p); };
+    var go = function (p, how) { p = Math.min(Math.max(1, p), pages); if (p !== page && typeof opts.go === 'function') opts.go(p, how); };
     function button(kind, p, label, disabled) {
       var b = doc.createElement('button'); b.type = 'button'; b.className = 'btn btn-secondary btn-sm ui-pager-btn ui-pager-' + kind;
       b.innerHTML = CHEV[kind] + '<span class="ui-sr">' + label + '</span>'; b.title = label; b.disabled = !!disabled;
-      b.addEventListener('click', function () { go(p); });
+      b.addEventListener('click', function () { go(p, kind); });
       return b;
     }
     container.appendChild(button('first', 1, 'First page', page === 1));
     container.appendChild(button('prev', page - 1, 'Previous page', page === 1));
+    if (sequential) {
+      var where = doc.createElement('span'); where.className = 'ui-pager-compact'; where.textContent = 'Page ' + num(page) + (open ? '' : ' of ' + num(pages)); container.appendChild(where);
+      container.appendChild(button('next', page + 1, 'Next page', atEnd));
+      container.appendChild(button('last', open ? page : pages, open ? 'Last page (once every match is counted)' : 'Last page', atEnd || open));
+      return;
+    }
     var numbers = doc.createElement('span'); numbers.className = 'ui-pager-numbers';
     windowOf(page, pages).forEach(function (it) {
       if (it.gap) { var g = doc.createElement('span'); g.className = 'ui-pager-gap'; g.textContent = '\u2026'; g.setAttribute('aria-hidden', 'true'); numbers.appendChild(g); return; }
@@ -1400,7 +1419,8 @@
     if (!el) return;
     var unit = opts.unit || 'rows';
     var total = Number(opts.total || 0);
-    var text = total ? 'Showing ' + num(opts.start) + '\u2013' + num(opts.end) + ' of ' + num(total) + ' ' + unit : 'No ' + unit;
+    // atLeast: the total is a lower bound (a server count that stopped at its budget)
+    var text = total ? 'Showing ' + num(opts.start) + '\u2013' + num(opts.end) + ' of ' + (opts.atLeast ? 'at least ' : '') + num(total) + ' ' + unit : 'No ' + unit;
     if (opts.filteredFrom && opts.filteredFrom !== total) text += ' (filtered from ' + num(opts.filteredFrom) + ')';
     if (opts.extra) text += ' ' + opts.extra;
     el.textContent = text;
@@ -1764,7 +1784,7 @@
     return obj;
   }
   function textOf(obj, format) {
-    if (format === 'yaml' && window.jsyaml && window.jsyaml.dump) { try { return window.jsyaml.dump(obj, { lineWidth: -1, noRefs: true, noCompatMode: true, sortKeys: false }); } catch { /* json then */ } }
+    if (format === 'yaml' && window.jsyaml && window.jsyaml.dump) { try { return window.jsyaml.dump(obj, { lineWidth: -1, noRefs: true, schema: window.jsyaml.CORE_SCHEMA.withTags(window.jsyaml.timestampTag, window.jsyaml.mergeTag), sortKeys: false }); } catch { /* json then */ } }
     return JSON.stringify(obj, null, 2) + '\n';
   }
   function escapeText(text) { return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
@@ -2507,9 +2527,10 @@ function sourceRange(adapter, showAlert, opts) {
   // Toggle dropdown
   logFileDropdownBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (!logFileDropdownPanel) return;
 
     if (logFileDropdownPanel.classList.contains('hidden')) {
-      logFileSearch.value = '';
+      if (logFileSearch) logFileSearch.value = '';
       // Show all items
       document.querySelectorAll('.log-file-item').forEach(item => { item.style.display = 'flex'; });
       // below the button, in the pane's viewport, the search field focused (diagPopover)
@@ -2521,7 +2542,8 @@ function sourceRange(adapter, showAlert, opts) {
 
   // Close dropdown when clicking outside
   document.addEventListener('click', (e) => {
-    if (!logFileDropdownPanel.contains(e.target) && !logFileDropdownBtn.contains(e.target)) {
+    if (!logFileDropdownPanel) return;   // a report without logs has no file picker
+    if (!logFileDropdownPanel.contains(e.target) && !(logFileDropdownBtn && logFileDropdownBtn.contains(e.target))) {
       logFileDropdownPanel.classList.add('hidden');
     }
   });
@@ -2848,7 +2870,8 @@ function sourceRange(adapter, showAlert, opts) {
 
   // Close calendar on outside click
   document.addEventListener('click', (e) => {
-    if (!dateCalendar.contains(e.target) && !singleDateButton.contains(e.target)) {
+    if (!dateCalendar) return;   // no logs, no date picker
+    if (!dateCalendar.contains(e.target) && !(singleDateButton && singleDateButton.contains(e.target))) {
       dateCalendar.classList.add('hidden');
     }
   });

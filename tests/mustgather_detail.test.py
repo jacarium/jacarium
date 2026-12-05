@@ -81,6 +81,17 @@ s = d["summary"]
 check("Summary: node, phase, state, QoS, IP, owner, service account, ready / restarts, age", s["node"] == "master-1" and s["phase"] == "Running" and s["state"] == "CrashLoopBackOff" and s["qos"] == "Burstable" and s["ip"] == "10.128.2.77" and s["owner"] == {"kind": "ReplicaSet", "name": "payments-worker-7b8c9d0e1", "controller": True} and s["service_account"] == "default" and s["ready"] == "0/1" and s["restarts"] == 42 and s["age"] == "4 h", s)
 check("Conditions: the five pod conditions with Ready False and its reason", len(d["conditions"]) == 5 and any(x["type"] == "Ready" and x["status"] == "False" and x["reason"] == "ContainersNotReady" for x in d["conditions"]), d["conditions"])
 check("Volumes and scheduling read from the spec", d["volumes"] and d["volumes"][0]["kind"] in ("projected", "secret", "emptyDir", "persistentVolumeClaim", "configMap") and d["scheduling"]["restart_policy"] == "Always", (d["volumes"], d["scheduling"]))
+api_vols = {v["name"]: v for v in pods["payments-demo"]["payments-api-5f6d7c8b9-uvwxy"]["_detail"]["volumes"]}
+check("Volumes: a projected volume names the config maps and secrets it projects (for the page's links); a plain volume and one that projects none carry no such list",
+      api_vols["kube-api-access-x1y2z"] == {"name": "kube-api-access-x1y2z", "kind": "projected", "source": "configMap, serviceAccountToken", "refs": ["configmap kube-root-ca.crt"]}
+      and api_vols["config"] == {"name": "config", "kind": "configMap", "source": "payments-config"} and "refs" not in d["volumes"][0], api_vols)
+check("pod_references: every config map and secret a pod spec reads, in the spec's order, with how; a spec that is not a mapping reads nothing",
+      detail.pod_references(pods["payments-demo"]["payments-api-5f6d7c8b9-uvwxy"]["spec"]) == [
+          ("configmap", "kube-root-ca.crt", "projected volume kube-api-access-x1y2z"), ("configmap", "payments-config", "volume config"), ("secret", "payments-api-tls", "volume tls"),
+          ("secret", "payments-api-secrets", "envFrom (api)"), ("configmap", "payments-config", "env LOG_LEVEL (api): key LOG_LEVEL"), ("secret", "payments-api-secrets", "env API_TOKEN (api): key api-token"),
+          ("secret", "payments-pull-secret", "image pull secret")]
+      and detail.pod_references(None) == [] and detail.pod_references({"volumes": [None, {"name": "x", "configMap": "not-a-mapping"}], "containers": [{"env": [None, {"name": "A", "valueFrom": None}], "envFrom": [None, {}]}]}) == [],
+      detail.pod_references(pods["payments-demo"]["payments-api-5f6d7c8b9-uvwxy"]["spec"]))
 oom = pods["payments-demo"][OOM]["_detail"]
 oom_f = next((f for f in oom["findings"] if f["title"].startswith("api was OOMKilled")), None)
 check("the OOMKilled pod: a bad finding with the exit code 137, the memory limit and the time; the badge stays Running", oom_f and oom_f["severity"] == "bad" and "exit code 137" in oom_f["detail"] and "256Mi" in oom_f["detail"] and "42 min before the gather" in oom_f["title"] and oom["badge"]["text"] == "Running", (oom_f, oom["badge"]))
@@ -135,6 +146,11 @@ bare = detail.pod_detail({"metadata": {"name": "x", "namespace": "ns"}, "spec": 
 check("a pod without status: a muted badge, no crash, the card without a state, no logs", bare["badge"]["kind"] in ("muted", "warn") and bare["containers"][0]["state"] is None and bare["logs"] == [] and not any(f["severity"] == "bad" for f in bare["findings"]), bare["badge"])
 check("pod_logs on a missing directory gives []", detail.pod_logs(os.path.join(WORK, "nowhere"), "ns", "pod") == [])
 check("node_detail without status or spec never raises", detail.node_detail({"metadata": {"name": "n"}}, None, gather_time)["badge"]["kind"] == "bad")
+api_dep = deployment.parse(GATHER)["payments-demo"]["payments-api"]["_detail"]
+check("a workload's pod template gives its volumes too (the Deployment's and the shared detail's Volumes section): the projected one with the config map and the secret it projects",
+      api_dep["volumes"] == [{"name": "settings", "kind": "projected", "source": "configMap, secret", "refs": ["configmap payments-config", "secret payments-api-tls"]}]
+      and detail.generic_detail({"kind": "DaemonSet", "spec": {"template": {"spec": {"volumes": [{"name": "c", "configMap": {"name": "m"}}]}}}}, [], gather_time)["volumes"] == [{"name": "c", "kind": "configMap", "source": "m"}]
+      and detail.generic_detail({}, [], gather_time)["volumes"] == [], api_dep["volumes"])
 check("deployment_detail without status: 0 available of 1, no ReplicaSets", detail.deployment_detail({"metadata": {"name": "d", "namespace": "ns"}, "spec": {}}, [], [], gather_time)["badge"]["text"] == "0/1 available")
 check("generic_detail of an object without metadata gives an empty, well-formed record", detail.generic_detail({}, [], gather_time)["findings"] == [] and detail.generic_detail({}, [], gather_time)["ownership"]["entries"] == [])
 check("object_events ignores malformed entries and caps the list", detail.object_events([None, "x", {"kind": "Error"}] + [{"involvedObject": {"kind": "Pod", "name": "p"}, "lastTimestamp": f"2026-10-12T14:{i:02d}:00Z"} for i in range(30)], "Pod", "p")[0]["last"] == "2026-10-12T14:29:00Z" and len(detail.object_events([{"involvedObject": {"kind": "Pod", "name": "p"}}] * 30, "Pod", "p")) == detail.EVENTS_MAX)

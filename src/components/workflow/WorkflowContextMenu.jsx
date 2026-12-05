@@ -1,6 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { isSharedWorkflow, isSharedByMe } from '../../utils/workflowSharing';
 import { MenuItemIcon } from '../common/menus/MenuItemIcon';
+import { MENU_ICONS } from '../common/menus/menuIcons';
+import CategorySubmenu from '../common/menus/CategorySubmenu';
+import { ContextMenuLabel } from '../common/menus/ContextMenu';
+import { bulkMoveTargets } from '../../utils/multiSelect';
 import { usePopupPosition } from '../../hooks/usePopupPosition.js';
 
 const ITEM_CLASS = 'w-full px-4 py-2 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2';
@@ -67,7 +71,9 @@ export default function WorkflowContextMenu({
   onClose,
   onExportBase64,
   onExportJson,
-  onBulkMove,
+  categories = [],        // the workflow categories "Move to Category" lists for a selection
+  onBulkMove,             // (category) the selection moves there
+  onBulkMoveToNew,        // (the submenu's search text) "Create New": the page asks for the new category's name
   onBulkDelete,
   onDuplicate,
   onDelete,
@@ -130,8 +136,8 @@ export default function WorkflowContextMenu({
     >
       {menu.type === 'bulk' && !readOnly && (
         <>
-          <div className="px-4 py-2 text-xs font-medium text-os-text-secondary border-b border-os-border">
-            {selectedWorkflows.length} workflow{selectedWorkflows.length !== 1 ? 's' : ''} selected
+          <div className="border-b border-os-border" data-testid="bulk-menu-count">
+            <ContextMenuLabel label={`${selectedWorkflows.length} selected`} />
           </div>
           <button onClick={run(() => onExportJson?.(selectedWorkflowsList))} className={ITEM_CLASS}>
             <MenuItemIcon action="exportJson" />
@@ -141,10 +147,15 @@ export default function WorkflowContextMenu({
             <MenuItemIcon action="exportBase64" />
             Export as Base64
           </button>
-          <button onClick={run(onBulkMove)} className={ITEM_CLASS}>
-            <MenuItemIcon action="moveToCategory" />
-            Move to Category
-          </button>
+          {/* the same submenu as the Documents' "Move to Category": search, the categories, Create New */}
+          <CategorySubmenu
+            label="Move to Category"
+            icon={MENU_ICONS.moveToCategory}
+            testId="workflow-bulk-move"
+            categories={bulkMoveTargets(categories, selectedWorkflowsList)}
+            onSelect={(category) => run(() => onBulkMove?.(category))()}
+            onCreateNew={(query) => run(() => onBulkMoveToNew?.(query.trim()))()}
+          />
 
           <BatchSharingItems
             workflows={selectedWorkflowsList}

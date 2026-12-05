@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import FloatingWindow from './common/FloatingWindow';
 import BrandMark from '../brand/BrandMark';
-import { Button, ExternalLink } from './ui';
+import { Button, ExternalLink, Note } from './ui';
 import { isDesktopApp } from '../utils/platform';
-import { useNotifications } from '../contexts/NotificationContext';
 import { UPDATE_AVAILABLE_EVENT, renderNotes } from '../utils/updateNotes';
 
 /**
@@ -24,15 +23,30 @@ import { UPDATE_AVAILABLE_EVENT, renderNotes } from '../utils/updateNotes';
  * closes it until the next check; "Skip this version" closes it for that
  * version - the next release opens it again.
  *
+ * Help > Check for Updates... (the main process sends 'check-for-updates',
+ * electron/help-menu.cjs) is answered HERE, in a window, every time: a small
+ * "Check for Updates" window says "Checking for updates..." at once, then
+ * turns into the release window, "You have the latest version", or "Could
+ * not check for updates" with the reason and "Try again". (It used to hand
+ * the two last outcomes to addNotification as success / warning toasts -
+ * which ToastNotifications never draws, only 'confirm' ones - so the click
+ * showed nothing at all unless a newer release existed.) It needs no
+ * provider, works with the automatic check off, and sits on the floating
+ * tier above Settings and every other dialog. A second click while the
+ * check runs is ignored.
+ *
  * The automatic check is off unless the user turned it on, so this window
  * only ever follows something the user chose. Desktop only: a browser on a
  * self-hosted server shows the administrator the server's own check in
  * Settings > About instead (UpdateSettings).
  */
 export default function UpdateAvailable() {
-  const { addNotification } = useNotifications();
   const [status, setStatus] = useState(null);
   const [isOpen, setIsOpen] = useState(false);
+  // The answer to Help > Check for Updates...: null (nothing asked),
+  // 'checking', 'latest' or { error }
+  const [manual, setManual] = useState(null);
+  const checking = useRef(false);
 
   useEffect(() => {
     if (!isDesktopApp() || !window.electronAPI?.onUpdateAvailable) return undefined;
@@ -43,27 +57,36 @@ export default function UpdateAvailable() {
     return () => { if (unsubscribe) unsubscribe(); };
   }, []);
 
-  // Help > Check for Updates...: one request now; the window when there is
-  // something, a short notice otherwise (up to date, or GitHub unreachable)
+  // One request now, with the answer always on screen
+  const runManualCheck = useCallback(async () => {
+    if (checking.current) return;
+    checking.current = true;
+    setManual('checking');
+    try {
+      if (typeof window.electronAPI?.updateCheckRun !== 'function') throw new Error('This window cannot reach the update check.');
+      const next = await window.electronAPI.updateCheckRun();
+      if (next) setStatus(next);
+      if (next?.updateAvailable) {
+        // (also when that version was skipped: the user asked)
+        setManual(null);
+        setIsOpen(true);
+      } else if (!next || next.lastError) {
+        setManual({ error: next?.lastError || 'The check did not finish.' });
+      } else {
+        setManual('latest');
+      }
+    } catch (error) {
+      setManual({ error: String(error?.message || error) });
+    } finally {
+      checking.current = false;
+    }
+  }, []);
+
   useEffect(() => {
     if (!isDesktopApp() || !window.electronAPI?.onCheckForUpdates) return undefined;
-    const unsubscribe = window.electronAPI.onCheckForUpdates(async () => {
-      try {
-        const next = await window.electronAPI.updateCheckRun();
-        setStatus(next);
-        if (next?.updateAvailable) {
-          setIsOpen(true);
-        } else if (next?.lastError) {
-          addNotification({ type: 'warning', title: 'Could not check for updates', message: `GitHub could not be reached (${next.lastError}).` });
-        } else {
-          addNotification({ type: 'success', title: 'You have the latest version', message: `Jacarium ${next?.currentVersion || ''} is the newest release.` });
-        }
-      } catch (error) {
-        addNotification({ type: 'warning', title: 'Could not check for updates', message: String(error?.message || error) });
-      }
-    });
+    const unsubscribe = window.electronAPI.onCheckForUpdates(() => { runManualCheck(); });
     return () => { if (unsubscribe) unsubscribe(); };
-  }, [addNotification]);
+  }, [runManualCheck]);
 
   // Settings > About ("Show") hands the status it already has
   useEffect(() => {
@@ -77,6 +100,50 @@ export default function UpdateAvailable() {
   }, []);
 
   const notesHtml = useMemo(() => renderNotes(status?.notes), [status?.notes]);
+
+  if (manual) {
+    const closeManual = () => setManual(null);
+    const running = manual === 'checking';
+    const failed = typeof manual === 'object';
+    return (
+      <FloatingWindow
+        key="update-check"
+        open
+        onClose={closeManual}
+        title="Check for Updates"
+        icon={<BrandMark size={18} />}
+        storageKey="updateCheckWindow"
+        defaultSize={{ width: 440, height: 230 }}
+        minWidth={320}
+        minHeight={190}
+      >
+        <div className="flex flex-col h-full min-h-0" data-update-check={running ? 'checking' : failed ? 'error' : 'latest'}>
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-4 space-y-2" role="status" aria-live="polite">
+            {running && <p className="text-sm text-os-text-primary">Checking for updates...</p>}
+            {manual === 'latest' && (
+              <>
+                <p className="text-sm font-semibold text-os-text-primary">You have the latest version</p>
+                <p className="text-xs text-os-text-secondary">Jacarium {status?.currentVersion || ''} is the newest release.</p>
+              </>
+            )}
+            {failed && (
+              <>
+                <p className="text-sm font-semibold text-os-text-primary">Could not check for updates</p>
+                <Note tone="warning" testId="update-check-reason">{manual.error}</Note>
+              </>
+            )}
+          </div>
+          <div className="px-4 py-2.5 border-t border-os-border flex flex-wrap items-center justify-between gap-2 shrink-0">
+            {status?.releasesPage ? <ExternalLink href={status.releasesPage} className="text-xs">All releases</ExternalLink> : <span />}
+            <div className="flex items-center gap-2">
+              {failed && <Button onClick={runManualCheck} data-update-check-retry="true">Try again</Button>}
+              <Button variant={running ? 'secondary' : 'primary'} onClick={closeManual} data-update-check-close="true">Close</Button>
+            </div>
+          </div>
+        </div>
+      </FloatingWindow>
+    );
+  }
 
   if (!status || !status.updateAvailable) return null;
 
@@ -97,6 +164,7 @@ export default function UpdateAvailable() {
 
   return (
     <FloatingWindow
+      key="update-available"
       open={isOpen}
       onClose={later}
       title="A new version is available"
@@ -115,6 +183,11 @@ export default function UpdateAvailable() {
             Updating keeps the app in step with your home server and your team. Here is what changed
             {status.releases.length > 1 ? ` in the ${status.releases.length} releases since your version` : ''}:
           </p>
+          {status.lastError && (
+            <Note tone="warning" className="mt-2" testId="update-stale-note">
+              GitHub could not be reached just now ({status.lastError}); this is from the last check that worked.
+            </Note>
+          )}
         </div>
         <div
           tabIndex={0}

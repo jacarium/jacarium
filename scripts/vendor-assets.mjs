@@ -50,7 +50,7 @@ const FILES = [
   ['chart.js/dist/chart.umd.js', 'chart.umd.js'],
   ['chart.js/LICENSE.md', 'chart.umd.LICENSE.md'],
   // the detail pages' code viewer (js-yaml's browser build; highlight.js is built below)
-  ['js-yaml/dist/js-yaml.min.js', 'js-yaml.min.js'],
+  ['js-yaml/dist/browser/js-yaml.umd.min.js', 'js-yaml.min.js'],
   ['js-yaml/LICENSE', 'js-yaml.LICENSE'],
   ['highlight.js/LICENSE', 'highlight.LICENSE'],
   ['tailwindcss/LICENSE', 'tailwind.LICENSE'],

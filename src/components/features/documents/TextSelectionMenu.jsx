@@ -124,7 +124,7 @@ const TextSelectionMenu = forwardRef(function TextSelectionMenu({
       {runBlock && (
         <>
           <ContextMenuDivider />
-          {/* the runnable code block under the pointer (the desktop app): it is asked about first when its document's trust says so */}
+          {/* the runnable code block under the pointer (where there is a Run panel): it is asked about first when its document's trust says so */}
           <ContextMenuItem
             label={runBlock.running ? 'Stop code block' : 'Run code block'}
             action={runBlock.running ? 'stop' : 'run'}

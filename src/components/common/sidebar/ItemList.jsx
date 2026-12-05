@@ -1,4 +1,5 @@
-import { CheckSquare, Square, Lock, EyeOff } from 'lucide-react';
+import { CheckSquare, Lock, EyeOff } from 'lucide-react';
+import RowSelectBox from './RowSelectBox';
 import { ListRow } from './ListRow';
 import RowMenuButton from '../../mobile/RowMenuButton';
 import { useMobile } from '../../../contexts/MobileContext';
@@ -131,18 +132,7 @@ export default function ItemList({
             {/* Selection checkbox: a real one for the keyboard and a screen reader (Tab reaches it, Space toggles
                 it - its click is the row's click) */}
             {selectionMode && showCheckboxes && (!getItemSelectId || getItemSelectId(item) != null) && (
-              <button
-                type="button"
-                role="checkbox"
-                aria-checked={!!isSelected}
-                aria-label={`Select ${item.name || item.title || 'item'}`}
-                data-testid="row-select"
-                className="absolute left-2 top-1/2 -translate-y-1/2 p-0 flex rounded-sm focus:outline-hidden focus-visible:ring-2 focus-visible:ring-os-blue/60"
-              >
-                {isSelected
-                  ? <CheckSquare size={16} className="text-os-blue" aria-hidden="true" />
-                  : <Square size={16} className="text-os-text-muted" aria-hidden="true" />}
-              </button>
+              <RowSelectBox checked={isSelected} label={item.name || item.title} className="absolute left-2 top-1/2 -translate-y-1/2" />
             )}
 
             {/* Content (on a phone the chevron at the right opens the row's context menu) */}

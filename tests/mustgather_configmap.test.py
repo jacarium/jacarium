@@ -10,13 +10,17 @@ the planted payments-config are "•••• (N bytes)" (the audit pages' conve
 the last-applied-configuration annotation, binaryData is its size only, so no credential and no binary is in
 what parse() returns (the page's HTML reads it); ai_context() - what /get_tab_data gives - has no value at all;
 detail_of(): the same record with whole values, the credential-like ones only for reveal=True; the Findings; the
-Workloads group page.
+Workloads group page; Used by: the deployment and the pod that read payments-config, the pod whose service account
+volume projects the CA bundle, each with how it reads it.
 
 Over gathers built here (made-up names, documentation addresses only): both per-object layouts, the dedupe of an
 object that is in the list and in a file of its own, a PEM private key under an innocent key name, a value cut
 at INLINE_MAX for the page and whole from the route, cut at VALUE_MAX there, a file over MAX_FILE_BYTES and a
 symlink out of the gather refused and named, an unreadable file, an empty list, a gather without config maps, a
-namespace name an object states that points out of the gather.
+namespace name an object states that points out of the gather; Used by over every way a pod spec reads a config
+map (a volume, a projected volume, envFrom, an env key - in a container and an init container), the four workload
+kinds before the pods, an old ReplicaSet left out, another namespace's and a secret's same name not counted, the
+bounds (pod manifests read per namespace, users and ways listed), a pod file that is a link out of the gather.
 
 The route: 400 without a name, 404 for an unknown one, the shared directory containment, masked by default, the
 values only with "reveal": true; the tab is registered under Workloads.
@@ -35,7 +39,7 @@ REPO = os.path.abspath(os.path.join(HERE, ".."))
 BACKEND = os.path.join(REPO, "backend")
 sys.path.insert(0, BACKEND)
 
-from parsers.mustgather import audit_bodies, configmap, statefulset, workloads  # noqa: E402
+from parsers.mustgather import _objects, audit_bodies, configmap, statefulset, workloads  # noqa: E402
 
 FAILED = 0
 
@@ -115,6 +119,17 @@ ca = rows["payments-demo/kube-root-ca.crt"]
 check("a CA bundle (ca.crt) is shown: a certificate under a key that is not credential-like is not masked", ca["raw"]["data"]["ca.crt"].startswith("-----BEGIN CERTIFICATE-----") and ca["_detail"]["masked"] == 0 and ca["_detail"]["owners"] == [])
 one = rows["kube-system/cluster-config-v1"]
 check("the one-object file's record: the install-config, multi-line", one["_detail"]["keys"][0]["key"] == "install-config" and "networkType: OVNKubernetes" in one["raw"]["data"]["install-config"] and one["_detail"]["keys"][0]["lines"] > 10)
+
+# ---------------------------------------------------------------- Used by (the page's own data)
+API_POD = "payments-api-5f6d7c8b9-uvwxy"
+check("Used by: the deployment whose pod template reads the config map, then the pod, each with how (projected volume, envFrom, volume, env key); the namespace the links use",
+      d["used_by"] == {"namespace": "payments-demo", "total": 2, "pods_unread": 0, "items": [
+          {"kind": "Deployment", "name": "payments-api", "uses": ["projected volume settings", "envFrom (api)"]},
+          {"kind": "Pod", "name": API_POD, "uses": ["volume config", "env LOG_LEVEL (api): key LOG_LEVEL"]}]}, d["used_by"])
+check("Used by: the CA bundle by the pod whose service account volume projects it; a config map nothing reads has an empty list",
+      ca["_detail"]["used_by"]["items"] == [{"kind": "Pod", "name": API_POD, "uses": ["projected volume kube-api-access-x1y2z"]}]
+      and one["_detail"]["used_by"] == {"namespace": "kube-system", "items": [], "total": 0, "pods_unread": 0}, (ca["_detail"]["used_by"], one["_detail"]["used_by"]))
+check("Used by names only: no value of the config map and nothing of the pod but its name is in it", PASSWORD not in json.dumps(d["used_by"]) and "image" not in json.dumps(d["used_by"]))
 
 # ---------------------------------------------------------------- the route's record: masked, revealed
 m = configmap.detail_of(GATHER, "payments-demo", "payments-config")
@@ -256,6 +271,76 @@ d5 = configmap.parse(G5)
 check("a gather without config maps: no records, one INFO finding that says where the parser looked (never a GOOD without data)",
       d5["configmaps"] == [] and d5["total"] == 0 and [x["severity"] for x in configmap.findings(G5)] == ["info"] and "namespaces/*/core/configmaps.yaml" in configmap.findings(G5)[0]["detail"])
 check("a path that is not a gather at all gives an empty list, never an error", configmap.parse(os.path.join(WORK, "no-such-directory"))["configmaps"] == [])
+
+# ---------------------------------------------------------------- Used by: every way, every kind, the bounds
+def pod_yaml(name, ns, spec):
+    return f"apiVersion: v1\nkind: Pod\nmetadata:\n  name: {name}\n  namespace: {ns}\nspec:\n{spec}"
+
+
+def workload(kind, name, ns, spec, replicas=1):
+    return f"apiVersion: apps/v1\nkind: {kind}\nmetadata:\n  name: {name}\n  namespace: {ns}\nspec:\n  replicas: {replicas}\n  template:\n    spec:\n" + "".join("      " + line + "\n" for line in spec.splitlines())
+
+
+def workload_list(kind, *items):
+    return f"apiVersion: apps/v1\nkind: {kind}List\nitems:\n" + "".join("- " + it.replace("\n", "\n  ").rstrip(" ") for it in items)
+
+
+def users_of(result, name, ns="shop-demo"):
+    return [x for x in result["configmaps"] if x["namespace"] == ns and x["name"] == name][0]["_detail"]["used_by"]
+
+
+ENV_FROM = "  containers:\n  - name: web\n    envFrom:\n    - configMapRef:\n        name: {name}\n"
+G6 = gather("used-by")
+put(G6, "namespaces/shop-demo/core/configmaps.yaml", cm_list(cm("shop-settings", "shop-demo"), cm("shop-routes", "shop-demo"), cm("unused", "shop-demo"), cm("many", "shop-demo")))
+put(G6, "namespaces/other-demo/core/configmaps.yaml", cm_list(cm("shop-settings", "other-demo")))
+# web-0 reads shop-settings every way a pod spec can, in an init container too, and a secret of the same name
+put(G6, "namespaces/shop-demo/pods/web-0/web-0.yaml", pod_yaml("web-0", "shop-demo",
+    "  volumes:\n  - name: conf\n    configMap:\n      name: shop-settings\n  - name: v\n    projected:\n      sources:\n      - serviceAccountToken:\n          path: token\n      - configMap:\n          name: shop-settings\n"
+    "  - name: creds\n    secret:\n      secretName: shop-routes\n"
+    "  initContainers:\n  - name: setup\n    env:\n    - name: MODE\n      valueFrom:\n        configMapKeyRef:\n          name: shop-settings\n          key: mode\n"
+    "  containers:\n  - name: web\n    envFrom:\n    - configMapRef:\n        name: shop-settings\n    - secretRef:\n        name: shop-routes\n"
+    "    env:\n    - name: PLAIN\n      value: shop-settings\n    - name: ROUTE\n      valueFrom:\n        configMapKeyRef:\n          name: shop-routes\n          key: upstream\n"))
+put(G6, "namespaces/shop-demo/pods/idle-0/idle-0.yaml", pod_yaml("idle-0", "shop-demo", "  containers:\n  - name: idle\n"))
+put(G6, "namespaces/shop-demo/pods/broken-0/broken-0.yaml", "spec:\n  volumes: [unclosed\n")
+put(OUTSIDE, "linked.yaml", pod_yaml("linked-0", "shop-demo", ENV_FROM.format(name="shop-settings")))
+os.makedirs(os.path.join(G6, "namespaces", "shop-demo", "pods", "linked-0"))
+os.symlink(os.path.join(OUTSIDE, "linked.yaml"), os.path.join(G6, "namespaces", "shop-demo", "pods", "linked-0", "linked-0.yaml"))
+put(G6, "namespaces/other-demo/pods/web-9/web-9.yaml", pod_yaml("web-9", "other-demo", ENV_FROM.format(name="shop-settings")))
+for kind, plural in (("Deployment", "deployments"), ("StatefulSet", "statefulsets"), ("DaemonSet", "daemonsets")):
+    put(G6, f"namespaces/shop-demo/apps/{plural}.yaml", workload_list(kind, workload(kind, "shop-" + plural[:-1], "shop-demo", ENV_FROM.format(name="shop-settings")), workload(kind, "plain-" + plural[:-1], "shop-demo", "  containers:\n  - name: c\n")))
+put(G6, "namespaces/shop-demo/apps/replicasets.yaml", workload_list("ReplicaSet", workload("ReplicaSet", "shop-deployment-new", "shop-demo", ENV_FROM.format(name="shop-settings")),
+                                                                    workload("ReplicaSet", "shop-deployment-old", "shop-demo", ENV_FROM.format(name="shop-settings"), replicas=0)))
+# "many": one pod that reads 15 keys of it, and seven pods that read it once each
+put(G6, "namespaces/shop-demo/pods/keys-0/keys-0.yaml", pod_yaml("keys-0", "shop-demo", "  containers:\n  - name: c\n    env:\n" + "".join(f"    - name: K{i}\n      valueFrom:\n        configMapKeyRef:\n          name: many\n          key: k{i}\n" for i in range(15))))
+for i in range(7):
+    put(G6, f"namespaces/shop-demo/pods/many-{i}/many-{i}.yaml", pod_yaml(f"many-{i}", "shop-demo", ENV_FROM.format(name="many")))
+d6 = configmap.parse(G6)
+u6 = users_of(d6, "shop-settings")
+check("Used by: the workloads first (Deployment, StatefulSet, DaemonSet, ReplicaSet), then the pods; a workload that does not read it is not listed, a ReplicaSet scaled to zero (an old revision) neither",
+      [(x["kind"], x["name"]) for x in u6["items"]] == [("Deployment", "shop-deployment"), ("StatefulSet", "shop-statefulset"), ("DaemonSet", "shop-daemonset"), ("ReplicaSet", "shop-deployment-new"), ("Pod", "web-0")]
+      and u6["total"] == 5 and u6["items"][0]["uses"] == ["envFrom (web)"], u6)
+check("Used by: every way a pod spec reads a config map, in the spec's order - a volume, a projected volume, an init container's env key, envFrom; a plain value that is its name and a secret of its name are not uses",
+      u6["items"][-1]["uses"] == ["volume conf", "projected volume v", "env MODE (setup): key mode", "envFrom (web)"], u6["items"][-1])
+check("Used by is per namespace and per kind: the same name in another namespace has its own pod; a config map read through one env key; one nothing reads",
+      users_of(d6, "shop-settings", "other-demo")["items"] == [{"kind": "Pod", "name": "web-9", "uses": ["envFrom (web)"]}]
+      and users_of(d6, "shop-routes")["items"] == [{"kind": "Pod", "name": "web-0", "uses": ["env ROUTE (web): key upstream"]}] and users_of(d6, "unused")["total"] == 0, users_of(d6, "shop-routes"))
+check("Used by: a pod file that is a link out of the gather is not read, a broken one is skipped (the Pods page names it), the rest still lists",
+      "linked-0" not in json.dumps(d6) and "broken-0" not in json.dumps([x["_detail"]["used_by"] for x in d6["configmaps"]]) and not d6["_unreadable"])
+many = users_of(d6, "many")
+check("Used by: the ways one user reads it are listed up to USES_MAX, the rest counted", many["items"][0]["name"] == "keys-0" and len(many["items"][0]["uses"]) == _objects.USES_MAX + 1 and many["items"][0]["uses"][-1] == "… 3 more", many["items"][0])
+ns6 = _objects.namespace_users(os.path.realpath(G6), "shop-demo")
+check("the reference finding is shared with the secrets: the same pass names who reads a secret (a volume, envFrom), under its own kind",
+      ns6["users"].get(("secret", "shop-routes")) == [{"kind": "Pod", "name": "web-0", "uses": ["volume creds", "envFrom (web)"]}] and ns6["pods_unread"] == 0, ns6["users"].get(("secret", "shop-routes")))
+old_bounds = (_objects.PODS_SCANNED_MAX, _objects.USERS_MAX)
+_objects.PODS_SCANNED_MAX, _objects.USERS_MAX = 6, 2
+try:
+    b6 = configmap.parse(G6)
+finally:
+    _objects.PODS_SCANNED_MAX, _objects.USERS_MAX = old_bounds
+bm = users_of(b6, "many")
+check("the bounds: at most PODS_SCANNED_MAX pod manifests of a namespace are read (by name; the rest counted), at most USERS_MAX users listed (the total says the rest)",
+      [x["name"] for x in bm["items"]] == ["keys-0", "many-0"] and bm["total"] == 3 and bm["pods_unread"] == 6 and users_of(b6, "shop-settings")["total"] == 4, bm)
+check("the route's record (Reveal, whole values) is the values only: Used by stays in the page's own record", "used_by" not in configmap.detail_of(G6, "shop-demo", "shop-settings")["_detail"])
 
 # ---------------------------------------------------------------- the registry and the route
 from flask import Flask  # noqa: E402

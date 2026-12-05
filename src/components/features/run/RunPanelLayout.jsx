@@ -7,6 +7,7 @@ import { focusTerminal, useTerminals } from '../../../utils/runTerminals';
 import { fsPathOf, isFsId } from '../../../storage/fsLibrary';
 import RunPanel from './RunPanel';
 import RunBlockConfirm from './RunBlockConfirm';
+import RunFolderTrustConfirm from './RunFolderTrustConfirm';
 
 /**
  * A page's content with the Run panel under it: the bottom panel of the CONTENT COLUMN, as an IDE has it.
@@ -24,7 +25,8 @@ import RunBlockConfirm from './RunBlockConfirm';
  * (VerticalResizableDivider): dragged at their boundary, the split kept per device; closed, the panel has no
  * height and the content has all of it.
  *
- * Desktop only: a browser has no bridge to run anything, so the children are rendered as they are. The phone
+ * Where there is a host to run on (src/transport/hostBridge.js): the desktop app, or a browser on a self-hosted
+ * server whose administrator enabled it. Anywhere else the children are rendered as they are. The phone
  * layout hides the panel. Zen mode keeps it: the same panel in the same place - above the status bar, in the
  * content column zen leaves - with the same open state and height, so code is run from zen (Run file, a code
  * block, a terminal) with its output in view, and a run started on either side of zen is there on the other.
@@ -82,6 +84,8 @@ export default function RunPanelLayout({ children, documentId = null }) {
       />
       {/* the question before a document's code block is run (src/utils/runBlocks.js): one per window */}
       <RunBlockConfirm />
+      {/* the folder's question on a server (the desktop app asks it natively): src/utils/runFolderTrust.js */}
+      <RunFolderTrustConfirm />
     </div>
   );
 }

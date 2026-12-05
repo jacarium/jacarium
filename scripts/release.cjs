@@ -208,6 +208,7 @@ async function prepare(args) {
   fs.writeFileSync(changelogFile, changelogMd);
   updateMetainfo(repo, version);
   updateCoprSpec(repo, version);
+  updateServerCommand(repo, version);
   writeVex(repo, version);
   log(`Prepared ${version}. Review src/whats-new/versions/v${version}.js (edit freely), then finish with: npm run release:tag`);
 
@@ -255,6 +256,19 @@ function updateMetainfo(repo, version) {
  * the release so a build by hand gets the same (tests/app-version-
  * consistency.test.mjs checks the fallback agrees with package.json).
  */
+/**
+ * deploy/jacarium-server, the self-hosted server's command, is a release file: it carries the version whose image
+ * `install` and `update` run (JACARIUM_SERVER_VERSION). The release workflow refuses a file that names another.
+ */
+function updateServerCommand(repo, version) {
+  const file = path.join(repo, 'deploy', 'jacarium-server');
+  if (!fs.existsSync(file)) return false;
+  const src = fs.readFileSync(file, 'utf8');
+  const out = src.replace(/^JACARIUM_SERVER_VERSION="[^"]*"$/m, `JACARIUM_SERVER_VERSION="${version}"`);
+  if (out !== src) fs.writeFileSync(file, out);
+  return out !== src;
+}
+
 function updateCoprSpec(repo, version) {
   const file = path.join(repo, 'packaging', 'copr', 'jacarium.spec');
   if (!fs.existsSync(file)) return false;

@@ -2111,3 +2111,130 @@ dependencies; `npm install --package-lock-only` leaves the lock as written). @co
 inserted by the browser at the end of a large file leaves every other character alone" - it fails on 6.44.2
 and passes on 6.43.15. A later @codemirror/view is taken when that check passes with it (and the pin goes back
 to a range then).
+
+
+## 2026-12-05 - tar: one more advisory (GHSA-9239-v992-p74f), decided like the eighteen; nothing to install
+
+One more of node-tar's advisories of 2026-11-28 reached the reviewed advisory database on 2026-12-05 (00:16 UTC),
+and tests/npm-audit-clean.test.mjs fails on it: tar 7.5.24, dev only, package-lock.json (`npm audit` high;
+`--omit=dev` 0), through electron-builder > app-builder-lib and node-gyp.
+
+**No fix to take.** Fixed in tar 8.0.0 alone; 7.5.24 is the last 7.x, and app-builder-lib 26.18.0 and node-gyp
+still ask for `^7.5` - the reasons of the 2026-12-01 and 2026-12-02 entries stand. So this is a decision, under
+the maintainer's standing decision of 2026-12-02 for dev-only tar findings, approved for 4.6.1.
+
+| id | code path | precondition | reachable? | decision |
+|---|---|---|---|---|
+| GHSA-9239-v992-p74f (CVE-2026-140229) | the parser's decompression-ratio check runs on the decompressor's `data` event, after zlib has inflated the chunk (zstd is sniffed from the magic bytes, brotli by option), and input after the end-of-archive marker is buffered without being drained | a crafted compressed archive (65 kB of zstd is enough for 2 GiB), or a producer that keeps writing after the end marker | no: the extract() that runs here reads electron-builder's toolset archives, sha256 pinned and checked before extraction | not_affected, cannot be controlled by adversary |
+
+It sits on the path the build does use - app-builder-lib's `tar.extract({ file, cwd, strip: 1 })` - so, as with
+GHSA-9hmx-4f52-v64x, what keeps it out is only where the archives come from; that is what `tarProvenanceGuard`
+checks on every run, and nothing this one needs is outside it: no guard change.
+
+**The documents.** vex/decisions.yaml: the decision (`pkg:npm/tar@7.5.24`, releases from 4.6.0 - the version
+package.json carries - `decided_on: 2026-12-05`). vex/jacarium-4.6.0.openvex.json is regenerated with its own
+timestamp (80 -> 81 statements) so that it equals a fresh generation; the copy attached to the v4.6.0 release
+is the one of the release. osv-scanner.toml is regenerated: 21 entries (tar's twenty, minimatch's one).
+
+**Checked.** tests/npm-audit-clean.test.mjs excepts nineteen high findings for tar now, each printed, the guard
+passing; tests/vex.test.py's drift test holds the file and the decisions together. The pinned osv-scanner was
+not run on this machine.
+
+
+## 2026-12-05 - minimatch 11.0.10 through the security lane (GHSA-3924-r96c-gp9w, low)
+
+**minimatch 11.0.8 -> 11.0.10** (dev only: ESLint, @eslint/config-array, electron-builder's app-builder-lib;
+`npm ls minimatch --omit=dev` is empty). GHSA-3924-r96c-gp9w (CVE-2026-141514, low; reviewed 2026-12-04): a
+`__proto__` key in the options given to `minimatch()` poisons the shared matcher cache; 11.0.6 - 11.0.9, fixed
+in 11.0.10. Published 2026-11-30 19:39 UTC - 4.3 days old at the check, so this is the security lane (two days),
+approved by the maintainer for 4.6.1. Nothing here builds minimatch options from untrusted JSON; the update is
+taken because it exists, not because the finding was reachable.
+
+**Checked** (`scripts/urgent-dep-update.cjs minimatch@11.0.10 --reason GHSA-3924-r96c-gp9w --dry-run --diff`):
+the same publisher as 11.0.8 (GitHub Actions, trusted publishing, approver isaacs); one registry signature;
+SLSA provenance for `https://github.com/isaacs/minimatch`, `refs/tags/v11.0.10`, commit
+`07a8e3dd983528cea7f9d7b47757f0e0edd17bc6`, `.github/workflows/release.yml`, a GitHub-hosted runner, its subject
+digest equal to the tarball's sha512 in the lock. Against 11.0.8: 8 files changed, none added or removed -
+`dist/{commonjs,esm}/index.js` (the options copy has no prototype, the no-options call takes the same cache
+key path, a `{lo..hi}` range inside a repeating or negated extglob is brace-expanded instead of matched as one
+range; coverage comments), their maps, README.md and package.json (the test runner; the same two dependencies,
+the same `engines`, no install script). No red flag.
+
+**The change.** The override moves by its exact value: `"minimatch@>=9.0.0": "11.0.10"`. The script itself was
+not used for the install: it writes a blanket `"minimatch"` override, which also replaced the 3.1.5 and 5.1.9
+copies glob 7, dir-compare and filelist read (reverted). Instead: the override edited, then
+`npm install --min-release-age=0`; the lock differs in the one `node_modules/minimatch` entry (version, URL,
+integrity) and nothing else, and `.npmrc` still says `min-release-age=7`. tests/npm-audit-clean.test.mjs
+asserts 11.0.10. No VEX statement: the advisory no longer matches the lock.
+
+
+## 2026-12-05 - glob 7.2.3 (GHSA-c6wh-w8c3-cv3g, moderate): a decision, nothing to install
+
+GHSA-c6wh-w8c3-cv3g (CVE-2026-144291, moderate; reviewed 2026-12-04) names every glob up to 14.0.5 and is fixed
+in 14.0.6 alone. The lock holds one copy, glob 7.2.3, dev only (`npm ls glob --omit=dev` is empty):
+electron-builder > app-builder-lib > @electron/asar 3.4.1, and electron-builder-squirrel-windows >
+electron-winstaller 5.4.0 > temp 0.9.4 > rimraf 2.6.3. Both ask for glob 7; there is no fixed 7.x. A moderate
+in the dev tree does not fail the audit gate (it is listed); OSV-Scanner reads the lock and reports it, so it
+gets a decision, as minimatch's GHSA-g3hv-75wg-m249 did. No code guard: the gate asks for one for a high or
+critical finding only.
+
+**The finding.** With the `ignore` option, glob 9 and later paste the resolved `root` / `cwd` into an absolute
+ignore pattern and parse the result as a glob again; braces in that path are expanded and the rule no longer
+matches the real path. It needs an absolute ignore pattern and a root or working directory with braces.
+
+**Read in node_modules.** rimraf 2.6.3 calls glob with `{ nosort: true, silent: true }` unless its caller gives
+glob options, and temp gives none (`{ maxBusyTries: 6 }`). @electron/asar's `crawl()` passes `globOptions` to
+glob, but only `createPackage()` / `createPackageWithOptions()` reach it; app-builder-lib 26.18.0 uses
+`createPackageFromStreams()` (out/asar/asarUtil.js), which does not crawl. So nothing passes `ignore`. glob
+7.2.3's own code (common.js, `ignoreMap`) compiles an ignore pattern as it is given - there is no `slashRoot`;
+the advisory's author tested 14.0.4 and says earlier versions were not checked.
+
+**The documents.** vex/decisions.yaml: not_affected, `vulnerable_code_not_in_execute_path`,
+`pkg:npm/glob@7.2.3`, releases from 4.6.0. vex/jacarium-4.6.0.openvex.json regenerated (81 -> 82 statements),
+osv-scanner.toml regenerated (22 entries). The decision is bound to the version: another glob in the lock
+drops the entry and the scanner reports again.
+
+
+
+## 2026-12-05 - the Dependabot round for 4.6.1: mermaid, eslint, and four majors (@vitejs/plugin-react 6, lucide-react 1, he 2, js-yaml 5); chart.js still waits
+
+No advisory names any of these; they are ordinary updates, each past the seven days, taken one commit each.
+`.npmrc` still says `min-release-age=7`, `npm ci` installs the lock cleanly, and `npm audit signatures` passes
+(167 packages with verified attestations). `@codemirror/view` stays pinned at 6.43.15, and the Dependabot
+ignore for 6.44.0 - 6.44.2 stays as it is. Node, Electron and the base image are untouched.
+
+- **mermaid 12.3.0 -> 12.4.0** and **eslint 10.15.0 -> 10.16.0** (with @eslint/config-array 0.23.7). `@eslint/js`
+  stays at 9.39.5, the newest its range allows; 10.0.1 is a major of its own and was not asked for.
+- **@vitejs/plugin-react 5.2.0 -> 6.3.0** (#62). vite.config.js calls `react()` without options, which is
+  unchanged; Babel leaves the dev tree with it.
+- **lucide-react 0.577.0 -> 1.82.0** (#63). 1.x removed the brand icons; the app used two (Trello, Github),
+  now kept in src/components/ui/icons.js with 0.577.0's own path data, so their markup is byte-identical. Of
+  the 252 icons the app imports, 172 render identical markup, 56 differ in the class list alone, and 22 were
+  redrawn upstream (among them Calendar, Trash, Key, Zap, Brain, Bold, CircleHelp). None renders blank.
+  src/utils/runBlockButton.js reads the icon nodes from `lucide-react/icons/*` (`__iconData`).
+- **he 1.2.0 -> 2.0.0** (#65). Published by trusted publishing with SLSA provenance for the upstream repository
+  at refs/tags/v2.0.0, the subject digest equal to the lock's integrity. An ECMAScript module with named
+  exports alone: the HTML Entities tool imports `{ decode, encode }`. Compared with 1.2.0 over 34,828 inputs,
+  `encode()` and `decode()` with the default options return the same string for every one.
+  tests/html-entities-tool.test.mjs.
+- **js-yaml 4.3.2 -> 5.5.0** (#64). No npm provenance (4.3.2 had none either; the same publisher). Checked by
+  hand instead: the tag 5.5.0 is the commit the registry record names, the 42 sources embedded in each of the
+  four source maps are byte-identical to `src/` at that commit, bin / LICENSE / README / package.json are
+  identical, there is no install script, and the bundles reach for no fs, network, child_process, eval or
+  process.env. The bundles themselves were not rebuilt from source, and the tag's commit is not signed.
+  js-yaml 5 is a new implementation: no default export, `load()` reads the YAML 1.2 core schema alone, an
+  empty stream and a complex key throw, `!!set` is a Set, the browser build moved to
+  `dist/browser/js-yaml.umd.min.js`, and the dumper's `noCompatMode` is gone. src/utils/yamlText.js gives the
+  two converter tools a schema that reads what 4 read; the Diagnostics frame's one `dump()` call names the
+  core schema with the timestamp and merge tags in place of `noCompatMode`. Compared with 4.3.2 over 516 texts
+  and 1113 values: reading is the same except where 4 was wrong (a year below 100, an impossible date rolled
+  forward, a lone `!` tag, `!!null ""`). **Writing is the same values in js-yaml 5's text**: a string that
+  starts with `-`, `?` or `:` and is safe plain is no longer quoted (`- --port=8080`, not `- '--port=8080'`),
+  a long string without a space is written on its line instead of under `>-` (the tool), `1e+21` is
+  `1.e+21`, a whitespace-only string is double-quoted. Everything written reads back to the value it came
+  from. tests/yaml-text.test.mjs; its expectations pass unchanged against 4.3.2. electron-builder keeps its
+  own js-yaml 4.3.2 in the dev tree.
+- **chart.js 4.6.2** (#61): still held at 4.6.1. `https://registry.npmjs.org/-/npm/v1/attestations/chart.js@4.6.2`
+  answered 404 again on 2026-12-05 while the registry record names an attestation (4.6.1's answers 200), and
+  with 4.6.2 installed `npm audit signatures` fails. Nothing ignores it in dependabot.yml; the pull request
+  stays open until the attestation can be fetched.

@@ -1,9 +1,149 @@
 # Self-hosting
 
-Running Jacarium in a browser from a container, and deploying it to another
-machine such as a Raspberry Pi (the home server).
+Running Jacarium in a browser from a container on your own server, such as a
+Raspberry Pi (the home server): with the `jacarium-server` command, by hand,
+or deployed from another machine.
+
+## Quick start: `jacarium-server`
+
+From 4.7.0 a server is set up and looked after with one command, run on the
+server itself (Linux; rootless podman - preferred - or Docker). Three steps:
+
+**1. Get the command and check it.** It is one file of every release, listed
+in the release's signed `SHA256SUMS.txt`. Nothing is piped into a shell:
+
+```bash
+V=4.7.0
+curl -fsSLO https://github.com/jacarium/jacarium/releases/download/v$V/jacarium-server
+curl -fsSLO https://github.com/jacarium/jacarium/releases/download/v$V/SHA256SUMS.txt
+sha256sum --check --ignore-missing SHA256SUMS.txt      # must say:  jacarium-server: OK
+mkdir -p ~/.local/bin && install -m 755 jacarium-server ~/.local/bin/
+```
+
+(`gh attestation verify jacarium-server --repo jacarium/jacarium` checks the
+same file against the build that made it. If `~/.local/bin` is not on your
+`PATH`, call it as `~/.local/bin/jacarium-server`.)
+
+**2. Install.**
+
+```bash
+jacarium-server install
+```
+
+It asks for the address the server is reached at, an optional DNS name, the
+port, and whether to turn on [Files and running code](#files-and-running-code)
+(off unless you say so). Then it pulls the release's image, checks its
+signature when `cosign` is installed (and says so when it is not), starts it
+so that it survives a reboot, and prints the address and the one-time setup
+code. Without questions: `jacarium-server install --yes --address 192.168.1.20
+--name jacarium.lan --port 8443 --files off`.
+
+**3. Open the address**, enter the setup code, and create the administrator
+account.
+
+The same in two lines, by hand and without the command: the `podman run` and
+`docker run` examples in the next section. Both ways stay supported, and one
+can become the other (see "Already running Jacarium? Adopt it").
+
+### What the command does afterwards
+
+| | |
+|---|---|
+| `jacarium-server status` | what runs, where, the release and whether its signature was verified |
+| `jacarium-server logs [runner]` | follow the log |
+| `jacarium-server update [--version X]` | pull, verify, back up, swap, health-check; back to the previous version by itself when the new one does not start |
+| `jacarium-server rollback` | back to the version before the last update (the data is not rolled back: `restore` does that) |
+| `jacarium-server backup [--to dir]` | the data and the users' files in one file (default `~/jacarium-backups`); the app is stopped for the moment it takes |
+| `jacarium-server restore <file>` | put a backup back; what is there is set aside as another backup first |
+| `jacarium-server files on\|off` | [Files and running code](#files-and-running-code); `--network off` runs the runner without a network |
+| `jacarium-server files import --user <name> <dir> [--to folder] [--force]` | copy a directory into one user's Files: unpacked in the runner as that user, no symbolic links, a size limit (`--max-size <MB>`, default 2048), nothing overwritten without `--force` |
+| `jacarium-server files export --user <name> <dir> [--from folder] [--force] [--include-secrets]` | the reverse: copy one user's Files (or one folder of them) into a directory of this machine, as ordinary files of the account that runs the command (no `podman unshare`, no sudo). The app and the runner keep running. The folders and the modification times are kept, `.git` comes along; left out, and named in the output: `.ssh`, `.git-credentials`, `.home`, `.netrc` and `.gnupg` (unless `--include-secrets`), every link that points outside the user's Files, at a folder or at nothing (a link to a file inside is exported as a copy of that file), and whatever is neither a file nor a folder. Nothing in `<dir>` is overwritten without `--force`; a missing `<dir>` is made. Only the Files: documents are exported from the app itself |
+| `jacarium-server users list` | accounts, roles, state |
+| `jacarium-server users reset-password <name> [--make-admin] [--revoke-devices]` | a one-time temporary password |
+| `jacarium-server users disable\|enable <name>`, `users delete <name> [--yes]` | as Settings > Users: the same rules (never the last administrator), the same audit trail; a deleted user's Files folder is kept as `.deleted-<id>-<time>` |
+| `jacarium-server doctor` | checks the engine, lingering, the port, the certificate, the runner, uid collisions, SELinux, rootful Docker - and says how to fix what is wrong |
+| `jacarium-server adopt` | take over a Jacarium that already runs here (below) |
+| `jacarium-server uninstall [--purge]` | remove it; the data and the users' files stay unless `--purge` |
+
+Every command takes `--instance <name>` for a second, separate installation
+on the same machine (its own port, data and files). `users disable`,
+`delete` and `reset-password` also stop what that account runs on the server
+(Files and running code); when the runner cannot be reached the command still
+does its work and says `NOT DONE` with what was left. With the app container
+stopped, the `users` commands work on its data directly.
+
+The image is used by its digest: `update` pulls `quay.io/zerodayz/jacarium:<version>`,
+asks cosign whether that digest was built by the release workflow of that
+version, refuses an image that was not, and keeps the digest
+(`~/.config/jacarium/deploy/<name>.release`). Without cosign the image is
+used and the command says the signature was not checked.
+
+### Already running Jacarium? Adopt it
+
+`jacarium-server` is not required: a server set up before 4.7 keeps working,
+and updating it the way you did keeps working. To have the command look
+after it, adopt it - `jacarium-server doctor` shows what is on the machine
+and what can be done with it, and `jacarium-server install` refuses to put a
+second copy beside an existing one (never two on one data directory or one
+port).
+
+```bash
+jacarium-server doctor      # what is here
+jacarium-server adopt       # take the existing container over (--container <name> when there are several)
+jacarium-server adopt --finish   # later: remove the old container that was kept
+```
+
+What `adopt` does with a container that was started by hand (the `podman run`
+/ `docker run` of the next section, whatever its name, port or data path - it
+is found by the image):
+
+1. reads what it was started with: image, published ports and address,
+   environment (`TLS_SAN` and the rest), the `/data` mount with its options,
+   restart policy, network;
+2. makes a backup (`~/jacarium-backups`);
+3. stops it, keeps it under `<name>-pre-adopt`, and starts a new container
+   with the same arguments on the **same data** - so the address, the
+   accounts and the certificate the browsers already trust are the same;
+4. waits for it to be healthy. If it is not, the new container is removed and
+   yours is put back and started: nothing was deleted;
+5. keeps the old container, stopped, until you run `jacarium-server adopt
+   --finish`. There is no timer: it stays until you remove it.
+
+From then on `update`, `backup`, `files on` and the rest work as on a fresh
+installation.
+
+| how it was set up | what happens |
+|---|---|
+| `podman run` / `docker run` by hand (Get started), any name, port or data path | `adopt` takes it over |
+| `deploy/deploy-to-host.sh`, podman or Docker, named instances too | managed already - the command and the script share one configuration; nothing to adopt (`jacarium-server status --instance <name>`) |
+| a 3.1 server with the separate central container | the next `update` (or deploy) moves it into the one container, as before |
+| `docker compose` / `podman-compose` | not taken over: the compose file stays its definition. `jacarium-server adopt --container <name> --external` registers it as *managed externally* |
+| your own systemd unit or Quadlet file | the same: *managed externally* |
+
+*Managed externally* means: `status`, `backup`, `restore`, `users` and
+`doctor` work; `update` pulls and verifies the new image and prints the line
+to put into your compose file or unit; the container is never recreated by
+the command, and `files on` points you at the unit and compose file in
+"Files and running code".
+
+### Trying a version before its release
+
+Before a release exists there is no image to pull. `install` and `update`
+then take an image you built: `--image-archive <file>` (from `podman save` or
+`docker save`, gzipped or not) or `--image <local image>`. It is used as it
+is - not pulled, no signature - and the command says `UNSIGNED LOCAL IMAGE`,
+in `status` too. `deploy/deploy-to-host.sh <user>@<host> --archive-only`
+builds the image for the host's architecture, puts it there as
+`~/jacarium-<tag>-<arch>.tar.gz` with the command, and prints the install
+line; plain `deploy-to-host.sh` (below) still builds, sends and installs in
+one go, and what it installs is managed by `jacarium-server` on the host too.
 
 ## Quick start with the published image
+
+(The commands by hand. `jacarium-server install`, above, does the same and
+looks after updates and backups; a container started this way can be adopted
+later.)
+
 
 Each release is published as a container image for amd64 and arm64 at
 `quay.io/zerodayz/jacarium` - `:latest` and one tag per version, e.g.
@@ -728,6 +868,324 @@ Settings save cannot set a name that steers the process or its `task` /
 `PYTHON*`, `JACARIUM_*`, ...), and SSH connection reuse
 (ControlMaster) is off, since one process serves every user of the proxy.
 
+### Files and running code
+
+Files (a folder of files in the Documents sidebar), the Run panel, its
+terminals and the Run buttons on code blocks exist on a server too - **off
+unless the administrator turns them on**, and then for **every signed-in
+user** of the instance. Programs do not run in the app container. They run
+in a second container, the **runner**, which holds the users' files and
+nothing of the app.
+
+**This is remote code execution by design.** Whoever has an account can run
+any program in the runner, with a shell. The runner is not a sandbox and
+this document does not call it one: it is a separate container with fewer
+rights, and what follows says exactly what a user's program can and cannot
+reach. Turn the feature on only for people you would give a shell on that
+container.
+
+*What a user can reach.* Their own folder (`/files/<account id>`, their
+home directory there), the programs of the image (bash, sh, Python 3.14
+with pip, Node.js), a temporary directory of their own, and the runner's
+network: by default whatever the host can reach, your LAN and the services
+of the host included. *What a user cannot reach.* Other users' folders
+(each account's programs run under a Unix uid of their own, and each
+folder is mode 0700 and owned by that uid - the kernel refuses, not only
+the app), the socket and the secret the app talks to the runner with, and
+anything of the app: the runner has no access to the app's data volume, its
+database, its settings and API keys, its environment or its TLS keys. All
+users share the runner's processor, memory and disk limits; there are no
+per-user quotas (see "Limits").
+
+**Turning it on with `deploy-to-host.sh`.** On a machine deployed with
+`deploy/deploy-to-host.sh` (podman or Docker, sign-in on) one option does all
+of it:
+
+```bash
+deploy/deploy-to-host.sh pi@192.168.0.50 --files-run on    # off turns it off again
+```
+
+The choice is remembered per instance (`FILES_RUN` in
+`~/.config/jacarium/deploy-to-host.conf` on the target), so later deploys
+and updates keep it without the option. `on` installs the runner beside the
+console as its own unit, `jacarium-runner.service` (`jacarium-<instance>-runner`
+for a named instance) - the unit below with the image that was just
+deployed, never pulled - and gives the console the drop-in below; the
+runner is updated and restarted with every new image (which ends the users'
+running programs and terminals) and left alone when nothing changed.
+`status` shows it. `off` removes the runner, its unit, the drop-in and the
+socket's volume, and **keeps the users' files** (the volume
+`jacarium-files`, `jacarium-<instance>-files`); so does `uninstall`, and
+only `uninstall --purge` deletes them. The option is refused with
+`--auth-mode none`. A limit the target cannot enforce (often `cpu` under
+rootless podman; memory on a Raspberry Pi OS without `cgroup_enable=memory`)
+is left out, with a warning that says which. `--files-run-network off`
+starts the runner without a network (`on` gives it back); `status` and
+`logs` show the runner too. On a Docker target read the next part first.
+
+**git in the runner.** From 4.7.0 the image carries `git` (the `git-core`
+package: clone, commit, push, pull over https and ssh - no Perl, so no
+`git svn`, `git send-email` or `git add -p`). It is a command for the
+terminal of the Run panel; Jacarium itself has no git integration. Everyone
+uses it as their own user of the runner, and a user's home there is their
+folder (`/files/<id>`, on the Files volume), so each person's settings stay
+theirs and are there again in the next session and after an update:
+
+```bash
+git config --global user.name "Your Name"          # written to ~/.gitconfig, in your folder
+git config --global user.email you@example.com
+git clone https://example.com/team/project.git
+ssh-keygen -t ed25519                              # ~/.ssh/id_ed25519, readable by you alone
+git clone git@example.com:team/project.git         # asks about the host's key the first time
+```
+
+`~/.gitconfig`, `~/.ssh` (keys, `config`, `known_hosts`) and, with
+`git config --global credential.helper store`, `~/.git-credentials` belong
+to the user's uid alone, like the rest of the folder: another user cannot
+read them. The Files panel never lists or opens `.ssh` and
+`.git-credentials` (nor a repository's `.git`); the administrator of the
+server can read all of it, as every file on it - a key made here is a key
+kept on this server, so give it only the access the server should have.
+The first connection to a host asks in the terminal whether to trust its
+key, as ssh does everywhere. The image has no editor: write the message
+with `git commit -m "..."` (`less` is there for `git log` and `git diff`:
+`q` leaves it). With `--files-run-network off` there is nothing
+to clone from or push to.
+
+**Files and running code with Docker.** With Docker the runner is a second
+container started with `docker run --restart unless-stopped`, like the
+console: the same image, every capability dropped and the four below
+added, `no-new-privileges`, Docker's default seccomp profile, a read-only
+root with a tmpfs `/tmp` (and a read-only tmpfs over the image's `/data`),
+limits on processes, memory and CPU, the volume `jacarium-files` mounted in
+the runner only and the volume `jacarium-runner-socket` shared with the
+console. No port, no docker socket, none of the console's data. The console
+keeps running as `--user <uid>:0`; the runner's socket and its secret are
+the runner's root's, readable by group 0 and by nobody else, which is how
+the console - the only other process with that group - reaches them, and a
+user's program (its own uid and gid) does not.
+
+*Whose root the runner's root is* depends on the Docker daemon, and the
+deploy tells you which one you have:
+
+| Docker daemon | The runner's supervisor is | Users' programs run as | An escape from the runner container lands in |
+|---|---|---|---|
+| rootless Docker | your own account | your account's subordinate uids | your account |
+| `userns-remap` | an unprivileged uid of the host (`dockremap`'s range) | other uids of that range | that unprivileged uid |
+| **rootful, the default** | **the host's root**, with four capabilities | **the host's uids 20000 and up** | **root on the host** |
+
+Under rootful Docker the four capabilities, `no-new-privileges`, seccomp
+and the container's namespaces are what stands between a signed-in user
+and root on that machine; that is a thinner wall than a user namespace,
+and it is not a sandbox. The first deploy with
+`--files-run on` prints this as a warning, later deploys repeat it in one
+line, and `status` shows it. There is no warning with rootless Docker or
+`userns-remap`. If the machine is anything you would mind losing to one of
+your users, choose one of these instead:
+
+- *podman* (rootless) - what this project's examples use;
+- *rootless Docker* - Docker's own guide ("Rootless mode");
+- *`userns-remap`* - in `/etc/docker/daemon.json`:
+
+  ```json
+  { "userns-remap": "default" }
+  ```
+
+  and `sudo systemctl restart docker`. **Do not turn this on blindly on a
+  machine that already runs things.** With it Docker keeps images,
+  containers and volumes in a different directory
+  (`/var/lib/docker/<uid>.<gid>/`), so every existing container, image and
+  named volume disappears from view until the option is removed again -
+  Jacarium's image has to be deployed again, and a `jacarium-files` volume
+  made before is not the one in use afterwards. And the console's data
+  directory (`~/.config/jacarium/server/data`, a folder of yours mounted
+  into the container) is then reached by a remapped uid that does not own
+  it: the console cannot write its own data, certificates and accounts
+  until the folder is given to that uid. Changing owners there by hand is
+  easy to get wrong; this project's scripts do not do it for you. Plan it
+  as a migration: back up the data directory, turn the option on, deploy
+  again, and check the console before you rely on it.
+
+*The users' uids under rootful Docker* are the host's own numbers, so the
+deploy looks at the host first (`getent passwd`, `getent group`,
+`/etc/subuid`, `/etc/subgid`): with nothing between 20000 and 59999 the
+users get 20000 and up; otherwise a free block further up (it says which).
+The choice is written to the instance's config (`RUNNER_UID_BASE`) and
+never changes afterwards, because the folders belong to those uids;
+`--runner-uid-base <n>` chooses it yourself at the first deploy. The
+processes are inside the runner's namespaces - they cannot see or signal
+the host's processes - and their files are inside Docker's volume
+directory, which only root can enter.
+
+**Turning it on by hand** takes three things; with any one missing nothing
+runs anywhere, and the app says which.
+
+1. *The runner container.* Copy `deploy/jacarium-runner.container` next
+   to `jacarium.container`, with the same image digest. It mounts two
+   volumes: the Files volume (`Volume=jacarium-files:/files:Z`) and the
+   socket's volume.
+2. *The socket's volume in the app container*, and
+3. *the switch*, `JACARIUM_FILES_RUN=on` (accounts mode only; it does
+   nothing with `JACARIUM_AUTH_MODE=none`). Both go into
+   `jacarium.container`, or - podman 5 and later - into a drop-in beside it,
+   which a later rewrite of the unit leaves alone:
+
+```ini
+# ~/.config/containers/systemd/jacarium.container.d/files-run.conf
+[Container]
+Environment=JACARIUM_FILES_RUN=on
+Volume=jacarium-runner-socket:/run/jacarium-runner:z
+```
+
+```bash
+cp jacarium-runner.container ~/.config/containers/systemd/
+systemctl --user daemon-reload
+systemctl --user start jacarium-runner.service
+systemctl --user restart jacarium.service
+podman ps        # jacarium-runner: healthy
+```
+
+`deploy/compose.files-run.yaml` is the same pair for `podman compose`.
+The app container may run with `UserNS=keep-id:uid=1001,gid=0` (as
+`deploy-to-host.sh` starts it) or without; the runner must not. The
+runner's unit starts it with `--image-volume ignore`, so the image's
+`/data` volume (the app's data) gets no anonymous volume there: the runner
+has exactly two mounts.
+
+The Files volume is mounted into the **runner only**. The app container
+never sees the files: every listing, read, write and run goes through the
+runner, as the signed-in account. So the same path that the Files sidebar
+shows is the path a program runs at, and there is one place where access is
+decided. The app container **never gets the podman or docker socket** - it
+cannot create, stop or restart containers; systemd does that
+(`Restart=always`), and podman reports the runner's health.
+
+*A folder of the host instead of the named volume.* Replace the Files line
+with `Volume=%h/jacarium-files:/files:Z`. The folder must exist and belong
+to the account that runs podman (that account is the runner's root). Do
+not add `:U` and do not use `UserNS=keep-id` on the runner. The runner
+refuses to start, with the reason in `journalctl --user -u
+jacarium-runner`, when `/files` is not a mounted volume, is not its own,
+or cannot be written.
+
+*What is on the Files volume.*
+
+| Path                         | Contents                                                |
+|------------------------------|---------------------------------------------------------|
+| `<account id>/`              | one account's folder (mode 0700, owned by the account's uid); `.trash/` in it holds what the user deleted |
+| `.runner/uids.json`          | which uid belongs to which account (20000 and up; never reused) |
+| `.deleted-<account id>-<time>/` | the folder of an account an administrator deleted: kept, out of everybody's reach, until you remove it |
+
+A user's folder is created at their first use; adding or removing accounts
+needs no change to the containers. The folders are named by the account's
+id, not its name (Settings > Users shows the id). Under rootless podman the
+uids are in your account's subordinate range on the host, so the files
+look foreign there: back the volume up with `podman unshare tar -C
+"$(podman volume inspect jacarium-files -f '{{.Mountpoint}}')" -cf
+files.tar .` or as root, and restore the same way so the owners survive.
+Per-account answers (the folder was allowed, the code blocks allowed with
+"Always", the chosen interpreters) are in the app's data,
+`users/<id>/.jacarium/server-files.json`.
+
+*The questions users are asked* are the desktop app's: once per account
+before anything in their folder runs or a terminal opens; the first run of
+each code block, showing the code, the interpreter and the folder; and
+every time for a document somebody shared with them. The answers are kept
+on the server per account. Whose a document is, is **the server's
+decision, not the page's**: it looks the document up in the account's
+synced data and in the central server's share registry, so a page cannot
+skip the question by claiming a shared document as its own. A document the
+server has not received yet is asked about every time, and an "Always" only
+counts while the code is still in the document as the server has it.
+
+*Interpreters* are the ones the runner finds in its own image
+(`JACARIUM_RUN_PATH`, by default `/usr/local/bin:/usr/bin:/bin`); Settings >
+Interpreters lists them with a Rescan, and the runner runs nothing it did
+not find itself. A language the image does not have is shown as not
+available. Python packages are each user's own: `python3 -m venv ~/venv`
+(pip included), or `python3 -m ensurepip --user` once and then `python3 -m
+pip install --user <package>`; nothing can be installed for everybody at
+run time (the image is read-only), and there is no compiler.
+
+*The network.* On by default, because pip, git and curl need it - which
+also means users' programs can call your LAN and the host. `Network=none`
+in the runner's unit cuts it entirely (the socket still works).
+
+*Limits.* Per user: 4 programs and 4 terminals at once, 256 processes, 15
+minutes per program, capped output (`JACARIUM_RUN_MAX_RUNS`,
+`JACARIUM_RUN_MAX_TERMINALS`, `JACARIUM_RUN_MAX_PROCESSES`,
+`JACARIUM_RUN_TIMEOUT` in the runner's unit); files up to 16 MB in the
+editor. For everybody together: the unit's `--pids-limit`, `--memory` and
+`--cpus`. Disk: no quota - put the Files folder on a filesystem of its own
+if one user must not be able to fill the disk for all.
+
+*The runner's indicator.* The Run panel shows each user their own session
+in the runner - Running, Stopped or Unavailable - with Start, Stop and
+Restart. Stop ends every program and terminal of that user and nobody
+else's. Administrators see the runner's version, uptime and number
+of sessions in Settings > Interpreters, read-only. Restarting the runner
+itself is done on the server: `systemctl --user restart jacarium-runner`.
+
+*Closing the browser ends nothing that is running.* A user's programs and
+terminals belong to their session in the runner, not to a tab:
+
+| What                                   | How long it lives                                                    |
+|----------------------------------------|----------------------------------------------------------------------|
+| a program (Run)                        | until it ends, at most 15 minutes (`JACARIUM_RUN_TIMEOUT`) - watched or not; its output is kept |
+| a terminal, a tab connected            | until the user closes it                                             |
+| a terminal, no tab connected           | as long as something happens in it; closed after 1 hour without any output or input (`JACARIUM_RUN_TERMINAL_IDLE`, seconds) |
+| a session with nothing running         | ends after 15 minutes (`JACARIUM_RUNNER_IDLE`); the next use starts a new one |
+| everything of a user, at sign-out      | stopped when the account's **last** browser signs out (or its last session is ended from the list, by the user or an administrator); always by "Sign out everywhere else", by disabling the account, by an administrator's password reset and by deleting it |
+
+All three settings go into the runner's unit. "No tab connected" begins 30
+seconds after the user's last tab went (`JACARIUM_RUN_DISCONNECT_GRACE` in
+the app's unit), so a reload or a short network loss changes nothing. The
+hour is counted from the terminal's last output or input, not from the
+moment the tab closed: a long job that prints goes on overnight, a shell
+somebody forgot is gone after an hour - and it says so in its last line.
+While nobody is connected a terminal's output is not held back; the newest
+part is kept, as always (the scrollback cap). When the user comes back - a
+new tab, another browser, the same account - their terminals are there
+with what they showed last, and the Run panel has the programs with their
+output and how they ended. Stop in the Run panel or an administrator's
+`systemctl --user restart jacarium-runner` end things early.
+
+*Signing out ends them.* Closing a tab is not signing out; signing out is.
+When a user signs out and no other browser is signed in to the account,
+all of that user's programs and terminals are stopped - the same stop as
+the Stop button, every process of the account's uid and nobody else's.
+Still signed in on another browser, nothing is stopped: the work is the
+account's, and the other browser is looking at it. "Sign out everywhere
+else" (Settings > General) always stops them, although the browser it is
+clicked in stays signed in: whoever does that no longer trusts one of the
+other browsers, and what was started from it must not run on. Disabling an
+account, an administrator resetting its password and deleting it stop them
+too. Settings > General asks before signing out when something is running
+and says so. Two things do not count as signing out: a web session that
+merely expires (the limits above then apply), and `deploy-to-host.sh
+reset-password`, which runs outside the app - restart the runner or use
+Settings > Users if that account's work must end at once. Restarting the **app** container ends nothing in the
+runner either; restarting or updating the **runner** ends everything.
+
+*How the two containers talk.* A Unix socket on a volume only they share,
+plus a secret the runner writes beside it at its first start; the runner
+answers nobody else, and runs only for the account the app names. Browsers
+never reach the runner: they talk to the app, which checks the session,
+the CSRF header and - on the terminal's websocket - the page's origin.
+API tokens of devices cannot use the feature; a browser session can.
+
+*Why the runner's supervisor is the container's root.* Giving each account
+a uid of its own needs `CAP_SETUID`/`CAP_SETGID`, plus `CAP_CHOWN` to hand
+over a folder and `CAP_KILL` to end a user's processes; the unit grants
+these four and drops the rest, and users' programs have none and can gain
+none (`no_new_privs`). Under rootless podman this root is your own
+unprivileged account on the host. With a rootful engine it is the host's
+root with those four capabilities - prefer rootless.
+`JACARIUM_RUNNER_ISOLATION=shared` (one uid for all users, no capabilities)
+exists for a single-user instance and for tests: users are then kept apart
+by the runner's path checks only, a terminal can read every folder, and the
+app refuses to use such a runner unless `JACARIUM_RUNNER_ALLOW_SHARED=1`.
+
 ### What is stored where
 
 Your documents, tasks, kanban boards, calendars and so on live in the
@@ -919,7 +1377,7 @@ host over SSH and updates it in place with the same command. Nothing goes
 through a registry: the image is built here (cached builds take seconds)
 and sent over the SSH connection only when the host does not have that
 exact image yet, as is the small target-side helper
-(`deploy/remote-host.sh`). The target needs SSH
+(`deploy/jacarium-server`). The target needs SSH
 key authentication and either **rootless podman** (Raspberry Pi OS Bookworm
 has 4.3, Fedora has 5.x) or **Docker** with the user in the `docker` group;
 podman is preferred when both exist (`--engine docker` to choose). 64-bit
@@ -1004,8 +1462,14 @@ the target already has the image; the container is restarted only when its
 image or its definition changed. After a restart the script waits for the
 container's own health check (the console and the central server behind
 it); if it never becomes healthy the previous image (kept as `:previous`,
-exactly one) is put back and the run reports the rollback. Older images of
-this project are pruned by their label, nothing else.
+exactly one; `:previous-<instance>` for a named instance, and a failed
+update's image as `:failed` / `:failed-<instance>`) is put back and the run
+reports the rollback. Afterwards the script removes what its own deploys
+left behind and nothing else: this project's **untagged** images that no
+container uses, and the tags this instance deployed earlier (it writes the
+tag down in `~/.config/jacarium/deploy/`). An image under any other tag -
+another instance's, one you built or tagged yourself on the same machine -
+is never touched, and nothing is removed by force.
 
 **Reboots.** With podman the container is a systemd user unit (a Quadlet
 `.container` file under `~/.config/containers/systemd` on podman 4.4+, a

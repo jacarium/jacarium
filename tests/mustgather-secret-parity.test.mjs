@@ -11,6 +11,7 @@
  *     and painted, measured in the frame and printed);
  *   - the detail is whole when it opens - the Findings, the Summary, the Data table with its masks - without a
  *     request to the backend, and nothing is added, removed or rewritten in it afterwards;
+ *   - Used by (who reads the secret) is in the detail the moment it is shown, inside that bound, without a request;
  *   - rows clicked one after another, a double click, Enter on a focused row: each opens its own detail;
  *   - a Reveal still on its way when the detail is left: Back stays on the list, the next row opens at once, the
  *     late answer changes nothing and no revealed value reaches the page;
@@ -123,7 +124,7 @@ async function openTab(page, label, key) {
 const instrument = (frame, viewId, sel) => frame.evaluate(({ viewId, sel }) => {
   const view = document.getElementById(viewId);
   const t = window.__clock = { down: 0, shown: 0, painted: 0, filled: 0, atShow: null };
-  const snap = () => ({ sections: view.querySelectorAll('details.ui-detail-section').length, findings: view.querySelectorAll('.ui-finding-title').length, filled: !!view.querySelector(sel), rows: view.querySelectorAll('tbody tr').length, text: view.textContent.length, title: (view.querySelector('.ui-detail-title') || {}).textContent || '' });
+  const snap = () => ({ sections: view.querySelectorAll('details.ui-detail-section').length, findings: view.querySelectorAll('.ui-finding-title').length, filled: !!view.querySelector(sel), rows: view.querySelectorAll('tbody tr').length, used: view.querySelectorAll('#secret-used-by tbody tr').length, text: view.textContent.length, title: (view.querySelector('.ui-detail-title') || {}).textContent || '' });
   window.__snap = snap;
   document.addEventListener('mousedown', () => { t.down = performance.now(); t.shown = 0; t.painted = 0; t.filled = 0; t.atShow = null; t.atPaint = null; }, true);
   const seen = () => {
@@ -180,7 +181,7 @@ try {
     shape[kind.key] = await rowShape(frame);
     await instrument(frame, kind.view, kind.sel);
     const n = shape[kind.key].cells.length;
-    const missed = []; times[kind.key] = { open: [], painted: [], filled: [] }; let whole = true; const moved = [];
+    const missed = []; times[kind.key] = { open: [], painted: [], filled: [], used: [] }; let whole = true; const moved = [];
     for (let c = 1; c <= n; c++) {
       for (const where of ['text', 'empty']) {
         const on = await clickCell(frame, kind.row, c, where);
@@ -189,11 +190,11 @@ try {
         if (title !== kind.title) { missed.push(`cell ${c} ${where} (on ${on})`); continue; }
         await sleep(250);
         const t = await clock(frame);
-        times[kind.key].open.push(t.open); times[kind.key].painted.push(t.painted); times[kind.key].filled.push(t.filled);
+        times[kind.key].open.push(t.open); times[kind.key].painted.push(t.painted); times[kind.key].filled.push(t.filled); times[kind.key].used.push(t.atShow ? t.atShow.used : null);
         if (!(t.atShow && t.atShow.filled)) whole = false;
         await sleep(900);   // anything late (an answer, a repaint) has landed: the detail is where it was
         const later = (await clock(frame)).now;
-        if (!t.atPaint || !t.atShow || later.rows !== t.atShow.rows || later.text !== t.atShow.text || later.sections !== t.atShow.sections || later.findings !== t.atShow.findings) moved.push(JSON.stringify([t.atShow, t.atPaint, later]));
+        if (!t.atPaint || !t.atShow || later.rows !== t.atShow.rows || later.used !== t.atShow.used || later.text !== t.atShow.text || later.sections !== t.atShow.sections || later.findings !== t.atShow.findings) moved.push(JSON.stringify([t.atShow, t.atPaint, later]));
         await back(frame, kind.view); await sleep(120);
         if (await shown(frame, kind.view) !== null) missed.push(`back after cell ${c} ${where}`);
       }
@@ -213,6 +214,9 @@ try {
     check(`both open within the same bound: mousedown to the detail painted under ${OPEN_BOUND_MS} ms for every click, the data in it at that moment`,
       times.secret.painted.length > 0 && times.statefulset.painted.length > 0 && [...times.secret.painted, ...times.statefulset.painted].every((x) => x !== null && x < OPEN_BOUND_MS) && times.secret.filled.every((x, i) => x !== null && x <= times.secret.painted[i]), JSON.stringify({ secret: times.secret, statefulset: times.statefulset, mo, so }));
   }
+  // Used by is part of that: in the detail the moment it is shown (the page's own record), inside the same bound
+  if (times.secret) check(`the Secret detail's Used by (the deployment and the pod that read it) is in the detail the moment it is shown, for every click, inside the ${OPEN_BOUND_MS} ms bound`,
+    times.secret.used.length > 0 && times.secret.used.every((x) => x === 2) && times.secret.painted.every((x) => x !== null && x < OPEN_BOUND_MS), JSON.stringify({ used: times.secret.used, painted: times.secret.painted }));
   check('opening a Secret detail asked the backend nothing', calls.length === 0, JSON.stringify(calls));
 
   // ---- the Secret list under quick hands

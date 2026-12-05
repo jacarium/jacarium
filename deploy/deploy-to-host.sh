@@ -5,9 +5,9 @@
 # Raspberry Pi 4/5 with rootless podman), and update it in place with the
 # same command. Nothing is pushed to a registry: the image travels over the
 # SSH connection (podman save | gzip | ssh | podman load), as does the
-# target-side helper (deploy/remote-host.sh). A 3.1 target with the central
+# target-side helper (deploy/jacarium-server). A 3.1 target with the central
 # server as a second container is moved to the one container by the same
-# command (its state moves into the console's data dir; see remote-host.sh).
+# command (its state moves into the console's data dir; see jacarium-server).
 #
 #   deploy/deploy-to-host.sh <user@host> [deploy] [options]   first install AND update
 #   deploy/deploy-to-host.sh <user@host> status
@@ -65,10 +65,33 @@
 #                              browsers and linked desktops use it with nothing to set up
 #                              (an account-ticket key generated on the target); without
 #                              an account there are no team features
+#   --files-run on|off         Files and running code in the browser (default off; the
+#                              choice is remembered per instance, so later deploys keep
+#                              it). "on" installs a second container beside the console,
+#                              <console>-runner: every signed-in user gets a folder on
+#                              the target and can run programs and terminals there - as
+#                              a uid of their own, in the runner, never in the console.
+#                              Needs sign-in. "off" removes the runner again and keeps
+#                              the users' files (a volume). With rootless podman,
+#                              rootless Docker or Docker's userns-remap the runner's root
+#                              is an unprivileged account of the target; with ROOTFUL
+#                              DOCKER it is the target's root, held by four capabilities
+#                              - the deploy says so. Read docs/SELF_HOSTING.md, "Files
+#                              and running code", first.
+#   --files-run-network on|off the network of the users' programs (default on: pip, git
+#                              and curl work - and your LAN is reachable; off: none)
+#   --runner-uid-base <n>      rootful Docker only: the first host uid given to the
+#                              users (default: 20000, or the first free block when the
+#                              target has accounts there; fixed once files exist)
 #   --enable-linger            run `sudo loginctl enable-linger` on the target when
 #                              lingering is off (needs sudo there)
 #   --no-build                 deploy the image as it is on this machine (skip the build)
 #   --force-transfer           send the image even when the target already has it
+#   --archive-only             build the image for the target, put it there as an archive
+#                              (~/jacarium-<tag>-<arch>.tar.gz) with the jacarium-server command, and
+#                              stop: nothing is installed or changed. The installation is then done ON
+#                              the target, with `jacarium-server install --image-archive <file>` - the
+#                              way to try a version before its release image exists.
 #   --build-on-target          build the image on the target (needs git + network
 #                              there) instead of sending them; used automatically
 #                              as the fallback when a cross-architecture build fails
@@ -112,7 +135,7 @@ log_success() { echo -e "${GREEN}[OK]${NC} $1"; }
 log_warning() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_error()   { echo -e "${RED}[ERROR]${NC} $1"; }
 
-usage() { sed -n '2,67p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,99p' "$0" | sed 's/^# \{0,1\}//'; }
 
 TARGET="${1:-}"
 [ -n "$TARGET" ] || { usage; exit 1; }
@@ -129,8 +152,8 @@ if [ "$ACTION" = reset-password ]; then
 fi
 
 ADDRESS=""; SAN=""; SAN_SET=no; CONSOLE_PORT=""
-ENABLE_LINGER=no; FORCE_TRANSFER=no; BUILD_ON_TARGET=no
-INSTANCE=default; TAG=latest; YES=no; PURGE=no; ENGINE_OPT=""; NAME_OPT=""; NO_BUILD=no; PUBLIC_URL_OPT=""; AUTH_MODE_OPT=""; PROXY_CA_FROM_OPT=""; PROXY_CA_PATH_OPT=""
+ENABLE_LINGER=no; FORCE_TRANSFER=no; BUILD_ON_TARGET=no; ARCHIVE_ONLY=no
+INSTANCE=default; TAG=latest; YES=no; PURGE=no; ENGINE_OPT=""; NAME_OPT=""; NO_BUILD=no; PUBLIC_URL_OPT=""; AUTH_MODE_OPT=""; PROXY_CA_FROM_OPT=""; PROXY_CA_PATH_OPT=""; FILES_RUN_OPT=""; FILES_RUN_NETWORK_OPT=""; RUNNER_UID_BASE_OPT=""
 DESKTOP_FROM=""; DESKTOP_BUILD=no; DESKTOP_LINUX=no
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -145,9 +168,13 @@ while [ $# -gt 0 ]; do
         --san) SAN="$2"; SAN_SET=yes; shift ;;
         --console-port) CONSOLE_PORT="$2"; shift ;;
         --auth-mode) AUTH_MODE_OPT="$2"; shift ;;
+        --files-run) FILES_RUN_OPT="${2:-}"; shift ;;
+        --files-run-network) FILES_RUN_NETWORK_OPT="${2:-}"; shift ;;
+        --runner-uid-base) RUNNER_UID_BASE_OPT="${2:-}"; shift ;;
         --central|--central-port|--cors-origin) log_error "$1 is gone: the central server always runs behind the console at /central (no standalone mode since 3.2)"; exit 1 ;;
         --enable-linger) ENABLE_LINGER=yes ;;
         --force-transfer) FORCE_TRANSFER=yes ;;
+        --archive-only) ARCHIVE_ONLY=yes; FORCE_TRANSFER=yes ;;
         --no-build) NO_BUILD=yes ;;
         --build-on-target) BUILD_ON_TARGET=yes ;;
         --engine) ENGINE_OPT="$2"; shift ;;
@@ -168,6 +195,9 @@ done
 case "$INSTANCE" in *[!a-zA-Z0-9_-]*) log_error "--instance: letters, digits, - and _ only"; exit 1 ;; esac
 case "$ENGINE_OPT" in ""|podman|docker) ;; *) log_error "--engine takes podman or docker"; exit 1 ;; esac
 case "$AUTH_MODE_OPT" in ""|accounts|none) ;; *) log_error "--auth-mode takes accounts or none"; exit 1 ;; esac
+case "$FILES_RUN_OPT" in ""|on|off) ;; *) log_error "--files-run takes on or off"; exit 1 ;; esac
+case "$FILES_RUN_NETWORK_OPT" in ""|on|off) ;; *) log_error "--files-run-network takes on or off"; exit 1 ;; esac
+case "$RUNNER_UID_BASE_OPT" in "") ;; *[!0-9]*) log_error "--runner-uid-base takes a number"; exit 1 ;; *) if [ "$RUNNER_UID_BASE_OPT" -lt 1000 ] || [ "$RUNNER_UID_BASE_OPT" -gt 2000000000 ]; then log_error "--runner-uid-base must be between 1000 and 2000000000"; exit 1; fi ;; esac
 
 # ---------------------------------------------------------------------------
 # ssh plumbing
@@ -178,7 +208,7 @@ SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=20 ${DEPLOY_SSH_OPTS:-})
 # that are fed through stdin (the helper upload, the image stream, the config).
 rssh() { ssh -n "${SSH_OPTS[@]}" "$TARGET" "$@"; }
 rssh_in() { ssh "${SSH_OPTS[@]}" "$TARGET" "$@"; }
-REMOTE_HELPER='$HOME/.config/jacarium/deploy/remote-host.sh'
+REMOTE_HELPER='$HOME/.config/jacarium/deploy/jacarium-server --remote'
 remote() { rssh "bash $REMOTE_HELPER $1 $INSTANCE ${2:-}"; }
 remote_in() { rssh_in "bash $REMOTE_HELPER $1 $INSTANCE ${2:-}"; }
 
@@ -187,8 +217,11 @@ if ! rssh 'echo ok' >/dev/null 2>&1; then
     echo "  ssh-copy-id $TARGET"
     exit 1
 fi
-rssh_in 'mkdir -p "$HOME/.config/jacarium/deploy" && cat > "$HOME/.config/jacarium/deploy/remote-host.sh"' < "$SCRIPT_DIR/remote-host.sh" \
+rssh_in 'mkdir -p "$HOME/.config/jacarium/deploy" && cat > "$HOME/.config/jacarium/deploy/jacarium-server"' < "$SCRIPT_DIR/jacarium-server" \
     || { log_error "could not copy the helper to $TARGET"; exit 1; }
+# The same file is the operator's command on the target: `jacarium-server status`, `update`, `backup`, `users` ...
+# work there on what this script deployed (one config, one engine). A link in ~/.local/bin, when that can be made.
+rssh 'chmod +x "$HOME/.config/jacarium/deploy/jacarium-server" && mkdir -p "$HOME/.local/bin" && ln -sf "$HOME/.config/jacarium/deploy/jacarium-server" "$HOME/.local/bin/jacarium-server"' >/dev/null 2>&1 || true
 
 # ---------------------------------------------------------------------------
 # the simple actions
@@ -364,6 +397,23 @@ elif [ -n "$PUBLIC_URL" ]; then log_info "behind a reverse proxy without --proxy
 AUTH_MODE="${AUTH_MODE_OPT:-$(cv AUTH_MODE)}"; AUTH_MODE="${AUTH_MODE:-accounts}"
 if [ -z "$AUTH_MODE_OPT" ] && [ -z "$(cv AUTH_MODE)" ] && [ "$(pv conf_exists)" = yes ]; then
     log_warning "this deployment had no sign-in; it is switched to accounts now (--auth-mode none keeps the open deployment). The first run prints a one-time setup code (also in the console data dir, setup-code) to create the administrator; the data collected so far is adopted then."
+fi
+# Files and running code: off unless this instance was deployed with --files-run on before (kept) or the
+# option says otherwise. The target installs, updates and removes the runner (jacarium-server).
+FILES_RUN="${FILES_RUN_OPT:-$(cv FILES_RUN)}"; FILES_RUN="${FILES_RUN:-off}"
+FILES_RUN_NETWORK="${FILES_RUN_NETWORK_OPT:-$(cv FILES_RUN_NETWORK)}"; FILES_RUN_NETWORK="${FILES_RUN_NETWORK:-on}"
+if [ "$FILES_RUN" = on ]; then
+    if [ "$AUTH_MODE" != accounts ]; then
+        log_error "--files-run on needs sign-in (--auth-mode accounts): every folder and every program belongs to an account. (--files-run off deploys without it.)"; exit 1
+    fi
+    if [ -n "$RUNNER_UID_BASE_OPT" ] && { [ "$ENGINE" != docker ] || [ "$(pv docker_isolation)" != rootful ]; }; then
+        log_error "--runner-uid-base is for rootful Docker only: with podman, rootless Docker or userns-remap the users' uids are the container's own"; exit 1
+    fi
+    RUNNER_CONTAINER="$([ "$INSTANCE" = default ] && echo jacarium || echo "jacarium-$INSTANCE")-runner"
+    log_warning "Files and running code are ON: every signed-in user can run programs and a shell on $TARGET, in the runner container ($RUNNER_CONTAINER), $([ "$FILES_RUN_NETWORK" = off ] && echo "without network access" || echo "with network access"). docs/SELF_HOSTING.md says what that means; --files-run off turns it off."
+    if [ "$ENGINE" = docker ] && [ "$(pv docker_isolation)" = rootful ]; then
+        log_warning "$TARGET runs ROOTFUL Docker (no userns-remap, not rootless): the runner's supervisor is that machine's root, held by four capabilities - whoever escapes the runner container is root there. The target prints the details; docs/SELF_HOSTING.md, \"Files and running code with Docker\", has the alternatives."
+    fi
 fi
 # The central server runs inside the console's container (/central). A
 # 3.0/3.1 target still running it as a second container is migrated on this
@@ -559,6 +609,23 @@ if [ "$BUILD_ON_TARGET" = no ] && [ "$NO_BUILD" = no ] && ! unchanged; then
     log_info "built a $BUILT_ARCH image for $TARGET"
 fi
 
+# --archive-only: the image goes to the target as a file, with the command that installs from it; nothing else.
+if [ "$ARCHIVE_ONLY" = yes ]; then
+    [ "$BUILD_ON_TARGET" = no ] || { log_error "--archive-only needs the image built here (the cross-build failed, or --build-on-target was given)"; exit 1; }
+    podman image inspect "localhost/jacarium:$TAG" >/dev/null 2>&1 || { log_error "no local image localhost/jacarium:$TAG (drop --no-build)"; exit 1; }
+    ARCHIVE="jacarium-$TAG-$T_IMGARCH.tar.gz"
+    log_info "sending the image to $TARGET as ~/$ARCHIVE ..."
+    podman save --format docker-archive "localhost/jacarium:$TAG" | gzip -1 | rssh_in "cat > \"\$HOME/$ARCHIVE.part\" && mv \"\$HOME/$ARCHIVE.part\" \"\$HOME/$ARCHIVE\"" \
+        || { log_error "sending the archive failed"; exit 1; }
+    log_success "the image archive and the jacarium-server command are on $TARGET; nothing was installed or changed"
+    echo ""
+    echo "  On $TARGET (ssh $TARGET):"
+    echo "    ~/.local/bin/jacarium-server install$([ "$INSTANCE" = default ] || echo " --instance $INSTANCE") --port $CONSOLE_PORT --image-archive ~/$ARCHIVE"
+    echo "    ~/.local/bin/jacarium-server update$([ "$INSTANCE" = default ] || echo " --instance $INSTANCE") --image-archive ~/$ARCHIVE      # later builds"
+    echo "  It is an UNSIGNED LOCAL IMAGE: jacarium-server says so and checks no signature."
+    exit 0
+fi
+
 # ---------------------------------------------------------------------------
 # transfer: only when the target's image id differs
 # ---------------------------------------------------------------------------
@@ -621,6 +688,9 @@ SAN=$ALL_SAN
 CONSOLE_PORT=$CONSOLE_PORT
 CONSOLE_TAG=$TAG
 AUTH_MODE=$AUTH_MODE
+FILES_RUN=$FILES_RUN
+FILES_RUN_NETWORK=$FILES_RUN_NETWORK
+RUNNER_UID_BASE_ASKED=$RUNNER_UID_BASE_OPT
 UNCHANGED=$UNCHANGED"
 log_info "applying on $TARGET..."
 if printf '%s\n' "$CONF_LINES" | remote_in apply; then
@@ -640,6 +710,11 @@ fi
 echo "  Central server:  $CONSOLE_URL/central   (in the same container: same address and certificate, no port of its own)"
 echo "                   the team features of signed-in browsers and linked desktops - nothing to set up; Settings > General shows the status"
 echo ""
+if [ "$FILES_RUN" = on ]; then
+    echo "  Files and running code: ON - the Files view and the Run panel of every signed-in user work on $TARGET, in the"
+    echo "  runner container (their files: a volume there, one folder per account). --files-run off turns it off."
+    echo ""
+fi
 if [ "$AUTH_MODE" = accounts ]; then
     if rssh "test -s \"\$HOME/.config/jacarium/$([ "$INSTANCE" = default ] && echo server/data || echo "instances/$INSTANCE/console-data")/setup-code\"" 2>/dev/null; then
         echo "  Sign-in: no account exists yet. Open the console, choose a username and password and enter the"

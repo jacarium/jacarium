@@ -37,7 +37,8 @@ export default function useWorkflowLibraryActions(session) {
   const [selectedWorkflows, setSelectedWorkflows] = useState([]);
   const [workflowToDelete, setWorkflowToDelete] = useState(null);
   const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
-  const [showBulkMoveModal, setShowBulkMoveModal] = useState(false);
+  // "Move to Category" > "Create New" for the selection: the name dialog is open, prefilled with this (null: closed)
+  const [bulkMoveNewCategory, setBulkMoveNewCategory] = useState(null);
   const [showImportModal, setShowImportModal] = useState(false); // the list menu's "Import from JSON"
   const [showBase64Modal, setShowBase64Modal] = useState(false);
   // "Export ... (JSON)": the exact file text shown in the transfer dialog (copy / download / close)
@@ -259,6 +260,12 @@ export default function useWorkflowLibraryActions(session) {
     });
   }
 
+  /** The selection is now `ids` (a Cmd / Ctrl-click or a Shift-click in the list starts selecting with it). */
+  function setSelection(ids) {
+    setSelectionMode(true);
+    setSelectedWorkflows(ids);
+  }
+
   function exitSelectionMode() {
     setSelectedWorkflows([]);
     setSelectionMode(false);
@@ -288,9 +295,11 @@ export default function useWorkflowLibraryActions(session) {
     }
   }
 
-  // Bulk move
-  function handleBulkMove() {
-    setShowBulkMoveModal(true);
+  // Bulk move: the list's menus hand over the category picked in their "Move to Category" submenu; "Create New"
+  // asks for the name first (the page's name dialog), then moves the same way
+  function startBulkMoveToNew(initialName = '') {
+    if (selectedWorkflows.length === 0) return;
+    setBulkMoveNewCategory(initialName || '');
   }
 
   async function confirmBulkMove(targetCategory) {
@@ -329,7 +338,7 @@ export default function useWorkflowLibraryActions(session) {
 
       await loadWorkflows();
       exitSelectionMode();
-      setShowBulkMoveModal(false);
+      setBulkMoveNewCategory(null);
     } catch (error) {
       notifyFailure('Move Failed', 'Failed to move workflows.', error);
     }
@@ -468,13 +477,15 @@ export default function useWorkflowLibraryActions(session) {
     selectedWorkflows,
     toggleSelectionMode,
     toggleWorkflowSelection,
+    setSelection,
+    exitSelectionMode,
     handleBulkDelete,
     showBulkDeleteModal,
     closeBulkDelete: () => setShowBulkDeleteModal(false),
     confirmBulkDelete,
-    handleBulkMove,
-    showBulkMoveModal,
-    closeBulkMove: () => setShowBulkMoveModal(false),
+    bulkMoveNewCategory,
+    startBulkMoveToNew,
+    closeBulkMoveToNew: () => setBulkMoveNewCategory(null),
     confirmBulkMove,
     // transfer
     handleExportAll,

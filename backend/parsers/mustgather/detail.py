@@ -271,7 +271,49 @@ def conditions_of(obj):
     return out
 
 
+def _ref_name(source, key='name'):
+    return str(source.get(key) or '') if isinstance(source, dict) else ''
+
+
+def volume_references(volume):
+    """The config maps and secrets one volume of a pod spec reads: [(kind, name, how)], kind 'configmap' or
+    'secret' (the words of an env source: "configmap <name>"), how 'volume' or 'projected volume'."""
+    projected = volume.get('projected') if isinstance(volume.get('projected'), dict) else {}
+    found = [('configmap', _ref_name(volume.get('configMap')), 'volume'), ('secret', _ref_name(volume.get('secret'), 'secretName'), 'volume')]
+    for src in projected.get('sources') or []:
+        if isinstance(src, dict):
+            found += [('configmap', _ref_name(src.get('configMap')), 'projected volume'), ('secret', _ref_name(src.get('secret')), 'projected volume')]
+    return [f for f in found if f[1]]
+
+
+def pod_references(spec):
+    """Every config map and secret a pod spec (a pod's, a workload's pod template's) reads, in the spec's order:
+    [(kind, name, how)], kind 'configmap' or 'secret', how as a "Used by" section says it - 'volume config',
+    'projected volume v', 'envFrom (api)', 'env LOG_LEVEL (api): key LOG_LEVEL', 'image pull secret'."""
+    spec = spec if isinstance(spec, dict) else {}
+    out = []
+    for v in spec.get('volumes') or []:
+        if isinstance(v, dict):
+            out += [(kind, name, f"{how} {v.get('name')}") for kind, name, how in volume_references(v)]
+    for c in (spec.get('initContainers') or []) + (spec.get('containers') or []):
+        if not isinstance(c, dict):
+            continue
+        for s in c.get('envFrom') or []:
+            if isinstance(s, dict):
+                out += [(kind, _ref_name(s.get(key)), f"envFrom ({c.get('name')})") for kind, key in (('configmap', 'configMapRef'), ('secret', 'secretRef'))]
+        for e in c.get('env') or []:
+            vf = e.get('valueFrom') if isinstance(e, dict) and isinstance(e.get('valueFrom'), dict) else {}
+            for kind, key in (('configmap', 'configMapKeyRef'), ('secret', 'secretKeyRef')):
+                ref = vf.get(key)
+                if isinstance(ref, dict):
+                    out.append((kind, _ref_name(ref), f"env {e.get('name')} ({c.get('name')}): key {ref.get('key')}"))
+    out += [('secret', _ref_name(s), 'image pull secret') for s in spec.get('imagePullSecrets') or []]
+    return [r for r in out if r[1]]
+
+
 def pod_volumes(pod):
+    """The volumes of a pod spec as rows: name, kind, source. A projected volume's row also names the config maps and
+    secrets it projects ('refs': "configmap <name>" / "secret <name>", an env source's words), for the page's links."""
     out = []
     for v in (pod.get('spec') or {}).get('volumes') or []:
         if not isinstance(v, dict):
@@ -289,7 +331,11 @@ def pod_volumes(pod):
                 break
         if not kind:
             kind = next((k for k in v if k != 'name'), '')
-        out.append({'name': v.get('name') or '', 'kind': kind, 'source': str(source)[:160]})
+        row = {'name': v.get('name') or '', 'kind': kind, 'source': str(source)[:160]}
+        refs = [f"{k} {name}" for k, name, _ in volume_references(v)] if kind == 'projected' else []
+        if refs:
+            row['refs'] = refs
+        out.append(row)
     return out
 
 
@@ -791,6 +837,7 @@ def deployment_detail(dep, events, replicasets, gather):
             'labels': {str(k): str(v) for k, v in (meta.get('labels') or {}).items()}, 'annotations': len(meta.get('annotations') or {}),
         },
         'containers': container_cards({'spec': template.get('spec') or {}, 'status': {}}),
+        'volumes': pod_volumes({'spec': template.get('spec') or {}}),
         'conditions': conditions_of(dep),
         'replicasets': rs,
         'events': evs,
@@ -823,6 +870,7 @@ def generic_detail(obj, events, gather, what='the object'):
         'findings': generic_findings(obj, own['entries'], what),
         # a workload's pod template as container cards (a DaemonSet, StatefulSet, ReplicaSet ...)
         'containers': container_cards({'spec': template.get('spec') or {}, 'status': {}}) if isinstance(template, dict) else [],
+        'volumes': pod_volumes({'spec': template.get('spec') or {}}) if isinstance(template, dict) else [],
         'conditions': conditions_of(obj),
         'events': object_events(events, kind, meta.get('name') or '', gather) if kind else [],
         'ownership': own,

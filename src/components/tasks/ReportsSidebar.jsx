@@ -12,6 +12,12 @@ import ConfirmationModal from '../common/modals/ConfirmationModal';
 import { useConfirmation } from '../../hooks/useConfirmation';
 import { MenuItemIcon } from '../common/menus/MenuItemIcon';
 import { MENU_ICONS } from '../common/menus/menuIcons';
+import CategorySubmenu from '../common/menus/CategorySubmenu';
+import { ContextMenuLabel } from '../common/menus/ContextMenu';
+import NameDialog from '../common/modals/NameDialog';
+import { SELECTED_ROW } from '../common/sidebar/selectionStyle';
+import { useMultiSelect, useSelectionState } from '../../hooks/useMultiSelect';
+import { bulkMoveTargets } from '../../utils/multiSelect';
 
 export default function ReportsSidebar({
   activeInstance,
@@ -55,6 +61,16 @@ export default function ReportsSidebar({
     openContextMenu,
     closeContextMenu,
   } = useContextMenu();
+
+  // Selecting several filters: the same gestures as the Documents sidebar (Cmd / Ctrl-click, Shift-click, the
+  // menu's "Select multiple"); a right-click on a selected row opens the selection's menu
+  const selection = useSelectionState();
+  const multi = useMultiSelect({
+    scope: 'task-filters', selecting: selection.selecting, selected: selection.selected, onChange: selection.change, onEnd: selection.end,
+    allIds: () => customReports.map(report => report.id),
+  });
+  const selectedReports = customReports.filter(report => selection.selected.includes(report.id));
+  const [bulkNewCategory, setBulkNewCategory] = useState(null);   // "Create New": the name dialog is open, prefilled with this
 
   const loadReports = async () => {
     try {
@@ -105,6 +121,45 @@ export default function ReportsSidebar({
       } catch (error) {
         console.error('Error deleting filter:', error);
         addNotification(`Failed to delete filter: ${error.message}`, 'error');
+      }
+    }
+  };
+
+  // the selection's "Move to Category": every selected filter, then selecting ends
+  const handleBulkMove = async (category) => {
+    if (!category || selectedReports.length === 0) return;
+    try {
+      for (const report of selectedReports) {
+        await updateCustomReport(report.id, { category });
+      }
+      selection.end();
+      await loadReports();
+    } catch (error) {
+      console.error('Error moving filters:', error);
+      addNotification(`Failed to move filters: ${error.message}`, 'error');
+    }
+  };
+
+  // the selection's "Delete Selected": asked once, with the count
+  const handleBulkDelete = async () => {
+    const targets = selectedReports;
+    if (targets.length === 0) return;
+    if (await confirm({
+      title: 'Delete Filters',
+      message: `Delete ${targets.length} filter${targets.length !== 1 ? 's' : ''}?`,
+      type: 'danger',
+      confirmLabel: 'Delete',
+    })) {
+      try {
+        for (const report of targets) {
+          await deleteCustomReport(report.id);
+        }
+        selection.end();
+        await loadReports();
+        addNotification(`${targets.length} filter${targets.length !== 1 ? 's' : ''} deleted`, 'success');
+      } catch (error) {
+        console.error('Error deleting filters:', error);
+        addNotification(`Failed to delete filters: ${error.message}`, 'error');
       }
     }
   };
@@ -199,7 +254,7 @@ export default function ReportsSidebar({
 
       {/* Reports List - Only show when not collapsed */}
       {!isCollapsed && (
-        <div className="flex-1 overflow-y-auto bg-os-card">
+        <div className="flex-1 overflow-y-auto bg-os-card" {...multi.scopeProps}>
           {!activeInstance ? (
             <div className="p-4 text-center">
               <AlertCircle size={24} className="text-os-text-muted mx-auto mb-2 opacity-50" />
@@ -227,10 +282,18 @@ export default function ReportsSidebar({
                 cat ? startEditingCategory(cat) : cancelEditingCategory();
               }}
               itemListProps={{
-                onItemClick: (report) => handleExecuteReport(report),
+                // Cmd / Ctrl-click toggles a row, Shift-click selects a range (either starts selecting); while
+                // selecting a plain click toggles; otherwise a click applies the filter, as ever
+                onItemClick: (report, e) => { if (!multi.click(e, report.id)) handleExecuteReport(report); },
+                // a selected row: the selection's menu; another row: its own menu (and it becomes the selection)
                 onItemContextMenu: (report, e) => {
-                  openContextMenu(e, 'report', report);
+                  if (multi.menuFor(report.id) === 'bulk') openContextMenu(e, 'bulk', selection.selected);
+                  else openContextMenu(e, 'report', report);
                 },
+                // a phone: a long press starts selecting with that row; on a selected row it opens the selection's menu
+                onItemLongPress: (report, point) => { if (multi.longPress(report.id) === 'bulk') openContextMenu(point, 'bulk', selection.selected); },
+                selectionMode: selection.selecting,
+                isItemSelected: selection.selecting ? (report) => selection.selected.includes(report.id) : undefined,
                 renderItem: (report) => {
                   const isActiveFilter = activeFilter && activeFilter.reportId === report.id;
                   return (
@@ -254,8 +317,11 @@ export default function ReportsSidebar({
                     </div>
                   );
                 },
-                getItemClassName: (report) => {
+                getItemClassName: (report, { isSelected }) => {
                   const isActiveFilter = activeFilter && activeFilter.reportId === report.id;
+                  if (selection.selecting && isSelected) {
+                    return `group relative px-4 py-2.5 cursor-pointer transition-colors border-l-4 ${SELECTED_ROW}`;
+                  }
                   return `group relative px-4 py-2.5 cursor-pointer transition-colors border-l-4 ${
                     isActiveFilter
                       ? 'border-(--brand-accent) bg-(--status-brand-bg)'
@@ -284,6 +350,12 @@ export default function ReportsSidebar({
             closeMenu();
           }}
         />
+        <HamburgerMenuDivider />
+        <HamburgerMenuItem
+          icon={MENU_ICONS.selectMultiple}
+          label={selection.selecting ? 'Cancel selection' : 'Select multiple'}
+          onClick={() => { selection.toggleMode(); closeMenu(); }}
+        />
       </HamburgerMenu>
 
       {/* Context Menu */}
@@ -293,6 +365,31 @@ export default function ReportsSidebar({
           className="sc-context-menu fixed bg-os-card border border-os-border rounded-lg shadow-lg z-50 py-1.5 min-w-[180px]"
           style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
         >
+          {contextMenu.type === 'bulk' && (
+            <>
+              <div className="border-b border-os-border" data-testid="bulk-menu-count">
+                <ContextMenuLabel label={`${selection.selected.length} selected`} />
+              </div>
+              {/* the same submenu as the Documents' "Move to Category": search, the categories, Create New */}
+              <CategorySubmenu
+                label="Move to Category"
+                icon={MENU_ICONS.moveToCategory}
+                testId="task-filters-bulk-move"
+                categories={bulkMoveTargets(getCategoriesFromItems(customReports), selectedReports)}
+                onSelect={(category) => { closeContextMenu(); handleBulkMove(category); }}
+                onCreateNew={(query) => { closeContextMenu(); setBulkNewCategory(query.trim()); }}
+              />
+              <div className="border-t border-os-border my-1"></div>
+              <button
+                onClick={() => { closeContextMenu(); handleBulkDelete(); }}
+                className="w-full px-4 py-2 text-left text-sm text-(--chart-bad) hover:bg-os-card-secondary flex items-center gap-2"
+              >
+                <MenuItemIcon action="delete" danger />
+                Delete Selected
+              </button>
+            </>
+          )}
+
           {contextMenu.type === 'report' && contextMenu.target && (
             <>
               <button
@@ -331,6 +428,19 @@ export default function ReportsSidebar({
           )}
         </div>
       )}
+
+      {/* Move to Category > Create New (the selection): the new category's name; the filters move once it is given */}
+      <NameDialog
+        isOpen={bulkNewCategory !== null}
+        title="New Category"
+        label="Category name"
+        hint={`${selectedReports.length} filter${selectedReports.length !== 1 ? 's' : ''} will move to it`}
+        confirmText="Create and Move"
+        initialValue={bulkNewCategory || ''}
+        testId="task-filters-bulk-new-category"
+        onClose={() => setBulkNewCategory(null)}
+        onConfirm={handleBulkMove}
+      />
 
       {/* Custom Report Modal */}
       <CustomReportModal

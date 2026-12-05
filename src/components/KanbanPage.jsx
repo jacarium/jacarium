@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import ContentShell from './common/ContentShell';
-import { Trello, Copy, Trash } from 'lucide-react';
+import { Copy, Trash } from 'lucide-react';
+import { Trello } from './ui/icons.js';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import useSyncedOpenTabs from '../hooks/useSyncedOpenTabs';
 import { db as database } from '../db/database';
@@ -22,7 +23,7 @@ import TransferTextModal from './common/TransferTextModal';
 import JsonImportStats from './common/JsonImportStats';
 import { validateBoardsImport, runBoardsImport } from '../utils/kanbanImport';
 import { jsonMergeLabel, jsonMergeHint, jsonImportMessage } from '../utils/jsonImportMerge';
-import FormModal from './common/modals/FormModal';
+import NameDialog from './common/modals/NameDialog';
 import { useNotifications } from '../contexts/NotificationContext';
 import { MenuItemIcon } from './common/menus/MenuItemIcon';
 import { useMobile } from '../contexts/MobileContext';
@@ -85,8 +86,8 @@ export default function KanbanPage() {
     onConfirm: null,
     dangerous: false
   });
-  const [showMoveCategoryModal, setShowMoveCategoryModal] = useState(false);
-  const [moveCategoryName, setMoveCategoryName] = useState('');
+  // "Move to Category" > "Create New" for the selected boards: the name dialog is open, prefilled with this (null: closed)
+  const [bulkMoveNewCategory, setBulkMoveNewCategory] = useState(null);
 
   // Yjs collaborative board (for cloud boards only)
   const yjsEnabled = !!(currentBoard && currentBoard.inCloud && currentBoard.cloudBoardId);
@@ -1357,6 +1358,17 @@ export default function KanbanPage() {
     setSelectedBoards([]);
   }
 
+  /** The selection is now `ids` (a Cmd / Ctrl-click or a Shift-click in the list starts selecting with it). */
+  function handleSelectionChange(ids) {
+    setSelectionMode(true);
+    setSelectedBoards(ids);
+  }
+
+  function handleExitSelection() {
+    setSelectionMode(false);
+    setSelectedBoards([]);
+  }
+
   function handleToggleBoardSelection(boardId) {
     setSelectedBoards(prev =>
       prev.includes(boardId)
@@ -1403,18 +1415,16 @@ export default function KanbanPage() {
     });
   }
 
-  function handleBulkMove() {
+  // the board list's "Move to Category" submenu picked a category; its "Create New" asks for the name first
+  function handleBulkMoveToNew(initialName = '') {
     if (selectedBoards.length === 0) return;
-
-    setMoveCategoryName('');
-    setShowMoveCategoryModal(true);
+    setBulkMoveNewCategory(initialName || '');
   }
 
-  async function performBulkMove() {
-    const category = moveCategoryName;
-    if (!category) return;
+  async function performBulkMove(category) {
+    if (!category || selectedBoards.length === 0) return;
 
-    setShowMoveCategoryModal(false);
+    setBulkMoveNewCategory(null);
 
     try {
       for (const boardId of selectedBoards) {
@@ -1539,7 +1549,10 @@ export default function KanbanPage() {
             onToggleSelectionMode={handleToggleSelectionMode}
             onToggleBoardSelection={handleToggleBoardSelection}
             onBulkDelete={handleBulkDelete}
-            onBulkMove={handleBulkMove}
+            onSelectionChange={handleSelectionChange}
+            onExitSelection={handleExitSelection}
+            onBulkMove={performBulkMove}
+            onBulkMoveToNew={handleBulkMoveToNew}
             centralServerStatus={centralServerStatus}
             sortBy={sortBy}
             onSortChange={handleSortChange}
@@ -1833,51 +1846,18 @@ export default function KanbanPage() {
         dangerous={confirmDialog.dangerous}
       />
 
-      {/* Bulk Move Category Modal (replaces native prompt) */}
-      <FormModal
-        isOpen={showMoveCategoryModal}
-        onClose={() => setShowMoveCategoryModal(false)}
-        title="Move Boards"
-        size="sm"
-        onSubmit={performBulkMove}
-        footer={
-          <>
-            <button
-              onClick={() => setShowMoveCategoryModal(false)}
-              className="px-4 py-2 text-sm bg-os-card hover:bg-os-card-secondary text-os-text-secondary border border-os-border rounded-sm transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={performBulkMove}
-              disabled={!moveCategoryName}
-              className="btn btn-primary px-4 py-2 text-sm"
-            >
-              Move
-            </button>
-          </>
-        }
-      >
-        <div>
-          <label className="block text-xs text-os-text-secondary mb-1">
-            Enter category name:
-          </label>
-          <input
-            type="text"
-            value={moveCategoryName}
-            onChange={(e) => setMoveCategoryName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && moveCategoryName) {
-                e.preventDefault();
-                performBulkMove();
-              }
-            }}
-            className="w-full px-3 py-2 text-sm bg-os-input-bg border border-os-input-border rounded-sm text-os-text-primary placeholder:text-os-text-muted focus:outline-hidden focus:border-os-blue"
-            placeholder="e.g., Work"
-            autoFocus
-          />
-        </div>
-      </FormModal>
+      {/* Move to Category > Create New (the selected boards): the new category's name; the boards move once it is given */}
+      <NameDialog
+        isOpen={bulkMoveNewCategory !== null}
+        title="New Category"
+        label="Category name"
+        hint={`${selectedBoards.length} board${selectedBoards.length !== 1 ? 's' : ''} will move to it`}
+        confirmText="Create and Move"
+        initialValue={bulkMoveNewCategory || ''}
+        testId="kanban-bulk-new-category"
+        onClose={() => setBulkMoveNewCategory(null)}
+        onConfirm={performBulkMove}
+      />
 
       {/* Export All (JSON): the text to see and copy, or download */}
       {jsonExport && (

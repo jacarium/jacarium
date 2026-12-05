@@ -58,3 +58,12 @@ export function topLevelSelection(keys = []) {
 
 /** "3 files", "1 folder" */
 export const countOf = (n, noun) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`;
+
+/**
+ * "Move to Category" for a selection: the categories it can go to - every one but the category all the selected
+ * items are already in (a mixed selection can go anywhere). A new array, in the order given.
+ */
+export function bulkMoveTargets(categories = [], items = [], fallback = 'General') {
+  const own = new Set(items.map((item) => item.category || fallback));
+  return own.size === 1 ? categories.filter((name) => !own.has(name)) : [...categories];
+}

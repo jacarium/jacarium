@@ -10,7 +10,7 @@
  *     published address and port are the script's defaults); nothing in
  *     them is a secret, a host path or a machine name; the Quadlet unit has
  *     the restart policy and WantedBy the deploy script's own unit has
- *     (deploy/remote-host.sh);
+ *     (deploy/jacarium-server);
  *   - live, when the tooling is there (SKIP otherwise): the unit passes
  *     `quadlet -dryrun` (the binary on this machine, or inside the podman
  *     machine), and the pod file plays with podman - a local jacarium image
@@ -44,7 +44,7 @@ check('docs/SELF_HOSTING.md has the Quadlet unit (an ini block with [Container] 
 
 const containerfile = read('deploy/Containerfile');
 const deployScript = read('deploy/deploy-podman.sh');
-const remoteHost = read('deploy/remote-host.sh');
+const remoteHost = read('deploy/jacarium-server');
 const want = {
   user: (/^USER (\d+)/m.exec(containerfile) || [])[1],
   port: (/^EXPOSE (\d+)/m.exec(containerfile) || [])[1],
@@ -79,7 +79,7 @@ const noHostBits = (text) => !/\/Users\/|\/home\/[a-z]|\/var\/folders|\.local\b|
   check(`Quadlet: Environment=${want.env}=${want.authMode}, the image's default and the script's env`, unitField('Environment') === `${want.env}=${want.authMode}`, unitField('Environment'));
   check(`Quadlet: the UserNS line names the image's user (${want.user})`, new RegExp(`UserNS=keep-id:uid=${want.user},gid=0`).test(unit));
   const remoteUnit = (/\[Container\]\nContainerName=\$name\nImage=\$image\nPull=never\nUserNS=keep-id:uid=(\d+),gid=0/.exec(remoteHost) || [])[1];
-  check('deploy/remote-host.sh maps the same user id in its own unit', remoteUnit === want.user, `${remoteUnit} vs ${want.user}`);
+  check('deploy/jacarium-server maps the same user id in its own unit', remoteUnit === want.user, `${remoteUnit} vs ${want.user}`);
   for (const line of ['Restart=always', 'RestartSec=5', 'TimeoutStartSec=600', 'WantedBy=default.target', 'After=network-online.target', 'Wants=network-online.target']) {
     check(`Quadlet: ${line}, as in the unit deploy-to-host.sh writes`, unit.includes(`\n${line}\n`) && remoteHost.includes(`\n${line}\n`));
   }

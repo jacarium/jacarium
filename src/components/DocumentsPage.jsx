@@ -50,11 +50,12 @@ import {
   LIBRARY_FS,
 } from '../storage/library';
 import {
-  isFsId, fsIdOf, fsPathOf, nameOf, folderOf, isFsLibraryAvailable, isFsStateLoaded, refreshFsState, listFsLibrary, closeFsLibrary, openFsLibrary,
+  isFsId, fsIdOf, fsPathOf, nameOf, folderOf, isFsLibraryAvailable, isFsLibraryRemote, isFsStateLoaded, refreshFsState, listFsLibrary, closeFsLibrary, openFsLibrary,
   revealInFileManager, onFsChanged, diskVersionOf, fsDocumentOf, listFsFolders, countFsPaths, knownVersionOf, wasOwnChange, isMarkdownPath,
   createFsFolder, renameFsFolder, moveFsFolder, deleteFsFolder, deleteFsDocument, duplicateFsFile, FsConflictError, fsKindOf,
 } from '../storage/fsLibrary';
 import { useFsLibrary } from '../hooks/useFsLibrary';
+import { useSelectionKeys } from '../hooks/useMultiSelect';
 import { middleEllipsis } from '../utils/middleEllipsis';
 import {
   dirtyBufferIds, dropBuffer, fileBuffersVersion, forgetEditorState, forgetFile, getBuffer, hasBuffer, keepOnlyFiles, markBufferConflict,
@@ -206,10 +207,6 @@ export default function DocumentsPage({
   // Document delete modal state
   const [showBulkDocumentDeleteModal, setShowBulkDocumentDeleteModal] = useState(false);
   const [bulkDeleteConfirmText, setBulkDeleteConfirmText] = useState('');
-  const [showBulkMoveModal, setShowBulkMoveModal] = useState(false);
-  const [bulkMoveCategory, setBulkMoveCategory] = useState('');
-  const [bulkMoveNewCategory, setBulkMoveNewCategory] = useState('');
-  const [showBulkMoveNewCategory, setShowBulkMoveNewCategory] = useState(false);
   const [documentSortBy, setDocumentSortBy] = useLocalStorage('documentSortBy', 'date');
 
   // Icon picker modal state
@@ -296,7 +293,7 @@ export default function DocumentsPage({
     const ext = fileExtension(fsPathOf(doc.id));
     showStatusMessage(
       ext ? `Opening ${ext} files isn't supported yet` : `Opening "${middleEllipsis(nameOf(fsPathOf(doc.id)), 32)}" isn't supported yet`,
-      { label: revealLabel(), title: `${revealLabel()}: ${fsPathOf(doc.id)}`, run: () => storage.reveal(LIBRARY_FS, doc.id) },
+      isFsLibraryRemote() ? undefined : { label: revealLabel(), title: `${revealLabel()}: ${fsPathOf(doc.id)}`, run: () => storage.reveal(LIBRARY_FS, doc.id) },
     );
   };
   /** Answers true when the document was refused on its name alone (a binary kind). */
@@ -1963,16 +1960,9 @@ export default function DocumentsPage({
     }
   }
 
-  function handleBulkDocumentMove() {
-    setShowBulkMoveModal(true);
-    setBulkMoveCategory('');
-    setBulkMoveNewCategory('');
-    setShowBulkMoveNewCategory(false);
-  }
-
-  async function handleBulkMoveConfirm() {
-    const targetCategory = showBulkMoveNewCategory ? bulkMoveNewCategory.trim() : bulkMoveCategory;
-
+  // "Move to Category" for the selection: the sidebar's bulk menu hands over the category picked in its submenu (the
+  // same CategorySubmenu as one document's menu), or the one just created through its "Create New", and the ids
+  async function handleBulkDocumentMove(targetCategory, ids = selectedDocuments) {
     if (!targetCategory) {
       addNotification({
         type: 'alert',
@@ -1982,19 +1972,20 @@ export default function DocumentsPage({
       return;
     }
 
-    if (selectedDocuments.length === 0) return;
+    if (!ids || ids.length === 0) return;
 
     try {
-      for (const docId of selectedDocuments) {
+      for (const docId of ids) {
         await updateDocumentCategory(docId, targetCategory);
       }
       await loadDocuments();
+      // an open document that moved: its pane follows (as for one document), or its next save would move it back
+      if (currentDocument && ids.includes(currentDocument.id)) setCategory(targetCategory);
+      if (rightPane.currentDocument && ids.includes(rightPane.currentDocument.id)) {
+        setRightPane(prev => ({ ...prev, category: targetCategory }));
+      }
       setSelectedDocuments([]);
       setDocumentSelectionMode(false);
-      setShowBulkMoveModal(false);
-      setBulkMoveCategory('');
-      setBulkMoveNewCategory('');
-      setShowBulkMoveNewCategory(false);
     } catch (error) {
       console.error('Failed to move documents:', error);
       addNotification({
@@ -2003,13 +1994,6 @@ export default function DocumentsPage({
         message: 'Failed to move documents.'
       });
     }
-  }
-
-  function handleBulkMoveCancel() {
-    setShowBulkMoveModal(false);
-    setBulkMoveCategory('');
-    setBulkMoveNewCategory('');
-    setShowBulkMoveNewCategory(false);
   }
 
   // Create new document
@@ -2960,8 +2944,13 @@ export default function DocumentsPage({
     const state = fsRef.current;
     if (state.visible) { await closeFilesSection(); return; }
     if (state.root && !state.missing) {
-      try { await openFsLibrary({ watch: state.watch }); return; } catch (error) { console.error('Failed to show Files:', error); }
+      try { await openFsLibrary({ watch: state.watch }); return; } catch (error) {
+        console.error('Failed to show Files:', error);
+        // (a server's folder is not chosen: say why it cannot be shown - the runner is not reachable, for one)
+        if (state.remote) { addNotification({ type: 'error', title: 'Files', message: error.message || 'Your folder on the server could not be opened.' }); return; }
+      }
     }
+    if (state.remote) return;
     setFolderDialogOpen(true);
   }
   // What the View submenu and the Files section's own menu act through
@@ -2975,7 +2964,7 @@ export default function DocumentsPage({
     listFolders: () => listFsFolders().catch(() => []),
     countPaths: (paths) => countFsPaths(paths).catch(() => null),
     toggleFiles: toggleFilesSection,
-    chooseFolder: () => setFolderDialogOpen(true),
+    chooseFolder: () => { if (!fsRef.current.remote) setFolderDialogOpen(true); },
     reveal: async (library, target = '') => {
       try {
         if (library === LIBRARY_FS) await revealInFileManager(target);
@@ -4110,50 +4099,25 @@ export default function DocumentsPage({
     for (const d of files.documents) for (let f = folderOf(d.path); f; f = folderOf(f)) folderKeys.add(`folder:${f}`);
     return selectedFileKeys.filter((k) => paths.has(k) || folderKeys.has(k));
   }, [selectedFileKeys, files]);
-  // the section that is selecting, for the status bar ("3 selected · Esc to cancel") and the keys
+  // the section that is selecting, for the keys and the status bar ("3 selected · Esc to cancel": the shared
+  // line of every list that selects, through useSelectionKeys)
   const activeSelection = documentSelectionMode ? { section: 'documents', count: selectedDocuments.length }
     : templateSelectionMode ? { section: 'templates', count: selectedTemplates.length }
       : fileSelectionMode ? { section: 'files', count: liveFileKeys.length } : null;
   const selectingSection = activeSelection?.section || null;
   // While a section is selecting: Esc ends it, Cmd / Ctrl+A selects everything in it, and the context-menu key
   // (or Shift+F10) opens the selection's menu on a selected row - unless the keys belong to a text field, the
-  // editor, a dialog or an open menu.
-  const selectAllRef = useRef(null);
-  useEffect(() => {
-    selectAllRef.current = () => {
+  // editor, a dialog or an open menu (the shared keys of every list that selects: src/hooks/useMultiSelect.js).
+  useSelectionKeys({
+    scope: selectingSection,
+    count: activeSelection?.count || 0,
+    onEnd: () => endSelections(),
+    onSelectAll: () => {
       if (selectingSection === 'documents') setSelectedDocuments(documents.map((d) => d.id));
       if (selectingSection === 'templates') setSelectedTemplates(slashTemplates.map((t) => t.id));
       if (selectingSection === 'files') setSelectedFileKeys([...files.folders.map((f) => `folder:${f}`), ...files.documents.map((d) => `file:${d.path}`)]);
-    };
+    },
   });
-  useEffect(() => {
-    if (!selectingSection) return undefined;
-    const onKeyDown = (e) => {
-      const target = e.target;
-      const field = !!target?.closest?.('input:not([type="checkbox"]), textarea');
-      const typing = field || !!target?.closest?.('[contenteditable="true"], .cm-editor');
-      const overlay = !!document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], .sc-context-menu, .sc-menu, .sc-modal-overlay');
-      const menuKey = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
-      if (field || overlay) return;
-      // (Esc ends selecting from the editor too; the other keys are the editor's own there)
-      if (e.key === 'Escape') { e.preventDefault(); endSelections(); return; }
-      if (typing) return;
-      // Cmd / Ctrl+A alone (no other modifier: the Shift chords belong to the shortcut registry, src/shortcuts)
-      const onlyCommand = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
-      if (onlyCommand && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); selectAllRef.current?.(); return; }
-      if (menuKey) {
-        const scope = document.querySelector(`[data-select-scope="${selectingSection}"]`);
-        const rows = scope ? Array.from(scope.querySelectorAll('[data-multi-selected="true"]')) : [];
-        const row = rows.find((r) => r.contains(document.activeElement)) || rows[0];
-        if (!row) return;
-        e.preventDefault();
-        const box = row.getBoundingClientRect();
-        row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: Math.round(box.left + Math.min(box.width / 2, 120)), clientY: Math.round(box.top + box.height / 2) }));
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [selectingSection]);
 
   // (the files whose Keep mine / Reload theirs notice is up: unsaved AND changed outside)
   const conflictFileIds = useMemo(() => new Set(Object.keys(fileConflicts)), [fileConflicts]);
@@ -4372,7 +4336,7 @@ export default function DocumentsPage({
 
       {/* Main Editor Area */}
       <ContentShell className="flex-1 flex flex-col overflow-hidden">
-        {/* (the Run panel is the bottom panel of this column, above the status bar: desktop only) */}
+        {/* (the Run panel is the bottom panel of this column, above the status bar: the desktop app, or a server with Files on) */}
         <RunPanelLayout documentId={statusDocument?.id}>
         {/* Editor Content */}
         {!currentDocument && openTabs.length === 0 && !splitActive && isMobile ? (
@@ -4545,7 +4509,6 @@ export default function DocumentsPage({
           library={statusDocument ? libraryOf(statusDocument) : 'db'}
           message={statusMessage}
           messageAction={statusAction}
-          selection={activeSelection}
           saving={fileSaving}
           unsaved={!!statusDocument && dirtyFiles.has(statusDocument.id)}
           autoSaveNote={(() => { const rule = statusDocument && isFsId(statusDocument.id) ? (statusDocument.id === currentDocument?.id ? leftRule : rightRule) : null; return rule && rule.tiered ? `Auto save: ${ruleLabel(rule)} (large file)` : ''; })()}
@@ -4614,7 +4577,7 @@ export default function DocumentsPage({
 
           {/* a file's tab: run it (a file an interpreter runs), and where the file is */}
           {isFileDocument(tabContextMenuTarget) && <RunFileMenuItem path={fsPathOf(tabContextMenuTarget)} onDone={() => setShowTabContextMenu(false)} />}
-          {isFileDocument(tabContextMenuTarget) && (
+          {isFileDocument(tabContextMenuTarget) && !isFsLibraryRemote() && (
             <ContextMenuItem
               action="revealInFolder"
               label={revealLabel()}
@@ -4993,93 +4956,6 @@ export default function DocumentsPage({
         );
       })()}
 
-      {/* Bulk Document Move Modal */}
-      {showBulkMoveModal && (
-        <div
-          className="sc-modal-backdrop fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-          onClick={handleBulkMoveCancel}
-        >
-          <div
-            role="dialog" aria-modal="true" aria-label="Dialog" className="sc-modal-panel bg-os-card rounded-lg shadow-xl w-full max-w-md"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-6 py-4 border-b border-os-border">
-              <h3 className="text-lg font-semibold text-os-text-primary">Move Documents to Category</h3>
-            </div>
-            <div className="px-6 py-4 space-y-4">
-              <p className="text-sm text-os-text-secondary">
-                Move <strong>{selectedDocuments.length} document{selectedDocuments.length !== 1 ? 's' : ''}</strong> to:
-              </p>
-
-              {!showBulkMoveNewCategory ? (
-                <div className="flex gap-2">
-                  <select
-                    value={bulkMoveCategory}
-                    onChange={(e) => setBulkMoveCategory(e.target.value)}
-                    className="flex-1 px-3 py-2 border border-os-input-border focus:ring-2 focus:ring-os-blue focus:border-os-blue outline-hidden text-sm bg-os-input-bg text-os-text-primary"
-                    autoFocus
-                  >
-                    <option value="">Select category...</option>
-                    {categories.map(cat => (
-                      <option key={cat} value={cat}>{cat}</option>
-                    ))}
-                  </select>
-                  <button
-                    onClick={() => setShowBulkMoveNewCategory(true)}
-                    className="btn btn-primary flex items-center gap-2 px-3 py-2 text-sm"
-                    title="Create new category"
-                  >
-                    New
-                  </button>
-                </div>
-              ) : (
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={bulkMoveNewCategory}
-                    onChange={(e) => setBulkMoveNewCategory(e.target.value)}
-                    placeholder="Enter new category name"
-                    className="flex-1 px-3 py-2 border border-os-input-border focus:ring-2 focus:ring-os-blue focus:border-os-blue outline-hidden text-sm bg-os-input-bg text-os-text-primary placeholder:text-os-text-muted"
-                    autoFocus
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && bulkMoveNewCategory.trim()) {
-                        handleBulkMoveConfirm();
-                      } else if (e.key === 'Escape') {
-                        setShowBulkMoveNewCategory(false);
-                        setBulkMoveNewCategory('');
-                      }
-                    }}
-                  />
-                  <button
-                    onClick={() => {
-                      setShowBulkMoveNewCategory(false);
-                      setBulkMoveNewCategory('');
-                    }}
-                    className="px-3 py-2 bg-os-card border border-os-input-border text-os-text-primary text-sm hover:bg-os-card-secondary transition-colors"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
-            </div>
-            <div className="px-6 py-4 border-t border-os-border flex justify-end gap-2">
-              <button
-                onClick={handleBulkMoveCancel}
-                className="px-4 py-2 bg-os-card border border-os-input-border text-os-text-primary text-sm hover:bg-os-card-secondary transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleBulkMoveConfirm}
-                disabled={!bulkMoveCategory && !bulkMoveNewCategory.trim()}
-                className="btn btn-primary px-4 py-2 text-sm"
-              >
-                Move Documents
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Template Modal */}
       <DocumentTemplateModal

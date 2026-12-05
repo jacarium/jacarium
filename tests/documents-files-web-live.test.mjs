@@ -6,7 +6,8 @@
  * 1. On the web Files is not offered. With no desktop bridge:
  *    - the sidebar shows DOCUMENTS alone by default; the Documents menu > View lists
  *      Documents, Files and Templates as checked menu items; Files is DISABLED
- *      and says it needs the desktop app; the last shown section cannot be
+ *      and says where Files exists (the desktop app, or a self-hosted server
+ *      with Files turned on); the last shown section cannot be
  *      unchecked (its item is disabled, without a text);
  *    - Templates can be shown and hidden, the choice survives a reload, and
  *      the "/" commands offer and insert a template while the section is
@@ -187,7 +188,7 @@ try {
       await openView(page);
       let view = await viewState(page);
       check(`${engine} web: View lists Documents (on; the last one: disabled, no explanatory text), Files and Templates (off)`, ['documents', 'files', 'templates'].every((id) => view[id].role === 'menuitemcheckbox') && view.documents.checked === 'true' && view.documents.disabled && !view.documents.title && !/At least one/.test(view.documents.text) && view.files.checked === 'false' && view.templates.checked === 'false' && !view.templates.disabled, JSON.stringify(view));
-      check(`${engine} web: Files is disabled and says it needs the desktop app`, view.files.disabled === true && view.files.ariaDisabled === 'true' && /only available in the desktop app/.test(view.files.text) && /only available in the desktop app/.test(view.files.title), JSON.stringify(view.files));
+      check(`${engine} web: Files is disabled and says where Files exists (the desktop app, or a server with Files on)`, view.files.disabled === true && view.files.ariaDisabled === 'true' && /Files is available in the desktop app, or on a self-hosted server with Files turned on\./.test(view.files.text) && view.files.title === 'Files is available in the desktop app, or on a self-hosted server with Files turned on.', JSON.stringify(view.files));
       await page.locator('[data-testid="view-menu-files"]').click({ force: true }).catch(() => {});
       await sleep(400);
       check(`${engine} web: clicking the disabled row opens no dialog and no section`, (await page.locator('[data-testid="storage-folder-dialog"]').count()) === 0 && (await page.locator('[data-testid="files-section"]').count()) === 0);

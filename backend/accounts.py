@@ -441,6 +441,42 @@ def delete_user(user_id):
             raise AccountsError('no such user')
 
 
+# The administrator's actions on an account, with their rules - the same for Settings > Users (backend/auth.py)
+# and for the server's own command line (main() below; `jacarium-server users ...`): the last administrator who
+# can still sign in is never disabled or deleted, and every action is written to the audit trail under the name
+# of who did it. What the account runs on the server (Files and running code) is ended by the caller, which
+# knows whether a runner is there (server_files.signed_out / retire_user).
+def _admin_target(user_id, verb):
+    target = get_user(user_id)
+    if not target:
+        raise AccountsError('no such user')
+    if target['role'] == 'admin' and not target['disabled'] and admin_count() <= 1:
+        raise AccountsError(f'The last administrator cannot be {verb}')
+    return target
+
+
+def admin_disable_user(user_id, by):
+    target = _admin_target(user_id, 'disabled')
+    audit('user-disabled', user=target['username'], by=by)
+    return set_user_disabled(user_id, True)
+
+
+def admin_enable_user(user_id, by):
+    target = get_user(user_id)
+    if not target:
+        raise AccountsError('no such user')
+    audit('user-enabled', user=target['username'], by=by)
+    return set_user_disabled(user_id, False)
+
+
+def admin_delete_user(user_id, by):
+    """The account row goes (its sessions and device tokens with it); its home directory on the volume stays."""
+    target = _admin_target(user_id, 'deleted')
+    delete_user(user_id)
+    audit('user-deleted', user=target['username'], by=by)
+    return target
+
+
 def list_sessions(user_id, current_raw=None):
     """The live sessions of a user (ids are the stored hashes, never the cookie value)."""
     now = time.time()
@@ -957,6 +993,15 @@ def main(argv=None):
     reset.add_argument('username')
     reset.add_argument('--revoke-devices', action='store_true', help='also revoke the linked desktop profiles (device tokens); kept by default')
     reset.add_argument('--make-admin', action='store_true', help='make the user an administrator as well')
+    for name, text in (('disable', 'disable an account: it cannot sign in, its sessions end, and what it runs on the server is stopped'),
+                       ('enable', 'enable a disabled account again'),
+                       ('delete', 'delete an account (its sessions and devices with it); its Files folder is set aside, never deleted')):
+        action = sub.add_parser(name, help=text)
+        action.add_argument('username')
+        if name == 'delete':
+            action.add_argument('--confirm', default='', help='the username again: the confirmation Settings > Users asks for')
+    place = sub.add_parser('files-place', help='(for `jacarium-server files import`) make sure the user has a folder in the runner; prints: <account id> <uid> <folder>')
+    place.add_argument('username')
     args = parser.parse_args(argv)
     if args.command == 'list-users':
         users = list_users()
@@ -979,12 +1024,93 @@ def main(argv=None):
         print(f"Temporary password for {user['username']}: {temp}")
         print('Sign in with it once; the app then asks for a new password before anything else.')
         print(f"Every session of {user['username']} has been ended" + ('; its linked devices were revoked.' if args.revoke_devices else '; linked desktop profiles stay linked.'))
+        _cli_runner('stop', user['id'], user['username'], 'had its password reset from the host')
         if user['role'] == 'admin' and args.make_admin:
             print(f"{user['username']} is an administrator now.")
         print(f'(recorded in {audit_log_path()})')
         return 0
+    if args.command in ('disable', 'enable', 'delete', 'files-place'):
+        user = get_user_by_username(args.username)
+        if not user:
+            names = ', '.join(u['username'] for u in list_users()) or '(none)'
+            print(f'error: no such user. Known usernames: {names}', file=sys.stderr)
+            return 1
+        try:
+            if args.command == 'disable':
+                admin_disable_user(user['id'], 'host-cli')
+                print(f"{user['username']} is disabled: it cannot sign in, and every session of it has been ended.")
+                _cli_runner('stop', user['id'], user['username'], 'was disabled from the host')
+            elif args.command == 'enable':
+                admin_enable_user(user['id'], 'host-cli')
+                print(f"{user['username']} is enabled again.")
+            elif args.command == 'delete':
+                if args.confirm.strip().lower() != user['username']:
+                    print(f"error: deleting an account needs its username again: --confirm {user['username']}", file=sys.stderr)
+                    return 1
+                admin_delete_user(user['id'], 'host-cli')
+                print(f"{user['username']} is deleted (its sessions and linked devices with it). Its data directory stays on the volume.")
+                _cli_runner('retire', user['id'], user['username'], 'was deleted from the host')
+            else:
+                server_files = _server_files_quietly()
+                if not server_files.enabled():
+                    print('error: Files and running code are not on for this server', file=sys.stderr)
+                    return 1
+                runner = server_files.client()
+                started = runner.call('session.start', user['id'], {}, timeout=30)
+                status = (runner.call('session.status', user['id'], {}, timeout=15).get('session') or {})
+                if not started.get('ok') or not status.get('folder'):
+                    print(f"error: the runner did not give {user['username']} a folder: {started.get('message') or started.get('code') or runner.reason}", file=sys.stderr)
+                    return 1
+                print(f"{user['id']} {status.get('uid') if status.get('uid') is not None else ''} {status['folder']}")
+                return 0
+        except AccountsError as exc:
+            print(f'error: {exc}', file=sys.stderr)
+            return 1
+        print(f'(recorded in {audit_log_path()})')
+        return 0
     parser.print_help()
     return 2
+
+
+def _server_files_quietly():
+    """server_files, for the command line: what importing the app's modules prints goes to stderr, so that the
+    command's own output (which `jacarium-server` reads) stays the command's own."""
+    import contextlib
+    with contextlib.redirect_stdout(sys.stderr):
+        import server_files
+    return server_files
+
+
+def _cli_runner(action, user_id, username, why):
+    """
+    Files and running code, from the command line: this process is not the app, so it tells the RUNNER itself, over
+    the socket and with the secret the app container holds (server_files, the app's own client) - what the account
+    runs on the server is stopped (`stop`), or stopped and its folder set aside as .deleted-<id>-<time>
+    (`retire`). Says what was done, and what could not be.
+    """
+    try:
+        server_files = _server_files_quietly()
+        if not server_files.enabled():
+            return
+        runner = server_files.client()
+        if not runner.reachable():
+            print(f"NOT DONE: the runner is not reachable ({runner.reason}) - what {username} runs on the server was not stopped"
+                  + ('' if action == 'stop' else ', and its Files folder was not set aside') + '. Restarting the runner ends it (jacarium-server files off, then on).')
+            return
+        if action == 'retire':
+            answer = runner.call('user.retire', user_id, {}, timeout=20)
+            if answer.get('ok'):
+                print(f"What {username} ran on the server is stopped; its Files folder is kept, set aside as .deleted-{user_id}-<time> in the Files volume.")
+            else:
+                print(f"NOT DONE: the Files folder of {username} was not set aside: {answer.get('message') or answer.get('code')}")
+            return
+        answer = runner.call('session.stop', user_id, {}, timeout=20)
+        if answer.get('ok'):
+            print(f'What {username} ran on the server (programs and terminals) is stopped.')
+        else:
+            print(f"NOT DONE: what {username} runs on the server was not stopped: {answer.get('message') or answer.get('code')}")
+    except Exception as error:   # noqa: BLE001 - the account action itself is done and recorded
+        print(f'NOT DONE: the runner could not be told ({error!r}) - what {username} runs on the server {why}, but may still run.')
 
 
 if __name__ == '__main__':

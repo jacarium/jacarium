@@ -1,13 +1,17 @@
 import { useState, useLayoutEffect, useRef } from 'react';
 import { MenuItemIcon } from '../common/menus/MenuItemIcon';
+import { MENU_ICONS } from '../common/menus/menuIcons';
+import CategorySubmenu from '../common/menus/CategorySubmenu';
+import { bulkMoveTargets } from '../../utils/multiSelect';
 
 const ITEM_CLASS = 'w-full px-4 py-2 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2';
 const Divider = () => <div className="border-t border-os-border my-1"></div>;
 
 /**
  * The hamburger menu of the workflow list. With workflows selected it only
- * offers the bulk actions; otherwise variables, new workflow, sort order and
- * the import/export entries. Every item runs its action and closes the menu.
+ * offers the bulk actions and "Cancel selection"; otherwise variables, new
+ * workflow, sort order, "Select multiple" and the import/export entries.
+ * Every item runs its action and closes the menu.
  *
  * Positioned below the button (`anchorRect`), flipped above it when it
  * would overflow the window, measured from the real rendered menu.
@@ -16,8 +20,12 @@ export default function WorkflowListMenu({
   anchorRect,
   onClose,
   selectionMode,
+  onToggleSelectionMode,  // "Select multiple" / "Cancel selection" (not on the read-only phone layout)
   hasSelection,
-  onBulkMove,
+  categories = [],        // the workflow categories "Move to Category" lists
+  selectedItems = [],     // the selected workflows (the category they all share is no target)
+  onBulkMove,             // (category)
+  onBulkMoveToNew,        // (the submenu's search text) "Create New"
   onBulkDelete,
   onOpenVariables,
   onNewWorkflow,
@@ -56,6 +64,15 @@ export default function WorkflowListMenu({
     onClose();
   };
 
+  // the way into selecting without a keyboard or a long press, and the way out without Esc - the same entry as
+  // in the Documents, Kanban and Tasks menus
+  const selectEntry = !readOnly && (
+    <button onClick={run(onToggleSelectionMode)} className={ITEM_CLASS} data-testid="workflow-menu-select">
+      <MenuItemIcon action="selectMultiple" />
+      {selectionMode ? 'Cancel selection' : 'Select multiple'}
+    </button>
+  );
+
   const sortButtonClass = (value) => `w-full px-3 py-1.5 text-left text-sm flex items-center gap-2 transition-colors ${
  sortBy === value ?'btn-selected':'hover:bg-os-card-secondary'
  }`;
@@ -71,10 +88,15 @@ export default function WorkflowListMenu({
     >
       {selectionMode && hasSelection ? (
         <>
-          <button onClick={run(onBulkMove)} className={ITEM_CLASS}>
-            <MenuItemIcon action="moveToCategory" />
-            Move to Category
-          </button>
+          {/* the same submenu as the Documents' "Move to Category": search, the categories, Create New */}
+          <CategorySubmenu
+            label="Move to Category"
+            icon={MENU_ICONS.moveToCategory}
+            testId="workflow-list-bulk-move"
+            categories={bulkMoveTargets(categories, selectedItems)}
+            onSelect={(category) => run(() => onBulkMove?.(category))()}
+            onCreateNew={(query) => run(() => onBulkMoveToNew?.(query.trim()))()}
+          />
           <button
             onClick={run(onBulkDelete)}
             className="w-full px-4 py-2 text-left text-sm text-(--chart-bad) hover:bg-os-card-secondary flex items-center gap-2"
@@ -82,6 +104,8 @@ export default function WorkflowListMenu({
             <MenuItemIcon action="delete" danger />
             Delete Selected
           </button>
+          <Divider />
+          {selectEntry}
         </>
       ) : (
         <>
@@ -115,6 +139,8 @@ export default function WorkflowListMenu({
           <Divider />
           {!readOnly && (
             <>
+          {selectEntry}
+          <Divider />
           <button onClick={run(onImport)} className={ITEM_CLASS}>
             <MenuItemIcon action="import" />
             Import from JSON

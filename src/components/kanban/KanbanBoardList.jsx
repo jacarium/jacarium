@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Trello, Crown, Cloud, CheckSquare, X, Upload } from 'lucide-react';
+import { Crown, Cloud, Upload } from 'lucide-react';
+import { Trello } from '../ui/icons.js';
 import SidebarHeader from '../common/sidebar/SidebarHeader';
 import CategoryList from '../common/sidebar/CategoryList';
 import HamburgerMenu, { HamburgerMenuItem, HamburgerMenuDivider } from '../common/menus/HamburgerMenu';
@@ -14,6 +15,11 @@ import { EmptyState } from '../ui';
 import { notifyCentralUnavailable } from '../../utils/centralAvailability';
 import { MenuItemIcon } from '../common/menus/MenuItemIcon';
 import { MENU_ICONS } from '../common/menus/menuIcons';
+import CategorySubmenu from '../common/menus/CategorySubmenu';
+import { bulkMoveTargets } from '../../utils/multiSelect';
+import { useMultiSelect } from '../../hooks/useMultiSelect';
+import { SELECTED_ROW } from '../common/sidebar/selectionStyle';
+import { ContextMenuLabel } from '../common/menus/ContextMenu';
 
 export default function KanbanBoardList({
   boards,
@@ -32,8 +38,11 @@ export default function KanbanBoardList({
   selectedBoards = [],
   onToggleSelectionMode,
   onToggleBoardSelection,
+  onSelectionChange,   // (ids) the selection is now these (Cmd / Ctrl-click, Shift-click, Cmd / Ctrl+A)
+  onExitSelection,     // Esc, a click on the empty area
   onBulkDelete,
-  onBulkMove,
+  onBulkMove,        // (category) the selected boards move there
+  onBulkMoveToNew,   // (the submenu's search text) "Create New": the page asks for the new category's name
   centralServerStatus = null,
   sortBy = 'date',
   onSortChange,
@@ -75,6 +84,12 @@ export default function KanbanBoardList({
     openMenu,
     closeMenu,
   } = useDropdownMenu();
+
+  // selecting several boards: the same gestures as the Documents sidebar
+  const multi = useMultiSelect({
+    scope: 'boards', selecting: selectionMode, selected: selectedBoards, onChange: onSelectionChange, onEnd: onExitSelection,
+    allIds: () => boards.map(board => board.id),
+  });
 
   const [draggedBoard, setDraggedBoard] = useState(null);
   const [dragOverCategory, setDragOverCategory] = useState(null);
@@ -521,25 +536,10 @@ export default function KanbanBoardList({
         onAddClick={onBoardCreate}
         status={centralServerStatus}
         statusTitle={centralServerStatus === 'online' ? 'Central server connected' : centralServerStatus === 'offline' ? 'Central server disconnected' : 'Checking central server...'}
-        actions={
-          <>
-            <button
-              onClick={onToggleSelectionMode}
-              className={`p-1.5 transition-colors ${
- selectionMode
- ?'btn-selected'
- :'hover:bg-os-card-secondary'
- }`}
-              title={selectionMode ? 'Exit selection mode' : 'Select multiple'}
-            >
-              {selectionMode ? <X size={16} /> : <CheckSquare size={16} className="text-os-text-secondary" />}
-            </button>
-          </>
-        }
       />
 
       {/* Board List */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto" {...multi.scopeProps}>
         {boards.length === 0 ? (
           <EmptyState compact icon={Trello} title="No boards yet" description="Create your first Kanban board" />
         ) : (
@@ -642,7 +642,7 @@ export default function KanbanBoardList({
 
                 // Selection mode styling
                 if (selectionMode && isSelected) {
-                  return 'group relative px-4 py-3 cursor-pointer transition-colors border-l-4 bg-os-blue/10 border-os-blue';
+                  return `group relative px-4 py-3 cursor-pointer transition-colors border-l-4 ${SELECTED_ROW}`;
                 }
 
                 // Cloud boards get purple background with dynamic border color
@@ -676,7 +676,10 @@ export default function KanbanBoardList({
                 }
                 return undefined;
               },
-              onItemClick: (board) => {
+              // Cmd / Ctrl-click toggles a row, Shift-click selects a range (either starts selecting); while
+              // selecting a plain click toggles; otherwise a click opens the board, as ever
+              onItemClick: (board, e) => {
+                if (multi.click(e, board.id)) return;
                 if (selectionMode && onToggleBoardSelection) {
                   onToggleBoardSelection(board.id);
                 } else if (onBoardClick) {
@@ -694,13 +697,16 @@ export default function KanbanBoardList({
                 }
               },
               onItemContextMenu: (board, e) => {
-                // If in selection mode and boards are selected, show bulk actions
-                if (selectionMode && selectedBoards.length > 0) {
+                // A selected row: the menu acts on the whole selection. Another row while a selection exists:
+                // the selection becomes that row, and its own menu shows.
+                if (multi.menuFor(board.id) === 'bulk') {
                   openContextMenu(e, 'bulk', selectedBoards);
                 } else {
                   openContextMenu(e, 'board', board);
                 }
               },
+              // a phone: a long press starts selecting with that row; on a selected row it opens the selection's menu
+              onItemLongPress: onSelectionChange ? (board, point) => { if (multi.longPress(board.id) === 'bulk') openContextMenu(point, 'bulk', selectedBoards); } : undefined,
               isItemActive: (board) => !selectionMode && currentBoardId === board.id,
               isItemSelected: selectionMode ? (board) => selectedBoards.includes(board.id) : undefined,
               selectionMode,
@@ -816,19 +822,24 @@ export default function KanbanBoardList({
 
           {contextMenu.type === 'bulk' && (
             <>
-              <div className="px-4 py-2 text-xs font-medium text-os-text-secondary border-b border-os-border">
-                {selectedBoards.length} board{selectedBoards.length !== 1 ? 's' : ''} selected
+              <div className="border-b border-os-border" data-testid="bulk-menu-count">
+                <ContextMenuLabel label={`${selectedBoards.length} selected`} />
               </div>
-              <button
-                onClick={() => {
-                  onBulkMove && onBulkMove();
+              {/* the same submenu as the Documents' "Move to Category": search, the categories, Create New */}
+              <CategorySubmenu
+                label="Move to Category"
+                icon={MENU_ICONS.moveToCategory}
+                testId="kanban-bulk-move"
+                categories={bulkMoveTargets(getCategoriesFromItems(boards), boards.filter(board => selectedBoards.includes(board.id)))}
+                onSelect={(category) => {
                   closeContextMenu();
+                  onBulkMove && onBulkMove(category);
                 }}
-                className="w-full px-4 py-2 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2"
-              >
-                <MenuItemIcon action="moveToCategory" />
-                Move to Category
-              </button>
+                onCreateNew={(query) => {
+                  closeContextMenu();
+                  onBulkMoveToNew && onBulkMoveToNew(query.trim());
+                }}
+              />
 
               {/* Sharing */}
               {(() => {
@@ -1019,6 +1030,13 @@ export default function KanbanBoardList({
             </button>
           </div>
         </div>
+        <HamburgerMenuDivider />
+        {/* the way into selecting without a keyboard or a long press, and out without Esc (no header button) */}
+        <HamburgerMenuItem
+          icon={MENU_ICONS.selectMultiple}
+          label={selectionMode ? 'Cancel selection' : 'Select multiple'}
+          onClick={() => { onToggleSelectionMode?.(); closeMenu(); }}
+        />
         <HamburgerMenuDivider />
         <HamburgerMenuItem
           icon={MENU_ICONS.import}

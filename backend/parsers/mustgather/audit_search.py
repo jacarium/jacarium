@@ -13,9 +13,15 @@ reports a partial count and the caller may ask to count all. A plain
 substring test on the raw line (user, namespace, resource ...) spares the
 JSON parse of lines that cannot match.
 
-"Load older" is a cursor: the oldest returned event's (timestamp,
-auditID); the next page takes only events strictly older than it, with
-the same filters, and skips the count.
+Pages are keyset pages (no offset, so no page costs more memory than its
+own rows): an answer carries the sort key of its first and of its last
+row as cursors. The next page sends the last row's cursor and takes only
+the rows strictly after it; the previous page sends the first row's
+cursor with back=true and takes the rows right before it; back=true
+without a cursor is the end of the result (the last page). Every page
+keeps the same filters and, after the first, skips the count: the first
+answer's total is the page count. A backward page is the same bounded
+heap with the comparison turned round, answered in the sort's own order.
 
 Every returned event is masked like the scan's samples (credential values
 as bullets with a byte count); the unmasked bodies of the returned events
@@ -280,7 +286,8 @@ def validate(raw, base_day=None, first_ts=None):
             q['cursor'] = _decode_cursor(cursor, field, q['sort_asc'])
             if q['cursor'] is None:
                 raise ValueError('cursor: not a cursor from an earlier search with this sort')
-        q['count'] = _bool(raw, 'count') if 'count' in raw else not q['cursor']   # a page after the first skips the count
+        q['back'] = _bool(raw, 'back')   # the page BEFORE the cursor; without a cursor the end of the result (the last page)
+        q['count'] = _bool(raw, 'count') if 'count' in raw else not (q['cursor'] or q['back'])   # a page after the first skips the count
         q['count_all'] = _bool(raw, 'count_all')
         return q, None
     except ValueError as exc:
@@ -680,7 +687,9 @@ def search(directory, q, _after_file=None):
     deadline = t0 + (COUNT_ALL_SECONDS if q['count_all'] else BUDGET_SECONDS)   # for the count phase, once the newest N are in hand
     hard_deadline = t0 + COUNT_ALL_SECONDS                                      # for everything
     limit, cursor, needles = q['limit'], q['cursor'], _needles(q)
-    heap = []                 # ((ts_key, audit_id), seq, event, apiserver, node): the newest `limit` matches
+    back = q.get('back', False)
+    cursor_ts = (cursor[-2].v if isinstance(cursor[-2], _Rev) else cursor[-2]) if cursor else ''   # the cursor row's timestamp (the time sort skips files by it)
+    heap = []                 # (heap key, seq, sort key, ts_key, event, apiserver, node, old, rec): the `limit` rows of the page (the heap key is the sort key, turned round for a backward page)
     seq = total = scanned = skipped = lines = 0
     seconds = Counter()        # the matches per second (the histogram picks its step from their span afterwards)
     sec_errors = Counter()
@@ -693,7 +702,7 @@ def search(directory, q, _after_file=None):
         s = spans.get(f[0])
         return s[1] if s and s[1] else datetime.max   # a file without a known span is read like the newest
     time_sort = q['sort'] == 'time'
-    oldest_first = time_sort and q['sort_asc']
+    oldest_first = time_sort and (q['sort_asc'] != back)   # a backward page of newest-first collects like oldest-first
     if want_changes:
         # the "old" side of a diff is the object's earlier state seen in this search: a node's rotated file must come before
         # its current one, so the files of a stream (apiserver, node) go oldest first, the streams themselves newest first
@@ -718,12 +727,12 @@ def search(directory, q, _after_file=None):
                 continue
             if cursor and time_sort and first_ts and last_ts:
                 # every event of the file lies on the shown side of the page's cursor
-                if (not oldest_first and _ts_key(first_ts) > cursor[0]) or (oldest_first and _ts_key(last_ts) < cursor[0].v):
+                if (not oldest_first and _ts_key(first_ts) > cursor_ts) or (oldest_first and _ts_key(last_ts) < cursor_ts):
                     skipped += 1
                     continue
             if time_sort and len(heap) >= limit and last_ts and first_ts and not want_changes:
-                worst = heap[0][0][0]
-                if (not oldest_first and _ts_key(last_ts) < worst) or (oldest_first and _ts_key(first_ts) > worst.v):
+                worst = heap[0][3]
+                if (not oldest_first and _ts_key(last_ts) < worst) or (oldest_first and _ts_key(first_ts) > worst):
                     counting_only = True   # no remaining file can hold a better match
             if counting_only and not q['count']:
                 break
@@ -784,9 +793,10 @@ def search(directory, q, _after_file=None):
                     continue
                 if q['change_types'] and not (rec and q['change_types'] & set(rec['types'])):
                     continue
-                key = _sort_key(q, fields, ev, _ts_key(ts) if ts else '', str(ev.get('auditID') or ''))
-                if cursor and not key < cursor:
-                    continue   # the page shows strictly the rows after the cursor, in the sort's order
+                ts_key = _ts_key(ts) if ts else ''
+                key = _sort_key(q, fields, ev, ts_key, str(ev.get('auditID') or ''))
+                if cursor and not (key > cursor if back else key < cursor):
+                    continue   # the page shows strictly the rows after the cursor in the sort's order (before it for a backward page)
                 total += 1
                 if ts:
                     second = ts.replace(microsecond=0)
@@ -797,14 +807,17 @@ def search(directory, q, _after_file=None):
                 if counting_only:
                     continue
                 seq += 1
+                hkey = _Rev(key) if back else key   # a backward page keeps the rows nearest before the cursor: the smallest keys
                 if len(heap) < limit:
-                    heapq.heappush(heap, (key, seq, ev, apiserver, node, old, rec))
-                elif key > heap[0][0]:
-                    heapq.heapreplace(heap, (key, seq, ev, apiserver, node, old, rec))
+                    heapq.heappush(heap, (hkey, seq, key, ts_key, ev, apiserver, node, old, rec))
+                elif hkey > heap[0][0]:
+                    heapq.heapreplace(heap, (hkey, seq, key, ts_key, ev, apiserver, node, old, rec))
             scanned += 1
             if stopped:
                 break   # the budget ran out inside this file
-            if f_first and f_last and not q['stage_all']:
+            # the file's span is noted only when every event line was looked at: with needles the lines that cannot match are
+            # dropped before their timestamp is read, and the narrower span would let a later search or page skip the file wrongly
+            if f_first and f_last and not q['stage_all'] and not needles:
                 audit_logs.remember_span(path, size, mtime, f_first, f_last)
             if _after_file:
                 _after_file(path)
@@ -814,10 +827,11 @@ def search(directory, q, _after_file=None):
         _slots.release()
     if cancelled:
         return {'ok': False, 'cancelled': True, 'error': 'cancelled', 'message': 'a newer search replaced this one'}
-    hits = sorted(heap, key=lambda e: e[0], reverse=True)   # the best first
-    last_key = hits[-1][0] if hits else None
+    hits = sorted(heap, key=lambda e: (e[2], e[1]), reverse=True)   # the best first, in the sort's own order (a backward page too)
+    first_key = hits[0][2] if hits else None
+    last_key = hits[-1][2] if hits else None
     events, kept = [], []
-    for _key, _seq, ev, apiserver, node, old, rec in hits:
+    for _hkey, _seq, _key, _ts, ev, apiserver, node, old, rec in hits:
         fields = _fields(ev)
         s = _summary(ev, fields, apiserver, node)
         s['matched_via'] = _user_via(ev, fields[0], q['user']) if q['user'] else ''   # 'group …' / 'impersonated …': the row says why it matched
@@ -838,7 +852,9 @@ def search(directory, q, _after_file=None):
         'ok': True, 'events': events, 'returned': len(events), 'limit': limit,
         'total': total, 'partial': partial, 'counted': q['count'],
         'has_more': total > len(events) or ((partial or not q['count']) and len(events) >= limit),
-        'cursor': _encode_cursor(q, last_key) if last_key else '',
+        'cursor': _encode_cursor(q, last_key) if last_key else '',              # the last row: the next page starts after it
+        'cursor_first': _encode_cursor(q, first_key) if first_key else '',     # the first row: the previous page (back=true) ends before it
+        'back': back,
         'sort': q['sort'] + ('_asc' if q['sort_asc'] else '_desc'), 'sort_text': 'sorted by ' + q['sort'] + ', ' + SORTS[q['sort']][2 if q['sort_asc'] else 1],
         'files': len(files), 'scanned_files': scanned, 'skipped_files': skipped, 'lines': lines, 'seconds': round(time.monotonic() - t0, 2),
         'budget_seconds': COUNT_ALL_SECONDS if q['count_all'] else BUDGET_SECONDS,

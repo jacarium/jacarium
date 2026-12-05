@@ -5,7 +5,9 @@ namespaces/<ns>/core/secrets/*.yaml and namespaces/<ns>/secrets/*.yaml (one obje
 namespace/name wins, the later ones are counted as duplicates; only inside the gather, at most MAX_FILE_BYTES a file.
 
 parse(directory) gives the page what every Workloads page gets - one record per object with the object (`raw`) and
-its `_detail` - so a row opens its detail at once from the page's own data. A Secret is more sensitive than a
+its `_detail` - so a row opens its detail at once from the page's own data. The `_detail` of a row also says who
+reads the secret (`used_by`: the namespace's workloads and pods - a volume, a projected volume, envFrom, an env key,
+the image pull secret - found by the shared _objects.namespace_users, with the Config Maps' bounds). A Secret is more sensitive than a
 ConfigMap, so in that data EVERY value is masked, whatever its key: "•••• (N bytes)" (the audit pages' convention)
 with the decoded size, in data and stringData, and the kubectl last-applied-configuration annotation (a copy of the
 object) is masked whole. The page's HTML therefore holds key names, sizes and masks only. The AI context
@@ -178,6 +180,14 @@ def parse(directory):
     if len(_INDEX) >= 4:
         _INDEX.clear()
     _INDEX[root] = index
+    # who reads each secret (the detail's Used by): a namespace's workloads and pods are read once, for its rows.
+    # Names and the way of reading only (a volume, envFrom, an env's key name, the pull secret) - never a value
+    users = {}
+    for r in rows:
+        ns_dir = index[(r['namespace'], r['name'])][2]
+        if ns_dir not in users:
+            users[ns_dir] = _objects.namespace_users(root, ns_dir, MAX_FILE_BYTES)
+        r['_detail']['used_by'] = _objects.used_by(users[ns_dir], ns_dir, 'secret', r['name'])
     result = {
         'secrets': rows, 'total': len(rows), 'namespaces': len({r['namespace'] for r in rows}),
         'types': sorted({r['type'] for r in rows}), 'duplicates': duplicates, '_unreadable': broken,

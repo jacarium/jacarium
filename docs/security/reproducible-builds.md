@@ -37,7 +37,8 @@ The fixes, in `deploy/Containerfile`:
 
 What stays: the rpm database of the runtime stage differs by the install times of the packages the Containerfile
 adds (since 3.5.2, on `ubi9-minimal`: `python3.14`, `python3.14-libs`, `python3.14-pip-wheel`, `openssh-clients`,
-`sshpass`, `openssl` and their dependencies, and the raised `xz-libs`; before, on `ubi9/python-314`:
+`sshpass`, `openssl` and their dependencies, and the raised `xz-libs`; since 4.7.0 also `git-core` and
+`nss_wrapper-libs`; before, on `ubi9/python-314`:
 `epel-release`, `openssh-clients`, `sshpass`, `openssl`); the layer's digest therefore differs, and so does
 the image id. Removing the rpm database is not an option (scanners and `rpm -q` read it); setting the time is not
 one either (rpm has no `SOURCE_DATE_EPOCH` for install times). Moving those packages out of the image would make

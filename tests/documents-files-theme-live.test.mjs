@@ -268,6 +268,49 @@ try {
     const fileByMouse = await rowLook('file:README.md');
     check(`${name}: a folder selected with the arrow keys has the accent bar and the tint - the same computed background and bar as a folder selected with the mouse`, byKeys.selected === 'true' && byKeys.width === '4px' && byKeys.bar !== 'rgba(0, 0, 0, 0)' && byKeys.bg !== 'rgba(0, 0, 0, 0)' && byKeys.bg === byMouse.bg && byKeys.bar === byMouse.bar && draftsByKeys.bg === byMouse.bg && draftsByKeys.bar === byMouse.bar, JSON.stringify({ byKeys, draftsByKeys, byMouse }));
     check(`${name}: ...and as a selected file row; a folder that is not selected has neither (the hover and the focus ring are something else)`, fileByMouse.bar === byMouse.bar && runbooksOff.bar === 'rgba(0, 0, 0, 0)' && runbooksOff.bg !== byMouse.bg && runbooksOff.selected === 'false', JSON.stringify({ fileByMouse, runbooksOff }));
+    // The folder itself (the empty area under the rows): a click selects it - New file then goes to the top level -
+    // and paints nothing: the area keeps the list's surface, selected or not. Only a file dragged over it tints it.
+    {
+      const rootLook = () => page.evaluate(() => {
+        const el = document.querySelector('[data-testid="files-root"]'); const tree = document.querySelector('[data-testid="files-tree"]');
+        const box = el.getBoundingClientRect();
+        return { selected: el.dataset.selected, current: el.getAttribute('aria-current'), bg: getComputedStyle(el).backgroundColor, treeBg: getComputedStyle(tree).backgroundColor, className: el.className.replace(/\s+/g, ' ').trim(), height: Math.round(box.height), add: document.querySelector('[data-testid="files-header"] button[aria-label^="New file"]')?.getAttribute('aria-label'), ring: getComputedStyle(tree.parentElement.querySelector('[data-testid="tree-focus-outline"]')).display, rows: Array.from(document.querySelectorAll('[data-testid="files-section"] [data-selected="true"]')).map((x) => x.dataset.key || x.dataset.testid) };
+      });
+      const dragOverRoot = (type) => page.evaluate(async (kind) => {
+        const { FILES_DRAG_TYPE, NOTES_DRAG_TYPE } = await import('/src/components/features/documents/storage/dragTypes.js');
+        const data = new DataTransfer(); data.setData(kind === 'file' ? FILES_DRAG_TYPE : NOTES_DRAG_TYPE, 'fs:README.md');
+        document.querySelector('[data-testid="files-root"]').dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data }));
+      }, type);
+      const leaveRoot = () => page.evaluate(() => { document.querySelector('[data-testid="files-root"]').dispatchEvent(new DragEvent('dragleave', { bubbles: true })); document.querySelector('[data-testid="files-section"]').dispatchEvent(new DragEvent('drop', { bubbles: true })); });
+      await page.locator('[data-testid="files-folder"][data-key="folder:Runbooks"] button').last().click();   // (a folder is the target first; this closes it)
+      await page.mouse.move(900, 500);
+      await sleep(450);
+      const before = await rootLook();
+      await page.locator('[data-testid="files-root"]').click();
+      await sleep(450);
+      const hovered = await rootLook();      // (the pointer is still on it)
+      await page.mouse.move(900, 500);
+      await sleep(450);
+      const after = await rootLook();
+      check(`${name}: a click on the empty area under the rows selects the folder itself - no row is selected, and New file targets the top level`, before.selected === 'false' && /^New file in Runbooks\/$/.test(before.add || '') && after.selected === 'true' && after.current === 'true' && after.add === 'New file in Files' && JSON.stringify(after.rows) === JSON.stringify(['files-root']), JSON.stringify({ before, after }));
+      check(`${name}: ...and the area is not repainted: the same classes and computed background as before the click (the list's surface shows through), with the pointer on it or away`, before.height > 0 && before.bg === 'rgba(0, 0, 0, 0)' && after.bg === before.bg && hovered.bg === before.bg && after.className === before.className && !/(^|\s)bg-/.test(after.className) && after.treeBg === before.treeBg, JSON.stringify({ before, hovered, after }));
+      check(`${name}: ...a mouse click draws no focus ring either (the ring is for the keyboard)`, after.ring === 'none', JSON.stringify(after));
+      await dragOverRoot('file');
+      await sleep(450);
+      const dragging = await rootLook();
+      await leaveRoot();
+      await sleep(450);
+      const left = await rootLook();
+      check(`${name}: a file dragged over the area tints it as a drop target (the folder rows' drop tint), and the tint goes when the drag leaves`, dragging.bg !== 'rgba(0, 0, 0, 0)' && /(^|\s)bg-os-blue\/20(\s|$)/.test(dragging.className) && left.bg === before.bg && left.className === before.className, JSON.stringify({ dragging, left }));
+      await dragOverRoot('note');
+      await sleep(300);
+      const foreign = await rootLook();
+      await leaveRoot();
+      check(`${name}: ...a document dragged over it (another library) does not`, foreign.bg === before.bg && foreign.className === before.className, JSON.stringify(foreign));
+      await page.locator('[data-testid="files-folder"][data-key="folder:Runbooks"] button').last().click();   // (open again, selected, as the next steps expect)
+      await page.mouse.move(900, 500);
+      await sleep(300);
+    }
     // The focus outline: around the WHOLE visible list whenever the tree has the keyboard's focus - with an open
     // folder selected, a file inside it, and the last row - never cut or covered by a row.
     const outline = () => page.evaluate(() => {

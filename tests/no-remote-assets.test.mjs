@@ -122,9 +122,9 @@ check('chart.umd.js defines the global Chart (UMD)', /typeof exports/.test(chart
 
 // ---------- the code viewer: js-yaml in the diagnostics frame, the highlighting by the app's own highlight.js ----------
 check('DiagnosticsPage inlines js-yaml from the package (?raw import) and highlights the frame\'s text itself through codeHighlight.js (the one highlight.js entry point; no highlight.js source inlined)',
-  /js-yaml\/dist\/js-yaml\.min\.js\?raw/.test(diag) && /\$\{getDiagnosticsCodeScriptTags\(\)\}/.test(diag) && /import \{ highlightCode \} from '\.\.\/utils\/codeHighlight'/.test(diag)
+  /js-yaml\/dist\/browser\/js-yaml\.umd\.min\.js\?raw/.test(diag) && /\$\{getDiagnosticsCodeScriptTags\(\)\}/.test(diag) && /import \{ highlightCode \} from '\.\.\/utils\/codeHighlight'/.test(diag)
   && /path === '\/highlight'/.test(diag) && !/highlight\.js\/lib/.test(diag));
-for (const rel of ['js-yaml/dist/js-yaml.min.js', 'highlight.js/lib/core.js', 'highlight.js/lib/languages/json.js', 'highlight.js/lib/languages/yaml.js']) {
+for (const rel of ['js-yaml/dist/browser/js-yaml.umd.min.js', 'highlight.js/lib/core.js', 'highlight.js/lib/languages/json.js', 'highlight.js/lib/languages/yaml.js']) {
   const p = path.join(REPO, 'node_modules', rel);
   const src = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
   check(`${rel} (inlined or vendored for the standalone dashboard) is present and contains no "</script"`, src.length > 0 && !/<\/script/i.test(src));

@@ -6,7 +6,7 @@
 #   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 #   . "$SCRIPT_DIR/scripts/lib.sh"
 #
-# deploy/deploy-to-host.sh and deploy/remote-host.sh stay self-contained on
+# deploy/deploy-to-host.sh and deploy/jacarium-server stay self-contained on
 # purpose (the latter is copied alone to the target). bash 3.2 (macOS) safe.
 #
 #   log_info / log_success / log_warning / log_error   one coloured line each

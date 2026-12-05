@@ -153,3 +153,58 @@ def find(index, root, namespace, name, kind, max_bytes):
 
 def owners(meta):
     return [{'kind': text(o.get('kind')), 'name': text(o.get('name')), 'controller': bool(o.get('controller'))} for o in meta.get('ownerReferences') or [] if isinstance(o, dict) and o.get('name')]
+
+
+# ---------------------------------------------------------------- "Used by": who reads a config map, a secret
+
+PODS_SCANNED_MAX = 400     # the pod manifests of one namespace read for "Used by" (the record counts the rest)
+USERS_MAX = 100            # the users one record lists (its total says the rest)
+USES_MAX = 12              # the ways one user reads the object that are listed
+# the kinds whose pod template is read, each from its list file (namespaces/<ns>/apps/<plural>.yaml): the order of
+# a record's users, the pods after them
+WORKLOADS = (('Deployment', 'deployments'), ('StatefulSet', 'statefulsets'), ('DaemonSet', 'daemonsets'), ('ReplicaSet', 'replicasets'))
+
+
+def namespace_users(root, ns_dir, max_bytes=MAX_FILE_BYTES):
+    """Who in one namespace directory of the gather reads which config map and which secret (detail.pod_references:
+    volumes, projected volumes, envFrom, env valueFrom, pull secrets): {'users': {(kind, name): [{'kind', 'name',
+    'uses'}]}, 'pods_unread': n}, kind 'configmap' or 'secret'. The workloads' pod templates first (a ReplicaSet
+    scaled to zero - an old revision - is left out), then the pods by name: at most PODS_SCANNED_MAX manifests, the
+    rest counted. The files are read like every object's (inside the gather, at most max_bytes); one that cannot be
+    read is its own page's finding, not this section's."""
+    base = os.path.join(root, 'namespaces', ns_dir)
+    users = {}
+
+    def read(path, kind):
+        try:
+            return load(root, path, kind, max_bytes)
+        except Exception:  # noqa: BLE001 - missing, refused or unreadable: the Pods / the workload's page says so
+            return []
+
+    def note(kind, name, spec):
+        uses = {}
+        for ref_kind, ref_name, how in detail.pod_references(spec):
+            uses.setdefault((ref_kind, ref_name), []).append(how)
+        for ref, hows in uses.items():
+            more = [f'… {len(hows) - USES_MAX} more'] if len(hows) > USES_MAX else []
+            users.setdefault(ref, []).append({'kind': kind, 'name': name, 'uses': hows[:USES_MAX] + more})
+
+    for kind, plural in WORKLOADS:
+        for obj in read(os.path.join(base, 'apps', plural + '.yaml'), kind):
+            spec = obj.get('spec') if isinstance(obj.get('spec'), dict) else {}
+            meta = obj.get('metadata') if isinstance(obj.get('metadata'), dict) else {}
+            template = spec.get('template') if isinstance(spec.get('template'), dict) else {}
+            if meta.get('name') and not (kind == 'ReplicaSet' and spec.get('replicas') == 0):
+                note(kind, text(meta['name']), template.get('spec'))
+    pods = sorted(glob.glob(os.path.join(glob.escape(base), 'pods', '*', '*.yaml')), key=os.path.basename)
+    for path in pods[:PODS_SCANNED_MAX]:
+        for obj in read(path, 'Pod'):
+            note('Pod', os.path.basename(path)[:-len('.yaml')], obj.get('spec'))   # the Pods page's name of it: the file's
+    return {'users': users, 'pods_unread': max(0, len(pods) - PODS_SCANNED_MAX)}
+
+
+def used_by(in_namespace, ns_dir, kind, name):
+    """The "Used by" of one object's record, from its namespace's namespace_users(): {'namespace' (the directory:
+    the users' pages key them by it), 'items' (at most USERS_MAX), 'total', 'pods_unread'}."""
+    found = in_namespace['users'].get((kind, name)) or []
+    return {'namespace': ns_dir, 'items': found[:USERS_MAX], 'total': len(found), 'pods_unread': in_namespace['pods_unread']}

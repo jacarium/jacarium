@@ -1,5 +1,5 @@
 /**
- * The Run buttons of code blocks in the Markdown preview (the desktop app only; src/utils/runBlocks.js has the
+ * The Run buttons of code blocks in the Markdown preview (the desktop app, and a self-hosted server with Files on; src/utils/runBlocks.js has the
  * whole feature): a button at the top right of every rendered <pre><code class="language-..."> whose language
  * an interpreter on this computer runs.
  *

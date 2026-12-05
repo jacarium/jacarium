@@ -294,12 +294,21 @@ def login():
     return _session_response(user, raw)
 
 
+def _runner_signed_out(user_id, **how):
+    """Files and running code: what the account runs on the server ends with its sign-in (server_files.signed_out)."""
+    import server_files
+    return server_files.signed_out(user_id, **how)
+
+
 @auth_api.route('/api/auth/logout', methods=['POST'])
 def logout():
     raw = session_cookie_value()
     # a session that came from the provider may end there too (JACARIUM_OIDC_END_SESSION): the page goes on to it
     onward = oidc.end_session_url() if accounts.session_sso_age(raw) is not None else None
+    leaving = accounts.validate_session(raw) if raw else None
     accounts.delete_session(raw)
+    if leaving:
+        _runner_signed_out(leaving['id'])   # (the account's programs and terminals stop when this was its last browser)
     response = make_response(jsonify({'ok': True, **({'ssoLogoutUrl': onward} if onward else {})}))
     clear_session_cookie(response)
     return response
@@ -609,6 +618,7 @@ def end_own_session(session_id):
     if not accounts.delete_session_id(user['id'], session_id):
         return jsonify({'error': 'No such session'}), 404
     accounts.audit('session-ended', user=user['username'], by=user['username'])
+    _runner_signed_out(user['id'], why='ended a session')
     return jsonify({'ok': True})
 
 
@@ -620,7 +630,9 @@ def end_other_sessions():
         return jsonify({'error': 'Sign in first'}), 401
     ended = accounts.delete_other_sessions(user['id'], session_cookie_value())
     accounts.audit('sessions-ended', user=user['username'], by=user['username'], count=ended)
-    return jsonify({'ok': True, 'ended': ended})
+    # (always: whoever signs every other browser out does not trust one of them - what it started does not run on)
+    stopped = _runner_signed_out(user['id'], everywhere=True, why='signed out everywhere else')
+    return jsonify({'ok': True, 'ended': ended, 'runnerStopped': stopped})
 
 
 # ---------------------------------------------------------------------------
@@ -700,10 +712,12 @@ def admin_disable_user(user_id):
         return error
     if target['id'] == current_user()['id']:
         return jsonify({'error': 'You cannot disable your own account'}), 400
-    if target['role'] == 'admin' and not target['disabled'] and accounts.admin_count() <= 1:
-        return jsonify({'error': 'The last administrator cannot be disabled'}), 400
-    accounts.audit('user-disabled', user=target['username'], by=current_user()['username'])
-    return jsonify({'ok': True, 'user': accounts.set_user_disabled(user_id, True)})
+    try:
+        disabled = accounts.admin_disable_user(user_id, current_user()['username'])   # (the last-administrator rule and the audit line: accounts.py)
+    except accounts.AccountsError as refused:
+        return jsonify({'error': str(refused)}), 400
+    _runner_signed_out(user_id, everywhere=True, why='was disabled')
+    return jsonify({'ok': True, 'user': disabled})
 
 
 @auth_api.route('/api/admin/users/<user_id>/enable', methods=['POST'])
@@ -714,8 +728,7 @@ def admin_enable_user(user_id):
     target, error = _admin_target(user_id)
     if error:
         return error
-    accounts.audit('user-enabled', user=target['username'], by=current_user()['username'])
-    return jsonify({'ok': True, 'user': accounts.set_user_disabled(user_id, False)})
+    return jsonify({'ok': True, 'user': accounts.admin_enable_user(user_id, current_user()['username'])})
 
 
 @auth_api.route('/api/admin/users/<user_id>/password', methods=['POST'])
@@ -734,6 +747,7 @@ def admin_reset_password(user_id):
         return jsonify({'error': str(exc)}), 400
     print(f'[Accounts] {current_user()["username"]} reset the password of {target["username"]}')
     accounts.audit('password-reset', user=target['username'], by=current_user()['username'])
+    _runner_signed_out(user_id, why='had its password reset')   # (the reset ended the account's sessions)
     return jsonify({'ok': True})
 
 
@@ -773,8 +787,13 @@ def admin_delete_user(user_id):
         return jsonify({'error': 'The last administrator cannot be deleted'}), 400
     if (_json_body().get('confirmUsername') or '').strip().lower() != target['username']:
         return jsonify({'error': 'Type the username to confirm'}), 400
-    accounts.delete_user(user_id)
-    accounts.audit('user-deleted', user=target['username'], by=current_user()['username'])
+    try:
+        accounts.admin_delete_user(user_id, current_user()['username'])
+    except accounts.AccountsError as refused:
+        return jsonify({'error': str(refused)}), 400
+    # (Files on the server: the account's programs are stopped and its folder is set aside in the runner, never deleted)
+    import server_files
+    server_files.retire_user(user_id)
     print(f'[Accounts] {current_user()["username"]} deleted account {target["username"]} (its data directory stays on the volume)')
     return jsonify({'ok': True})
 
@@ -802,6 +821,7 @@ def admin_end_session(user_id, session_id):
     if not accounts.delete_session_id(user_id, session_id):
         return jsonify({'error': 'No such session'}), 404
     accounts.audit('session-ended', user=target['username'], by=current_user()['username'])
+    _runner_signed_out(user_id, why='had a session ended by an administrator')
     return jsonify({'ok': True})
 
 

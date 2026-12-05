@@ -15,8 +15,9 @@
 // and then at most once a day (CHECK_INTERVAL_MS). "Check now" is one
 // request on an explicit click and works with the automatic check off.
 // Failures (offline, a proxy that refuses, GitHub down, the 60/hour limit)
-// are recorded and otherwise silent: nothing is shown, the next check waits
-// for its turn.
+// are recorded (lastError); the automatic check is otherwise silent about
+// them and waits for its turn, while a check the user asked for (Settings >
+// About, Help > Check for Updates...) shows the reason.
 //
 // Dismissal: "Skip this version" remembers that version; a NEWER release
 // shows the window again. Everything is kept in update-check.json under the
@@ -165,6 +166,15 @@ function buildRequest() {
   };
 }
 
+/** Why a response that is not 2xx failed, for the person reading it: the status, and the rate limit by name. */
+function describeRefusal(response) {
+  if (!response) return 'GitHub answered nothing';
+  let remaining = null;
+  try { remaining = response.headers && typeof response.headers.get === 'function' ? response.headers.get('x-ratelimit-remaining') : null; } catch { remaining = null; }
+  const limited = response.status === 429 || (response.status === 403 && String(remaining) === '0');
+  return `GitHub answered ${response.status}${limited ? ' (too many requests from this network; try again in an hour)' : ''}`;
+}
+
 /**
  * The checker the main process runs.
  * @param {object} deps
@@ -226,14 +236,16 @@ function createUpdateChecker(deps) {
       if (timer && typeof timer.unref === 'function') timer.unref();
       try {
         const response = await deps.fetch(url, { method: 'GET', headers, signal: controller ? controller.signal : undefined, credentials: 'omit', cache: 'no-store' });
-        if (!response || !response.ok) throw new Error(`GitHub answered ${response ? response.status : 'nothing'}`);
+        if (!response || !response.ok) throw new Error(describeRefusal(response));
         const releases = normalizeReleases(await response.json());
         writeStore({ lastCheckedAt: now(), lastError: null, releases });
         log(`[UpdateCheck] ${releases.length} release(s); newest ${releases[0] ? releases[0].version : 'none'}, running ${deps.currentVersion}`);
       } catch (error) {
         // Offline, a proxy in the way, GitHub unreachable or rate-limited:
         // remember why, show nothing, try again next time.
-        writeStore({ lastCheckedAt: now(), lastError: String(error && error.message || error) });
+        // (a request cut off by the timeout says so, not "This operation was aborted")
+        const timedOut = !!controller && controller.signal.aborted;
+        writeStore({ lastCheckedAt: now(), lastError: timedOut ? `no answer from GitHub within ${REQUEST_TIMEOUT_MS / 1000} seconds` : String(error && error.message || error) });
         log(`[UpdateCheck] check failed: ${error && error.message}`);
       } finally {
         if (timer) clearTimeout(timer);
@@ -282,5 +294,6 @@ module.exports = {
   isCheckDue,
   pickDownload,
   buildRequest,
+  describeRefusal,
   createUpdateChecker
 };

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { paint } from '../../utils/dataColour';
-import { MessageSquare, User, FileText, Trello, Brain, Check, X, GitBranch } from 'lucide-react';
+import { MessageSquare, User, FileText, Brain, Check, X, GitBranch } from 'lucide-react';
+import { Trello } from '../ui/icons.js';
 import SidebarHeader from './sidebar/SidebarHeader';
 import { scrollBehavior } from '../../utils/readingAids';
 import ResizableSidebar from '../ResizableSidebar';

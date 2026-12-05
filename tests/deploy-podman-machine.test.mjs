@@ -71,7 +71,7 @@ const SSH_STUB = `#!/bin/bash
 STATE="$STUB_STATE"
 printf '%s\\n' "$*" >> "$STATE/ssh.calls"
 case "$*" in
-  *"remote-host.sh probe"*)
+  *"jacarium-server --remote probe"*)
     cat <<'EOF'
 arch=aarch64
 os_name=Fedora Linux 41

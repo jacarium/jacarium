@@ -324,6 +324,10 @@ def _capabilities():
         }
         # Per-account paths exist only once someone is signed in.
         answer["reportsRoot"] = reports_root() if user else None
+        # Files and the Run panel in a browser (backend/server_files.py): on only when the administrator
+        # enabled them for the instance, and only for a signed-in browser session
+        import server_files as _server_files
+        answer["capabilities"]["serverFiles"] = _server_files.capability()
         answer["sharedReportsRoot"] = shared_reports_root()
     else:
         answer["auth"] = {"mode": AUTH_MODE}

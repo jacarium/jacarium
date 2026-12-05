@@ -316,8 +316,16 @@ def verify_mustgather(client, directory):
 
     lc = (d.get("log_collection") or {}).get("log_collection") or {}
     sections = {s["key"]: s for s in lc.get("sections", [])}
-    check("Log Collection: last tab; sections for the top-level dirs, namespaces, container logs, host service, audit and network logs",
-          "log_collection" in list(res)[-2:] and list(sections) == ["top", "namespaces", "pod_logs", "host", "audit", "network"], str(list(sections)))   # the Log Viewer is its sub-tab, after it
+    # the order the page offers is the registry's (backend/log_viewer.py PARSERS): every group, then its sub-tabs.
+    # Log Collection closes it, with its own sub-tabs (the Log Viewer, ...) after it - read from the registry, so a
+    # sub-tab added there needs no change here
+    registry = lv.PARSERS["mustgather"]
+    order = [key for tab, info in registry.items() for key in [tab] + list(info.get("sub_tabs") or {})]
+    tail = ["log_collection"] + list(registry["log_collection"].get("sub_tabs") or {})
+    check("Tabs: offered in the registry's order, every group followed by its sub-tabs", list(res) == order, str(list(res)))
+    check(f"Log Collection: the last group, followed only by its sub-tabs ({', '.join(tail[1:]) or 'none'})", list(registry)[-1] == "log_collection" and list(res)[-len(tail):] == tail, str(list(res)[-len(tail) - 1:]))
+    check("Log Collection: sections for the top-level dirs, namespaces, container logs, host service, audit and network logs",
+          list(sections) == ["top", "namespaces", "pod_logs", "host", "audit", "network"], str(list(sections)))
     check("Log Collection: every section largest first, the workers' kubelet log the largest host service log, master-0 the largest audit log",
           all([i["size"] for i in s["rows"]] == sorted([i["size"] for i in s["rows"]], reverse=True) for s in sections.values())
           and sections["host"]["rows"][0]["name"] == "workers/kubelet_service.log" and sections["audit"]["rows"][0]["name"].startswith("kube-apiserver/"),

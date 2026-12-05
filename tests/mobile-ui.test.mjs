@@ -256,7 +256,7 @@ try {
   // Workflows: read-only
   await nav(page, 'workflow');
   await openDrawer(page);
-  check('phone: the workflow list has no "New workflow" button', (await page.locator('[data-testid="workflow-new"]').count()) === 0 && (await page.locator('[title="Select multiple"]').count()) === 0);
+  check('phone: the workflow list has no "New workflow" button and no selection button', (await page.locator('[data-testid="workflow-new"]').count()) === 0 && (await page.locator('[title="Select multiple"], [title="Exit selection mode"]').count()) === 0);
   const wf = inDrawer(page, 'Health check and notify');
   if (!(await wf.isVisible().catch(() => false))) await expand(page, 'Operations');
   await page.locator('[data-testid="row-menu-button"]').first().click();
@@ -319,6 +319,29 @@ try {
   await openDrawer(page);
   const board = inDrawer(page, 'Platform Q4 roadmap');
   if (!(await board.isVisible().catch(() => false))) await expand(page, 'Platform');
+  // selecting boards on the phone: no header button; a long press starts it, the list's menu ends it
+  {
+    const boards = () => page.evaluate(() => ({ selected: document.querySelectorAll('[data-select-scope="boards"] [data-multi-selected="true"]').length, boxes: document.querySelectorAll('[data-select-scope="boards"] [data-testid="row-select"]').length, rows: document.querySelectorAll('[data-select-scope="boards"] [data-item-id]').length }));
+    check('phone: the board list has no selection button in its header', (await page.locator('[title="Select multiple"], [title="Exit selection mode"]').count()) === 0);
+    const boardRow = page.locator('[data-select-scope="boards"] [data-item-id]', { hasText: 'Platform Q4 roadmap' }).first();
+    const box = await boardRow.boundingBox();
+    const point = { x: Math.round(box.x + 60), y: Math.round(box.y + box.height / 2) };
+    await boardRow.evaluate((el, pt) => { el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 7, clientX: pt.x, clientY: pt.y, isPrimary: true })); }, point);
+    await page.waitForTimeout(750);
+    await boardRow.evaluate((el, pt) => { el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 7, clientX: pt.x, clientY: pt.y, isPrimary: true })); el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: pt.x, clientY: pt.y })); }, point);
+    await page.waitForTimeout(300);
+    const held = await boards();
+    check('phone: a long press on a board starts selecting with that board (the drawer stays, every row gets a checkbox)', held.selected === 1 && held.boxes === held.rows && held.rows > 0 && (await page.locator('[data-testid="mobile-drawer"]').count()) === 1, JSON.stringify(held));
+    await page.locator('[data-testid="mobile-drawer"] button[title="Menu"]').first().click();
+    await page.waitForTimeout(300);
+    const cancel = page.locator('.sc-menu button', { hasText: 'Cancel selection' });
+    check('phone: the board list\'s menu says "Cancel selection" while selecting (a phone has no Esc and no status bar)', (await cancel.count()) === 1 && (await page.locator('[data-testid="status-bar-selection"]').count()) === 0);
+    if (await cancel.count()) await cancel.first().click(); else await closeOverlays(page);
+    await page.waitForTimeout(300);
+    const ended = await boards();
+    check('phone: ...and it ends selecting', ended.selected === 0 && ended.boxes === 0, JSON.stringify(ended));
+    if (!(await page.locator('[data-testid="mobile-drawer"]').count())) await openDrawer(page);
+  }
   await board.click();
   await page.waitForTimeout(800);
   check('phone: picking a board closes the drawer (also when it was the open one)', !(await page.locator('[data-testid="mobile-drawer"]').count()));

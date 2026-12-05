@@ -83,15 +83,17 @@ const listProps = (over) => ({
 try {
   // ---- 1. the list, read-only ----
   let m = await mount(React.createElement(WorkflowList, listProps({})));
-  check('1. the desktop list offers New workflow and the selection toggle', !!m.host.querySelector('[data-testid="workflow-new"]') && !!m.host.querySelector('[title="Select multiple"]'));
+  check('1. the desktop list offers New workflow; selecting has no header button', !!m.host.querySelector('[data-testid="workflow-new"]') && !m.host.querySelector('[title="Select multiple"], [title="Exit selection mode"]'));
+  await tap(m.host.querySelector('[title="Workflow menu"]'));
+  check('   ...its menu offers "Select multiple"', texts(document.body).some((t) => /^Select multiple$/.test(t)), texts(document.body).join(' | '));
   await m.unmount();
   m = await mount(React.createElement(WorkflowList, listProps({ readOnly: true })), { mobile: true });
-  check('   with readOnly there is no New workflow and no selection toggle', !m.host.querySelector('[data-testid="workflow-new"]') && !m.host.querySelector('[title="Select multiple"]'));
+  check('   with readOnly there is no New workflow and no selection button', !m.host.querySelector('[data-testid="workflow-new"]') && !m.host.querySelector('[title="Select multiple"], [title="Exit selection mode"]'));
   // its hamburger menu
   await tap(m.host.querySelector('[title="Workflow menu"]'));
   let items = texts(document.body);
   check('   its menu keeps the sort order and the exports', items.some((t) => /Date Modified/.test(t)) && items.some((t) => /Export All \(JSON\)/.test(t)), items.join(' | '));
-  check('   ...but offers no Variables, New Workflow or Import', !items.some((t) => /^Variables$|New Workflow|Import from/.test(t)), items.join(' | '));
+  check('   ...but offers no Variables, New Workflow, Import or Select multiple', !items.some((t) => /^Variables$|New Workflow|Import from|Select multiple|Cancel selection/.test(t)), items.join(' | '));
   await m.unmount();
 
   // ---- 2. the context menu, read-only ----

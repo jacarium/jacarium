@@ -51,7 +51,7 @@ import ExecutionToolbar from './workflow/ExecutionToolbar';
 import FloatingSSHTerminal from './workflow/FloatingSSHTerminal';
 import Base64TransferModal from './workflow/Base64TransferModal';
 import TransferTextModal from './common/TransferTextModal';
-import BulkMoveCategoryModal from './workflow/BulkMoveCategoryModal';
+import NameDialog from './common/modals/NameDialog';
 import WorkflowTabContextMenu from './workflow/WorkflowTabContextMenu';
 import { ANNOTATION_NODE_TYPES, NODE_CATEGORIES } from './workflow/workflowNodeCategories';
 import { isEditableTarget, shouldCopyNodesOnShortcut, nodePinEdges } from './workflow/workflowNodeUtils';
@@ -200,9 +200,9 @@ export default function WorkflowBuilder() {
     handleWorkflowCategoryChange,
     handleDuplicateWorkflow,
     workflowToDelete, requestDelete, cancelDelete, confirmDelete,
-    selectionMode, selectedWorkflows, toggleSelectionMode, toggleWorkflowSelection,
+    selectionMode, selectedWorkflows, toggleSelectionMode, toggleWorkflowSelection, setSelection, exitSelectionMode,
     handleBulkDelete, showBulkDeleteModal, closeBulkDelete, confirmBulkDelete,
-    handleBulkMove, showBulkMoveModal, closeBulkMove, confirmBulkMove,
+    bulkMoveNewCategory, startBulkMoveToNew, closeBulkMoveToNew, confirmBulkMove,
     handleExportAll, jsonExport, closeJsonExport, downloadJsonExport, handleImport, showImportModal, closeImportModal, confirmJsonImport, handleExportBase64, handleImportBase64,
     showBase64Modal, base64Mode, base64Data, setBase64Data, closeBase64Modal, confirmBase64Import
   } = useWorkflowLibraryActions(session);
@@ -361,8 +361,11 @@ export default function WorkflowBuilder() {
                   selectedWorkflows={selectedWorkflows}
                   onToggleSelectionMode={toggleSelectionMode}
                   onToggleWorkflowSelection={toggleWorkflowSelection}
+                  onSelectionChange={setSelection}
+                  onExitSelection={exitSelectionMode}
                   onBulkDelete={handleBulkDelete}
-                  onBulkMove={handleBulkMove}
+                  onBulkMove={confirmBulkMove}
+                  onBulkMoveToNew={startBulkMoveToNew}
                   onExportAll={handleExportAll}
                   onImport={handleImport}
                   onExportBase64={handleExportBase64}
@@ -700,14 +703,18 @@ export default function WorkflowBuilder() {
         dangerous={true}
       />
 
-      {/* Bulk Move Category Modal */}
-      {showBulkMoveModal && (
-        <BulkMoveCategoryModal
-          categories={Array.from(new Set(workflows.map(w => w.category || 'General')))}
-          onClose={closeBulkMove}
-          onConfirm={confirmBulkMove}
-        />
-      )}
+      {/* Move to Category > Create New (the selection): the new category's name; the workflows move once it is given */}
+      <NameDialog
+        isOpen={bulkMoveNewCategory !== null}
+        title="New Category"
+        label="Category name"
+        hint={`${selectedWorkflows.length} workflow${selectedWorkflows.length !== 1 ? 's' : ''} will move to it`}
+        confirmText="Create and Move"
+        initialValue={bulkMoveNewCategory || ''}
+        testId="workflow-bulk-new-category"
+        onClose={closeBulkMoveToNew}
+        onConfirm={confirmBulkMove}
+      />
 
       {/* Tab Context Menu */}
       {tabContextMenu && (

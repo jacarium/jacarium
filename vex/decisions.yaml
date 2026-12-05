@@ -1492,3 +1492,58 @@ decisions:
       tar is build tooling only, not shipped.
     decided_by: maintainer
     decided_on: 2026-12-02
+
+  # ---- node-tar, one more of the project's advisories of 2026-11-28, in GitHub's reviewed database since
+  # 2026-12-05 00:16 UTC (fixed only in tar 8.0.0; 7.5.24 is the last 7.x). Memory exhaustion when tar reads
+  # an archive crafted by an attacker - the same precondition, and so the same reason and the same code guard
+  # (tests/helpers/audit-exceptions.mjs, tarCallerGuard and tarProvenanceGuard), as the eighteen above; under
+  # the maintainer's standing decision of 2026-12-02, approved for 4.6.1 on 2026-12-05. From 4.6.0: the release
+  # whose package.json main carries, so that the Scan workflow's ignore list and osv-scanner.toml hold it.
+  # docs/security/urgent-updates.md, 2026-12-05. REMOVE with the others once app-builder-lib and node-gyp
+  # accept tar 8.
+  - id: GHSA-9239-v992-p74f
+    aliases: [CVE-2026-140229]
+    status: not_affected
+    justification: vulnerable_code_cannot_be_controlled_by_adversary
+    versions: ['>=4.6.0']
+    products: [image, desktop]
+    components: [pkg:npm/tar@7.5.24]
+    impact: >-
+      The decompression-ratio limit is checked after zlib has already inflated a chunk, and input written
+      after the end-of-archive marker is buffered without being drained, so a small crafted archive (zstd or
+      brotli most of all) makes an extraction or a listing allocate the size its header declares. It needs
+      an archive written by an attacker. The only tar code that runs in a build is app-builder-lib's
+      extract() of electron-builder's own toolset archives, each checked against a sha256 written in
+      electron-builder's code (pinned by package-lock.json) before it is extracted; node-gyp never runs
+      (nothing packaged has a binding.gyp). tar is build tooling only, not shipped.
+    decided_by: maintainer
+    decided_on: 2026-12-05
+
+  # ---- glob 7.2.3 in the installer tooling only (electron-builder > app-builder-lib > @electron/asar, and
+  # electron-builder-squirrel-windows > electron-winstaller > temp > rimraf 2.6.3): GHSA-c6wh-w8c3-cv3g
+  # (reviewed 2026-12-04, moderate), fixed in glob 14.0.6 alone - nothing for glob 7, and these tools ask for
+  # ^7. `npm ls glob --omit=dev` is empty, so it is neither in the installers nor in the image; the lock-file
+  # scan sees it in package-lock.json's dev tree. The advisory is about the `ignore` option: glob 9+ pastes
+  # the resolved root / cwd into an absolute ignore pattern and parses it again, so braces in that path are
+  # expanded and the rule stops matching. Read in node_modules on 2026-12-05: rimraf calls glob with
+  # { nosort, silent } and temp gives it no glob options; @electron/asar's crawl() is reached only through
+  # createPackage*(), which app-builder-lib does not call (it uses createPackageFromStreams) - no caller
+  # passes `ignore`. glob 7's own common.js compiles an ignore pattern as it is given, without root or cwd
+  # (no slashRoot). Approved by the maintainer for 4.6.1. From 4.6.0: the release whose package.json main
+  # carries. docs/security/urgent-updates.md, 2026-12-05. REMOVE when the tree no longer holds glob 7.
+  - id: GHSA-c6wh-w8c3-cv3g
+    aliases: [CVE-2026-144291]
+    status: not_affected
+    justification: vulnerable_code_not_in_execute_path
+    versions: ['>=4.6.0']
+    products: [image, desktop]
+    components: [pkg:npm/glob@7.2.3]
+    impact: >-
+      glob 7.2.3 is only part of the installer tooling (rimraf under electron-winstaller's temp, and
+      @electron/asar) and is not shipped in the desktop installers or the container image. The advisory needs
+      an absolute pattern in glob's ignore option together with a root or working directory whose path has
+      braces. None of these tools passes an ignore option: rimraf calls glob with nosort and silent alone,
+      and @electron/asar's directory crawl is not the function app-builder-lib uses. glob 7 also compiles an
+      ignore pattern as given, without pasting the root into it.
+    decided_by: maintainer
+    decided_on: 2026-12-05

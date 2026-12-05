@@ -11,13 +11,13 @@
  * The button holds no text node - an icon and an accessible name - so nothing that reads the preview's text
  * (find, copy, the text of an export) ever sees it; it is not selectable and not part of a copy.
  */
-import { __iconNode as playNode } from 'lucide-react/dist/esm/icons/play.js';
-import { __iconNode as squareNode } from 'lucide-react/dist/esm/icons/square.js';
+import { __iconData as playData } from 'lucide-react/icons/play';
+import { __iconData as squareData } from 'lucide-react/icons/square';
 
 export const RUN_BLOCK_BUTTON_CLASS = 'sc-run-block-btn';
 export const RUN_BLOCK_BUTTON_SELECTOR = `.${RUN_BLOCK_BUTTON_CLASS}`;
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const ICONS = { run: ['play', playNode], stop: ['square', squareNode] };
+const ICONS = { run: [playData.name, playData.node], stop: [squareData.name, squareData.node] };
 // (IconButton's own classes: the ghost tone, the focus ring)
 const BUTTON_CLASSES = `${RUN_BLOCK_BUTTON_CLASS} sc-icon-btn inline-flex items-center justify-center p-1 rounded-sm transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-os-blue/40 text-os-text-secondary hover:text-os-text-primary hover:bg-os-card-secondary`;
 

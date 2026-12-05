@@ -18,7 +18,7 @@ import chartUmdSource from '../../node_modules/chart.js/dist/chart.umd.js?raw';
 // (the frame is an isolated context, and the app works without a network); the syntax highlighting is done by
 // the parent on the frame's request (the "/highlight" message below) through src/utils/codeHighlight.js, the
 // app's one highlight.js entry point (its json and yaml grammars), so no second copy of highlight.js is shipped.
-import jsYamlSource from '../../node_modules/js-yaml/dist/js-yaml.min.js?raw';
+import jsYamlSource from '../../node_modules/js-yaml/dist/browser/js-yaml.umd.min.js?raw';
 import { highlightCode } from '../utils/codeHighlight';
 import { useReadingAids } from './common/ReadingAidsSurface';
 import { readingFontFaceCss } from '../utils/readingFontFaces';

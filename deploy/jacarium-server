@@ -1,0 +1,2337 @@
+#!/bin/bash
+# jacarium-server - Jacarium on your own server, run ON that server. One self-contained file (Linux, bash 4+; rootless
+# podman with a systemd user session - preferred - or Docker): install, status, logs, update, rollback, backup,
+# restore, files, users, doctor, adopt, uninstall (`jacarium-server help`). It builds nothing: it runs the
+# published, signed image of a release, pinned by its digest.
+#
+# It is also the target-side half of deploy/deploy-to-host.sh, which copies this file to the target over SSH on
+# every run and calls it there with --remote (the engine below: one definition of how an instance is started,
+# updated, health-checked, rolled back and removed, for both):
+#
+#   jacarium-server --remote probe                      print KEY=VALUE facts about this host
+#   jacarium-server --remote apply <instance>           read the instance config from stdin,
+#                                                       start or update the container,
+#                                                       health-check, roll back on failure, prune
+#   jacarium-server --remote status|logs|stop|start|uninstall|account <instance> [args]
+#
+# One container, `jacarium`, runs everything (deploy/Containerfile): the
+# console and, behind /central, the central server. Everything of an
+# instance lives under one state dir, the container's /data:
+#   default instance:   ~/.config/jacarium/server/data   (the same place
+#                       deploy/deploy-podman.sh uses)
+#   named instance X:   ~/.config/jacarium/instances/X/console-data
+#   config:             ~/.config/jacarium/deploy-to-host[.X].conf
+# The central server's state is <data>/central/{data,keys}. A 3.1 target
+# ran it as a second container (jacarium-central, a shared network, its
+# state in ~/.config/jacarium/central or instances/X/central): the first
+# apply MOVES that state under the console's data dir, stops and removes the
+# old container, unit, network and images - after the new container is
+# healthy, and with everything put back if it is not (see migrate_central).
+#
+# Files and running code (FILES_RUN=on in the config: deploy-to-host.sh
+# --files-run on; podman only): a second container, <name>-runner, from the
+# same image - its unit is written, updated and removed here, with the
+# console's drop-in <name>.container.d/files-run.conf (podman >= 5; two lines
+# of the console's own unit otherwise). Volumes: <name>-files (the users'
+# files; the runner only; kept until `uninstall --purge`) and
+# <name>-runner-socket (the two containers' socket). See render_runner.
+#
+# Images: this script removes only what its own deploys left behind (see
+# prune_images); rollback images are tagged per instance.
+#
+# How the container runs (ENGINE in the config, chosen by deploy-to-host.sh):
+#   podman  as a systemd user unit: ~/.config/containers/systemd/<name>.container
+#           (Quadlet, podman >= 4.4) or ~/.config/systemd/user/<name>.service
+#           (`podman run --replace`), enabled in default.target. The user
+#           must linger for it to start at boot. The container's user 1001
+#           is mapped to the host user (UserNS=keep-id), so the state dir
+#           stays owned by - and editable for - the host user.
+#   docker  a plain container with --restart unless-stopped (the docker service
+#           starts it at boot), run as --user <host uid>:0 for the same
+#           reason: the state dir stays the host user's, nothing is made
+#           world-writable. Docker publishes ports through its own iptables
+#           rules, which bypass ufw - the container binds to the one LAN
+#           address only.
+set -uo pipefail
+
+# The release this file belongs to (scripts/release.cjs keeps it at package.json's version): what `install` and
+# `update` run unless --version says otherwise.
+JACARIUM_SERVER_VERSION="4.7.0"
+IMAGE_REPO="${JACARIUM_IMAGE_REPO:-quay.io/zerodayz/jacarium}"
+SELF="${BASH_SOURCE[0]}"
+declare -A OPT=()
+POS=()
+if [ "${1:-}" = "--remote" ]; then
+    # deploy-to-host.sh's calls: <command> <instance> [args]
+    shift
+    CMD="${1:-}"; shift || true
+    INSTANCE="${1:-}"; [ $# -gt 0 ] && shift
+else
+    # the operator's: <command> [words] [--option [value]] ...
+    CMD="${1:-help}"; shift || true
+    case "$CMD" in -h|--help) CMD=help ;; -v|--version) CMD=version ;; esac
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --yes|--purge|--force|--finish|--external|--make-admin|--revoke-devices|--no-backup|--no-verify|--include-secrets|--help) OPT[${1#--}]=1; shift ;;
+            --*=*) _k="${1%%=*}"; OPT[${_k#--}]="${1#*=}"; shift ;;
+            --*) [ $# -ge 2 ] || { echo "jacarium-server: $1 needs a value" >&2; exit 2; }; OPT[${1#--}]="$2"; shift 2 ;;
+            *) POS+=("$1"); shift ;;
+        esac
+    done
+    [ -z "${OPT[help]:-}" ] || CMD=help
+    INSTANCE="${OPT[instance]:-}"
+    case "$INSTANCE" in ""|default) ;; *[!a-z0-9-]*|-*) echo "jacarium-server: an instance name is lower-case letters, digits and dashes" >&2; exit 2 ;; esac
+    case "$CMD" in
+        help|version|install|status|logs|stop|start|update|rollback|backup|restore|files|users|doctor|adopt|uninstall) CMD="cli:$CMD" ;;
+        *) echo "jacarium-server: unknown command '$CMD' (jacarium-server help)" >&2; exit 2 ;;
+    esac
+    set --
+fi
+
+BASE="$HOME/.config/jacarium"
+if [ -z "$INSTANCE" ] || [ "$INSTANCE" = "default" ]; then
+    INSTANCE=default
+    CONSOLE_DATA="$BASE/server/data"
+    LEGACY_CENTRAL="$BASE/central"
+    CONF="$BASE/deploy-to-host.conf"
+    CONSOLE_NAME="jacarium"
+    CENTRAL_NAME="jacarium-central"
+else
+    CONSOLE_DATA="$BASE/instances/$INSTANCE/console-data"
+    LEGACY_CENTRAL="$BASE/instances/$INSTANCE/central"
+    CONF="$BASE/deploy-to-host.$INSTANCE.conf"
+    CONSOLE_NAME="jacarium-$INSTANCE"
+    CENTRAL_NAME="jacarium-central-$INSTANCE"
+fi
+# The image tags this script keeps beside the deployed one (the rollback image, a failed update's image) belong
+# to the INSTANCE: instances on one host share the image store, and one must never move or remove another's.
+if [ "$INSTANCE" = default ]; then PREVIOUS_TAG=previous; FAILED_TAG=failed
+else PREVIOUS_TAG="previous-$INSTANCE"; FAILED_TAG="failed-$INSTANCE"; fi
+# Files and running code (--files-run on): the runner container beside the console, the volume with the users'
+# files (mounted into the runner only) and the volume the two share for the runner's socket.
+RUNNER_NAME="$CONSOLE_NAME-runner"
+FILES_VOLUME="$CONSOLE_NAME-files"
+SOCKET_VOLUME="$CONSOLE_NAME-runner-socket"
+# the central server's state inside the console's data dir (/data/central)
+CENTRAL_STATE="$CONSOLE_DATA/central"
+# the container network of the 3.1 two-container shape (removed by the migration)
+NET_NAME="jacarium"; [ "$INSTANCE" != default ] && NET_NAME="jacarium-$INSTANCE"
+QUADLET_DIR="$HOME/.config/containers/systemd"
+UNIT_DIR="$HOME/.config/systemd/user"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+
+say()  { echo "[remote] $*"; }
+# A hint names the command of whoever is talking: jacarium-server on the server itself (it runs this engine with
+# JACARIUM_SERVER_CLI set), or an option of deploy-to-host.sh.   by_caller "<for jacarium-server>" "<for deploy-to-host.sh>"
+by_caller() { if [ -n "${JACARIUM_SERVER_CLI:-}" ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+with_instance() { [ "${INSTANCE:-default}" = default ] || printf ' --instance %s' "$INSTANCE"; }
+warn() { echo "[remote] WARNING: $*" >&2; }
+die()  { echo "[remote] ERROR: $*" >&2; exit 1; }
+
+podman_version() { command -v podman >/dev/null 2>&1 && podman --version 2>/dev/null | sed -n 's/^podman version \([0-9.]*\).*/\1/p'; }
+# a real Docker daemon this user may talk to (not podman's docker alias)
+docker_version() {
+    command -v docker >/dev/null 2>&1 || return 0
+    docker --version 2>/dev/null | grep -qi podman && return 0
+    # (podman's docker alias answers "docker version 5.x" to --version: its 'version' names Podman Engine)
+    docker version 2>/dev/null | grep -qi podman && return 0
+    docker version --format '{{.Server.Version}}' 2>/dev/null
+}
+version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
+quadlet_supported() {
+    local v; v="$(podman_version)"; [ -n "$v" ] || return 1
+    version_ge "$v" 4.4 && { [ -x /usr/libexec/podman/quadlet ] || [ -x /usr/lib/podman/quadlet ] || [ -x /usr/lib/systemd/user-generators/podman-user-generator ]; }
+}
+
+load_conf() {
+    # shellcheck disable=SC1090
+    [ -f "$CONF" ] && . "$CONF"
+    CONSOLE_PORT="${CONSOLE_PORT:-8443}"
+    CONSOLE_TAG="${CONSOLE_TAG:-latest}"
+    CENTRAL_TAG="${CENTRAL_TAG:-latest}"     # the 3.1 central image's tag, for the migration's cleanup
+    ADDRESS="${ADDRESS:-}"
+    NAME="${NAME:-}"
+    PUBLIC_URL="${PUBLIC_URL:-}"
+    PROXY_CA_FROM="${PROXY_CA_FROM:-}"
+    PROXY_CA_PATH="${PROXY_CA_PATH:-/data/caddy/pki/authorities/local/root.crt}"
+    SAN="${SAN:-}"
+    CERT_SAN="${CERT_SAN:-}"
+    MODE="${MODE:-}"
+    AUTH_MODE="${AUTH_MODE:-accounts}"
+    FILES_RUN="${FILES_RUN:-off}"
+    FILES_RUN_NETWORK="${FILES_RUN_NETWORK:-on}"
+    RUNNER_UID_BASE="${RUNNER_UID_BASE:-}"
+    # an adopted container (MODE=plain) or one that another tool manages (MODE=external): its own name, its data
+    # mount and the arguments it was started with (see `adopt`)
+    CONTAINER_NAME="${CONTAINER_NAME:-}"; IMAGE_REF="${IMAGE_REF:-}"; PREVIOUS_IMAGE_REF="${PREVIOUS_IMAGE_REF:-}"
+    DATA_MOUNT="${DATA_MOUNT:-}"; DATA_OPTS="${DATA_OPTS:-}"; PUBLISH="${PUBLISH:-}"; RESTART="${RESTART:-}"; NETWORK="${NETWORK:-}"
+    USERNS="${USERNS:-}"; RUN_USER="${RUN_USER:-}"; HOSTNAME_ARG="${HOSTNAME_ARG:-}"; ADOPTED="${ADOPTED:-}"
+    if [ -n "$CONTAINER_NAME" ]; then
+        CONSOLE_NAME="$CONTAINER_NAME"; RUNNER_NAME="$CONSOLE_NAME-runner"; FILES_VOLUME="$CONSOLE_NAME-files"; SOCKET_VOLUME="$CONSOLE_NAME-runner-socket"
+    fi
+    ENGINE="${ENGINE:-}"
+    if [ -z "$ENGINE" ]; then
+        if [ -n "$(podman_version)" ]; then ENGINE=podman; elif [ -n "$(docker_version)" ]; then ENGINE=docker; else ENGINE=podman; fi
+    fi
+    E="$ENGINE"
+}
+
+# engine-neutral helpers (E = podman|docker); ids without the sha256: prefix
+image_id() { "$E" image inspect --format '{{.Id}}' "$1" 2>/dev/null | sed 's/^sha256://'; }
+# A fingerprint that survives a docker-archive transfer between engines
+# (image ids do not: each engine hashes its own config blob): the layer
+# diff-ids, which are content hashes of the uncompressed layers.
+image_fingerprint() {
+    local layers; layers="$("$E" image inspect --format '{{range .RootFS.Layers}}{{.}},{{end}}' "$1" 2>/dev/null)"
+    [ -n "$layers" ] && printf '%s' "$layers" | sha256sum | cut -c1-32
+}
+image_exists() { "$E" image inspect "$1" >/dev/null 2>&1; }
+# The platform of this machine, named on every pull: without --platform an engine resolves a tag to whatever
+# copy of it the local store already holds, which after an emulated build is an image of the other architecture
+# (exec format error at start). Releases are published for amd64 and arm64.
+host_platform() {
+    case "$(uname -m)" in
+        x86_64|amd64) echo linux/amd64 ;;
+        aarch64|arm64) echo linux/arm64 ;;
+        *) return 1 ;;
+    esac
+}
+container_image_id() { "$E" inspect --format '{{.Image}}' "$1" 2>/dev/null | sed 's/^sha256://'; }
+container_health() { "$E" inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$1" 2>/dev/null; }
+container_exists() { "$E" inspect "$1" >/dev/null 2>&1; }
+unit_name() { echo "$1.service"; }
+# the 3.1 shape left on this host: a central container or its state dir
+legacy_central_present() {
+    container_exists "$CENTRAL_NAME" && return 0
+    { [ -d "$LEGACY_CENTRAL/data" ] || [ -d "$LEGACY_CENTRAL/keys" ]; } && return 0
+    [ -f "$QUADLET_DIR/$CENTRAL_NAME.container" ] || [ -f "$UNIT_DIR/$CENTRAL_NAME.service" ] || [ -f "$BASE/deploy/spec/$CENTRAL_NAME.docker" ] && return 0
+    return 1
+}
+is_empty_dir() { [ -d "$1" ] && [ -z "$(ls -A "$1" 2>/dev/null)" ]; }
+
+# -- the runner (Files and running code) ---------------------------------------
+# deploy/jacarium-runner.container as this script writes it: the same image as the console with the runner's
+# supervisor as its program, the container's root (rootless podman: this account) with exactly four
+# capabilities, no new privileges, a read-only root, limits, Restart=always and a health check. It mounts the
+# Files volume and the socket's volume - never the console's data, never the engine's socket. No UserNS=keep-id
+# here: the runner's root must be this account, the uids of the users its subordinate range.
+# tests/server-files-deploy.test.mjs holds these lines against deploy/jacarium-runner.container.
+RUNNER_CAPS="CAP_SETUID CAP_SETGID CAP_CHOWN CAP_KILL"
+RUNNER_PATH="/usr/local/bin:/usr/bin:/bin"
+RUNNER_HEALTH="/usr/bin/python3.14 -I /app/backend/runner/supervisor.py --health"
+runner_limits() {
+    # limits for all users together; a controller this account was not delegated (rootless, cgroup v2) cannot be
+    # used - the container would not start - so its limit is left out, and said
+    local ctrl out="" uid; uid="$(id -u)"
+    ctrl=" $(cat "/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/cgroup.controllers" 2>/dev/null) "
+    case "$ctrl" in *" pids "*) out="$out --pids-limit 512" ;; *) warn "runner: no pids controller for this account - no limit on the number of processes" ;; esac
+    case "$ctrl" in *" memory "*) out="$out --memory 1g" ;; *) warn "runner: no memory controller for this account - no memory limit" ;; esac
+    case "$ctrl" in *" cpu "*) out="$out --cpus 2" ;; *) warn "runner: no cpu controller for this account - no CPU limit (systemd: Delegate=cpu for user@.service)" ;; esac
+    echo "${out# }"
+}
+# -- the runner under Docker ---------------------------------------------------
+# What kind of root the runner's root is. Rootless podman: this account. Docker: one of
+#   rootless      the daemon runs as this account (SecurityOptions has name=rootless) - as rootless podman;
+#   userns-remap  the daemon maps container uids to a subordinate range (name=userns) - the container's root is
+#                 an unprivileged uid of the host;
+#   rootful       neither: THE CONTAINER'S ROOT IS THE HOST'S ROOT (held by four capabilities, no-new-privileges,
+#                 the default seccomp profile and the container's namespaces), and the uids the runner gives the
+#                 accounts are the host's own uids of that number.
+docker_isolation() {
+    local opts; opts="$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null)"
+    case "$opts" in *name=rootless*) echo rootless ;; *name=userns*) echo userns-remap ;; *) echo rootful ;; esac
+}
+runner_root() { if [ "$ENGINE" = docker ]; then docker_isolation; else echo rootless; fi; }
+# The uids the runner gives the accounts: RUNNER_UID_BASE and the next RUNNER_UID_COUNT. In a user namespace
+# (podman, rootless Docker, userns-remap) they are the namespace's own and 20000 is as good as any. Under rootful
+# Docker they are the HOST's uids: a block is chosen that no account of the host (getent passwd) and no
+# subordinate range (/etc/subuid, /etc/subgid) reaches into, once - the choice is kept in the instance's config,
+# because the users' folders belong to those uids from then on.
+RUNNER_UID_COUNT=40000
+uid_block_free() {   # $1 base: is [base, base+count) free of the host's accounts, groups and subordinate ranges?
+    local base="$1" end=$(( $1 + RUNNER_UID_COUNT )) ETC="${JACARIUM_DEPLOY_ETC:-/etc}"   # (JACARIUM_DEPLOY_ETC: tests)
+    { { [ -z "${JACARIUM_DEPLOY_ETC:-}" ] && getent passwd 2>/dev/null; } || cat "$ETC/passwd" 2>/dev/null || true; } | awk -F: -v b="$base" -v e="$end" '$3 ~ /^[0-9]+$/ && $3 + 0 >= b && $3 + 0 < e { found = 1 } END { exit found ? 1 : 0 }' || return 1
+    { { [ -z "${JACARIUM_DEPLOY_ETC:-}" ] && getent group 2>/dev/null; } || cat "$ETC/group" 2>/dev/null || true; } | awk -F: -v b="$base" -v e="$end" '$3 ~ /^[0-9]+$/ && $3 + 0 >= b && $3 + 0 < e { found = 1 } END { exit found ? 1 : 0 }' || return 1
+    { cat "$ETC/subuid" "$ETC/subgid" 2>/dev/null || true; } | awk -F: -v b="$base" -v e="$end" '$2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $2 + 0 < e && $2 + $3 > b { found = 1 } END { exit found ? 1 : 0 }' || return 1
+    return 0
+}
+choose_uid_base() {
+    local candidate previous="$RUNNER_UID_BASE"
+    if [ -n "$RUNNER_UID_BASE_ASKED" ]; then
+        if [ -n "$STORED_UID_BASE" ] && [ "$STORED_UID_BASE" != "$RUNNER_UID_BASE_ASKED" ] && volume_exists "$FILES_VOLUME"; then
+            die "runner: this instance's files belong to the uids from $STORED_UID_BASE on (the volume $FILES_VOLUME); --runner-uid-base $RUNNER_UID_BASE_ASKED would lock every user out of their folder. Leave the option out."
+        fi
+        RUNNER_UID_BASE="$RUNNER_UID_BASE_ASKED"
+        [ "$(runner_root)" != rootful ] || uid_block_free "$RUNNER_UID_BASE" || warn "runner: the uids $RUNNER_UID_BASE-$(( RUNNER_UID_BASE + RUNNER_UID_COUNT - 1 )) you chose reach into accounts or subordinate ranges of this host"
+        return 0
+    fi
+    [ -n "$previous" ] && return 0   # (chosen before: it stays)
+    if [ "$(runner_root)" != rootful ]; then RUNNER_UID_BASE=20000; return 0; fi
+    for candidate in 20000 200000000 300000000 400000000 500000000 600000000 700000000; do
+        if uid_block_free "$candidate"; then
+            RUNNER_UID_BASE="$candidate"
+            [ "$candidate" = 20000 ] || say "runner: the host has accounts or subordinate ranges between 20000 and 59999 - the users' uids start at $candidate instead"
+            return 0
+        fi
+    done
+    die "runner: no free block of $RUNNER_UID_COUNT uids found on this host; choose one with --runner-uid-base <n>"
+}
+volume_exists() { "$E" volume inspect "$1" >/dev/null 2>&1; }
+# Limits Docker can enforce here (a kernel without the memory cgroup - Raspberry Pi OS until cgroup_enable=memory
+# is in /boot/firmware/cmdline.txt - ignores --memory with a warning of its own: left out, and said).
+docker_runner_limits() {
+    local can out=""
+    can="$(docker info --format '{{.PidsLimit}} {{.MemoryLimit}} {{.CpuCfsQuota}}' 2>/dev/null)"
+    set -- $can
+    if [ "${1:-}" = true ]; then out="$out --pids-limit 512"; else warn "runner: this Docker host cannot limit the number of processes (no pids cgroup) - no such limit"; fi
+    if [ "${2:-}" = true ]; then out="$out --memory 1g"; else warn "runner: this Docker host cannot limit memory (no memory cgroup; Raspberry Pi OS: add cgroup_enable=memory cgroup_memory=1 to /boot/firmware/cmdline.txt and reboot) - no memory limit"; fi
+    if [ "${3:-}" = true ]; then out="$out --cpus 2"; else warn "runner: this Docker host cannot limit CPU time (no CFS quota) - no CPU limit"; fi
+    echo "${out# }"
+}
+# The runner's `docker run` (its line is kept in deploy/spec/<name>.docker so a change is noticed):
+# the unit above, in Docker's words. --restart unless-stopped as the console; the default seccomp profile (none
+# is named, so Docker's own applies); /data is a read-only tmpfs so the image's volume there makes no anonymous
+# volume; no -p, no --privileged, no host namespace, no engine socket, never the console's data.
+docker_runner_args() {   # $1 image -> RUNNER_ARGS, the arguments of `docker run`
+    local image="$1" c limits
+    if [ "$ENGINE" = docker ]; then limits="$(docker_runner_limits 2>/dev/null)"; else limits="$(runner_limits 2>/dev/null)"; fi
+    RUNNER_ARGS=(-d --name "$RUNNER_NAME" --hostname "$RUNNER_NAME" --restart unless-stopped --user 0:0 --cap-drop ALL)
+    for c in $RUNNER_CAPS; do RUNNER_ARGS+=(--cap-add "${c#CAP_}"); done
+    RUNNER_ARGS+=(--security-opt no-new-privileges --read-only --tmpfs /tmp --tmpfs /data:ro,size=64k)
+    # shellcheck disable=SC2206
+    [ -n "$limits" ] && RUNNER_ARGS+=($limits)
+    [ "$FILES_RUN_NETWORK" = off ] && RUNNER_ARGS+=(--network none)
+    RUNNER_ARGS+=(-v "$FILES_VOLUME:/files" -v "$SOCKET_VOLUME:/run/jacarium-runner"
+        -e "JACARIUM_RUN_PATH=$RUNNER_PATH" -e "JACARIUM_RUNNER_UID_BASE=$RUNNER_UID_BASE" -e "JACARIUM_RUNNER_UID_COUNT=$RUNNER_UID_COUNT"
+        --health-cmd "$RUNNER_HEALTH" --health-interval 30s --health-timeout 8s --health-retries 3 --health-start-period 20s
+        --entrypoint /usr/bin/python3.14 "$image" -I /app/backend/runner/supervisor.py)
+}
+# Under rootful Docker the runner's root is the host's root: said in full the first time, in a line afterwards.
+warn_rootful_docker() {
+    local mark="$BASE/deploy/$RUNNER_NAME.rootful-warned"
+    [ "$(runner_root)" = rootful ] || { rm -f "$mark"; return 0; }
+    if [ -f "$mark" ]; then
+        warn "runner: rootful Docker - the runner's supervisor is the host's root (four capabilities); see docs/SELF_HOSTING.md, \"Files and running code with Docker\""
+        return 0
+    fi
+    cat >&2 <<EOF
+[remote] WARNING: ============================================================================
+[remote] WARNING: FILES AND RUNNING CODE ON ROOTFUL DOCKER
+[remote] WARNING: This Docker daemon is neither rootless nor uses userns-remap. The runner's
+[remote] WARNING: supervisor therefore runs as THE HOST'S ROOT - limited to four capabilities
+[remote] WARNING: (SETUID, SETGID, CHOWN, KILL), no-new-privileges, Docker's seccomp profile and
+[remote] WARNING: a read-only container - and every signed-in user runs programs on this host
+[remote] WARNING: as host uid $RUNNER_UID_BASE and up. Whoever breaks out of that container is root on
+[remote] WARNING: $(hostname 2>/dev/null || echo this host). With rootless podman, rootless Docker or userns-remap an escape
+[remote] WARNING: lands in an unprivileged account instead.
+[remote] WARNING: To change that: "userns-remap": "default" in /etc/docker/daemon.json (read
+[remote] WARNING: docs/SELF_HOSTING.md first - the console's existing data changes owner), or
+[remote] WARNING: rootless Docker, or podman. $(by_caller "jacarium-server files off$(with_instance)" "--files-run off") turns the feature off.
+[remote] WARNING: ============================================================================
+EOF
+    mkdir -p "$BASE/deploy"; : > "$mark"
+}
+
+# (Quadlet from podman 4.8: the unit uses keys - HealthCmd, Tmpfs, Pull - that the first Quadlet releases did not
+# all have; an older podman gets the same container as a plain `podman run` service)
+runner_mode() { if [ "${MODE:-}" = quadlet ] && version_ge "$(podman_version)" 4.8; then echo quadlet; else echo systemd; fi; }
+# (what the instance's config adds to the unit: the network off, a uid base that is not the default)
+runner_extra_quadlet() {
+    [ "$FILES_RUN_NETWORK" = off ] && printf 'Network=none\n'
+    [ -n "$RUNNER_UID_BASE" ] && [ "$RUNNER_UID_BASE" != 20000 ] && printf 'Environment=JACARIUM_RUNNER_UID_BASE=%s\n' "$RUNNER_UID_BASE"
+    return 0
+}
+runner_extra_args() {
+    [ "$FILES_RUN_NETWORK" = off ] && printf ' --network none'
+    [ -n "$RUNNER_UID_BASE" ] && [ "$RUNNER_UID_BASE" != 20000 ] && printf ' -e JACARIUM_RUNNER_UID_BASE=%s' "$RUNNER_UID_BASE"
+    return 0
+}
+render_runner() {   # $1 image -> the unit text
+    local image="$1" limits caps="" c
+    limits="$(runner_limits 2>/dev/null)"
+    if [ "$(runner_mode)" = quadlet ]; then
+        printf '%s' "[Unit]
+Description=Jacarium runner (Files and running code)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+ContainerName=$RUNNER_NAME
+HostName=$RUNNER_NAME
+Image=$image
+Pull=never
+PodmanArgs=--entrypoint /usr/bin/python3.14 --image-volume ignore
+Exec=-I /app/backend/runner/supervisor.py
+User=0
+Group=0
+DropCapability=all
+AddCapability=$RUNNER_CAPS
+NoNewPrivileges=true
+ReadOnly=true
+Tmpfs=/tmp
+${limits:+PodmanArgs=$limits
+}Volume=$FILES_VOLUME:/files:Z
+Volume=$SOCKET_VOLUME:/run/jacarium-runner:z
+Environment=JACARIUM_RUN_PATH=$RUNNER_PATH
+$(runner_extra_quadlet)HealthCmd=$RUNNER_HEALTH
+HealthInterval=30s
+HealthTimeout=8s
+HealthRetries=3
+HealthStartPeriod=20s
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target
+"
+    else
+        for c in $RUNNER_CAPS; do caps="$caps --cap-add=$c"; done
+        printf '%s' "[Unit]
+Description=Jacarium runner (Files and running code)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=PODMAN_SYSTEMD_UNIT=%n
+Restart=always
+RestartSec=5
+TimeoutStartSec=600
+TimeoutStopSec=70
+ExecStart=/usr/bin/podman run --cidfile=%t/%n.ctr-id --cgroups=no-conmon --rm --sdnotify=conmon --replace -d --pull=never --name $RUNNER_NAME --hostname $RUNNER_NAME --user 0:0 --cap-drop=all$caps --security-opt no-new-privileges --read-only --tmpfs /tmp --image-volume ignore${limits:+ $limits} -v $FILES_VOLUME:/files:Z -v $SOCKET_VOLUME:/run/jacarium-runner:z -e JACARIUM_RUN_PATH=$RUNNER_PATH$(runner_extra_args) --health-cmd \"$RUNNER_HEALTH\" --health-interval 30s --health-timeout 8s --health-retries 3 --health-start-period 20s --entrypoint /usr/bin/python3.14 $image -I /app/backend/runner/supervisor.py
+ExecStop=/usr/bin/podman stop --ignore --cidfile=%t/%n.ctr-id
+ExecStopPost=/usr/bin/podman rm -f --ignore --cidfile=%t/%n.ctr-id
+Type=notify
+NotifyAccess=all
+
+[Install]
+WantedBy=default.target
+"
+    fi
+}
+runner_installed() { [ -f "$QUADLET_DIR/$RUNNER_NAME.container" ] || [ -f "$UNIT_DIR/$RUNNER_NAME.service" ] || [ -f "$BASE/deploy/spec/$RUNNER_NAME.docker" ] || container_exists "$RUNNER_NAME"; }
+# The runner's container, unit and the socket's volume go; the users' FILES stay (their volume is only removed by
+# `uninstall --purge`). Also the console's drop-in, should one be left.
+remove_runner() {
+    if [ "$ENGINE" = podman ]; then
+        systemctl --user disable --now "$(unit_name "$RUNNER_NAME")" >/dev/null 2>&1 || true
+        rm -f "$QUADLET_DIR/$RUNNER_NAME.container" "$UNIT_DIR/$RUNNER_NAME.service"
+        systemctl --user daemon-reload
+        systemctl --user reset-failed "$(unit_name "$RUNNER_NAME")" >/dev/null 2>&1 || true
+    fi
+    "$E" rm -f "$RUNNER_NAME" >/dev/null 2>&1 || true
+    rm -f "$BASE/deploy/spec/$RUNNER_NAME.docker" "$BASE/deploy/$RUNNER_NAME.rootful-warned"
+    # (the console still holds the socket's volume until it is restarted without it: removed then, or now)
+    "$E" volume rm "$SOCKET_VOLUME" >/dev/null 2>&1 || true
+}
+
+# ---------------------------------------------------------------------------
+# The operator's commands (jacarium-server <command>): what they share. Everything above is the engine that
+# deploy/deploy-to-host.sh drives over SSH (--remote); the commands below drive the same engine on this machine.
+# ---------------------------------------------------------------------------
+note() { echo "$*"; }
+self() { JACARIUM_SERVER_CLI=1 "$BASH" "$SELF" --remote "$@"; }   # (the same bash that runs this: the engine needs bash 4)
+interactive() { [ -z "${OPT[yes]:-}" ] && [ -t 0 ] && [ -t 1 ]; }
+ask() {   # $1 question, $2 default -> the answer (the default without a terminal, or with --yes)
+    local answer=""
+    if interactive; then read -r -p "$1 [$2]: " answer || true; fi
+    echo "${answer:-$2}"
+}
+confirm() {   # $1 question; --yes answers it; without a terminal it is refused
+    local answer=""
+    [ -n "${OPT[yes]:-}" ] && return 0
+    [ -t 0 ] || die "$1 - not asked without a terminal: add --yes to go ahead"
+    read -r -p "$1 [y/N]: " answer || true
+    case "$answer" in y|Y|yes|YES) return 0 ;; esac
+    return 1
+}
+installed() { [ -f "$CONF" ]; }
+need_installed() { installed || die "no Jacarium is installed here$([ "$INSTANCE" = default ] || echo " as instance $INSTANCE") (jacarium-server install; an existing container: jacarium-server adopt; what is here: jacarium-server doctor)"; }
+engines_here() {
+    [ -n "$(podman_version)" ] && echo podman
+    if [ -n "$(docker_version)" ] && docker info >/dev/null 2>&1; then echo docker; fi
+    return 0
+}
+lan_address() {
+    local a=""
+    a="$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"
+    [ -n "$a" ] || a="$(hostname -I 2>/dev/null | awk '{print $1}')"
+    echo "${a:-127.0.0.1}"
+}
+cfact() { "${3:-$E}" inspect --format "$2" "$1" 2>/dev/null; }   # $1 container, $2 format[, $3 engine]
+running() { [ "$(cfact "$1" '{{.State.Running}}')" = true ]; }
+await_health() {   # $1 container, $2 seconds: the image's own health check (the console AND the central server)
+    local i status
+    for i in $(seq 1 "$2"); do
+        status="$(container_health "$1")"
+        case "$status" in
+            healthy) return 0 ;;
+            unhealthy|exited|dead) [ "$i" -gt 20 ] && return 1 ;;
+        esac
+        sleep "${JACARIUM_SERVER_POLL:-1}"
+    done
+    return 1
+}
+# The conf file that manages a container, by the container's name (an adopted one carries CONTAINER_NAME).
+conf_of_container() {
+    local f n
+    for f in "$BASE"/deploy-to-host.conf "$BASE"/deploy-to-host.*.conf; do
+        [ -f "$f" ] || continue
+        n="$(sed -n 's/^CONTAINER_NAME=//p' "$f" | head -1)"
+        if [ -z "$n" ]; then
+            case "$f" in */deploy-to-host.conf) n=jacarium ;; *) n="${f##*/deploy-to-host.}"; n="jacarium-${n%.conf}" ;; esac
+        fi
+        [ "$n" = "$1" ] && { echo "$f"; return 0; }
+    done
+    return 1
+}
+# Every Jacarium container on this machine, whoever started it: "<engine>|<name>|<kind>|<image>", where kind is
+#   managed   an instance of this command or of deploy-to-host.sh (it has a config here)
+#   plain     started by hand with `podman run` / `docker run` (the Get-started commands): adopt takes it over
+#   compose   made by docker compose / podman-compose: the compose file is its definition
+#   unit      a container of somebody's own systemd unit or Quadlet file
+# Found by the image's label (org.opencontainers.image.title=Jacarium) or its name; the runner, the 3.1 central
+# server and the build image are not installations.
+F_KIND='{{.Config.Image}}|{{index .Config.Labels "org.opencontainers.image.title"}}|{{index .Config.Labels "com.docker.compose.project"}}{{index .Config.Labels "io.podman.compose.project"}}|{{index .Config.Labels "PODMAN_SYSTEMD_UNIT"}}|{{.Path}} {{range .Args}}{{.}} {{end}}'
+find_installs() {
+    local e name image title compose unit command kind
+    for e in $(engines_here); do
+        while read -r name; do
+            [ -n "$name" ] || continue
+            IFS='|' read -r image title compose unit command <<< "$(cfact "$name" "$F_KIND" "$e")"
+            case "$title|$image" in Jacarium\|*|*\|*jacarium*) ;; *) continue ;; esac
+            case "$image" in *jacarium-central*|*jacarium-builder*) continue ;; esac
+            case "$name|$command" in *-runner\|*|*-pre-adopt\|*|*-previous\|*|*supervisor.py*) continue ;; esac
+            if conf_of_container "$name" >/dev/null; then kind=managed
+            elif [ -n "$compose" ]; then kind=compose
+            elif [ -n "$unit" ]; then kind=unit
+            else kind=plain; fi
+            echo "$e|$name|$kind|$image"
+        done < <("$e" ps -a --format '{{.Names}}' 2>/dev/null)
+    done
+}
+port_taken() {   # $1 port: published by a container of either engine, or listened on by anything
+    local e
+    for e in $(engines_here); do
+        "$e" ps -a --format '{{.Ports}}' 2>/dev/null | grep -Eq "(^|[:, ])$1->" && return 0
+    done
+    command -v ss >/dev/null 2>&1 && ss -ltnH "sport = :$1" 2>/dev/null | grep -q . && return 0
+    return 1
+}
+data_in_use() {   # $1 a directory or volume: the name of a container that mounts it, of either engine
+    local e name
+    for e in $(engines_here); do
+        while read -r name; do
+            [ -n "$name" ] || continue
+            case " $(cfact "$name" '{{range .Mounts}}{{if .Name}}{{.Name}}{{else}}{{.Source}}{{end}} {{end}}' "$e") " in *" $1 "*) echo "$name"; return 0 ;; esac
+        done < <("$e" ps -a --format '{{.Names}}' 2>/dev/null)
+    done
+    return 1
+}
+
+# -- the release image ---------------------------------------------------------------------------------------
+# Nothing is built here: the published image of a release (quay.io/zerodayz/jacarium:<version>, built and signed
+# on GitHub from the release tag) is pulled, its signature is checked when cosign is installed - the digest that
+# was signed for that tag must be the digest that was pulled - and the image is used BY THAT DIGEST from then
+# on (kept in deploy/<name>.release; a tag can move, a digest cannot). Before a release exists, and for a build
+# of your own: --image-archive <file> loads an image archive (`podman save` / `docker save`, gzipped or not) and
+# --image <local image> takes one that is already on this machine - used as they are, NOT pulled and NOT
+# verified, and said so: "unsigned local image".
+RELEASE_FILE() { echo "$BASE/deploy/$CONSOLE_NAME.release"; }
+fetch_release() {   # $1 version -> RELEASE_REF (what to run), RELEASE_VERSION, RELEASE_VERIFIED
+    local version="$1" ref digests signed d identity platform
+    RELEASE_VERSION="$version"; RELEASE_VERIFIED=no; RELEASE_REF=""
+    if [ -n "${OPT[image-archive]:-}" ]; then
+        [ -f "${OPT[image-archive]}" ] || die "no such image archive: ${OPT[image-archive]}"
+        note "Loading the image archive ${OPT[image-archive]} ..."
+        ref="$("$E" load -i "${OPT[image-archive]}" 2>&1 | sed -n 's/^Loaded image\(s\)\{0,1\}: *//p' | tail -1)"
+        [ -n "$ref" ] && image_exists "$ref" || die "the engine did not load an image from ${OPT[image-archive]} (it must be made with 'podman save' or 'docker save')"
+        OPT[image]="$ref"
+    fi
+    if [ -n "${OPT[image]:-}" ]; then
+        image_exists "${OPT[image]}" || die "the image ${OPT[image]} is not on this machine"
+        warn "UNSIGNED LOCAL IMAGE: ${OPT[image]} is used as it is - not pulled from the release registry, and no signature was checked. For a release, leave --image / --image-archive out."
+        RELEASE_REF="${OPT[image]}"; RELEASE_VERSION="local-$(image_id "${OPT[image]}" | cut -c1-12)"; RELEASE_VERIFIED=unsigned-local
+        return 0
+    fi
+    case "$version" in ""|*[!0-9A-Za-z.-]*) die "not a version: '$version' (for example --version $JACARIUM_SERVER_VERSION)" ;; esac
+    ref="$IMAGE_REPO:$version"
+    platform="$(host_platform)" || die "no release image for this machine's architecture ($(uname -m)): releases are published for amd64 and arm64 (--image / --image-archive take an image of your own)"
+    note "Pulling $ref ..."
+    "$E" pull --platform "$platform" "$ref" >/dev/null || die "could not pull $ref (is $version a release? https://github.com/jacarium/jacarium/releases)"
+    digests="$("$E" image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" 2>/dev/null | grep "^$IMAGE_REPO@sha256:" || true)"
+    [ -n "$digests" ] || die "the pulled image $ref has no digest of $IMAGE_REPO: not used"
+    if [ -n "${OPT[digest]:-}" ]; then
+        echo "$digests" | grep -qx "$IMAGE_REPO@${OPT[digest]}" || die "the image pulled as $ref is not ${OPT[digest]} (it is: $(echo "$digests" | tr '\n' ' '))"
+    fi
+    RELEASE_REF="$(echo "$digests" | head -1)"
+    if [ -n "${OPT[no-verify]:-}" ]; then
+        warn "the signature of $ref was not checked (--no-verify)"
+    elif command -v cosign >/dev/null 2>&1; then
+        identity="https://github.com/jacarium/jacarium/.github/workflows/build.yml@refs/tags/v$version"
+        signed="$(cosign verify "$ref" --certificate-identity "$identity" --certificate-oidc-issuer https://token.actions.githubusercontent.com 2>/dev/null | grep -o 'sha256:[0-9a-f]\{64\}' | sort -u || true)"
+        [ -n "$signed" ] || die "cosign could not verify $ref as built by the release workflow of v$version: the image is NOT used. (--no-verify skips the check; do that only when you know why it fails.)"
+        RELEASE_REF=""
+        for d in $signed; do echo "$digests" | grep -qx "$IMAGE_REPO@$d" && RELEASE_REF="$IMAGE_REPO@$d"; done
+        [ -n "$RELEASE_REF" ] || die "the image pulled as $ref is not the one that was signed for v$version (signed: $signed; pulled: $(echo "$digests" | tr '\n' ' ')): NOT used"
+        RELEASE_VERIFIED=cosign
+        note "Signature verified with cosign: ${RELEASE_REF#*@} was built by the release workflow of v$version."
+    else
+        warn "cosign is not installed: the image's signature was NOT checked. Install cosign (https://docs.sigstore.dev) and run 'jacarium-server update' again, or check by hand as docs/SELF_HOSTING.md shows (\"Pinning a release\")."
+    fi
+}
+record_release() {
+    mkdir -p "$BASE/deploy"
+    { echo "VERSION=$RELEASE_VERSION"; echo "IMAGE=$RELEASE_REF"; echo "VERIFIED=$RELEASE_VERIFIED"; echo "INSTALLED=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; } > "$(RELEASE_FILE)"
+}
+release_fact() { sed -n "s/^$1=//p" "$(RELEASE_FILE)" 2>/dev/null | head -1; }
+current_image() {   # the image this instance runs (for the helper containers)
+    local id; id="$(container_image_id "$CONSOLE_NAME")"
+    if [ -n "$id" ]; then echo "$id"; elif [ -n "${IMAGE_REF:-}" ]; then echo "$IMAGE_REF"; else echo "localhost/jacarium:$CONSOLE_TAG"; fi
+}
+
+# -- adopted containers (MODE=plain): started by hand once, recreated here with the arguments they had -------------
+plain_conf() {   # writes the config of an adopted (plain) or externally managed installation
+    {
+        echo "ENGINE=$ENGINE"; echo "MODE=$MODE"; echo "CONTAINER_NAME=$CONSOLE_NAME"; echo "IMAGE_REF=$IMAGE_REF"; echo "PREVIOUS_IMAGE_REF=${PREVIOUS_IMAGE_REF:-}"
+        echo "ADDRESS=$ADDRESS"; echo "NAME=$NAME"; echo "CONSOLE_PORT=$CONSOLE_PORT"; echo "AUTH_MODE=$AUTH_MODE"
+        echo "DATA_MOUNT=$DATA_MOUNT"; echo "DATA_OPTS=${DATA_OPTS:-}"; echo "PUBLISH='${PUBLISH:-}'"; echo "RESTART=${RESTART:-}"
+        echo "NETWORK=${NETWORK:-}"; echo "USERNS=${USERNS:-}"; echo "RUN_USER=${RUN_USER:-}"; echo "HOSTNAME_ARG=${HOSTNAME_ARG:-}"
+        echo "FILES_RUN=$FILES_RUN"; echo "FILES_RUN_NETWORK=$FILES_RUN_NETWORK"; echo "RUNNER_UID_BASE=${RUNNER_UID_BASE:-}"; echo "ADOPTED=${ADOPTED:-}"
+    } > "$CONF.tmp"
+    chmod 600 "$CONF.tmp"; mv "$CONF.tmp" "$CONF"
+}
+ENV_FILE() { echo "$BASE/deploy/$CONSOLE_NAME.env"; }
+plain_args() {   # $1 image -> PLAIN_ARGS, the arguments of `run` for the adopted console
+    local p
+    PLAIN_ARGS=(-d --name "$CONSOLE_NAME" --restart "${RESTART:-unless-stopped}")
+    [ -n "${HOSTNAME_ARG:-}" ] && PLAIN_ARGS+=(--hostname "$HOSTNAME_ARG")
+    [ -n "${RUN_USER:-}" ] && PLAIN_ARGS+=(--user "$RUN_USER")
+    [ -n "${USERNS:-}" ] && PLAIN_ARGS+=(--userns "$USERNS")
+    [ -n "${NETWORK:-}" ] && PLAIN_ARGS+=(--network "$NETWORK")
+    for p in ${PUBLISH:-}; do PLAIN_ARGS+=(-p "$p"); done
+    PLAIN_ARGS+=(-v "$DATA_MOUNT:/data${DATA_OPTS:+:$DATA_OPTS}")
+    [ -s "$(ENV_FILE)" ] && PLAIN_ARGS+=(--env-file "$(ENV_FILE)")
+    if [ "$FILES_RUN" = on ]; then PLAIN_ARGS+=(-e JACARIUM_FILES_RUN=on -v "$SOCKET_VOLUME:/run/jacarium-runner$([ "$ENGINE" = podman ] && echo :z)"); fi
+    PLAIN_ARGS+=("$1")
+    return 0
+}
+# The swap of an adopted console: the running container is stopped and kept under <name>-previous, the new one
+# starts with the same arguments, and when it does not become healthy it is removed and the previous one is put
+# back and started. Nothing but the container made here is removed.
+plain_swap() {   # $1 image
+    local keep="$CONSOLE_NAME-previous"
+    plain_args "$1"
+    if container_exists "$keep"; then "$E" rm "$keep" >/dev/null 2>&1 || true; fi
+    "$E" stop "$CONSOLE_NAME" >/dev/null 2>&1 || true
+    "$E" rename "$CONSOLE_NAME" "$keep" >/dev/null || die "could not set the running container aside as $keep"
+    if "$E" run "${PLAIN_ARGS[@]}" >/dev/null && await_health "$CONSOLE_NAME" "${JACARIUM_SERVER_HEALTH_WAIT:-240}"; then
+        return 0
+    fi
+    warn "the new container did not become healthy (state: $(container_health "$CONSOLE_NAME")) - putting the previous one back"
+    "$E" logs --tail 20 "$CONSOLE_NAME" 2>&1 | sed 's/^/   log: /' >&2 || true
+    "$E" rm -f "$CONSOLE_NAME" >/dev/null 2>&1 || true
+    "$E" rename "$keep" "$CONSOLE_NAME" >/dev/null && "$E" start "$CONSOLE_NAME" >/dev/null
+    await_health "$CONSOLE_NAME" 120 && warn "ROLLED BACK - the previous container is running again" || warn "the previous container was put back but is not healthy yet: jacarium-server status$(with_instance)"
+    return 1
+}
+plain_runner() {   # $1 image: the runner beside an adopted console, as deploy-to-host.sh starts it under Docker
+    [ -n "${RUNNER_UID_BASE:-}" ] || { STORED_UID_BASE=""; RUNNER_UID_BASE_ASKED=""; choose_uid_base; }
+    warn_rootful_docker
+    docker_runner_args "$1"
+    "$E" rm -f "$RUNNER_NAME" >/dev/null 2>&1 || true
+    "$E" run "${RUNNER_ARGS[@]}" >/dev/null || return 1
+    await_health "$RUNNER_NAME" 90
+}
+stop_all() {
+    case "$MODE" in
+        plain|external) "$E" stop "$CONSOLE_NAME" >/dev/null 2>&1 || true ;;
+        *) self stop "$INSTANCE" >/dev/null 2>&1 || true ;;
+    esac
+}
+start_all() {
+    case "$MODE" in
+        plain|external) "$E" start "$CONSOLE_NAME" >/dev/null 2>&1 || true ;;
+        *) self start "$INSTANCE" >/dev/null 2>&1 || true ;;
+    esac
+}
+data_source() { if [ -n "${DATA_MOUNT:-}" ]; then echo "$DATA_MOUNT"; else echo "$CONSOLE_DATA"; fi; }
+# How a helper container sees the instance's data as the app does: the same mount and the same user mapping.
+data_as_app() {   # -> APP_ARGS
+    APP_ARGS=(-v "$(data_source):/data${DATA_OPTS:+:$DATA_OPTS}")
+    case "$MODE" in
+        plain|external) [ -n "${RUN_USER:-}" ] && APP_ARGS+=(--user "$RUN_USER"); [ -n "${USERNS:-}" ] && APP_ARGS+=(--userns "$USERNS") ;;
+        docker) APP_ARGS+=(--user "$(id -u):0") ;;
+        *) APP_ARGS+=(--userns keep-id:uid=1001,gid=0) ;;
+    esac
+    return 0
+}
+# python -m accounts ..., in the running app container - or, when it is not running, in a container of the same
+# image on the same data (and, when the runner is up, with its socket, so a session can still be stopped).
+account_cmd() {
+    local image
+    if running "$CONSOLE_NAME"; then
+        "$E" exec -w /app/backend "$CONSOLE_NAME" python -m accounts "$@"
+        return $?
+    fi
+    image="$(current_image)"
+    image_exists "$image" || die "the app container ($CONSOLE_NAME) is not running and its image is not here: start it first (jacarium-server start$(with_instance))"
+    note "The app container ($CONSOLE_NAME) is not running: working on its data directly."
+    data_as_app
+    APP_ARGS+=(-e JACARIUM_AUTH_MODE=accounts)
+    if [ "$FILES_RUN" = on ]; then
+        if running "$RUNNER_NAME"; then APP_ARGS+=(-e JACARIUM_FILES_RUN=on -v "$SOCKET_VOLUME:/run/jacarium-runner")
+        else note "The runner is not running either: nothing runs for any account now, and there is no session to stop."; fi
+    fi
+    "$E" run --rm --network none -w /app/backend --entrypoint python "${APP_ARGS[@]}" "$image" -m accounts "$@"
+}
+
+# -- backup and restore ----------------------------------------------------------------------------------------
+# One file: data.tar (the instance's /data: accounts, documents, keys, the certificate), files.tar (the users'
+# Files volume, when there is one) and manifest. Both are written and read by a container of the instance's own
+# image as ITS root with numeric owners, so the owners inside are the ones the containers see, whatever the
+# engine maps them to on the host; restore puts them back the same way. The app is stopped while its data is
+# read (a copy of a database that is being written is not a backup) and started again.
+# (The image has no tar: it is its Python that packs and unpacks. Sockets are left out; owners are numbers.)
+# Unpacking trusts nothing in the archive (a backup file may come from anywhere): every member is checked before
+# anything is written - no absolute path, no "..", nothing but files, directories and links, no member placed
+# THROUGH a link, no hard link to outside the archive - and "check" does the same without writing, so that
+# restore refuses a bad file before it empties anything. A symbolic link itself is restored as it was, wherever
+# it points (a virtualenv in a user's folder points at /usr/bin; Python's "data" filter would refuse it, and
+# would drop the owners, which a restore must keep). Written for any Python 3 (the extraction filter of 3.12
+# is passed only where it exists), although on a server it always runs under the image's own.
+HELPER_PY='import os, sys, tarfile
+def plain(name):
+    parts = name.split("/")
+    return not name.startswith("/") and ".." not in parts
+def checked(t):
+    links = set()
+    for m in t:
+        name = os.path.normpath(m.name)
+        if not plain(m.name) or name.startswith(".."):
+            sys.exit("refused: a path that leaves the archive: %r" % m.name)
+        if not (m.isreg() or m.isdir() or m.issym() or m.islnk()):
+            sys.exit("refused: not a file, a directory or a link: %r" % m.name)
+        parent = os.path.dirname(name)
+        while parent:
+            if parent in links:
+                sys.exit("refused: %r is placed through the link %r" % (m.name, parent))
+            parent = os.path.dirname(parent)
+        if m.islnk():
+            target = os.path.normpath(m.linkname)
+            if not plain(m.linkname) or target.startswith("..") or target in links:
+                sys.exit("refused: a hard link to outside the archive: %r -> %r" % (m.name, m.linkname))
+        if m.issym():
+            links.add(name)
+        else:
+            links.discard(name)
+        yield m
+def kept(info):
+    if info.isreg() or info.isdir() or info.issym() or info.islnk():
+        return info
+    sys.stderr.write("left out of the backup (not a file, a directory or a link): %s\n" % info.name)
+    return None
+mode = sys.argv[1]
+if mode == "pack":
+    t = tarfile.open(fileobj=sys.stdout.buffer, mode="w|", format=tarfile.PAX_FORMAT)
+    t.add("/src", arcname=".", filter=kept)
+    t.close()
+elif mode == "check":
+    t = tarfile.open(fileobj=sys.stdin.buffer, mode="r|")
+    for m in checked(t):
+        pass
+    t.close()
+else:
+    t = tarfile.open(fileobj=sys.stdin.buffer, mode="r|")
+    more = {"filter": "fully_trusted"} if hasattr(tarfile, "fully_trusted_filter") else {}
+    t.extractall("/dst", members=checked(t), numeric_owner=True, **more)
+    t.close()'
+helper_pack() {     # $1 source (dir or volume) -> a tar of it on stdout
+    "$E" run --rm --network none --user 0:0 --security-opt label=disable -v "$1:/src:ro" --entrypoint python3 "$(current_image)" -I -c "$HELPER_PY" pack
+}
+helper_check() {    # a tar on stdin: is every member one that unpacking accepts? (nothing is mounted, nothing written)
+    "$E" run --rm -i --network none --user 0:0 --entrypoint python3 "$(current_image)" -I -c "$HELPER_PY" check
+}
+helper_unpack() {   # $1 destination (dir or volume) <- a tar on stdin
+    "$E" run --rm -i --network none --user 0:0 --security-opt label=disable -v "$1:/dst" --entrypoint python3 "$(current_image)" -I -c "$HELPER_PY" unpack
+}
+# -- files export -----------------------------------------------------------------------------------------------
+# One user's Files, out of the runner's volume into a directory of this machine. Two halves, a tar stream between:
+#   - the packer runs IN the runner as that user (the user's uid and gid, no capability): the kernel keeps it to
+#     what the user may read. It packs files and folders with their times; a link to a file inside the user's
+#     folder is packed as a copy of that file; every other link (to outside, to a folder, to nothing) and whatever
+#     is neither file nor folder is left out and named. Names that hold secrets are left out unless asked for.
+#   - the unpacker runs in a container of the instance's image with only the destination mounted, as the account
+#     that runs this command. It trusts nothing in the stream: relative paths only, files and folders only, never
+#     through a link that is already in the destination, never over an existing file unless --force.
+# Both are given to the image's Python with -c, so an older image exports too. Any Python 3.
+EXPORT_SECRETS=".ssh .git-credentials .home .netrc .gnupg"
+EXPORT_PACK_PY='import json, os, stat, sys, tarfile
+root, sub, secrets = sys.argv[1], sys.argv[2], [n for n in sys.argv[3].split(" ") if n]
+out = {"ok": True, "files": 0, "bytes": 0, "secrets": [], "links": [], "odd": []}
+def fail(text):
+    out["ok"] = False; out["error"] = text
+    sys.stderr.write(json.dumps(out) + "\n"); sys.exit(1)
+def note(key, rel):
+    if len(out[key]) < 200:
+        out[key].append(rel)
+parts = [x for x in sub.split("/") if x not in ("", ".")]
+if sub.startswith("/") or ".." in parts:
+    fail("--from takes a folder inside the Files of the user, as a relative path")
+try:
+    top = os.lstat(root)
+except OSError:
+    fail("the user has no Files folder")
+if not stat.S_ISDIR(top.st_mode) or top.st_uid != os.geteuid():
+    fail("the Files folder is not a folder of this user")
+real_root = os.path.realpath(root)
+start = root
+for x in parts:
+    start = os.path.join(start, x)
+    try:
+        st = os.lstat(start)
+    except OSError:
+        fail("no such folder in the Files of the user: " + sub)
+    if not stat.S_ISDIR(st.st_mode):
+        fail("not a folder (or a link) in the Files of the user: " + sub)
+t = tarfile.open(fileobj=sys.stdout.buffer, mode="w|", format=tarfile.PAX_FORMAT)
+def entry(rel, st, kind):
+    m = tarfile.TarInfo("./" + rel)
+    m.mtime = st.st_mtime; m.mode = stat.S_IMODE(st.st_mode); m.type = kind
+    return m
+def pack_file(rel, path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        note("odd", rel); return
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            note("odd", rel); return
+        m = entry(rel, st, tarfile.REGTYPE); m.size = st.st_size
+        try:
+            t.addfile(m, f)
+        except OSError:
+            fail("could not read " + rel + " to its end (is it being written?)")
+        out["files"] += 1; out["bytes"] += st.st_size
+def walk(folder, rel):
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        note("odd", rel or "."); return
+    for name in names:
+        path = os.path.join(folder, name); r = (rel + "/" + name) if rel else name
+        if name in secrets:
+            note("secrets", r); continue
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            target = os.path.realpath(path)
+            inside = target.startswith(real_root + os.sep)
+            if inside and os.path.isfile(target) and not any(x in secrets for x in os.path.relpath(target, real_root).split(os.sep)):
+                pack_file(r, target)
+            else:
+                note("links", r)
+        elif stat.S_ISDIR(st.st_mode):
+            t.addfile(entry(r, st, tarfile.DIRTYPE)); walk(path, r)
+        elif stat.S_ISREG(st.st_mode):
+            pack_file(r, path)
+        else:
+            note("odd", r)
+walk(start, "")
+t.close()
+sys.stdout.flush()
+sys.stderr.write(json.dumps(out) + "\n")'
+EXPORT_UNPACK_PY='import json, os, stat, sys, tarfile
+force = "--force" in sys.argv[1:]
+dst = "/dst"
+out = {"ok": True, "written": 0, "bytes": 0, "existing": 0}
+def fail(text):
+    out["ok"] = False; out["error"] = text
+    print(json.dumps(out)); sys.exit(1)
+def parts_of(name):
+    parts = [x for x in name.split("/") if x not in ("", ".")]
+    if name.startswith("/") or ".." in parts or "\x00" in name:
+        fail("refused: a path that leaves the destination: %r" % name)
+    return parts
+def folder(parts):
+    path = dst
+    for x in parts:
+        path = os.path.join(path, x)
+        try:
+            st = os.lstat(path)
+        except OSError:
+            os.mkdir(path, 0o755); continue
+        if not stat.S_ISDIR(st.st_mode):
+            fail("refused: %s is in the way in the destination and is not a folder (a link is not followed)" % "/".join(parts))
+    return path
+times = []
+try:
+    t = tarfile.open(fileobj=sys.stdin.buffer, mode="r|")
+    for m in t:
+        parts = parts_of(m.name)
+        if not parts:
+            continue
+        if m.isdir():
+            times.append((folder(parts), m.mtime)); continue
+        if not m.isreg():
+            fail("refused: not a file or a folder: %r" % m.name)
+        target = os.path.join(folder(parts[:-1]), parts[-1])
+        try:
+            st = os.lstat(target)
+        except OSError:
+            st = None
+        if st is not None:
+            if not stat.S_ISREG(st.st_mode):
+                fail("refused: %s is in the way in the destination and is not a file" % "/".join(parts))
+            if not force:
+                out["existing"] += 1; continue
+        content = t.extractfile(m)
+        temporary = target + ".jacarium-tmp"
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                while True:
+                    chunk = content.read(1 << 20)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            os.chmod(temporary, 0o755 if m.mode & 0o100 else 0o644)
+            os.utime(temporary, (m.mtime, m.mtime))
+            os.replace(temporary, target)
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+        out["written"] += 1; out["bytes"] += m.size
+    t.close()
+except (OSError, tarfile.TarError) as error:
+    fail("%s: %s" % (type(error).__name__, error))
+for path, mtime in reversed(times):
+    try:
+        os.utime(path, (mtime, mtime))
+    except OSError:
+        pass
+print(json.dumps(out))'
+make_backup() {   # $1 directory -> BACKUP_FILE
+    local dir="$1" stamp work was_running=""
+    stamp="$(date -u +%Y%m%d-%H%M%S)"
+    mkdir -p "$dir" || die "cannot make $dir"
+    work="$dir/.jacarium-backup-$stamp.$$"
+    BACKUP_FILE="$dir/jacarium-$INSTANCE-$stamp.tar"
+    mkdir -m 700 "$work" || die "cannot write in $dir"
+    running "$CONSOLE_NAME" && was_running=yes
+    [ -n "$was_running" ] && { note "Stopping Jacarium for the backup (it is started again right after) ..."; stop_all; }
+    {
+        echo "instance=$INSTANCE"; echo "made=$stamp"; echo "engine=$ENGINE"; echo "mode=${MODE:-}"; echo "version=$(release_fact VERSION)"
+        echo "image=$(current_image)"; echo "data=$(data_source)"; echo "files_volume=$(volume_exists "$FILES_VOLUME" && echo "$FILES_VOLUME")"
+        echo "runner_uid_base=${RUNNER_UID_BASE:-}"; echo "tool=jacarium-server $JACARIUM_SERVER_VERSION"
+    } > "$work/manifest"
+    local ok=yes
+    helper_pack "$(data_source)" > "$work/data.tar" || ok=""
+    if [ -n "$ok" ] && volume_exists "$FILES_VOLUME"; then
+        helper_pack "$FILES_VOLUME" > "$work/files.tar" || ok=""
+    fi
+    [ -n "$was_running" ] && start_all
+    if [ -z "$ok" ] || ! tar -C "$work" -cf "$BACKUP_FILE" . ; then rm -rf "$work" "$BACKUP_FILE"; die "the backup could not be written to $dir (nothing was changed)"; fi
+    chmod 600 "$BACKUP_FILE"; rm -rf "$work"
+    note "Backup written: $BACKUP_FILE ($(du -h "$BACKUP_FILE" 2>/dev/null | cut -f1))"
+}
+
+# ---------------------------------------------------------------------------
+case "$CMD" in
+account)
+    # python -m accounts <list-users | reset-password <user> [--revoke-devices] [--make-admin]>
+    # inside the running console container (its own user, its own data volume)
+    load_conf
+    container_exists "$CONSOLE_NAME" || { echo "the console container ($CONSOLE_NAME) is not deployed here" >&2; exit 1; }
+    exec "$E" exec -w /app/backend "$CONSOLE_NAME" python -m accounts "$@"
+    ;;
+probe)
+    echo "arch=$(uname -m)"
+    if [ -r /etc/os-release ]; then . /etc/os-release; echo "os_id=${ID:-}"; echo "os_like=${ID_LIKE:-}"; echo "os_name=${PRETTY_NAME:-}"; fi
+    echo "user=$(id -un)"; echo "uid=$(id -u)"
+    echo "hostname=$(hostname 2>/dev/null)"
+    echo "podman=$(podman_version)"
+    quadlet_supported && echo "quadlet=yes" || echo "quadlet=no"
+    echo "docker=$(docker_version)"
+    if command -v docker >/dev/null 2>&1 && ! docker --version 2>/dev/null | grep -qi podman; then
+        docker info >/dev/null 2>&1 && echo "docker_ok=yes" || echo "docker_ok=no"
+        echo "docker_enabled=$(systemctl is-enabled docker 2>/dev/null || echo unknown)"
+        echo "docker_isolation=$(docker_isolation)"
+    fi
+    echo "linger=$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || echo unknown)"
+    echo "systemd_user=$(systemctl --user is-system-running 2>/dev/null || echo unavailable)"
+    echo "disk_free_mb=$(df -Pm "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
+    echo "mem_total_mb=$(awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)"
+    # the first LAN IPv4 actually assigned to an interface (not a container
+    # bridge); `hostname -I` may list addresses nothing can bind to
+    ipv4="$( (ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1; hostname -I 2>/dev/null | tr ' ' '\n') | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v -E '^(172\.1[6-9]|172\.2[0-9]|172\.3[01]|10\.88|10\.89)\.' | head -1)"
+    echo "ipv4=$ipv4"
+    echo "tools=$(for t in gzip openssl curl ss; do command -v "$t" >/dev/null && printf '%s ' "$t"; done)"
+    echo "ufw=$(command -v ufw >/dev/null 2>&1 && echo present || echo absent)"
+    echo "conf_exists=$([ -f "$CONF" ] && echo yes || echo no)"
+    [ -f "$CONF" ] && sed 's/^/conf_/' "$CONF"
+    load_conf
+    echo "engine=$ENGINE"
+    echo "console_image_id=$(image_id "localhost/jacarium:$CONSOLE_TAG")"
+    echo "console_fingerprint=$(image_fingerprint "localhost/jacarium:$CONSOLE_TAG")"
+    # the sending side's image id recorded after the last transfer (an image
+    # loaded from a docker-archive gets a different id in each engine)
+    echo "console_src_id=$(cat "$BASE/deploy/jacarium.$CONSOLE_TAG.srcid" 2>/dev/null)"
+    echo "console_container=$(container_health "$CONSOLE_NAME")"
+    # the build-inputs hash the running container was built from (a label
+    # deploy-to-host.sh puts on every image it builds): the same inputs mean
+    # nothing to build, send or restart, whatever the image id says
+    echo "console_inputs=$("$E" inspect --format '{{index .Config.Labels "com.jacarium.inputs"}}' "$CONSOLE_NAME" 2>/dev/null)"
+    # the 3.1 two-container shape still on this host (moved into the console on apply)
+    echo "legacy_central=$(legacy_central_present && echo yes || echo no)"
+    echo "central_container=$(container_health "$CENTRAL_NAME")"
+    echo "central_ticket_key=$( { [ -s "$CENTRAL_STATE/keys/account-ticket.key" ] || [ -s "$LEGACY_CENTRAL/keys/account-ticket.key" ]; } && echo yes || echo no)"
+    if command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$CONSOLE_PORT\$"; then echo "listening_$CONSOLE_PORT=yes"; fi
+    ;;
+
+apply)
+    # The new config arrives on stdin (KEY=VALUE lines) and replaces the
+    # stored one; the stored one supplies what the caller did not set.
+    load_conf
+    case "$MODE" in
+        plain|external) die "instance $INSTANCE is an adopted installation ($CONSOLE_NAME, $MODE): it is updated on the target itself with 'jacarium-server update', not redeployed" ;;
+    esac
+    NEW="$(cat)"
+    # UNCHANGED=console: the sender found the running container built from
+    # the same inputs (deploy-to-host.sh): it is not restarted unless a
+    # configuration change needs it, whatever the tag points at
+    UNCHANGED=""
+    STORED_UID_BASE="$RUNNER_UID_BASE"; RUNNER_UID_BASE_ASKED=""
+    eval "$NEW"
+    RUNNER_UID_BASE="$STORED_UID_BASE"
+    E="$ENGINE"
+    unchanged_inputs() { case ",$UNCHANGED," in *",console,"*) return 0 ;; esac; return 1; }
+    mkdir -p "$BASE" "$BASE/deploy"
+    [ -n "$ADDRESS" ] || die "no ADDRESS in the configuration"
+    case "$ENGINE" in
+        podman) if quadlet_supported; then MODE=quadlet; else MODE=systemd; fi ;;
+        docker) MODE=docker ;;
+        *) die "unknown engine $ENGINE" ;;
+    esac
+    HOST_UID="$(id -u)"
+    case "$FILES_RUN" in on|off) ;; *) die "FILES_RUN must be on or off" ;; esac
+    case "$FILES_RUN_NETWORK" in on|off) ;; *) die "FILES_RUN_NETWORK must be on or off" ;; esac
+    case "$RUNNER_UID_BASE" in ""|*[!0-9]*) [ -z "$RUNNER_UID_BASE" ] || die "RUNNER_UID_BASE must be a number" ;; esac
+    if [ "$FILES_RUN" = on ]; then
+        [ "$AUTH_MODE" = accounts ] || die "Files and running code ($(by_caller "jacarium-server files on" "--files-run on")) need sign-in ($(by_caller "accounts" "--auth-mode accounts"))"
+        choose_uid_base
+    fi
+    {
+        echo "ENGINE=$ENGINE"; echo "ADDRESS=$ADDRESS"; echo "NAME=$NAME"; echo "PUBLIC_URL=$PUBLIC_URL"; echo "SAN=$SAN"
+        echo "PROXY_CA_FROM=$PROXY_CA_FROM"; echo "PROXY_CA_PATH=$PROXY_CA_PATH"
+        echo "CONSOLE_PORT=$CONSOLE_PORT"; echo "CONSOLE_TAG=$CONSOLE_TAG"
+        echo "MODE=$MODE"; echo "AUTH_MODE=$AUTH_MODE"; echo "FILES_RUN=$FILES_RUN"
+        echo "FILES_RUN_NETWORK=$FILES_RUN_NETWORK"; echo "RUNNER_UID_BASE=$RUNNER_UID_BASE"
+    } > "$CONF.tmp"
+    chmod 600 "$CONF.tmp"
+
+    # The certificate names: the address plus every SAN; a change means the
+    # certificate is regenerated and every client must accept it again.
+    WANT_CERT_SAN="IP:$ADDRESS"
+    for n in $(echo "$SAN" | tr ',' ' '); do
+        case "$n" in
+            "") ;;
+            *[a-zA-Z]*) case "$n" in *:*) WANT_CERT_SAN="$WANT_CERT_SAN,IP:$n" ;; *) WANT_CERT_SAN="$WANT_CERT_SAN,DNS:$n" ;; esac ;;
+            *) WANT_CERT_SAN="$WANT_CERT_SAN,IP:$n" ;;
+        esac
+    done
+    CERT_CHANGED=no
+    if [ -n "$CERT_SAN" ] && [ "$CERT_SAN" != "$WANT_CERT_SAN" ]; then CERT_CHANGED=yes; fi
+    echo "CERT_SAN=$WANT_CERT_SAN" >> "$CONF.tmp"
+
+    if [ "$ENGINE" = podman ]; then
+        systemctl --user is-system-running >/dev/null 2>&1 || warn "no systemd user session: units cannot be managed (is this an SSH login with lingering enabled?)"
+        mkdir -p "$QUADLET_DIR" "$UNIT_DIR"
+    fi
+
+    # -- the run specification of a container, engine-neutral ----------------
+    # SPEC lines: Publish=, Volume=, VolumeShared= (a volume two containers mount: the shared SELinux label),
+    # Env=, EnvFile=, HostName=, Network=
+    # podman: written to a unit (Quadlet or podman-run service); docker: a
+    # `docker run` command. Both are persisted; a change restarts the container.
+    SPEC_DIR="$BASE/deploy/spec"; mkdir -p "$SPEC_DIR"
+    # host:ctr[:opts] -> with the SELinux relabel option added (podman only)
+    vol_z() { case "$1" in *:*:*) echo "$1,Z" ;; *) echo "$1:Z" ;; esac; }
+    render_unit() {   # $1 name, $2 description, $3 image, spec lines on stdin -> unit text
+        local name="$1" desc="$2" image="$3" line body="" args=""
+        while IFS= read -r line; do
+            case "$MODE" in
+                quadlet)
+                    case "$line" in
+                        Publish=*) body="$body
+PublishPort=${line#Publish=}" ;;
+                        Volume=*)  body="$body
+Volume=$(vol_z "${line#Volume=}")" ;;
+                        VolumeShared=*) body="$body
+Volume=${line#VolumeShared=}:z" ;;
+                        Env=*)     body="$body
+Environment=${line#Env=}" ;;
+                        EnvFile=*) body="$body
+EnvironmentFile=${line#EnvFile=}" ;;
+                        HostName=*) body="$body
+HostName=${line#HostName=}" ;;
+                        Network=*) body="$body
+Network=${line#Network=}" ;;
+                    esac ;;
+                systemd)
+                    case "$line" in
+                        Publish=*) args="$args -p ${line#Publish=}" ;;
+                        Volume=*)  args="$args -v $(vol_z "${line#Volume=}")" ;;
+                        VolumeShared=*) args="$args -v ${line#VolumeShared=}:z" ;;
+                        Env=*)     args="$args -e ${line#Env=}" ;;
+                        EnvFile=*) args="$args --env-file ${line#EnvFile=}" ;;
+                        HostName=*) args="$args --hostname ${line#HostName=}" ;;
+                        Network=*) args="$args --network ${line#Network=}" ;;
+                    esac ;;
+            esac
+        done
+        if [ "$MODE" = quadlet ]; then
+            printf '%s' "[Unit]
+Description=$desc
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+ContainerName=$name
+Image=$image
+Pull=never
+UserNS=keep-id:uid=1001,gid=0$body
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target
+"
+        else
+            # podman < 4.4: the shape `podman generate systemd --new` produces -
+            # the container is created from the image at every start, so
+            # nothing else ever has to `podman run` it.
+            printf '%s' "[Unit]
+Description=$desc
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=PODMAN_SYSTEMD_UNIT=%n
+Restart=always
+RestartSec=5
+TimeoutStartSec=600
+TimeoutStopSec=70
+ExecStart=/usr/bin/podman run --cidfile=%t/%n.ctr-id --cgroups=no-conmon --rm --sdnotify=conmon --replace -d --pull=never --userns=keep-id:uid=1001,gid=0 --name $name$args $image
+ExecStop=/usr/bin/podman stop --ignore --cidfile=%t/%n.ctr-id
+ExecStopPost=/usr/bin/podman rm -f --ignore --cidfile=%t/%n.ctr-id
+Type=notify
+NotifyAccess=all
+
+[Install]
+WantedBy=default.target
+"
+        fi
+    }
+    docker_run_args() {   # spec lines on stdin -> docker run arguments (one per line)
+        local line
+        while IFS= read -r line; do
+            case "$line" in
+                Publish=*) printf -- '-p\n%s\n' "${line#Publish=}" ;;
+                Volume=*)  printf -- '-v\n%s\n' "${line#Volume=}" ;;
+                VolumeShared=*) printf -- '-v\n%s\n' "${line#VolumeShared=}" ;;
+                Env=*)     printf -- '-e\n%s\n' "${line#Env=}" ;;
+                EnvFile=*) printf -- '--env-file\n%s\n' "${line#EnvFile=}" ;;
+                HostName=*) printf -- '--hostname\n%s\n' "${line#HostName=}" ;;
+                Network=*) printf -- '--network\n%s\n' "${line#Network=}" ;;
+            esac
+        done
+    }
+    # the file that holds a container's definition for this engine / mode
+    definition_file() { # $1 name
+        if [ "$ENGINE" = podman ]; then
+            if [ "$MODE" = quadlet ]; then echo "$QUADLET_DIR/$1.container"; else echo "$UNIT_DIR/$1.service"; fi
+        else
+            echo "$SPEC_DIR/$1.docker"
+        fi
+    }
+    # $1 name, $2 description, $3 image; spec on stdin. Persists the rendered
+    # definition; returns 0 when it changed (restart needed), 1 when unchanged.
+    define_container() {
+        local name="$1" desc="$2" image="$3" spec file rendered
+        spec="$(cat)"
+        file="$(definition_file "$name")"
+        if [ "$ENGINE" = podman ]; then
+            rendered="$(printf '%s\n' "$spec" | render_unit "$name" "$desc" "$image")"
+        else
+            rendered="docker run -d --name $name --restart unless-stopped --user $HOST_UID:0
+$(printf '%s\n' "$spec" | docker_run_args | tr '\n' ' ')
+$image"
+        fi
+        if [ -f "$file" ] && [ "$(cat "$file")" = "$rendered" ]; then return 1; fi
+        printf '%s' "$rendered" > "$file"
+        return 0
+    }
+    docker_start() {   # $1 name, $2 description, $3 image; spec file already written: (re)create the container
+        local name="$1" image="$3" args
+        "$E" rm -f "$name" >/dev/null 2>&1 || true
+        mapfile -t args < <(sed -n '2p' "$SPEC_DIR/$name.docker" | tr ' ' '\n' | sed '/^$/d')
+        "$E" run -d --name "$name" --restart unless-stopped --user "$HOST_UID:0" "${args[@]}" "$image" >/dev/null
+    }
+    stop_container() {   # $1 name: stop it (podman: its unit) without removing anything
+        [ "$ENGINE" = podman ] && systemctl --user stop "$(unit_name "$1")" >/dev/null 2>&1
+        "$E" stop -t 20 "$1" >/dev/null 2>&1 || true
+    }
+    remove_container() {   # $1 name: container, unit, definition
+        if [ "$ENGINE" = podman ]; then
+            systemctl --user disable --now "$(unit_name "$1")" >/dev/null 2>&1 || true
+            rm -f "$QUADLET_DIR/$1.container" "$UNIT_DIR/$1.service"
+            systemctl --user daemon-reload
+            systemctl --user reset-failed "$(unit_name "$1")" >/dev/null 2>&1 || true
+        fi
+        "$E" rm -f "$1" >/dev/null 2>&1 || true
+        rm -f "$SPEC_DIR/$1.docker"
+    }
+
+    # -- the 3.1 two-container shape: move the central server's state in -------
+    # The central server's data (client registry, encrypted Yjs snapshots)
+    # and keys (the Yjs encryption key - without it every shared document
+    # is unreadable - and the account-ticket key) MOVE from the old state
+    # dir into the console's data dir, where the one container finds them
+    # at /data/central. Done before the new container starts, with the old
+    # central container stopped (it writes those files). Each of the two
+    # directories is one rename on the same filesystem: a run interrupted
+    # between them resumes - a directory already moved is left where it is,
+    # one not moved yet is moved; a directory present on both sides with
+    # content stops the run (nothing is ever overwritten or merged). The
+    # old container, its unit, the network and the central image are
+    # removed only once the new container is healthy; until then they are
+    # the rollback: migrate_central_undo puts the state back, restores the
+    # console's previous definition and starts the central server again.
+    MIGRATED=""        # the directories this run moved (undo moves them back)
+    MIGRATION_SAVED="" # the console definition before this run (restored on undo)
+    migrate_central() {
+        local sub src dst
+        legacy_central_present || return 0
+        if container_exists "$CENTRAL_NAME"; then
+            say "central server: stopping the separate container $CENTRAL_NAME (its state moves into the console's data dir)"
+            stop_container "$CENTRAL_NAME"
+        fi
+        mkdir -p "$CENTRAL_STATE"
+        for sub in data keys; do
+            src="$LEGACY_CENTRAL/$sub"; dst="$CENTRAL_STATE/$sub"
+            [ -d "$src" ] || continue
+            if is_empty_dir "$dst"; then rmdir "$dst"; fi
+            if [ -e "$dst" ]; then
+                if is_empty_dir "$src"; then rmdir "$src"; continue; fi
+                die "central server state exists on both sides: $src and $dst both have content - move one away by hand (nothing was changed)"
+            fi
+            mv "$src" "$dst" || die "could not move $src to $dst"
+            MIGRATED="$MIGRATED $sub"
+            say "central server: moved $src -> $dst"
+        done
+        # the 3.1 env files held copies of the keys for the two containers; the
+        # one container reads the key files themselves
+        rm -f "$CENTRAL_STATE/keys/console.env" "$CENTRAL_STATE/keys/central.env" "$CENTRAL_STATE/keys/console.env.tmp" "$CENTRAL_STATE/keys/central.env.tmp"
+        return 0
+    }
+    # The enrollment secret of 3.0/3.1 (<central state>/keys/enrollment.secret)
+    # has no reader any more: the central server in the container recognises
+    # signed-in users by the account-ticket key alone. It is removed once the
+    # container is up - and only when the central server really runs that way:
+    # the ticket key exists and the console's definition configures no
+    # ENROLLMENT_SECRET (nor runs without the embedded central server). Nothing
+    # to do when the file is gone already (every run passes here).
+    retire_enrollment_secret() {
+        local f="$CENTRAL_STATE/keys/enrollment.secret"
+        [ -e "$f" ] || return 0
+        if [ -s "$CENTRAL_STATE/keys/account-ticket.key" ] && ! grep -Eq '^Env=(ENROLLMENT_SECRET=|JACARIUM_CENTRAL=off|CENTRAL_UPSTREAM=)' "$(definition_file "$CONSOLE_NAME")" 2>/dev/null; then
+            rm -f "$f" && say "central server: removed the enrollment secret of 3.0/3.1 ($f) - signed-in users are recognised by the account-ticket key, nothing reads it any more"
+        else
+            warn "central server: $f is left in place (the central server does not run account-ticket-only here)"
+        fi
+        return 0
+    }
+    migrate_central_undo() {
+        local sub
+        for sub in $MIGRATED; do
+            if [ -d "$CENTRAL_STATE/$sub" ] && [ ! -e "$LEGACY_CENTRAL/$sub" ]; then
+                mv "$CENTRAL_STATE/$sub" "$LEGACY_CENTRAL/$sub" && warn "central server: moved $CENTRAL_STATE/$sub back to $LEGACY_CENTRAL/$sub"
+            fi
+        done
+        MIGRATED=""
+        if [ -n "$MIGRATION_SAVED" ] && [ -f "$MIGRATION_SAVED" ]; then
+            cp -f "$MIGRATION_SAVED" "$(definition_file "$CONSOLE_NAME")"
+            [ "$ENGINE" = podman ] && systemctl --user daemon-reload
+            warn "central server: the console's previous definition is back"
+        fi
+        if container_exists "$CENTRAL_NAME"; then
+            if [ "$ENGINE" = podman ]; then systemctl --user start "$(unit_name "$CENTRAL_NAME")" >/dev/null 2>&1 || "$E" start "$CENTRAL_NAME" >/dev/null 2>&1 || true
+            else "$E" start "$CENTRAL_NAME" >/dev/null 2>&1 || true; fi
+            warn "central server: the separate container $CENTRAL_NAME is running again"
+        fi
+    }
+    migrate_central_finish() {
+        local id t in_use
+        container_exists "$CENTRAL_NAME" || [ -d "$LEGACY_CENTRAL" ] || [ -f "$(definition_file "$CENTRAL_NAME")" ] || "$E" network inspect "$NET_NAME" >/dev/null 2>&1 || return 0
+        if container_exists "$CENTRAL_NAME" || [ -f "$(definition_file "$CENTRAL_NAME")" ]; then
+            remove_container "$CENTRAL_NAME"
+            say "central server: the separate container, its unit and definition are removed"
+        fi
+        rm -f "$BASE/deploy/jacarium-central.$CENTRAL_TAG.srcid"
+        "$E" network rm "$NET_NAME" >/dev/null 2>&1 && say "container network $NET_NAME removed"
+        # the central image is no longer used by anything (kept until now as the rollback aid)
+        if [ "$ENGINE" = docker ]; then
+            "$E" rmi "localhost/jacarium-central:$CENTRAL_TAG" >/dev/null 2>&1 || true
+            docker image prune -f --filter "label=com.jacarium.image=central" >/dev/null 2>&1 || true
+        else
+            # this instance's central image by its own tag (without force), and the project's untagged central
+            # images that no container uses - never another instance's tagged image
+            podman rmi "localhost/jacarium-central:$CENTRAL_TAG" >/dev/null 2>&1 || true
+            in_use="$(podman ps -a --format '{{.ImageID}}')"
+            for id in $(podman images --filter "label=com.jacarium.image=central" --filter "dangling=true" --format '{{.ID}}' | awk 'NF && !seen[$1]++'); do
+                echo "$in_use" | grep -q "^$id" && continue
+                podman rmi "$id" >/dev/null 2>&1 || true
+            done
+        fi
+        say "central server: the 3.1 central image is removed"
+        # what is left of the old state dir (a certs/ of a standalone server, empty dirs)
+        if [ -d "$LEGACY_CENTRAL" ]; then
+            rm -rf "$LEGACY_CENTRAL/certs"
+            rmdir "$LEGACY_CENTRAL" 2>/dev/null || warn "central server: $LEGACY_CENTRAL is not empty and was left in place"
+        fi
+        [ -n "$MIGRATION_SAVED" ] && rm -f "$MIGRATION_SAVED"
+        MIGRATION_SAVED=""
+        return 0
+    }
+
+    # -- the container ---------------------------------------------------------
+    RESTART_NEEDED=""
+    mkdir -p "$CONSOLE_DATA"
+    if [ "$CERT_CHANGED" = yes ] && [ -f "$CONSOLE_DATA/certs/cert.pem" ]; then
+        mv -f "$CONSOLE_DATA/certs/cert.pem" "$CONSOLE_DATA/certs/cert.pem.previous"
+        mv -f "$CONSOLE_DATA/certs/key.pem" "$CONSOLE_DATA/certs/key.pem.previous"
+        warn "the address / names changed: the console certificate is regenerated on start (browsers must accept it again)"
+        RESTART_NEEDED=yes
+    fi
+    TLS_SAN="${WANT_CERT_SAN#IP:$ADDRESS}"; TLS_SAN="${TLS_SAN#,}"
+    # behind a reverse proxy on this host the console listens on loopback
+    # only (the proxy is the only way in); the entrypoint's certificate
+    # already carries localhost / 127.0.0.1, the proxy does not verify it
+    CONSOLE_BIND="$ADDRESS"; [ -n "$PUBLIC_URL" ] && CONSOLE_BIND="127.0.0.1"
+    # The CA root of the certificate clients see, for the desktop app to pin
+    # (electron/tls-trust.cjs): behind a reverse proxy it is the proxy's,
+    # read out of its container (exec cat: read-only, nothing in that
+    # container is touched) into <data>/tls/root.crt, which the console
+    # serves at /api/tls/root.crt; the console reads the file per request, so
+    # a refreshed root needs no restart. Without a proxy the console's own
+    # certificate is the root and the backend serves that (JACARIUM_BEHIND_PROXY
+    # unset); behind a proxy without --proxy-ca-from the endpoint answers 404.
+    if [ -n "$PROXY_CA_FROM" ]; then
+        mkdir -p "$CONSOLE_DATA/tls"
+        if "$E" exec "$PROXY_CA_FROM" cat "$PROXY_CA_PATH" > "$CONSOLE_DATA/tls/root.crt.tmp" 2>/dev/null \
+           && openssl x509 -noout -in "$CONSOLE_DATA/tls/root.crt.tmp" >/dev/null 2>&1; then
+            if ! cmp -s "$CONSOLE_DATA/tls/root.crt.tmp" "$CONSOLE_DATA/tls/root.crt" 2>/dev/null; then
+                mv -f "$CONSOLE_DATA/tls/root.crt.tmp" "$CONSOLE_DATA/tls/root.crt"; chmod 644 "$CONSOLE_DATA/tls/root.crt"
+                say "reverse proxy CA root: $(openssl x509 -noout -subject -in "$CONSOLE_DATA/tls/root.crt" 2>/dev/null | sed 's/^subject=//') from container $PROXY_CA_FROM, served at /api/tls/root.crt"
+            else
+                rm -f "$CONSOLE_DATA/tls/root.crt.tmp"
+            fi
+        else
+            rm -f "$CONSOLE_DATA/tls/root.crt.tmp"
+            if [ -s "$CONSOLE_DATA/tls/root.crt" ]; then warn "could not read $PROXY_CA_PATH from container $PROXY_CA_FROM (is it running?); the root served so far stays"
+            else warn "could not read $PROXY_CA_PATH from container $PROXY_CA_FROM (is it running? is the path right?): no CA root is served, the desktop app pins the proxy's leaf certificate"; fi
+        fi
+    elif [ -n "$PUBLIC_URL" ] && [ -s "$CONSOLE_DATA/tls/root.crt" ]; then
+        say "reverse proxy CA root: keeping the one at $CONSOLE_DATA/tls/root.crt (give --proxy-ca-from to refresh it, or remove the file)"
+    fi
+    if legacy_central_present; then
+        # keep the console's current definition for the undo path, then move the state
+        DEF="$(definition_file "$CONSOLE_NAME")"
+        if [ -f "$DEF" ]; then MIGRATION_SAVED="$BASE/deploy/$CONSOLE_NAME.definition.pre32"; cp -f "$DEF" "$MIGRATION_SAVED"; fi
+        migrate_central
+        RESTART_NEEDED=yes
+    fi
+    # Files and running code, the console's side: the switch and the socket's volume. With Quadlet drop-ins
+    # (podman 5) they are the drop-in docs/SELF_HOSTING.md describes - <unit>.container.d/files-run.conf, written
+    # and removed by this script and by nothing else here; otherwise two lines of the unit itself. Turning the
+    # feature off removes them either way.
+    FILES_RUN_DROPIN="$QUADLET_DIR/$CONSOLE_NAME.container.d/files-run.conf"
+    FILES_RUN_SPEC=""
+    dropin_supported() { [ "$MODE" = quadlet ] && version_ge "$(podman_version)" 5.0; }
+    if [ "$FILES_RUN" = on ] && dropin_supported; then
+        WANT_DROPIN="# Files and running code: written by deploy-to-host.sh (--files-run on), removed by --files-run off
+[Container]
+Environment=JACARIUM_FILES_RUN=on
+Volume=$SOCKET_VOLUME:/run/jacarium-runner:z"
+        if [ ! -f "$FILES_RUN_DROPIN" ] || [ "$(cat "$FILES_RUN_DROPIN")" != "$WANT_DROPIN" ]; then
+            mkdir -p "$(dirname "$FILES_RUN_DROPIN")"
+            printf '%s\n' "$WANT_DROPIN" > "$FILES_RUN_DROPIN"
+            RESTART_NEEDED=yes
+            say "files and running code: the console's drop-in is written ($FILES_RUN_DROPIN)"
+        fi
+    else
+        if [ -f "$FILES_RUN_DROPIN" ]; then
+            rm -f "$FILES_RUN_DROPIN"; rmdir "$(dirname "$FILES_RUN_DROPIN")" 2>/dev/null || true
+            RESTART_NEEDED=yes
+            [ "$FILES_RUN" = on ] || say "files and running code: the console's drop-in is removed"
+        fi
+        if [ "$FILES_RUN" = on ]; then FILES_RUN_SPEC="Env=JACARIUM_FILES_RUN=on
+VolumeShared=$SOCKET_VOLUME:/run/jacarium-runner"; fi
+    fi
+    if define_container "$CONSOLE_NAME" "Jacarium (browser deployment with the central server)" "localhost/jacarium:$CONSOLE_TAG" <<EOF
+HostName=$CONSOLE_NAME
+Publish=$CONSOLE_BIND:$CONSOLE_PORT:8443
+Volume=$CONSOLE_DATA:/data
+Env=TLS_SAN=IP:$ADDRESS${TLS_SAN:+,$TLS_SAN}
+Env=JACARIUM_AUTH_MODE=$AUTH_MODE
+${PUBLIC_URL:+Env=JACARIUM_BEHIND_PROXY=1}
+$FILES_RUN_SPEC
+EOF
+    then RESTART_NEEDED=yes; fi
+    mv -f "$CONF.tmp" "$CONF"
+    [ "$ENGINE" = podman ] && systemctl --user daemon-reload
+
+    # -- start / update, health-check, roll back ---------------------------------
+    wait_healthy() {   # $1 container, $2 seconds
+        local i status
+        for i in $(seq 1 "$2"); do
+            status="$(container_health "$1")"
+            case "$status" in
+                healthy) return 0 ;;
+                unhealthy|exited|dead) [ "$i" -gt 20 ] && return 1 ;;
+            esac
+            sleep 1
+        done
+        return 1
+    }
+    start_container() {   # $1 name, $2 description, $3 image
+        if [ "$ENGINE" = podman ]; then
+            systemctl --user enable "$(unit_name "$1")" >/dev/null 2>&1 || true
+            systemctl --user restart "$(unit_name "$1")" 2>&1 | sed 's/^/[remote]   /' || true
+        else
+            docker_start "$1" "$2" "$3" 2>&1 | sed 's/^/[remote]   /'
+        fi
+    }
+    # What a deploy leaves behind is removed - and nothing else. The image store is not this instance's alone
+    # (another instance, a build on the same machine, an image somebody tagged by hand), so:
+    #   - an UNTAGGED image of this project that no container uses goes (a superseded build);
+    #   - a TAGGED image goes only by a tag THIS instance deployed earlier and moved away from (recorded in
+    #     deploy/<name>.tags); every other tag - whoever made it - is left alone, and so is its image;
+    #   - never by force: an image a container uses stays.
+    # (Until 4.6.0 this removed every image of the project that was not this instance's :tag or :previous, with
+    # all of its tags: on a store shared with a build machine that deleted that machine's own jacarium:latest.)
+    TAG_RECORD="$BASE/deploy/$CONSOLE_NAME.tags"
+    prune_images() {
+        local keep1 keep2 id in_use t
+        keep1="$(image_id "localhost/jacarium:$CONSOLE_TAG")"; keep2="$(image_id "localhost/jacarium:$PREVIOUS_TAG")"
+        if [ "$ENGINE" = docker ]; then
+            # untagged images of this project only; tagged ones stay
+            docker image prune -f --filter "label=com.jacarium.image=deploy" >/dev/null 2>&1 || true
+        else
+            in_use="$(podman ps -a --format '{{.ImageID}}')"
+            for id in $(podman images --filter "label=com.jacarium.image=deploy" --filter "dangling=true" --format '{{.ID}}' | awk 'NF && !seen[$1]++'); do
+                case "$keep1$keep2" in *"$id"*) continue ;; esac
+                echo "$in_use" | grep -q "^$id" && continue
+                podman rmi "$id" >/dev/null 2>&1 || true
+            done
+        fi
+        # the tags this instance deployed before the one it runs now
+        if [ -f "$TAG_RECORD" ]; then
+            while IFS= read -r t; do
+                case "$t" in ""|"$CONSOLE_TAG"|"$PREVIOUS_TAG"|"$FAILED_TAG"|*[!a-zA-Z0-9_.-]*) continue ;; esac
+                id="$(image_id "localhost/jacarium:$t")"
+                [ -n "$id" ] || continue
+                "$E" rmi "localhost/jacarium:$t" >/dev/null 2>&1 || true   # (by its tag, without force: the image goes with its last tag)
+            done < "$TAG_RECORD"
+        fi
+        printf '%s\n' "$CONSOLE_TAG" > "$TAG_RECORD"
+    }
+    update_console() {
+        local name="$CONSOLE_NAME" image=jacarium tag="$CONSOLE_TAG" wait=240 desc="Jacarium (browser deployment with the central server)"
+        local want current
+        want="$(image_id "localhost/$image:$tag")"
+        [ -n "$want" ] || die "console: image localhost/$image:$tag is not on this host"
+        current="$(container_image_id "$name")"
+        if unchanged_inputs && [ -n "$current" ] && [ -z "$RESTART_NEEDED" ] && [ "$(container_health "$name")" = healthy ]; then
+            say "console: unchanged (built from the same inputs, healthy) - not restarting"
+            [ "$ENGINE" = podman ] && { systemctl --user is-enabled "$(unit_name "$name")" >/dev/null 2>&1 || systemctl --user enable "$(unit_name "$name")" >/dev/null 2>&1 || true; }
+            return 0
+        fi
+        if [ "$current" = "$want" ] && [ -z "$RESTART_NEEDED" ] && [ "$(container_health "$name")" = healthy ]; then
+            say "console: unchanged (image ${want:0:12}, healthy) - not restarting"
+            [ "$ENGINE" = podman ] && { systemctl --user is-enabled "$(unit_name "$name")" >/dev/null 2>&1 || systemctl --user enable "$(unit_name "$name")" >/dev/null 2>&1 || true; }
+            prune_images
+            return 0
+        fi
+        if [ -n "$current" ] && [ "$current" != "$want" ]; then
+            "$E" tag "$current" "localhost/$image:$PREVIOUS_TAG" 2>/dev/null && say "console: previous image kept as localhost/$image:$PREVIOUS_TAG for rollback"
+        fi
+        say "console: (re)starting $name with image ${want:0:12} ($MODE)"
+        start_container "$name" "$desc" "localhost/$image:$tag"
+        if wait_healthy "$name" "$wait"; then
+            say "console: healthy (the central server behind /central included)"
+            "$E" rmi "localhost/$image:$FAILED_TAG" >/dev/null 2>&1 || true   # a kept failed image is obsolete once an update succeeds
+            migrate_central_finish
+            prune_images
+            return 0
+        fi
+        warn "console: the new container did not become healthy within ${wait}s (state: $(container_health "$name"))"
+        "$E" logs --tail 30 "$name" 2>&1 | sed 's/^/[remote]   log: /' || true
+        if [ "$ENGINE" = podman ] && journalctl --user -u "$(unit_name "$name")" --no-pager -n 40 2>/dev/null | grep -q "bind: can't assign requested address"; then
+            warn "console: podman could not publish on $ADDRESS (bind: can't assign requested address) - this host cannot bind that address rootless; $(by_caller "install again" "re-run") with --address <an address of this host> (127.0.0.1 for this machine only)"
+        fi
+        if [ -n "$MIGRATED$MIGRATION_SAVED" ]; then
+            warn "console: undoing the central server's move (the 3.1 two-container shape comes back)"
+            stop_container "$name"
+            migrate_central_undo
+        fi
+        if [ -n "$current" ] && [ "$current" != "$want" ]; then
+            warn "console: rolling back to the previous image ${current:0:12}"
+            "$E" tag "$want" "localhost/$image:$FAILED_TAG" >/dev/null 2>&1 || true
+            "$E" tag "$current" "localhost/$image:$tag"
+            start_container "$name" "$desc" "localhost/$image:$tag"
+            if wait_healthy "$name" "$wait"; then
+                warn "console: ROLLED BACK - the previous image is running again; the failed image is tagged localhost/$image:$FAILED_TAG"
+            else
+                warn "console: rollback did not become healthy either (state: $(container_health "$name"))"
+            fi
+        elif [ -f "$BASE/deploy/$CONSOLE_NAME.definition.pre32" ]; then
+            # the same image, only the definition changed: start it as it was
+            start_container "$name" "$desc" "localhost/$image:$tag"
+            wait_healthy "$name" "$wait" && warn "console: the previous definition is running again"
+        fi
+        return 1
+    }
+    # Files and running code: the runner beside the console - installed and updated with it when the feature is
+    # on (the same image: a new one restarts it, which ends the users' programs and terminals), removed when off.
+    update_runner() {
+        local file other rendered want changed=""
+        if [ "$FILES_RUN" != on ]; then
+            if runner_installed; then
+                remove_runner
+                say "files and running code: off - the runner, its definition and the socket's volume are removed"
+                volume_exists "$FILES_VOLUME" && say "files and running code: the users' files are kept in the volume $FILES_VOLUME (\`$E volume rm $FILES_VOLUME\` deletes them)"
+            fi
+            return 0
+        fi
+        if [ "$ENGINE" = docker ]; then update_docker_runner; return $?; fi
+        if [ "$(runner_mode)" = quadlet ]; then file="$QUADLET_DIR/$RUNNER_NAME.container"; other="$UNIT_DIR/$RUNNER_NAME.service"
+        else file="$UNIT_DIR/$RUNNER_NAME.service"; other="$QUADLET_DIR/$RUNNER_NAME.container"; fi
+        runner_limits >/dev/null   # (its warnings, once)
+        rendered="$(render_runner "localhost/jacarium:$CONSOLE_TAG")"
+        if [ ! -f "$file" ] || [ "$(cat "$file")" != "$rendered" ]; then printf '%s\n' "$rendered" > "$file"; changed=yes; fi
+        [ -f "$other" ] && { rm -f "$other"; changed=yes; }
+        systemctl --user daemon-reload
+        want="$(image_id "localhost/jacarium:$CONSOLE_TAG")"
+        if [ -z "$changed" ] && [ "$(container_image_id "$RUNNER_NAME")" = "$want" ] && [ "$(container_health "$RUNNER_NAME")" = healthy ]; then
+            say "runner: unchanged (image ${want:0:12}, healthy) - not restarting"
+            return 0
+        fi
+        say "runner: (re)starting $RUNNER_NAME with image ${want:0:12} ($(runner_mode)); the users' programs and terminals end"
+        systemctl --user enable "$(unit_name "$RUNNER_NAME")" >/dev/null 2>&1 || true
+        systemctl --user restart "$(unit_name "$RUNNER_NAME")" 2>&1 | sed 's/^/[remote]   /' || true
+        if wait_healthy "$RUNNER_NAME" 90; then
+            say "runner: healthy - Files and running code are on for every signed-in user (files: volume $FILES_VOLUME)"
+            return 0
+        fi
+        warn "runner: it did not become healthy within 90s (state: $(container_health "$RUNNER_NAME")); the console says \"runner unavailable\" and runs nothing itself"
+        "$E" logs --tail 20 "$RUNNER_NAME" 2>&1 | sed 's/^/[remote]   log: /' || true
+        journalctl --user -u "$(unit_name "$RUNNER_NAME")" --no-pager -n 15 2>/dev/null | sed 's/^/[remote]   journal: /' || true
+        return 1
+    }
+    # The runner under Docker: the same steps as under podman, with `docker run --restart unless-stopped` in the
+    # place of a unit.
+    update_docker_runner() {
+        local file="$SPEC_DIR/$RUNNER_NAME.docker" rendered want changed=""
+        warn_rootful_docker
+        docker_runner_limits >/dev/null   # (its warnings, once)
+        docker_runner_args "localhost/jacarium:$CONSOLE_TAG"
+        rendered="docker run ${RUNNER_ARGS[*]}"   # (kept to notice a change; never parsed)
+        if [ ! -f "$file" ] || [ "$(cat "$file")" != "$rendered" ]; then printf '%s' "$rendered" > "$file"; changed=yes; fi
+        want="$(image_id "localhost/jacarium:$CONSOLE_TAG")"
+        if [ -z "$changed" ] && [ "$(container_image_id "$RUNNER_NAME")" = "$want" ] && [ "$(container_health "$RUNNER_NAME")" = healthy ]; then
+            say "runner: unchanged (image ${want:0:12}, healthy) - not restarting"
+            return 0
+        fi
+        say "runner: (re)starting $RUNNER_NAME with image ${want:0:12} (docker, $(docker_isolation)); the users' programs and terminals end"
+        "$E" rm -f "$RUNNER_NAME" >/dev/null 2>&1 || true
+        "$E" run "${RUNNER_ARGS[@]}" 2>&1 >/dev/null | sed 's/^/[remote]   /' || true
+        if wait_healthy "$RUNNER_NAME" 90; then
+            say "runner: healthy - Files and running code are on for every signed-in user (files: volume $FILES_VOLUME; uids $RUNNER_UID_BASE and up)"
+            return 0
+        fi
+        warn "runner: it did not become healthy within 90s (state: $(container_health "$RUNNER_NAME")); the console says \"runner unavailable\" and runs nothing itself"
+        "$E" logs --tail 20 "$RUNNER_NAME" 2>&1 | sed 's/^/[remote]   log: /' || true
+        return 1
+    }
+    update_console || exit $?
+    update_runner; RUNNER_RC=$?
+    retire_enrollment_secret
+    exit "$RUNNER_RC"
+    ;;
+
+status)
+    load_conf
+    echo "instance: $INSTANCE  engine: $ENGINE  mode: ${MODE:-?}  address: ${ADDRESS:-?}  sign-in: $AUTH_MODE  central: in the container, behind /central"
+    if [ "$AUTH_MODE" = accounts ] && [ -s "$CONSOLE_DATA/setup-code" ]; then
+        echo "first run: no account exists yet - create the administrator on the sign-in page with the setup code in $CONSOLE_DATA/setup-code"
+    fi
+    if [ "$ENGINE" = podman ]; then
+        echo "reboots: linger=$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || echo unknown) (must be yes)"
+    else
+        echo "reboots: docker service $(systemctl is-enabled docker 2>/dev/null || echo unknown); container uses --restart unless-stopped"
+    fi
+    echo "--- console + central ($CONSOLE_NAME)"
+    if [ "$ENGINE" = podman ]; then
+        echo "  unit:      $(systemctl --user is-enabled "$(unit_name "$CONSOLE_NAME")" 2>/dev/null || echo not-installed) / $(systemctl --user is-active "$(unit_name "$CONSOLE_NAME")" 2>/dev/null || echo inactive)"
+    else
+        echo "  restart:   $("$E" inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$CONSOLE_NAME" 2>/dev/null || echo n/a)"
+    fi
+    echo "  container: $("$E" ps -a --filter "name=^$CONSOLE_NAME\$" --format '{{.Status}}' 2>/dev/null | head -1)  health: $(container_health "$CONSOLE_NAME")  (unhealthy when the console OR the central server is down)"
+    echo "  image:     $(image_id "localhost/jacarium:$CONSOLE_TAG" | cut -c1-12)  previous: $(image_id "localhost/jacarium:$PREVIOUS_TAG" | cut -c1-12)"
+    if [ -n "$PUBLIC_URL" ]; then
+        echo "  url:       $PUBLIC_URL  (through the reverse proxy; the console listens on 127.0.0.1:$CONSOLE_PORT)"
+        echo "  central:   $PUBLIC_URL/central/api/health"
+    else
+        echo "  url:       https://${NAME:-$ADDRESS}:$CONSOLE_PORT  (by address: https://$ADDRESS:$CONSOLE_PORT)"
+        echo "  central:   https://${NAME:-$ADDRESS}:$CONSOLE_PORT/central/api/health"
+    fi
+    echo "  state:     $CONSOLE_DATA (the central server's under central/)"
+    if [ "$FILES_RUN" = on ]; then
+        echo "--- files and running code: on ($RUNNER_NAME)"
+        if [ "$ENGINE" = podman ]; then
+            echo "  unit:      $(systemctl --user is-enabled "$(unit_name "$RUNNER_NAME")" 2>/dev/null || echo not-installed) / $(systemctl --user is-active "$(unit_name "$RUNNER_NAME")" 2>/dev/null || echo inactive)"
+        else
+            echo "  restart:   $("$E" inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$RUNNER_NAME" 2>/dev/null || echo not-installed)"
+            case "$(docker_isolation)" in
+                rootful) echo "  root:      ROOTFUL DOCKER - the runner's supervisor is the host's root with four capabilities; users' programs run as host uids ${RUNNER_UID_BASE:-20000} and up (docs/SELF_HOSTING.md)" ;;
+                *)       echo "  root:      $(docker_isolation) - the runner's root is an unprivileged uid of this host" ;;
+            esac
+        fi
+        echo "  network:   $([ "$FILES_RUN_NETWORK" = off ] && echo "none ($(by_caller "jacarium-server files on --network off" "--files-run-network off"))" || echo "on (users' programs reach what this host reaches; $(by_caller "jacarium-server files on --network off$(with_instance)" "--files-run-network off") cuts it)")"
+        echo "  container: $("$E" ps -a --filter "name=^$RUNNER_NAME\$" --format '{{.Status}}' 2>/dev/null | head -1)  health: $(container_health "$RUNNER_NAME")"
+        echo "  files:     volume $FILES_VOLUME (one folder per account; mounted into the runner only)"
+    else
+        echo "--- files and running code: off ($(by_caller "jacarium-server files on$(with_instance)" "--files-run on") turns it on)"
+    fi
+    if legacy_central_present; then
+        echo "--- 3.1 central server still present ($CENTRAL_NAME, $LEGACY_CENTRAL): $(by_caller "jacarium-server update$(with_instance)" "the next deploy") moves it into the container"
+    fi
+    ;;
+
+logs)
+    load_conf
+    # (the one container carries the central server's lines with a [central] prefix; the runner's lines, when
+    # Files and running code are on, come with a [runner] prefix)
+    if [ "$FILES_RUN" = on ] && container_exists "$RUNNER_NAME"; then
+        "$E" logs --tail "${2:-100}" -f "$RUNNER_NAME" 2>&1 | sed -u 's/^/[runner] /' &
+        RUNNER_LOGS=$!
+        trap 'kill "$RUNNER_LOGS" 2>/dev/null' EXIT INT TERM
+        "$E" logs --tail "${2:-100}" -f "$CONSOLE_NAME"
+        exit $?
+    fi
+    exec "$E" logs --tail "${2:-100}" -f "$CONSOLE_NAME"
+    ;;
+
+stop|start)
+    load_conf
+    if [ "$ENGINE" = podman ]; then
+        systemctl --user "$CMD" "$(unit_name "$CONSOLE_NAME")" 2>&1 | sed 's/^/[remote]   /'
+        if [ "$FILES_RUN" = on ]; then systemctl --user "$CMD" "$(unit_name "$RUNNER_NAME")" 2>&1 | sed 's/^/[remote]   /'; say "runner: $CMD"; fi
+    else
+        "$E" "$CMD" "$CONSOLE_NAME" >/dev/null 2>&1 || true
+        if [ "$FILES_RUN" = on ]; then "$E" "$CMD" "$RUNNER_NAME" >/dev/null 2>&1 || true; say "runner: $CMD"; fi
+    fi
+    say "console: $CMD"
+    ;;
+
+uninstall)
+    load_conf
+    PURGE="${1:-}"
+    for pair in "console:$CONSOLE_NAME:jacarium:$CONSOLE_TAG" "central:$CENTRAL_NAME:jacarium-central:$CENTRAL_TAG"; do
+        IFS=: read -r comp name image tag <<< "$pair"
+        if [ "$ENGINE" = podman ]; then
+            systemctl --user disable --now "$(unit_name "$name")" >/dev/null 2>&1 || true
+            rm -f "$QUADLET_DIR/$name.container" "$UNIT_DIR/$name.service"
+            systemctl --user daemon-reload
+            systemctl --user reset-failed "$(unit_name "$name")" >/dev/null 2>&1 || true   # forget a failed record, or the user manager stays "degraded"
+        fi
+        "$E" rm -f "$name" >/dev/null 2>&1 || true
+        rm -f "$BASE/deploy/spec/$name.docker" "$BASE/deploy/$image.$tag.srcid" "$BASE/deploy/$name.definition.pre32"
+        # this instance's own tags, each by its name and without force (an image another tag or a container still
+        # holds stays); the central image's tags are the 3.1 shape's, which had no instance in them
+        if [ "$comp" = console ]; then mine="$tag $PREVIOUS_TAG $FAILED_TAG"; else mine="$tag"; [ "$INSTANCE" = default ] && mine="$tag previous failed"; fi
+        for t in $mine; do "$E" rmi "localhost/$image:$t" >/dev/null 2>&1 || true; done
+        rm -f "$BASE/deploy/$name.tags"
+        [ "$comp" = console ] && say "container, definition and images removed"
+    done
+    if runner_installed; then remove_runner; say "runner: container, definition and the socket's volume removed"; fi
+    "$E" volume rm "$SOCKET_VOLUME" >/dev/null 2>&1 || true
+    rm -f "$QUADLET_DIR/$CONSOLE_NAME.container.d/files-run.conf"; rmdir "$QUADLET_DIR/$CONSOLE_NAME.container.d" 2>/dev/null || true
+    if [ "$PURGE" = "--purge" ]; then
+        "$E" volume rm "$FILES_VOLUME" >/dev/null 2>&1 && say "the users' files removed (volume $FILES_VOLUME)"
+    elif volume_exists "$FILES_VOLUME"; then
+        say "the users' files kept: volume $FILES_VOLUME ($(by_caller "jacarium-server uninstall --purge$(with_instance) removes it" "use --purge to remove"))"
+    fi
+    [ "$ENGINE" = podman ] && systemctl --user daemon-reload
+    "$E" network rm "$NET_NAME" >/dev/null 2>&1 && say "container network $NET_NAME removed"
+    if [ "$PURGE" = "--purge" ]; then
+        rm -rf "$CONSOLE_DATA" "$LEGACY_CENTRAL" "$CONF"
+        [ "$INSTANCE" != default ] && rm -rf "$BASE/instances/$INSTANCE"
+        say "state removed (data dir with the central server's state, config)"
+    else
+        say "state kept: $CONSOLE_DATA (the central server's under central/), $CONF ($(by_caller "jacarium-server uninstall --purge$(with_instance) removes it" "use --purge to remove"))"
+    fi
+    ;;
+
+# ---------------------------------------------------------------------------
+# the operator's commands
+# ---------------------------------------------------------------------------
+cli:version)
+    echo "jacarium-server $JACARIUM_SERVER_VERSION"
+    ;;
+
+cli:help)
+    cat <<EOF
+jacarium-server $JACARIUM_SERVER_VERSION - Jacarium on your own server, from the server itself.
+
+  jacarium-server install             set Jacarium up here (asks a few questions; flags answer them:
+                                      --address <ip> --name <dns name> --port <n> --files on|off
+                                      --engine podman|docker --version <x.y.z> --yes)
+  jacarium-server status              what runs, where, how to reach it
+  jacarium-server logs [runner]       follow the log (--tail <n>)
+  jacarium-server update              to this command's release (--version <x.y.z> for another):
+                                      pull, check the signature, back up, swap, health-check - and
+                                      back to the previous version when the new one does not start
+  jacarium-server rollback            back to the version before the last update
+  jacarium-server backup              the data and the users' files into one file (--to <dir>)
+  jacarium-server restore <file>      put a backup back (the present state is set aside first)
+  jacarium-server files on|off        Files and running code for the signed-in users (--network on|off)
+  jacarium-server files import --user <name> <dir> [--to <folder>] [--force]
+                                      copy a directory into one user's Files
+  jacarium-server files export --user <name> <dir> [--from <folder>] [--force] [--include-secrets]
+                                      copy one user's Files out, as files of your own
+  jacarium-server users list
+  jacarium-server users reset-password <name> [--make-admin] [--revoke-devices]
+  jacarium-server users disable|enable <name>
+  jacarium-server users delete <name> [--yes]
+  jacarium-server doctor              check this machine and say how to fix what is wrong
+  jacarium-server adopt               take over a Jacarium container that already runs here
+                                      (--container <name>; --finish removes the kept old container;
+                                      --external only registers one that something else manages)
+  jacarium-server stop | start
+  jacarium-server uninstall [--purge] remove it (--purge: the data and the users' files too)
+  jacarium-server version
+
+Before a release exists, or for a build of your own, install and update take an image that is not pulled
+and not verified:  --image-archive <file from podman save / docker save>  or  --image <local image>.
+
+Every command takes --instance <name> for a second, separate installation on the same machine.
+Documentation: https://github.com/jacarium/jacarium/blob/main/docs/SELF_HOSTING.md
+EOF
+    ;;
+
+cli:status)
+    need_installed; load_conf
+    if [ "$MODE" = plain ] || [ "$MODE" = external ]; then
+        echo "instance: $INSTANCE  engine: $ENGINE  $([ "$MODE" = plain ] && echo "adopted (started by hand once; recreated by this command with the same arguments)" || echo "MANAGED EXTERNALLY (${ADOPTED:-by another tool}): this command reports, backs up and manages users; it does not recreate the container")"
+        echo "--- console + central ($CONSOLE_NAME)"
+        echo "  container: $("$E" ps -a --filter "name=^$CONSOLE_NAME\$" --format '{{.Status}}' 2>/dev/null | head -1)  health: $(container_health "$CONSOLE_NAME")"
+        echo "  image:     ${IMAGE_REF:-$(cfact "$CONSOLE_NAME" '{{.Config.Image}}')}"
+        if [ -n "$CONSOLE_PORT" ]; then echo "  url:       https://${NAME:-$ADDRESS}:$CONSOLE_PORT"; else echo "  url:       (no published port: reached through whatever is in front of it)"; fi
+        echo "  state:     $(data_source)"
+        echo "--- files and running code: $FILES_RUN$([ "$FILES_RUN" = on ] && echo " ($RUNNER_NAME: $(container_health "$RUNNER_NAME"); files: volume $FILES_VOLUME)" || { [ "$MODE" = plain ] && echo " (jacarium-server files on$(with_instance) turns it on)"; })"
+        container_exists "$CONSOLE_NAME-pre-adopt" && echo "--- the container from before the adoption is kept, stopped, as $CONSOLE_NAME-pre-adopt: 'jacarium-server adopt --finish$(with_instance)' removes it once you are content"
+    else
+        self status "$INSTANCE"
+    fi
+    v="$(release_fact VERSION)"
+    [ -n "$v" ] && echo "--- release: $v  image: $(release_fact IMAGE)  signature: $(case "$(release_fact VERIFIED)" in cosign) echo "verified with cosign" ;; unsigned-local) echo "UNSIGNED LOCAL IMAGE (not a release)" ;; *) echo "not checked" ;; esac)"
+    exit 0
+    ;;
+
+cli:logs)
+    need_installed; load_conf
+    which="${POS[0]:-console}"; tail="${OPT[tail]:-100}"
+    case "$which" in
+        runner) container_exists "$RUNNER_NAME" || die "there is no runner here (jacarium-server files on$(with_instance))"; exec "$E" logs --tail "$tail" -f "$RUNNER_NAME" ;;
+        console) exec "$E" logs --tail "$tail" -f "$CONSOLE_NAME" ;;
+        *) die "logs [runner]" ;;
+    esac
+    ;;
+
+cli:stop|cli:start)
+    need_installed; load_conf
+    if [ "$MODE" = plain ] || [ "$MODE" = external ]; then
+        "$E" "${CMD#cli:}" "$CONSOLE_NAME" >/dev/null || die "could not ${CMD#cli:} $CONSOLE_NAME"
+        if [ "$MODE" = plain ] && [ "$FILES_RUN" = on ]; then "$E" "${CMD#cli:}" "$RUNNER_NAME" >/dev/null 2>&1 || true; fi
+        note "${CMD#cli:}: done"
+    else
+        self "${CMD#cli:}" "$INSTANCE"
+    fi
+    ;;
+
+cli:install)
+    load_conf
+    if installed; then
+        die "Jacarium is already installed here$([ "$INSTANCE" = default ] || echo " as instance $INSTANCE") (jacarium-server status). To change it: update, files on|off. A second, separate copy: --instance <name> with its own --port."
+    fi
+    # an installation this command does not manage yet: it is adopted, never doubled
+    others="$(find_installs | grep -v '|managed|' || true)"
+    if [ -n "$others" ] && [ "$INSTANCE" = default ]; then
+        note "Jacarium already runs on this machine:"
+        echo "$others" | while IFS='|' read -r e n k i; do note "  $n  ($e, $k, image $i)"; done
+        die "not installing a second copy beside it. 'jacarium-server adopt' takes the existing one over, with its data, address and certificate (a backup is made first). A separate second installation: --instance <name> --port <another port>."
+    fi
+    ENGINE="${OPT[engine]:-}"
+    if [ -z "$ENGINE" ]; then
+        if [ -n "$(podman_version)" ]; then ENGINE=podman
+        elif [ -n "$(docker_version)" ]; then ENGINE=docker
+        else die "neither podman nor Docker is installed. Install podman (preferred; rootless): 'sudo dnf install podman' or 'sudo apt install podman' - or Docker - and run this again."; fi
+    fi
+    E="$ENGINE"
+    case "$ENGINE" in
+        podman)
+            [ -n "$(podman_version)" ] || die "podman is not installed"
+            [ "$(id -u)" != 0 ] || die "run this as an ordinary user, not as root: Jacarium runs in rootless podman, as the user who installs it"
+            systemctl --user is-system-running >/dev/null 2>&1 || [ "$(systemctl --user is-system-running 2>/dev/null)" = degraded ] \
+                || die "no systemd user session for $(id -un) (log in over SSH or on the console, not through 'su'; or: sudo loginctl enable-linger $(id -un), then log in again)"
+            ;;
+        docker)
+            docker info >/dev/null 2>&1 || die "Docker is installed but $(id -un) cannot use it (sudo usermod -aG docker $(id -un), then log in again) - or the service is not running (sudo systemctl enable --now docker)"
+            ;;
+        *) die "--engine podman or docker" ;;
+    esac
+    note "Jacarium $JACARIUM_SERVER_VERSION on this machine, with $ENGINE$([ "$INSTANCE" = default ] || echo " (instance $INSTANCE)")."
+    ADDRESS="${OPT[address]:-$(ask "Address the server is reached at on your network (127.0.0.1: this machine only)" "$(lan_address)")}"
+    NAME="${OPT[name]:-$(ask "A DNS name for it, if it has one (it goes into the certificate; empty: the address)" "")}"
+    CONSOLE_PORT="${OPT[port]:-$(ask "Port" "8443")}"
+    FILES_RUN="${OPT[files]:-}"
+    if [ -z "$FILES_RUN" ]; then
+        interactive && note "Files and running code: signed-in users get a folder on this server and can run programs and a terminal there, in a second container (the runner). It is not a sandbox: what they run has the runner container's rights and its network. Off unless you turn it on; 'jacarium-server files on$(with_instance)' does it later."
+        FILES_RUN="$(ask "Turn Files and running code on" "off")"
+    fi
+    case "$CONSOLE_PORT" in ""|*[!0-9]*) die "the port must be a number" ;; esac
+    case "$FILES_RUN" in on|off) ;; y|yes) FILES_RUN=on ;; n|no) FILES_RUN=off ;; *) die "--files on or off" ;; esac
+    case "$ADDRESS" in ""|*[!0-9A-Fa-f.:]*) die "the address must be an IP address of this machine (a name goes in --name)" ;; esac
+    port_taken "$CONSOLE_PORT" && die "port $CONSOLE_PORT is already in use on this machine: choose another with --port (two installations never share a port)"
+    used="$(data_in_use "$CONSOLE_DATA" || true)"
+    [ -z "$used" ] || die "the data directory $CONSOLE_DATA is in use by the container '$used': two installations never share their data. 'jacarium-server adopt --container $used' takes that one over."
+    if [ "$ENGINE" = podman ] && [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
+        if loginctl enable-linger "$(id -un)" >/dev/null 2>&1; then note "Lingering enabled for $(id -un): Jacarium starts at boot, without anyone logging in."
+        else warn "Jacarium will NOT start at boot until lingering is on for $(id -un). Run once: sudo loginctl enable-linger $(id -un)"; fi
+    fi
+    [ "$INSTANCE" = default ] && CONSOLE_TAG=cli || CONSOLE_TAG="cli-$INSTANCE"
+    fetch_release "${OPT[version]:-$JACARIUM_SERVER_VERSION}"
+    "$E" tag "$RELEASE_REF" "localhost/jacarium:$CONSOLE_TAG" || die "could not tag the image"
+    record_release
+    if printf '%s\n' "ENGINE=$ENGINE" "ADDRESS=$ADDRESS" "NAME=${NAME:-$ADDRESS}" "PUBLIC_URL=" "SAN=${OPT[san]:-}" "CONSOLE_PORT=$CONSOLE_PORT" "CONSOLE_TAG=$CONSOLE_TAG" \
+        "AUTH_MODE=accounts" "FILES_RUN=$FILES_RUN" "FILES_RUN_NETWORK=${OPT[network]:-on}" "RUNNER_UID_BASE_ASKED=${OPT[runner-uid-base]:-}" "UNCHANGED=" | self apply "$INSTANCE"; then
+        echo ""
+        note "Jacarium is running:  https://${NAME:-$ADDRESS}:$CONSOLE_PORT"
+        note "  Its certificate is its own (self-signed): the browser asks once. docs/SELF_HOSTING.md, \"HTTPS\", has the alternatives."
+        if [ -s "$CONSOLE_DATA/setup-code" ]; then
+            note "  Setup code:  $(cat "$CONSOLE_DATA/setup-code")"
+            note "  Open the address, enter the code, and create the administrator account. The code works once."
+        fi
+        note "  Next:  jacarium-server status | update | backup | doctor"
+    else
+        if ! container_exists "$CONSOLE_NAME"; then rm -f "$CONF" "$(RELEASE_FILE)"; fi
+        die "the installation did not succeed (see above). 'jacarium-server doctor' checks this machine."
+    fi
+    ;;
+
+cli:update)
+    need_installed; load_conf
+    version="${OPT[version]:-$JACARIUM_SERVER_VERSION}"
+    was="$(release_fact VERSION)"
+    if [ "$MODE" = external ]; then
+        fetch_release "$version"
+        note "This installation is managed externally (${ADOPTED:-by another tool}): the image of $version is pulled$([ "$RELEASE_VERIFIED" = cosign ] && echo " and verified") - $RELEASE_REF"
+        note "Make a backup (jacarium-server backup$(with_instance)), then update it with the tool that owns it:"
+        case "${ADOPTED:-}" in
+            compose*) note "  put   image: $RELEASE_REF   in the compose file, then:  docker compose up -d   (or podman-compose up -d)" ;;
+            *) note "  put   Image=$RELEASE_REF   in the unit file, then:  systemctl --user daemon-reload && systemctl --user restart <unit>" ;;
+        esac
+        exit 0
+    fi
+    fetch_release "$version"
+    if [ -z "${OPT[no-backup]:-}" ]; then make_backup "${OPT[to]:-$HOME/jacarium-backups}"; else warn "no backup was made (--no-backup)"; fi
+    if [ "$MODE" = plain ]; then
+        previous="$IMAGE_REF"
+        if plain_swap "$RELEASE_REF"; then
+            PREVIOUS_IMAGE_REF="$previous"; IMAGE_REF="$RELEASE_REF"; plain_conf; record_release
+            if [ "$FILES_RUN" = on ]; then plain_runner "$RELEASE_REF" || warn "the runner did not become healthy with the new image: jacarium-server logs runner$(with_instance)"; fi
+            note "Updated${was:+ from $was} to $RELEASE_VERSION. The previous container is kept, stopped, as $CONSOLE_NAME-previous: 'jacarium-server rollback$(with_instance)' goes back to it."
+            exit 0
+        fi
+        die "the update to $version did not succeed: the previous version is running again. The backup is ${BACKUP_FILE:-not made}."
+    fi
+    before="$(image_id "localhost/jacarium:$CONSOLE_TAG")"
+    # (the engine moves the rollback tag to the running image before it swaps: when the update then fails, the
+    # version BEFORE the running one would be forgotten - it is held under a tag of this instance's own meanwhile)
+    hold="localhost/jacarium:$PREVIOUS_TAG-held"
+    image_exists "localhost/jacarium:$PREVIOUS_TAG" && "$E" tag "localhost/jacarium:$PREVIOUS_TAG" "$hold" >/dev/null 2>&1
+    "$E" tag "$RELEASE_REF" "localhost/jacarium:$CONSOLE_TAG" || die "could not tag the image"
+    if self apply "$INSTANCE" < /dev/null; then
+        "$E" rmi "$hold" >/dev/null 2>&1 || true   # (the tag alone; an image another tag holds stays)
+        record_release
+        if [ -n "$was" ] && [ "$was" = "$RELEASE_VERSION" ]; then note "Already at $RELEASE_VERSION: the same image as before, running again. There is no other version to go back to from this update."
+        else note "Updated${was:+ from $was} to $RELEASE_VERSION. 'jacarium-server rollback$(with_instance)' goes back to the version before."; fi
+    else
+        # (the engine rolled the container back and re-tagged the previous image itself: see "ROLLED BACK" above)
+        [ -n "$before" ] && [ "$(image_id "localhost/jacarium:$CONSOLE_TAG")" != "$before" ] && [ "$(container_image_id "$CONSOLE_NAME")" = "$before" ] && "$E" tag "$before" "localhost/jacarium:$CONSOLE_TAG" >/dev/null 2>&1
+        if image_exists "$hold"; then "$E" tag "$hold" "localhost/jacarium:$PREVIOUS_TAG" >/dev/null 2>&1; "$E" rmi "$hold" >/dev/null 2>&1 || true; fi
+        die "the update to $version did not succeed: the previous version is running again (see above). The backup is ${BACKUP_FILE:-not made}."
+    fi
+    ;;
+
+cli:rollback)
+    need_installed; load_conf
+    case "$MODE" in
+        external) die "this installation is managed externally (${ADOPTED:-by another tool}): go back with the tool that owns it" ;;
+        plain)
+            keep="$CONSOLE_NAME-previous"
+            container_exists "$keep" || die "there is no previous container to go back to ($keep)"
+            confirm "Go back to the container from before the last update ($(cfact "$keep" '{{.Config.Image}}'))? The data is NOT rolled back: restore a backup for that" || die "nothing changed"
+            "$E" stop "$CONSOLE_NAME" >/dev/null 2>&1 || true
+            "$E" rename "$CONSOLE_NAME" "$CONSOLE_NAME-rolled-back" >/dev/null && "$E" rename "$keep" "$CONSOLE_NAME" >/dev/null && "$E" start "$CONSOLE_NAME" >/dev/null || die "the containers could not be swapped: jacarium-server doctor"
+            if await_health "$CONSOLE_NAME" 240; then
+                "$E" rm "$CONSOLE_NAME-rolled-back" >/dev/null 2>&1 || true
+                swap="$IMAGE_REF"; IMAGE_REF="${PREVIOUS_IMAGE_REF:-$(cfact "$CONSOLE_NAME" '{{.Config.Image}}')}"; PREVIOUS_IMAGE_REF="$swap"; plain_conf
+                note "Rolled back: $CONSOLE_NAME runs $IMAGE_REF again."
+            else
+                die "the previous container did not become healthy; the one from before the rollback is kept, stopped, as $CONSOLE_NAME-rolled-back"
+            fi
+            ;;
+        *)
+            image_exists "localhost/jacarium:$PREVIOUS_TAG" || die "there is no previous version to go back to (it is kept after the first update)"
+            [ "$(image_id "localhost/jacarium:$PREVIOUS_TAG")" != "$(container_image_id "$CONSOLE_NAME")" ] || die "there is no earlier version to go back to: the previous one is the one that runs"
+            confirm "Go back to the version before the last update? The data is NOT rolled back: restore a backup for that" || die "nothing changed"
+            "$E" tag "localhost/jacarium:$PREVIOUS_TAG" "localhost/jacarium:$CONSOLE_TAG" || die "could not tag the previous image"
+            if self apply "$INSTANCE" < /dev/null; then
+                rm -f "$(RELEASE_FILE)"
+                note "Rolled back to the previous version."
+            else
+                die "the rollback did not succeed (see above)"
+            fi
+            ;;
+    esac
+    ;;
+
+cli:backup)
+    need_installed; load_conf
+    make_backup "${OPT[to]:-$HOME/jacarium-backups}"
+    note "Keep it somewhere else too: it holds every account's documents and the server's keys, unencrypted."
+    ;;
+
+cli:restore)
+    need_installed; load_conf
+    file="${POS[0]:-}"
+    [ -n "$file" ] && [ -f "$file" ] || die "restore <backup file> (jacarium-server backup makes one)"
+    [ "$MODE" != external ] || note "This installation is managed externally: its container is stopped and started here, not recreated."
+    work="$(mktemp -d "${TMPDIR:-/tmp}/jacarium-restore.XXXXXX")" || die "no temporary directory"
+    trap 'rm -rf "$work"' EXIT
+    tar -C "$work" -xf "$file" ./manifest ./data.tar 2>/dev/null || die "$file is not a backup made by jacarium-server backup"
+    tar -C "$work" -xf "$file" ./files.tar 2>/dev/null || true
+    note "Backup of instance $(sed -n 's/^instance=//p' "$work/manifest"), made $(sed -n 's/^made=//p' "$work/manifest") (version $(sed -n 's/^version=//p' "$work/manifest"))$([ -f "$work/files.tar" ] && echo ", with the users' files")."
+    confirm "Replace the data of $CONSOLE_NAME$([ -f "$work/files.tar" ] && echo " and the users' files") with it? What is there now is set aside first" || die "nothing changed"
+    # (checked before anything is stopped or emptied: a file that would be refused halfway changes nothing)
+    helper_check < "$work/data.tar" || die "$file was refused (see above): nothing was changed"
+    if [ -f "$work/files.tar" ]; then helper_check < "$work/files.tar" || die "$file was refused (see above): nothing was changed"; fi
+    aside="$HOME/jacarium-backups"
+    make_backup "$aside"; before="$BACKUP_FILE"
+    note "The present state is kept as $before."
+    stop_all
+    if [ "$MODE" = plain ] && [ "$FILES_RUN" = on ]; then "$E" stop "$RUNNER_NAME" >/dev/null 2>&1 || true; fi
+    ok=yes
+    # (emptied and filled by the image's own root, so every owner comes back as it was - podman unshare is not needed)
+    "$E" run --rm --network none --user 0:0 --security-opt label=disable -v "$(data_source):/dst" --entrypoint sh "$(current_image)" -c 'find /dst -mindepth 1 -maxdepth 1 -exec rm -rf {} +' || ok=""
+    [ -n "$ok" ] && { helper_unpack "$(data_source)" < "$work/data.tar" || ok=""; }
+    if [ -n "$ok" ] && [ -f "$work/files.tar" ]; then
+        volume_exists "$FILES_VOLUME" || "$E" volume create "$FILES_VOLUME" >/dev/null
+        "$E" run --rm --network none --user 0:0 --security-opt label=disable -v "$FILES_VOLUME:/dst" --entrypoint sh "$(current_image)" -c 'find /dst -mindepth 1 -maxdepth 1 -exec rm -rf {} +' || ok=""
+        [ -n "$ok" ] && { helper_unpack "$FILES_VOLUME" < "$work/files.tar" || ok=""; }
+    fi
+    start_all
+    if [ "$MODE" = plain ] && [ "$FILES_RUN" = on ]; then "$E" start "$RUNNER_NAME" >/dev/null 2>&1 || true; fi
+    [ -n "$ok" ] || die "the restore did not complete. The state from before it is in $before: jacarium-server restore $before"
+    if await_health "$CONSOLE_NAME" 240; then note "Restored, and Jacarium is healthy again."; else die "restored, but Jacarium is not healthy: jacarium-server logs$(with_instance). The state from before is in $before."; fi
+    ;;
+
+cli:files)
+    need_installed; load_conf
+    action="${POS[0]:-}"
+    case "$action" in
+        on|off)
+            [ "$MODE" != external ] || die "this installation is managed externally (${ADOPTED:-by another tool}): docs/SELF_HOSTING.md, \"Files and running code\", has the unit and the compose file for it"
+            [ "$AUTH_MODE" = accounts ] || die "Files and running code need sign-in (this installation runs without accounts)"
+            if [ "$action" = on ] && [ "$FILES_RUN" != on ]; then
+                note "Files and running code: every signed-in user gets a folder on this server and can run programs and a terminal there, in the runner container - with that container's rights and, unless --network off, its network. It is not a sandbox."
+                confirm "Turn it on" || die "nothing changed"
+            fi
+            if [ "$MODE" = plain ]; then
+                FILES_RUN="$action"; FILES_RUN_NETWORK="${OPT[network]:-$FILES_RUN_NETWORK}"
+                plain_swap "$IMAGE_REF" || die "the app container did not come back healthy with the change: nothing changed"
+                if [ "$action" = on ]; then
+                    plain_runner "$IMAGE_REF" || warn "the runner did not become healthy: jacarium-server logs runner$(with_instance)"
+                else
+                    "$E" rm -f "$RUNNER_NAME" >/dev/null 2>&1 || true; "$E" volume rm "$SOCKET_VOLUME" >/dev/null 2>&1 || true
+                    volume_exists "$FILES_VOLUME" && note "The users' files are kept in the volume $FILES_VOLUME."
+                fi
+                plain_conf
+                note "Files and running code: $action"
+            else
+                printf '%s\n' "FILES_RUN=$action" "FILES_RUN_NETWORK=${OPT[network]:-$FILES_RUN_NETWORK}" "RUNNER_UID_BASE_ASKED=${OPT[runner-uid-base]:-}" | self apply "$INSTANCE" || die "the change did not succeed (see above)"
+            fi
+            ;;
+        import)
+            user="${OPT[user]:-}"; dir="${POS[1]:-}"
+            [ -n "$user" ] && [ -n "$dir" ] || die "files import --user <name> <directory> [--to <folder>] [--force]"
+            [ -d "$dir" ] || die "$dir is not a directory"
+            [ "$FILES_RUN" = on ] || die "Files and running code are off (jacarium-server files on$(with_instance))"
+            running "$RUNNER_NAME" && running "$CONSOLE_NAME" || die "the app and the runner must be running (jacarium-server status$(with_instance))"
+            links="$(find "$dir" -type l 2>/dev/null | head -5)"
+            [ -z "$links" ] || die "$dir contains symbolic links, which are not imported (copy what they point to, or remove them): $(echo "$links" | tr '\n' ' ')"
+            odd="$(find "$dir" ! -type f ! -type d 2>/dev/null | head -5)"
+            [ -z "$odd" ] || die "$dir contains something that is neither a file nor a directory: $(echo "$odd" | tr '\n' ' ')"
+            limit_mb="${OPT[max-size]:-2048}"; size_kb="$(du -sk "$dir" 2>/dev/null | cut -f1)"
+            case "$limit_mb" in ""|*[!0-9]*) die "--max-size <megabytes>" ;; esac
+            [ "${size_kb:-0}" -le $(( limit_mb * 1024 )) ] || die "$dir holds $(( size_kb / 1024 )) MB, more than the limit of $limit_mb MB (--max-size <megabytes> raises it)"
+            place="$(account_cmd files-place "$user")" || die "no folder for '$user' (jacarium-server users list$(with_instance))"
+            read -r account uid folder <<< "$(echo "$place" | tail -1)"
+            case "$uid" in ""|*[!0-9]*) die "the runner does not separate users by uid here: not importing" ;; esac
+            args=("$folder" --max-bytes $(( limit_mb * 1024 * 1024 )))
+            [ -n "${OPT[to]:-}" ] && args+=(--to "${OPT[to]}")
+            [ -n "${OPT[force]:-}" ] && args+=(--force)
+            # (unpacked IN the runner, by a process that is that user there: the user's uid and gid, no capability)
+            answer="$(tar -C "$dir" -cf - . | "$E" exec -i --user "$uid:$uid" "$RUNNER_NAME" /usr/bin/python3.14 -I /app/backend/runner/importer.py "${args[@]}")" || true
+            case "$answer" in
+                *'"ok": true'*)
+                    count() { echo "$answer" | sed -n "s/.*\"$1\": \([0-9]*\).*/\1/p"; }
+                    note "Imported into the Files of $user${OPT[to]:+, folder ${OPT[to]}}: $(count written) files ($(( $(count bytes) / 1024 )) KB)."
+                    [ "$(count skippedExisting)" = 0 ] || note "  $(count skippedExisting) files were already there and were left as they are (--force replaces them)."
+                    [ "$(count skippedExcluded)" = 0 ] || note "  $(count skippedExcluded) entries were left out (.git, node_modules and the other names Files never shows)."
+                    ;;
+                *) die "the import was refused: $(echo "$answer" | sed -n 's/.*"error": "\(.*\)".*/\1/p')${answer:+ }(what was copied before that stays; nothing existing was replaced)" ;;
+            esac
+            ;;
+        export)
+            user="${OPT[user]:-}"; dir="${POS[1]:-}"
+            [ -n "$user" ] && [ -n "$dir" ] || die "files export --user <name> <directory> [--from <folder>] [--force] [--include-secrets]"
+            [ "$FILES_RUN" = on ] || die "Files and running code are off: there are no Files to export (jacarium-server files on$(with_instance))"
+            running "$RUNNER_NAME" && running "$CONSOLE_NAME" || die "the app and the runner must be running (jacarium-server status$(with_instance))"
+            [ ! -e "$dir" ] || [ -d "$dir" ] || die "$dir exists and is not a directory"
+            [ ! -L "$dir" ] || die "$dir is a symbolic link: name the directory itself"
+            place="$(account_cmd files-place "$user")" || die "no folder for '$user' (jacarium-server users list$(with_instance))"
+            read -r account uid folder <<< "$(echo "$place" | tail -1)"
+            case "$uid" in ""|*[!0-9]*) die "the runner does not separate users by uid here: not exporting" ;; esac
+            mkdir -p "$dir" || die "cannot make $dir"
+            dir="$(cd "$dir" && pwd -P)" || die "cannot enter $dir"
+            secrets="$EXPORT_SECRETS"; [ -z "${OPT[include-secrets]:-}" ] || secrets=""
+            # (written as the account that runs this command: under rootless podman and rootless Docker that is the
+            #  helper container's root; under rootful Docker it is this account's own uid)
+            as=(--user 0:0)
+            if [ "$ENGINE" = docker ]; then case "$(docker_isolation)" in
+                rootful) as=(--user "$(id -u):$(id -g)") ;;
+                userns-remap) as=(--userns host --user "$(id -u):$(id -g)") ;;
+            esac; fi
+            work="$(mktemp -d "${TMPDIR:-/tmp}/jacarium-export.XXXXXX")" || die "no temporary directory"
+            trap 'rm -rf "$work"' EXIT
+            answer="$("$E" exec --user "$uid:$uid" "$RUNNER_NAME" /usr/bin/python3.14 -I -c "$EXPORT_PACK_PY" "$folder" "${OPT[from]:-}" "$secrets" 2>"$work/packed" \
+                | "$E" run --rm -i --network none "${as[@]}" --security-opt label=disable -v "$dir:/dst" --entrypoint python3 "$(current_image)" -I -c "$EXPORT_UNPACK_PY" ${OPT[force]:+--force})" || true
+            packed="$(grep '^{' "$work/packed" | tail -1)"
+            field() { echo "$1" | sed -n "s/.*\"$2\": \([0-9]*\).*/\1/p"; }
+            list() { echo "$1" | sed -n "s/.*\"$2\": \[\([^]]*\)\].*/\1/p" | sed 's/", "/  /g; s/"//g'; }
+            case "$packed" in
+                *'"ok": true'*) ;;
+                *) die "nothing was exported: $(echo "$packed" | sed -n 's/.*"error": "\(.*\)".*/\1/p')${packed:+ }$([ -n "$packed" ] || head -3 "$work/packed" | tr '\n' ' ')" ;;
+            esac
+            case "$answer" in
+                *'"ok": true'*) ;;
+                *) die "the export stopped: $(echo "$answer" | sed -n 's/.*"error": "\(.*\)".*/\1/p') (what was copied before that stays in $dir; nothing existing was replaced)" ;;
+            esac
+            note "Exported the Files of $user${OPT[from]:+, folder ${OPT[from]},} to $dir: $(field "$answer" written) files ($(( $(field "$answer" bytes) / 1024 )) KB), yours to read (owner $(id -un))."
+            [ "$(field "$answer" existing)" = 0 ] || note "  $(field "$answer" existing) files were already in $dir and were left as they are (--force replaces them)."
+            [ -z "$(list "$packed" secrets)" ] || note "  Left out, because they hold secrets (--include-secrets takes them too): $(list "$packed" secrets)"
+            [ -z "$(list "$packed" links)" ] || note "  Left out, links that point outside the user's Files, at a folder, or at nothing: $(list "$packed" links)"
+            [ -z "$(list "$packed" odd)" ] || note "  Left out, neither a file nor a folder, or not readable: $(list "$packed" odd)"
+            ;;
+        *) die "files on | off | import --user <name> <directory> | export --user <name> <directory>" ;;
+    esac
+    ;;
+
+cli:users)
+    need_installed; load_conf
+    [ "$AUTH_MODE" = accounts ] || die "this installation runs without sign-in: there are no accounts"
+    action="${POS[0]:-list}"; name="${POS[1]:-}"
+    case "$action" in
+        list) account_cmd list-users ;;
+        reset-password)
+            [ -n "$name" ] || die "users reset-password <name> [--make-admin] [--revoke-devices]"
+            extra=(); [ -n "${OPT[make-admin]:-}" ] && extra+=(--make-admin); [ -n "${OPT[revoke-devices]:-}" ] && extra+=(--revoke-devices)
+            account_cmd reset-password "$name" ${extra[@]+"${extra[@]}"}
+            ;;
+        disable|enable)
+            [ -n "$name" ] || die "users $action <name>"
+            account_cmd "$action" "$name"
+            ;;
+        delete)
+            [ -n "$name" ] || die "users delete <name> [--yes]"
+            confirm "Delete the account '$name'? It cannot sign in any more; its documents on the server and its Files folder are kept (the folder as .deleted-<id>-<time>)" || die "nothing changed"
+            account_cmd delete "$name" --confirm "$name"
+            ;;
+        *) die "users list | reset-password <name> | disable <name> | enable <name> | delete <name>" ;;
+    esac
+    ;;
+
+cli:uninstall)
+    need_installed; load_conf
+    if [ -n "${OPT[purge]:-}" ]; then
+        confirm "Remove Jacarium$([ "$INSTANCE" = default ] || echo " ($INSTANCE)") AND its data: every account, document and the users' files in $(data_source)? This cannot be undone" || die "nothing changed"
+    else
+        confirm "Remove Jacarium$([ "$INSTANCE" = default ] || echo " ($INSTANCE)") from this machine? Its data and the users' files are kept" || die "nothing changed"
+    fi
+    if [ "$MODE" = external ]; then
+        rm -f "$CONF" "$(RELEASE_FILE)"; note "Forgotten here. The container belongs to ${ADOPTED:-another tool}: remove it with that."
+    elif [ "$MODE" = plain ]; then
+        for c in "$RUNNER_NAME" "$CONSOLE_NAME" "$CONSOLE_NAME-previous" "$CONSOLE_NAME-pre-adopt"; do container_exists "$c" && { "$E" rm -f "$c" >/dev/null 2>&1 || true; }; done
+        "$E" volume rm "$SOCKET_VOLUME" >/dev/null 2>&1 || true
+        if [ -n "${OPT[purge]:-}" ]; then
+            "$E" volume rm "$FILES_VOLUME" >/dev/null 2>&1 || true
+            case "$DATA_MOUNT" in /*) "$E" run --rm --network none --user 0:0 --security-opt label=disable -v "$DATA_MOUNT:/dst" --entrypoint sh "$IMAGE_REF" -c 'find /dst -mindepth 1 -maxdepth 1 -exec rm -rf {} +' >/dev/null 2>&1 || true ;; *) "$E" volume rm "$DATA_MOUNT" >/dev/null 2>&1 || true ;; esac
+            note "Removed, with the data."
+        else
+            note "Removed. Kept: the data ($DATA_MOUNT)$(volume_exists "$FILES_VOLUME" && echo " and the users' files (volume $FILES_VOLUME)")."
+        fi
+        rm -f "$CONF" "$(RELEASE_FILE)" "$(ENV_FILE)"
+    else
+        self uninstall "$INSTANCE" ${OPT[purge]:+--purge}
+        rm -f "$(RELEASE_FILE)"
+        "$E" rmi "localhost/jacarium:$CONSOLE_TAG" >/dev/null 2>&1 || true   # (this instance's own tag, never by force)
+    fi
+    ;;
+
+cli:adopt)
+    load_conf
+    if [ -n "${OPT[finish]:-}" ]; then
+        need_installed
+        old="$CONSOLE_NAME-pre-adopt"
+        container_exists "$old" || { note "Nothing is kept from before the adoption."; exit 0; }
+        [ "$(container_health "$CONSOLE_NAME")" = healthy ] || die "$CONSOLE_NAME is not healthy: the container from before the adoption ($old) is kept until it is"
+        "$E" rm "$old" >/dev/null || die "could not remove $old"
+        note "The container from before the adoption is removed. Its data was never a copy: it is the data $CONSOLE_NAME runs on."
+        exit 0
+    fi
+    target="${OPT[container]:-}"; engine=""; kind=""
+    found="$(find_installs)"
+    if [ -z "$target" ]; then
+        candidates="$(echo "$found" | grep -v '|managed|' | grep -c . || true)"
+        [ "$candidates" != 0 ] || die "there is no Jacarium container here that is not managed already (jacarium-server doctor lists what is here; a new one: jacarium-server install)"
+        [ "$candidates" = 1 ] || { echo "$found" | grep -v '|managed|' | while IFS='|' read -r e n k i; do note "  $n  ($e, $k)"; done; die "more than one: say which with --container <name> (and --instance <name> for all but one)"; }
+        target="$(echo "$found" | grep -v '|managed|' | cut -d'|' -f2)"
+    fi
+    line="$(echo "$found" | awk -F'|' -v n="$target" '$2 == n' | head -1)"
+    [ -n "$line" ] || die "no Jacarium container named '$target' here (jacarium-server doctor lists them)"
+    IFS='|' read -r engine _n kind image <<< "$line"
+    [ "$kind" != managed ] || { note "$target is managed already (jacarium-server doctor lists it with its instance)."; exit 0; }
+    if [ "$INSTANCE" = default ] && [ "$target" != jacarium ]; then
+        case "$target" in jacarium-*) INSTANCE="${target#jacarium-}" ;; *) INSTANCE="$(echo "$target" | tr -c 'a-z0-9\n' '-' | sed 's/^-*//; s/-*$//')" ;; esac
+        CONF="$BASE/deploy-to-host.$INSTANCE.conf"
+        note "It is registered as instance '$INSTANCE': the other commands take --instance $INSTANCE."
+    fi
+    ! installed || die "instance $INSTANCE exists already here: choose another name with --instance"
+    ENGINE="$engine"; E="$engine"; CONSOLE_NAME="$target"
+    RUNNER_NAME="$CONSOLE_NAME-runner"; FILES_VOLUME="$CONSOLE_NAME-files"; SOCKET_VOLUME="$CONSOLE_NAME-runner-socket"
+    mkdir -p "$BASE/deploy"
+    # what the container was started with
+    IMAGE_REF="$(cfact "$target" '{{.Config.Image}}')"
+    binds="$(cfact "$target" '{{range .HostConfig.Binds}}{{println .}}{{end}}')"
+    mounts="$(cfact "$target" '{{range .Mounts}}{{.Destination}}|{{if .Name}}{{.Name}}{{else}}{{.Source}}{{end}}{{println}}{{end}}')"
+    DATA_MOUNT=""; DATA_OPTS=""; extra=""
+    while IFS='|' read -r dst src; do
+        [ -n "$dst" ] || continue
+        if [ "$dst" = /data ]; then DATA_MOUNT="$src"; else extra="$extra $dst"; fi
+    done <<< "$mounts"
+    spec="$(echo "$binds" | awk -F: '$2 == "/data" { print $3 }' | head -1)"
+    for o in $(echo "$spec" | tr ',' ' '); do case "$o" in Z|z|U) DATA_OPTS="${DATA_OPTS:+$DATA_OPTS,}$o" ;; esac; done
+    PUBLISH=""; ADDRESS=""; CONSOLE_PORT=""
+    # (as JSON: the field is HostIp to Docker's templates and HostIP to podman's, and the same in both as JSON)
+    for b in $(cfact "$target" '{{json .HostConfig.PortBindings}}' | tr -d ' \n' | sed 's/"\([0-9]*\/[a-z]*\)":/\n@\1\n/g; s/{"HostIp":"\([^"]*\)","HostPort":"\([^"]*\)"}/\n=\1|\2\n/g' \
+        | awk '/^@/ { p = substr($0, 2) } /^=/ { print substr($0, 2) "|" p }'); do
+        IFS='|' read -r ip hp cp <<< "$b"
+        PUBLISH="${PUBLISH:+$PUBLISH }${ip:+$ip:}$hp:${cp%/tcp}"
+        if [ "${cp%/tcp}" = 8443 ]; then CONSOLE_PORT="$hp"; ADDRESS="$ip"; fi
+    done
+    case "$ADDRESS" in ""|0.0.0.0|::) ADDRESS="$(lan_address)" ;; esac
+    RESTART="$(cfact "$target" '{{.HostConfig.RestartPolicy.Name}}')"; case "$RESTART" in ""|no) RESTART=unless-stopped ;; esac
+    NETWORK="$(cfact "$target" '{{.HostConfig.NetworkMode}}')"; case "$NETWORK" in ""|default|bridge|podman|slirp4netns*|pasta*) NETWORK="" ;; esac
+    USERNS="$(cfact "$target" '{{.HostConfig.UsernsMode}}')"; case "$USERNS" in host|private) USERNS="" ;; esac
+    RUN_USER="$(cfact "$target" '{{.Config.User}}')"; [ "$RUN_USER" != "$("$E" image inspect --format '{{.Config.User}}' "$IMAGE_REF" 2>/dev/null)" ] || RUN_USER=""
+    HOSTNAME_ARG="$(cfact "$target" '{{.Config.Hostname}}')"; case "$(cfact "$target" '{{.Id}}')" in "$HOSTNAME_ARG"*) HOSTNAME_ARG="" ;; esac
+    their_env="$(cfact "$target" '{{range .Config.Env}}{{println .}}{{end}}')"
+    image_env="$("$E" image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE_REF" 2>/dev/null)"
+    own_env="$(echo "$their_env" | grep -vxF -e "$image_env" | grep -Ev '^(HOSTNAME|HOME|TERM|container|PATH)=' | grep . || true)"
+    NAME="$(echo "$own_env" | sed -n 's/^TLS_SAN=.*DNS:\([^,]*\).*/\1/p' | head -1)"; NAME="${NAME:-$ADDRESS}"
+    AUTH_MODE="$(echo "$own_env" | sed -n 's/^JACARIUM_AUTH_MODE=//p' | head -1)"; AUTH_MODE="${AUTH_MODE:-accounts}"
+    FILES_RUN=off; FILES_RUN_NETWORK=on; RUNNER_UID_BASE=""; PREVIOUS_IMAGE_REF=""
+    # what cannot be taken over as it is: said, and registered as managed externally when asked
+    why=""
+    case "$kind" in
+        compose) why="it was made by a compose file, which stays its definition (extra services, networks and edits live there)" ;;
+        unit) why="it belongs to a systemd unit or Quadlet file of your own ($(cfact "$target" '{{index .Config.Labels "PODMAN_SYSTEMD_UNIT"}}')), which would start it again" ;;
+    esac
+    [ -n "$why" ] || [ -n "$DATA_MOUNT" ] || why="it has no /data mount this command can read"
+    [ -n "$why" ] || [ -z "$extra" ] || why="it has other mounts than /data ($extra ), which this command would not carry over"
+    [ -n "$why" ] || ! echo "$own_env" | grep -q '^JACARIUM_FILES_RUN=' || why="Files and running code were set up for it by hand (its own runner and socket)"
+    if [ -n "$why" ]; then
+        if [ -z "${OPT[external]:-}" ]; then
+            note "'$target' cannot be taken over safely: $why."
+            note "It keeps running as it is, and updating it your way keeps working - this command is not required."
+            die "to use status, backup, users and update (which pulls and verifies the image, and tells you what to change) with it: jacarium-server adopt --container $target --external"
+        fi
+        MODE=external; ADOPTED="$kind"; [ "$kind" = plain ] && ADOPTED="by hand"
+        plain_conf
+        note "'$target' is registered as managed externally ($why). Nothing about it was changed."
+        note "  jacarium-server status | backup | users | update$([ "$INSTANCE" = default ] || echo "   (with --instance $INSTANCE)")"
+        exit 0
+    fi
+    note "Taking over '$target' ($engine): image $IMAGE_REF, data $DATA_MOUNT, $([ -n "$CONSOLE_PORT" ] && echo "https://$NAME:$CONSOLE_PORT" || echo "no published port"), restart $RESTART."
+    note "The same data, address and certificate; the container is recreated with the arguments it has now. A backup comes first, and the present container is kept, stopped, until 'jacarium-server adopt --finish$(with_instance)'."
+    confirm "Go ahead" || die "nothing changed"
+    MODE=plain; ADOPTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    ( umask 077; printf '%s\n' "$own_env" | grep . > "$(ENV_FILE)" || true )
+    plain_conf
+    undo() { rm -f "$CONF" "$(ENV_FILE)"; }
+    ( make_backup "${OPT[to]:-$HOME/jacarium-backups}" ) || { undo; die "no backup could be made: nothing was changed"; }
+    old="$CONSOLE_NAME-pre-adopt"
+    container_exists "$old" && { undo; die "a container named $old exists already: remove or rename it first"; }
+    "$E" stop "$CONSOLE_NAME" >/dev/null 2>&1 || true
+    "$E" rename "$CONSOLE_NAME" "$old" >/dev/null || { "$E" start "$CONSOLE_NAME" >/dev/null 2>&1; undo; die "could not set the container aside: nothing was changed"; }
+    plain_args "$IMAGE_REF"
+    if "$E" run "${PLAIN_ARGS[@]}" >/dev/null && await_health "$CONSOLE_NAME" "${JACARIUM_SERVER_HEALTH_WAIT:-240}"; then
+        note "Adopted: '$CONSOLE_NAME' is healthy under jacarium-server, on the same data$([ -n "$CONSOLE_PORT" ] && echo ", at https://$NAME:$CONSOLE_PORT")."
+        note "  The container from before is kept, stopped, as $old. When you are content: jacarium-server adopt --finish$([ "$INSTANCE" = default ] || echo " --instance $INSTANCE")"
+        note "  Next: jacarium-server update | files on | backup"
+    else
+        warn "the recreated container did not become healthy (state: $(container_health "$CONSOLE_NAME")) - putting yours back"
+        "$E" logs --tail 20 "$CONSOLE_NAME" 2>&1 | sed 's/^/   log: /' >&2 || true
+        "$E" rm -f "$CONSOLE_NAME" >/dev/null 2>&1 || true
+        "$E" rename "$old" "$CONSOLE_NAME" >/dev/null && "$E" start "$CONSOLE_NAME" >/dev/null
+        undo
+        die "not adopted: your container is running again as it was, and nothing was deleted. 'jacarium-server adopt --container $target --external' registers it without recreating it."
+    fi
+    ;;
+
+cli:doctor)
+    load_conf
+    bad=0
+    good() { echo "  ok    $*"; }
+    hint() { echo "  note  $*"; }
+    fail() { echo "  FAIL  $*"; bad=$(( bad + 1 )); }
+    echo "jacarium-server $JACARIUM_SERVER_VERSION doctor - $(id -un)@$(hostname 2>/dev/null)"
+    echo "--- engine"
+    [ -n "$(podman_version)" ] && good "podman $(podman_version)$([ "$(id -u)" = 0 ] && echo " (as root: Jacarium wants rootless podman, an ordinary user)")"
+    if [ -n "$(docker_version)" ]; then
+        if docker info >/dev/null 2>&1; then
+            case "$(docker_isolation)" in
+                rootful) hint "Docker $(docker_version), ROOTFUL without userns-remap: a container's root is this machine's root. Fine for the app (it runs as an ordinary uid); with Files and running code the runner's supervisor is the host's root with four capabilities. Rootless podman, rootless Docker or \"userns-remap\": \"default\" in /etc/docker/daemon.json avoid that (docs/SELF_HOSTING.md, \"Files and running code with Docker\"). Nothing is migrated for you." ;;
+                *) good "Docker $(docker_version) ($(docker_isolation))" ;;
+            esac
+        else
+            fail "Docker is installed but $(id -un) cannot use it.  Fix: sudo usermod -aG docker $(id -un) (then log in again), or: sudo systemctl enable --now docker"
+        fi
+    fi
+    [ -n "$(podman_version)$(docker_version)" ] || fail "neither podman nor Docker is installed.  Fix: sudo dnf install podman  (or: sudo apt install podman)"
+    if [ -n "$(podman_version)" ] && [ "$(id -u)" != 0 ]; then
+        state="$(systemctl --user is-system-running 2>/dev/null || true)"
+        case "$state" in running|degraded) good "systemd user session ($state)" ;; *) fail "no systemd user session for $(id -un).  Fix: log in over SSH (not su), or: sudo loginctl enable-linger $(id -un)" ;; esac
+        if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ]; then good "lingering is on: containers start at boot"
+        else fail "lingering is off: a podman installation stops when $(id -un) logs out and does not start at boot.  Fix: sudo loginctl enable-linger $(id -un)"; fi
+    fi
+    if command -v getenforce >/dev/null 2>&1; then
+        case "$(getenforce 2>/dev/null)" in
+            Enforcing) good "SELinux is enforcing (the volumes are labelled for the containers; a hand-made bind mount needs :Z)" ;;
+            *) hint "SELinux: $(getenforce 2>/dev/null)" ;;
+        esac
+    fi
+    command -v cosign >/dev/null 2>&1 && good "cosign is installed: release images are verified before they are used" \
+        || hint "cosign is not installed: release images are used without checking their signature.  Fix: install cosign (https://docs.sigstore.dev/cosign/system_config/installation/)"
+    free="$(df -Pm "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
+    [ -z "$free" ] || { [ "$free" -ge 3000 ] && good "$free MB free in $HOME" || fail "only $free MB free in $HOME: an update needs about 3000 MB.  Fix: free some space ($E image ls shows the images)"; }
+    echo "--- installations on this machine"
+    found="$(find_installs)"
+    if [ -z "$found" ]; then
+        hint "none.  jacarium-server install  sets one up"
+    else
+        echo "$found" | while IFS='|' read -r e n k i; do
+            case "$k" in
+                managed) echo "  ok    $n ($e): managed here - $(basename "$(conf_of_container "$n")")" ;;
+                plain) echo "  note  $n ($e, image $i): started by hand, not managed by this command.  jacarium-server adopt --container $n  takes it over (same data, address, certificate; a backup first). It also keeps working as it is." ;;
+                compose) echo "  note  $n ($e): made by a compose file. It cannot be taken over safely (the compose file stays its definition).  jacarium-server adopt --container $n --external  gives you status, backup, users and update for it." ;;
+                unit) echo "  note  $n ($e): belongs to a systemd unit / Quadlet file of your own. It cannot be taken over safely.  jacarium-server adopt --container $n --external  gives you status, backup, users and update for it." ;;
+            esac
+        done
+    fi
+    if installed; then
+        echo "--- this installation$([ "$INSTANCE" = default ] || echo " ($INSTANCE)"): $CONSOLE_NAME, $ENGINE, ${MODE:-?}"
+        health="$(container_health "$CONSOLE_NAME")"
+        case "$health" in
+            healthy) good "the app container is healthy" ;;
+            "") fail "the app container ($CONSOLE_NAME) does not exist.  Fix: jacarium-server update$(with_instance)  (or, for an adopted one: start it with the tool that made it)" ;;
+            *) fail "the app container is $health.  Fix: jacarium-server logs$(with_instance)  shows why; jacarium-server start$(with_instance)  starts it" ;;
+        esac
+        if [ -n "$CONSOLE_PORT" ]; then
+            if port_taken "$CONSOLE_PORT"; then good "port $CONSOLE_PORT is published (https://${NAME:-$ADDRESS}:$CONSOLE_PORT)"; else fail "nothing listens on port $CONSOLE_PORT.  Fix: jacarium-server start$(with_instance)"; fi
+            if command -v curl >/dev/null 2>&1 && [ "$health" = healthy ]; then
+                curl -fsk -m 8 "https://$([ "$ADDRESS" = "" ] && echo 127.0.0.1 || echo "$ADDRESS"):$CONSOLE_PORT/health" >/dev/null 2>&1 && good "it answers on https://$ADDRESS:$CONSOLE_PORT" \
+                    || fail "it does not answer on https://$ADDRESS:$CONSOLE_PORT although the container is healthy.  Fix: check the address (ip addr) and the firewall (firewall-cmd --add-port=$CONSOLE_PORT/tcp, or ufw allow $CONSOLE_PORT/tcp)"
+            fi
+        fi
+        if running "$CONSOLE_NAME"; then
+            end="$("$E" exec "$CONSOLE_NAME" openssl x509 -in /data/certs/cert.pem -noout -enddate 2>/dev/null | sed 's/^notAfter=//')"
+            if [ -n "$end" ]; then
+                if "$E" exec "$CONSOLE_NAME" openssl x509 -in /data/certs/cert.pem -noout -checkend 2592000 >/dev/null 2>&1; then good "the certificate is valid until $end"
+                else fail "the certificate ends on $end.  Fix: jacarium-server stop$(with_instance), remove certs/ in $(data_source), jacarium-server start$(with_instance) (a new one is made; browsers and desktop apps are asked to trust it again)"; fi
+            fi
+        fi
+        if [ "$FILES_RUN" = on ]; then
+            case "$(container_health "$RUNNER_NAME")" in
+                healthy) good "Files and running code: the runner is healthy" ;;
+                *) fail "Files and running code are on but the runner ($RUNNER_NAME) is $(container_health "$RUNNER_NAME").  Fix: jacarium-server logs runner$(with_instance); jacarium-server files off$(with_instance), then on, recreates it" ;;
+            esac
+            if running "$CONSOLE_NAME"; then
+                "$E" exec "$CONSOLE_NAME" sh -c 'test -r /run/jacarium-runner/secret && test -S /run/jacarium-runner/runner.sock' >/dev/null 2>&1 && good "the app reaches the runner's socket and secret" \
+                    || fail "the app container cannot read the runner's socket or secret.  Fix: jacarium-server files off$(with_instance), then on"
+            fi
+            if [ "$ENGINE" = docker ] && [ "$(docker_isolation)" = rootful ]; then
+                if uid_block_free "${RUNNER_UID_BASE:-20000}"; then hint "rootful Docker: the users' programs run as host uids ${RUNNER_UID_BASE:-20000}-$(( ${RUNNER_UID_BASE:-20000} + RUNNER_UID_COUNT - 1 )), which no account of this machine uses"
+                else fail "rootful Docker: the uids ${RUNNER_UID_BASE:-20000}-$(( ${RUNNER_UID_BASE:-20000} + RUNNER_UID_COUNT - 1 )) the runner gives its users reach into accounts or subordinate ranges of this machine.  Fix: docs/SELF_HOSTING.md, \"Files and running code with Docker\" (userns-remap, rootless Docker or podman)"; fi
+            fi
+        else
+            hint "Files and running code are off (jacarium-server files on$(with_instance))"
+        fi
+        container_exists "$CONSOLE_NAME-pre-adopt" && hint "the container from before the adoption is still kept ($CONSOLE_NAME-pre-adopt).  jacarium-server adopt --finish$(with_instance)  removes it"
+        [ "$MODE" = external ] && hint "managed externally (${ADOPTED:-by another tool}): status, backup, users and update (pull, verify, instructions) work; the container is not recreated here"
+    fi
+    echo ""
+    if [ "$bad" = 0 ]; then echo "Nothing is wrong."; else echo "$bad thing(s) to fix (the lines marked FAIL say how)."; exit 1; fi
+    ;;
+
+*)
+    die "unknown command: $CMD"
+    ;;
+esac

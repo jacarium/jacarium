@@ -331,9 +331,10 @@ the language and the encoding; for a file also its line endings; for an
 image, a PDF or an audio file what its viewer shows). Zen mode keeps this
 bar whole, under the content, and it is the only zen element that stays on
 screen: there is no separate zen bar or label. On a phone there is no bar: the indicator sits right
-above the bottom navigation bar. For a file of the Files section it reads
-**Not synced**: a folder of files is not synchronised by Jacarium (see
-"Files").
+above the bottom navigation bar. While the active tab is a file of the Files
+section the indicator is not shown at all: a folder of files is not
+synchronised by Jacarium (see "Files"), so there is no state to show. It is
+back as soon as a document is the active tab.
 
 - **Online** (a green cloud): the account's data is synchronising with the
   home server - a desktop profile linked in Settings > General > Home
@@ -394,8 +395,9 @@ build shows it disabled in the menu).
     with a video track is not opened;
   - anything else (archives, office documents, executables, video, fonts,
     databases, or a file whose bytes are not text) says "Opening .xyz files
-    isn't supported yet" in the status bar, with **Reveal in Finder**; nothing
-    is opened and the file is never read or written by Jacarium.
+    isn't supported yet" in the status bar, with **Reveal in Finder** (**Show
+    in Explorer** on Windows, **Show in Files** on Linux); nothing is opened
+    and the file is never read or written by Jacarium.
 
   Rename, Move to Folder, Duplicate, Delete, multi-select and drag and drop
   work for every file. **Preview** and **Preview in Right Pane** are offered
@@ -475,7 +477,8 @@ build shows it disabled in the menu).
   speaker (crossed out when muted); right-click the tab for **Mute tab /
   Unmute tab** and **Pause**. Playback continues when you switch tabs and
   stops when the tab closes; one tab plays at a time (starting another pauses
-  the first). The status bar shows elapsed / total. Audio up to 128 MB.
+  the first). The status bar shows elapsed / total, the format and the size.
+  Audio up to 128 MB.
 - **Viewers are read-only**, and a file changed by another app is loaded
   again in place: an image keeps its zoom, a PDF its page and zoom, an audio
   file its position.
@@ -502,7 +505,14 @@ build shows it disabled in the menu).
   Cmd/Ctrl+A selects everything in the section, Space toggles the focused
   row. One section selects at a time. A bulk move in Files never replaces a
   file: an item whose name is taken is left where it is, reported by name,
-  and stays selected.
+  and stays selected. **Move to Category** for a selection is the same
+  submenu as for one document (search, the categories, **Create New**); it
+  moves every selected document. The Workflows list, the Kanban boards and
+  the Tasks page's instances and filters select the same way (Cmd/Ctrl-click,
+  Shift-click, Esc, Cmd/Ctrl+A, right-click a selected row, **Select
+  multiple** / **Cancel selection** in the list's menu, the same status bar
+  line), with the same Move to Category submenu and Delete Selected. No list
+  has a header button for selecting.
 - **The file is the text.** The editor shows and saves the raw file. Front
   matter is optional and is yours: it is shown as text and written back
   exactly as it is. The file's encoding and line endings are kept (see
@@ -546,6 +556,9 @@ build shows it disabled in the menu).
   locks, exports, the Media Library, tasks created from a document and
   `[[...]]` document links belong to Documents (the local database). To sync a folder, use the tool
   you already use on it (Git, iCloud, Dropbox, Syncthing, Obsidian Sync).
+  Nothing on a file's tab or in the status bar marks this: the tab shows the
+  file's folder, and the status bar's connection indicator is hidden while a
+  file is the active tab.
   Find in Files' "Search in" list starts with Everywhere (Documents and
   Files, the default), then a Documents group (All Documents, each category)
   and a Files group (All Files, each top-level folder, which covers
@@ -566,7 +579,9 @@ reads and writes inside that folder. What an opened file can and cannot do
 
 The desktop app can run a code file of the Files section the way an editor
 does: press **Run**, read the output under the editor. It is a desktop-app
-feature; a browser and the phone layout have no Run panel.
+feature; the phone layout has no Run panel, and a browser has one only on a
+self-hosted server that provides it (there programs run in the server's
+runner: [SELF_HOSTING.md](SELF_HOSTING.md#files-and-running-code)).
 
 - **Run.** A code file that an interpreter on this device can run has a Run
   button, the first one of its toolbar, and **Run file** in its menu (the
@@ -668,7 +683,8 @@ feature; a browser and the phone layout have no Run panel.
 
 A fenced code block of a Markdown document can be run where it stands: a
 Document, or a Markdown file of the Files section. It is the same desktop-app
-feature: a browser and the phone layout show no Run button.
+feature: the phone layout shows no Run button, and a browser only on a
+self-hosted server that runs code.
 
 - **The button.** A block whose language an interpreter on this device runs
   has a small Run button at its top right: in the editor (on the block's

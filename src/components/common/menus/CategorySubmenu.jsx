@@ -53,12 +53,14 @@ export default function CategorySubmenu({
   const menuRef = useRef(null);
   // beside the row, to its left when the window has no room on the right, moved up and capped (scrolling inside)
   // when the window is short - the shared popup placement from the submenu's real size (src/hooks/usePopupPosition.js);
+  // under that cap the list scrolls (overflow: false - the submenu is a column whose list gives way), so the search
+  // box and "Create New" stay in reach however many categories there are;
   // the phone's full-width sheet below keeps its own place
   // the anchor is the row as it is now (a flipped submenu ends at the row's left edge, never over it)
   usePopupPosition(menuRef, {
     open: open && !!anchor,
     anchor: () => (rowRef.current && rowRef.current.isConnected ? rowRef.current.getBoundingClientRect() : anchor),
-    deps: [anchor], side: 'right', gap: 0,
+    deps: [anchor], side: 'right', gap: 0, overflow: false,
   });
 
   function openAt(rowElement) {
@@ -117,12 +119,12 @@ export default function CategorySubmenu({
           ref={menuRef}
           role="menu"
           data-testid={testId ? `${testId}-submenu` : undefined}
-          className="sc-submenu fixed bg-os-card border border-os-border rounded-sm shadow-lg py-1 z-60"
+          className="sc-submenu fixed flex flex-col bg-os-card border border-os-border rounded-sm shadow-lg py-1 z-60"
           style={{ left: `${pos.x}px`, top: `${pos.y}px`, minWidth: '180px' }}
           onMouseEnter={() => setOpen(true)}
           onMouseLeave={close}
         >
-          <div className="relative">
+          <div className="relative shrink-0">
             <Search size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-os-text-muted" />
             <input
               type="text"
@@ -134,8 +136,8 @@ export default function CategorySubmenu({
               autoFocus
             />
           </div>
-          <div className="border-t border-os-border my-1"></div>
-          <div style={{ maxHeight: '224px', overflowY: 'auto' }}>
+          <div className="border-t border-os-border my-1 shrink-0"></div>
+          <div className="max-h-56 min-h-0 overflow-y-auto" data-testid={testId ? `${testId}-list` : undefined}>
             {visible.map(cat => (
               <button
                 key={cat}
@@ -155,12 +157,12 @@ export default function CategorySubmenu({
           </div>
           {onCreateNew && (
             <>
-              <div className="border-t border-os-border my-1"></div>
+              <div className="border-t border-os-border my-1 shrink-0"></div>
               <button
                 type="button"
                 role="menuitem"
                 onClick={() => onCreateNew(query)}
-                className="w-full px-4 py-1.5 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2"
+                className="shrink-0 w-full px-4 py-1.5 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2"
               >
                 <MenuItemIcon action="new" />
                 Create New

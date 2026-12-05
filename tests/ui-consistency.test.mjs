@@ -80,7 +80,8 @@ const weightOnControls = [], radiusOnControls = [], weightOnLabels = [], iconsIn
 for (const f of files) {
   const src = fs.readFileSync(path.join(REPO, f), 'utf8');
   let ast; try { ast = espree.parse(src, { ecmaVersion: 'latest', sourceType: 'module', ecmaFeatures: { jsx: true }, range: true, loc: true }); } catch (e) { check(`${f} parses`, false, e.message); continue; }
-  const lucide = new Set((src.match(/import\s*\{([^}]*)\}\s*from\s*'lucide-react'/) || [, ''])[1].split(',').map((x) => x.trim().split(/\s+as\s+/).pop()).filter(Boolean));
+  // the icon components of a file: lucide-react's, and the app's own (src/components/ui/icons.js - the icons lucide 1.0 dropped)
+  const lucide = new Set(Array.from(src.matchAll(/import\s*\{([^}]*)\}\s*from\s*'(?:lucide-react|(?:\.\.?\/)+(?:ui\/)?icons)'/g)).flatMap((m) => m[1].split(',')).map((x) => x.trim().split(/\s+as\s+/).pop()).filter(Boolean));
   const parents = new Map(); walk(ast, (n, p) => parents.set(n, p));
   walk(ast, (node) => {
     if (node.type !== 'JSXElement') return;

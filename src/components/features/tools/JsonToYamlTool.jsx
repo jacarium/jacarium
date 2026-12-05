@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import yaml from 'js-yaml';
+import { dumpYaml } from '../../../utils/yamlText';
 import { Copy, Check, FileJson } from 'lucide-react';
 
 export default function JsonToYamlTool() {
@@ -35,7 +35,7 @@ export default function JsonToYamlTool() {
     }
     try {
       const parsed = JSON.parse(value);
-      const yamlStr = yaml.dump(parsed);
+      const yamlStr = dumpYaml(parsed);
       setYamlOutput(yamlStr);
       setError('');
     } catch (err) {

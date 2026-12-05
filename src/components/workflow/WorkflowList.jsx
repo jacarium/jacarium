@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Workflow, Menu, Plus, CheckSquare, X, Loader } from 'lucide-react';
+import { Workflow, Menu, Plus, Loader } from 'lucide-react';
 import WorkflowPermissionsModal from '../common/modals/WorkflowPermissionsModal';
 import WorkflowListMenu from './WorkflowListMenu';
 import WorkflowContextMenu from './WorkflowContextMenu';
@@ -10,6 +10,7 @@ import { addWorkflowAsAIContext } from '../../utils/workflowAIContext';
 import useWorkflowSharing from '../../hooks/useWorkflowSharing';
 import { isMineOrUnshared } from '../../utils/workflowSharing';
 import { EmptyState } from '../ui';
+import { useMultiSelect } from '../../hooks/useMultiSelect';
 
 /**
  * The library pane: workflows grouped by collapsible category, with a
@@ -30,10 +31,13 @@ export default function WorkflowList({
   currentWorkflowId,
   selectionMode = false,
   selectedWorkflows = [],
-  onToggleSelectionMode,
+  onToggleSelectionMode,   // the menu's "Select multiple" / "Cancel selection" (there is no header button for it)
   onToggleWorkflowSelection,
+  onSelectionChange,       // (ids) the selection is now these (Cmd / Ctrl-click, Shift-click, Cmd / Ctrl+A)
+  onExitSelection,         // Esc, a click on the empty area
   onBulkDelete,
   onBulkMove,
+  onBulkMoveToNew,
   onExportAll,
   onImport,
   onExportBase64,
@@ -61,6 +65,11 @@ export default function WorkflowList({
   const menuRef = useRef(null);
 
   const sharing = useWorkflowSharing({ currentMachineId, onWorkflowsChanged });
+  // selecting several workflows: the same gestures as the Documents sidebar (not on the read-only phone layout)
+  const multi = useMultiSelect({
+    scope: 'workflows', selecting: selectionMode, selected: selectedWorkflows, onChange: onSelectionChange, onEnd: onExitSelection,
+    allIds: () => workflows.map(w => w.id), enabled: !readOnly,
+  });
 
   // Group workflows by category
   const categories = [...new Set(workflows.map(w => w.category || 'General'))].sort();
@@ -118,12 +127,18 @@ export default function WorkflowList({
     e.preventDefault();
     e.stopPropagation();
 
-    // If in selection mode and workflows are selected, show bulk actions
-    if (selectionMode && selectedWorkflows.length > 0) {
+    // A selected row: the menu acts on the whole selection. Another row while a selection exists: the selection
+    // becomes that row, and its own menu shows.
+    if (multi.menuFor(workflow.id) === 'bulk') {
       setContextMenu({ x: e.clientX, y: e.clientY, type: 'bulk' });
     } else {
       setContextMenu({ x: e.clientX, y: e.clientY, type: 'single', workflow });
     }
+  }
+
+  // a phone: a long press starts selecting with that row; on a selected row it opens the selection's menu
+  function handleWorkflowLongPress(workflow, point) {
+    if (multi.longPress(workflow.id) === 'bulk') setContextMenu({ x: point.clientX, y: point.clientY, type: 'bulk' });
   }
 
   function handleCategoryContextMenu(e, category) {
@@ -139,7 +154,10 @@ export default function WorkflowList({
   // loaded machine.) A double click renames; its first click has opened the
   // workflow by then, which the rename handles (the open workflow is renamed
   // from the canvas state).
-  function handleWorkflowRowClick(workflow) {
+  function handleWorkflowRowClick(e, workflow) {
+    // Cmd / Ctrl-click toggles a row, Shift-click selects a range (either starts selecting); while selecting a
+    // plain click toggles
+    if (multi.click(e, workflow.id)) return;
     if (selectionMode) {
       onToggleWorkflowSelection(workflow.id);
     } else {
@@ -228,19 +246,6 @@ export default function WorkflowList({
           <div className="flex items-center gap-1 shrink-0">
             {!readOnly && (
             <button
-              onClick={onToggleSelectionMode}
-              className={`p-1.5 transition-colors ${
- selectionMode
- ?'btn-selected'
- :'hover:bg-os-card-secondary'
- }`}
-              title={selectionMode ? 'Exit selection mode' : 'Select multiple'}
-            >
-              {selectionMode ? <X size={16} /> : <CheckSquare size={16} className="text-os-text-secondary" />}
-            </button>
-            )}
-            {!readOnly && (
-            <button
               onClick={onNewWorkflow}
               data-testid="workflow-new"
               className="p-1.5 hover:bg-os-card-secondary rounded-sm transition-colors"
@@ -264,8 +269,12 @@ export default function WorkflowList({
                   anchorRect={menuAnchor}
                   onClose={() => setMenuAnchor(null)}
                   selectionMode={selectionMode}
+                  onToggleSelectionMode={onToggleSelectionMode}
                   hasSelection={selectedWorkflows.length > 0}
+                  categories={categories}
+                  selectedItems={workflows.filter(w => selectedWorkflows.includes(w.id))}
                   onBulkMove={onBulkMove}
+                  onBulkMoveToNew={onBulkMoveToNew}
                   onBulkDelete={onBulkDelete}
                   onOpenVariables={onOpenVariables}
                   onNewWorkflow={onNewWorkflow}
@@ -284,7 +293,7 @@ export default function WorkflowList({
       </div>
 
       {/* Workflow List */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto" {...multi.scopeProps}>
         {categories.map(category => {
           const isExpanded = expandedCategories.includes(category);
           const categoryWorkflows = workflows.filter(w => (w.category || 'General') === category);
@@ -320,7 +329,8 @@ export default function WorkflowList({
                       isEditing={!readOnly && editingWorkflowId === workflow.id && isMineOrUnshared(workflow, currentMachineId)} // Only allow editing if ours
                       selectionMode={selectionMode}
                       currentMachineId={currentMachineId}
-                      onClick={() => handleWorkflowRowClick(workflow)}
+                      onClick={(e) => handleWorkflowRowClick(e, workflow)}
+                      onLongPress={readOnly || !onSelectionChange ? undefined : (point) => handleWorkflowLongPress(workflow, point)}
                       onDoubleClick={readOnly ? undefined : (e) => handleWorkflowRowDoubleClick(e, workflow)}
                       onRename={(newTitle) => onWorkflowRename?.(workflow.id, newTitle)}
                       onStopEditing={() => setEditingWorkflowId(null)}
@@ -350,7 +360,9 @@ export default function WorkflowList({
           onClose={() => setContextMenu(null)}
           onExportBase64={onExportBase64}
           onExportJson={onExportAll}
+          categories={categories}
           onBulkMove={onBulkMove}
+          onBulkMoveToNew={onBulkMoveToNew}
           onBulkDelete={onBulkDelete}
           onDuplicate={onWorkflowDuplicate}
           onDelete={onWorkflowDelete}

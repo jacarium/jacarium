@@ -347,6 +347,7 @@
  ]), { open: true }));
  const cards = d.containers || [];
  body.appendChild(D.section('Pod template', K.containers(cards, dep.namespace), { open: true, count: cards.length }));
+ if (d.volumes && d.volumes.length) body.appendChild(D.section('Volumes', K.volumes(d.volumes, dep.namespace), { count: d.volumes.length }));
  body.appendChild(D.section('Conditions', K.conditions(d.conditions), { open: true, count: (d.conditions || []).length }));
  const rs = d.replicasets || [];
  body.appendChild(D.section('ReplicaSets', rs.length

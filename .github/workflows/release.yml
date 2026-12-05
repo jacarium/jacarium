@@ -128,13 +128,13 @@ jobs:
       # Each bundle is verified from disk, the way a user would, before it is
       # attached; the download reads the store through the same API and token
       # as the verification above, so the job needs no further permission.
-      # 20 attested files: 7 installers, 6 installer SBOMs (SPDX and CycloneDX
+      # 21 attested files (the 21st: jacarium-server, the self-hosted server's command, handed over with the VEX): 7 installers, 6 installer SBOMs (SPDX and CycloneDX
       # for three platforms), 6 image SBOMs (SPDX, CycloneDX and the package-level
       # SPDX for two architectures), the VEX.
       - name: Attestation bundles for offline verification
         env:
           SIGNER: ${{ github.repository }}/.github/workflows/build.yml
-          EXPECTED: 20
+          EXPECTED: 21
         run: |
           set -e
           mkdir -p bundles

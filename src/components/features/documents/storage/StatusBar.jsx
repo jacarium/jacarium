@@ -34,16 +34,13 @@ const ENDINGS = { lf: 'LF', crlf: 'CRLF', cr: 'CR' };
  * @param {string} [message]  the line at the left (cleared by the page after a while)
  * @param {{ label: string, title?: string, run: Function }} [messageAction]  an action offered with the message
  *   ("Reveal in Finder" for a file that is not opened): a text button right after it
- * @param {{ section: string, count: number } | null} [selection]  a sidebar section is selecting several rows:
- *   "3 selected · Esc to cancel" at the bar's left (a phone has no status bar: there the section's menu says
- *   "Cancel selection")
  * @param {boolean} [unsaved]  the active file has edits that are not on disk yet: "Unsaved"
  * @param {string} [autoSaveNote]  "Auto save: on focus change (large file)" when the file's size changed the rule
  * @param {boolean} [saving]  a file's save has been on its way for a moment (a big file): "Saving...
  * @param {{ eol?: 'lf'|'crlf'|'cr', bom?: boolean, encoding?: string, mixedEol?: boolean }} [fileInfo]  a file's own conventions
  * @param {{ width: number, height: number, size: number, format: string }} [imageInfo]  what the image viewer shows
  */
-export default function DocumentStatusItems({ document: activeDocument = null, library = 'db', message = '', messageAction = null, saving = false, fileInfo = null, imageInfo = null, selection = null, unsaved = false, autoSaveNote = '' }) {
+export default function DocumentStatusItems({ document: activeDocument = null, library = 'db', message = '', messageAction = null, saving = false, fileInfo = null, imageInfo = null, unsaved = false, autoSaveNote = '' }) {
   const caret = useCaretPosition(activeDocument?.id);
 
   // the indicator speaks for the active document's library while this page is shown
@@ -64,11 +61,8 @@ export default function DocumentStatusItems({ document: activeDocument = null, l
   const encoding = `${ENCODINGS[fileInfo?.encoding] || 'UTF-8'}${isFile && fileInfo?.bom && (fileInfo?.encoding || 'utf8') === 'utf8' ? ' with BOM' : ''}`;
   return (
     <StatusBarItems>
-      {/* A sidebar section is selecting several rows: how many, and how to stop (there is no bar for it - the rows'
-          actions are in the selection's context menu). The count is announced politely as it changes. */}
-      <span role="status" aria-live="polite" data-testid="status-bar-selection" data-section={selection?.section} className={selection ? 'whitespace-nowrap shrink-0 text-os-text-primary' : 'sr-only'}>
-        {selection ? `${selection.count} selected · Esc to cancel` : ''}
-      </span>
+      {/* ("3 selected · Esc to cancel" while a sidebar section is selecting is the bar's own item, before these:
+          src/components/common/SelectionStatusItem.jsx) */}
       {/* (when the bar is narrow the message gives way first) */}
       <span role="status" aria-live="polite" data-testid="status-bar-message" className={message ? 'flex items-center gap-1.5 min-w-0 text-os-text-primary' : 'sr-only'}>
         {message && <span className="w-1.5 h-1.5 rounded-full bg-(--chart-warn) shrink-0" aria-hidden="true" />}
@@ -103,7 +97,7 @@ export default function DocumentStatusItems({ document: activeDocument = null, l
           </select>
         </label>
       )}
-      {/* a file that can be run: its interpreter, right after its language (the Run panel; the desktop app) */}
+      {/* a file that can be run: its interpreter, right after its language (the Run panel) */}
       {activeDocument && !isImage && <RunInterpreterItem documentId={activeDocument.id} />}
       {activeDocument && !isImage && <span className="whitespace-nowrap shrink-0" data-testid="status-bar-encoding">{encoding}</span>}
       {activeDocument && !isImage && isFile && fileInfo?.eol && (

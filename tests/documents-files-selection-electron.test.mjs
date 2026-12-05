@@ -141,7 +141,7 @@ try {
   await page.mouse.move(900, 400);   // (off the line: its selected look, not its hover)
   await sleep(500);
   const rootLook = await tid('files-root').evaluate((el) => ({ selected: el.dataset.selected, current: el.getAttribute('aria-current'), bg: getComputedStyle(el).backgroundColor }));
-  check('a click on the strip under the rows selects the folder itself (shown quietly), and nothing else', (await isSelected('root')) && rootLook.current === 'true' && rootLook.bg !== 'rgba(0, 0, 0, 0)', JSON.stringify(rootLook));
+  check('a click on the strip under the rows selects the folder itself, and nothing else; the strip keeps the list\'s own surface (no fill of its own)', (await isSelected('root')) && rootLook.current === 'true' && rootLook.bg === 'rgba(0, 0, 0, 0)', JSON.stringify(rootLook));
   await openMenu();
   labels = await menuLabels();
   check('with the root selected the menu says New File / New Folder again', labels.includes('New File') && labels.includes('New Folder'), labels.join(' | '));

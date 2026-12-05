@@ -1,0 +1,75 @@
+# Jacarium with Files and running code, as a compose file (podman compose / docker compose): the app and its
+# RUNNER, the container in which users' files live and their programs, code blocks and terminals run
+# (docs/SELF_HOSTING.md, "Files and running code"). The Quadlet form of the runner is deploy/jacarium-runner.container.
+#
+#   podman compose -f compose.files-run.yaml up -d
+#
+#   docker compose -f compose.files-run.yaml up -d
+#
+# This is the pair `deploy/deploy-to-host.sh --files-run on` starts (with podman as units, with Docker as two
+# `docker run --restart unless-stopped` containers); tests/deploy-docker-runner.test.mjs holds the two together.
+#
+# WHOSE ROOT the runner's root is depends on the engine. Rootless podman, rootless Docker, or Docker with
+# userns-remap: an unprivileged uid of the host. ROOTFUL DOCKER (Docker's default): the host's root, held by
+# the four capabilities below, no-new-privileges, Docker's seccomp profile and a read-only container - whoever
+# escapes that container is root on the host - and users' programs run under the HOST's uids 20000 and up. If
+# the host has accounts or subordinate ranges there, set JACARIUM_RUNNER_UID_BASE below to a free block before
+# the first start (never afterwards: the folders belong to those uids). docs/SELF_HOSTING.md, "Files and
+# running code with Docker", says how to turn userns-remap on and what that does to existing data.
+#
+# The app never gets the podman or docker socket, and the runner never gets the app's data
+# (tests/server-files-deploy.test.mjs checks this file).
+services:
+  jacarium:
+    image: quay.io/zerodayz/jacarium@sha256:<the release's digest>
+    hostname: jacarium
+    restart: always
+    ports:
+      - "127.0.0.1:8443:8443"
+    environment:
+      JACARIUM_AUTH_MODE: accounts
+      # the switch (off unless it is set): Files, the Run panel and terminals for every signed-in user
+      JACARIUM_FILES_RUN: "on"
+    volumes:
+      - jacarium-data:/data
+      # the runner's socket and the shared secret; the Files volume is NOT mounted here
+      - jacarium-runner-socket:/run/jacarium-runner:z
+
+  jacarium-runner:
+    image: quay.io/zerodayz/jacarium@sha256:<the release's digest>
+    hostname: jacarium-runner
+    restart: always
+    entrypoint: ["/usr/bin/python3.14", "-I", "/app/backend/runner/supervisor.py"]
+    # the container's root (see above), with exactly these four capabilities; users' programs have none
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, KILL]
+    security_opt: ["no-new-privileges"]
+    read_only: true
+    # (/data: the image declares the app's data as a volume; an empty read-only tmpfs there instead of an anonymous volume)
+    tmpfs: [/tmp, "/data:ro,size=64k"]
+    # limits for all users together
+    pids_limit: 512
+    mem_limit: 1g
+    cpus: 2
+    environment:
+      JACARIUM_RUN_PATH: /usr/local/bin:/usr/bin:/bin
+      # rootful Docker only, when the host uses uids 20000-59999 (see above):
+      # JACARIUM_RUNNER_UID_BASE: "200000000"
+    volumes:
+      # only the runner mounts the Files volume (a host folder instead: "./files:/files:Z", owned by the account that runs podman)
+      - jacarium-files:/files:Z
+      - jacarium-runner-socket:/run/jacarium-runner:z
+    # the network is on by default (pip, git, curl; users' programs reach what this host reaches). To cut it:
+    # network_mode: none
+    healthcheck:
+      test: ["CMD", "/usr/bin/python3.14", "-I", "/app/backend/runner/supervisor.py", "--health"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  jacarium-data:
+  jacarium-files:
+  jacarium-runner-socket:

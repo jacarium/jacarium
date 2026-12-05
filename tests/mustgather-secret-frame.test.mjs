@@ -18,7 +18,10 @@
  * must-gather emptied reading "not collected by must-gather", Events, Field ownership and the JSON viewer with the
  * same masks; "Reveal masked values" asks the route with reveal: true and shows text values decoded, bytes as a
  * size; "Hide values" masks again without a request; a revealed detail left by Back leaves no value in the frame
- * and reopens masked; a secret whose values were all emptied says so and offers no Reveal; a service account token
+ * and reopens masked; Used by (the shared k8sDetail.usedBy, from the page's own record): the deployment and the pod
+ * that read the secret, each with how (envFrom, an env key, a volume, a projected volume, "image pull secret"), each
+ * a link into its detail, names only - never a value - and the same after a Reveal; a secret nothing reads says so;
+ * a secret whose values were all emptied says so and offers no Reveal; a service account token
  * shows its service account; a TLS secret links to its entry in Security & Certificates > TLS Secret Expiration;
  * the Pod detail's env, env from, secret volume and image pull secrets and the Deployment detail's pod template
  * and pull secrets link to the secret; no horizontal overflow at 1360 and 420; dark and light.
@@ -66,8 +69,11 @@ const B64 = Buffer.from(TOKEN).toString('base64');
   check('the shared detail says what the gather does not hold: a value that was not collected reads so, never a blank', /if \(k\.collected === false\) return D\.el\('span', 'ui-muted', 'not collected by must-gather'\);/.test(keyed) && /not collected by must-gather: it empties the values/.test(keyed));
   check('the shared detail links a secret an env or an envFrom reads (k8sDetail.secretLink), the Pod detail its secret volumes and pull secrets, the Deployment detail its template\'s pull secrets',
     /function secretLink\(name, ns\) \{ return D\.link\(name, 'workloads', 'secret', 'detail=' \+ ns \+ '\/' \+ name/.test(keyed) && /secretLink: secretLink/.test(keyed) && /\^\(configmap\|secret\) /.test(keyed)
-    && /K\.secretLink\(v\.source, pod\.namespace\)/.test(read('backend/templates/tabs/mustgather_pod.html')) && /K\.pullSecrets\(\(pod\.raw \|\| \{\}\)\.spec, pod\.namespace\)/.test(read('backend/templates/tabs/mustgather_pod.html')) && /K\.pullSecrets\(/.test(read('backend/templates/tabs/mustgather_deployment.html')));
+    && /K\.volumes\(vols, pod\.namespace\)/.test(read('backend/templates/tabs/mustgather_pod.html')) && /\(v\.kind === 'secret' \? secretLink : configMapLink\)\(v\.source, ns\)/.test(keyed) && /K\.pullSecrets\(\(pod\.raw \|\| \{\}\)\.spec, pod\.namespace\)/.test(read('backend/templates/tabs/mustgather_pod.html')) && /K\.pullSecrets\(/.test(read('backend/templates/tabs/mustgather_deployment.html')));
   const parser = read('backend/parsers/mustgather/secret.py');
+  check('Used by is the shared one, as the Config Maps\': the parser puts _objects.used_by(…, \'secret\', name) of the shared namespace_users into the page\'s record, the shared keyed detail draws it (k8sDetail.usedBy); the route\'s record (the Reveal) does not carry it and the template draws nothing of it itself',
+    /r\['_detail'\]\['used_by'\] = _objects\.used_by\(users\[ns_dir\], ns_dir, 'secret', r\['name'\]\)/.test(parser) && /_objects\.namespace_users\(root, ns_dir, MAX_FILE_BYTES\)/.test(parser) && !/used_by/.test(parser.slice(parser.indexOf('def detail_of(')))
+    && /var used = \(r\._detail \|\| \{\}\)\.used_by;/.test(keyed) && /usedBy\(used, o\.noun, o\.id \+ '-used-by'\)/.test(keyed) && /'image pull secret'/.test(read('backend/parsers/mustgather/detail.py')) && !/used_by|Used by/.test(tpl));
   check('the parser masks every value, reads through the shared confined reader (as the Config Maps) and does not parse certificates (the TLS page does)', /shown, rec\['masked'\] = _mask\(size\), True/.test(parser) && /_objects\.scan\(directory, 'secrets', 'Secret', _row, MAX_FILE_BYTES\)/.test(parser) && /_objects\.scan\(directory, 'configmaps', 'ConfigMap', _row, MAX_FILE_BYTES\)/.test(read('backend/parsers/mustgather/configmap.py')) && !/x509|cryptography|ssl/.test(parser));
 }
 if (process.env.SKIP_BROWSER_TESTS) { console.log(failed ? `\n${failed} check(s) failed` : '\nAll static checks passed (browser part skipped)'); process.exit(failed ? 1 : 0); }
@@ -200,6 +206,7 @@ const detail = (frame) => frame.evaluate(() => {
     owner: sum ? Array.from(sum.querySelectorAll('button.ui-link[data-tab]')).map((b) => [b.textContent.trim(), b.getAttribute('data-tab'), b.getAttribute('data-sub-tab'), b.getAttribute('data-query')].join('|')) : [],
     chips: sum ? Array.from(sum.querySelectorAll('.ui-chip')).map((c) => c.textContent.trim()) : [],
     listHidden: document.getElementById('secretListPanel').hidden, text: v.textContent,
+    usedBy: (() => { const sec = section('Used by'); if (!sec) return null; return { open: sec.open, all: sec.textContent, text: sec.querySelector('p.ui-muted') ? sec.querySelector('p.ui-muted').textContent : '', rows: Array.from(sec.querySelectorAll('#secret-used-by tbody tr')).map((r) => { const b = r.cells[1].querySelector('button.ui-link'); return [r.cells[0].textContent.trim(), b ? [b.textContent.trim(), b.getAttribute('data-tab'), b.getAttribute('data-sub-tab'), b.getAttribute('data-query')].join('|') : r.cells[1].textContent.trim(), Array.from(r.cells[2].querySelectorAll('li')).map((li) => li.textContent).join('; ')].join('|'); }) }; })(),
   };
 });
 const jsonText = async (frame) => {
@@ -212,6 +219,7 @@ check('the rendered page holds masks and sizes only: no placeholder, no base64 o
 const clean = (frame) => frame.evaluate(({ a, b, c }) => { const html = document.documentElement.innerHTML; return !html.includes(a) && !html.includes(b) && !html.includes(c); }, { a: TOKEN, b: CLIENT, c: B64 });
 const titleOf = (frame) => frame.evaluate(() => { const v = document.querySelector('.ui-detail:not([hidden])'); return v ? v.querySelector('.ui-detail-title').textContent : null; });
 const KEY = 'payments-demo/payments-api-secrets';
+const API_POD = 'payments-api-5f6d7c8b9-uvwxy';
 
 try {
   for (const theme of ['dark', 'light']) {
@@ -262,7 +270,11 @@ try {
     check(`${theme}: a click on the name in the row opens the detail at once, whole (the Data table in it), without asking the backend`, d.open && Object.keys(d.keys).length === 4 && calls.length === 0, JSON.stringify({ open: d.open, calls }));
     check(`${theme}: the detail's bar: the title, the breadcrumb Secrets / namespace / name, the type as the badge, the quick actions; the list is hidden`,
       d.open && d.title === 'payments-api-secrets' && d.crumbs.join('/') === 'Secrets/payments-demo/payments-api-secrets' && d.badge === 'Opaque' && d.actions.join(',') === 'Copy name,Copy JSON,Open pods,Open events' && d.listHidden, JSON.stringify({ t: d.title, c: d.crumbs, b: d.badge, a: d.actions }));
-    check(`${theme}: the sections, in the order of every Workloads detail: Summary, Data, Events, Field ownership, Secret JSON`, d.open && d.sections.join(' | ') === 'Summary | Data 4 | Events 0 | Field ownership 2 | Secret JSON', d.open && d.sections.join(' | '));
+    check(`${theme}: the sections, in the order of every Workloads detail: Summary, Data, Used by, Events, Field ownership, Secret JSON`, d.open && d.sections.join(' | ') === 'Summary | Data 4 | Used by 2 | Events 0 | Field ownership 2 | Secret JSON', d.open && d.sections.join(' | '));
+    check(`${theme}: Used by, open, from the page's own record: the deployment whose pod template reads the secret, then the pod, each a link to its detail with how it reads it (envFrom, the env and the key's name)`,
+      !!d.usedBy && d.usedBy.open && d.usedBy.rows.join('\n') === ['Deployment|payments-api|workloads|deployment|detail=payments-demo/payments-api|envFrom (api); env API_TOKEN (api): key api-token',
+        `Pod|${API_POD}|workloads|pod|detail=payments-demo/${API_POD}|envFrom (api); env API_TOKEN (api): key api-token`].join('\n') && calls.length === 0, JSON.stringify(d.usedBy));
+    check(`${theme}: Used by names who and how only: no value, no mask and no size of the secret is in it`, !!d.usedBy && !d.usedBy.all.includes(TOKEN) && !d.usedBy.all.includes(B64) && !d.usedBy.all.includes(CLIENT) && !d.usedBy.all.includes('••••') && !/\d+ bytes/.test(d.usedBy.all), d.usedBy && d.usedBy.all);
     check(`${theme}: the secret's own Findings: the value must-gather did not collect, the person's edit before the gather`, d.open && d.findings.includes('1 of 4 values not collected by must-gather') && d.findings.some((f) => f.startsWith('Edited by kubectl-edit 35 min before the gather')), d.open && d.findings.join(' | '));
     check(`${theme}: the Summary: namespace, type, the keys and how many were not collected, the size, created, the owner as a link to the Deployment, the UID, the file, labels and annotations as chips (the last-applied copy masked)`,
       d.kv.Namespace === 'payments-demo' && d.kv.Type === 'Opaque' && d.kv.Keys === '4 (1 of them not collected by must-gather)' && d.kv.Size === '174 B' && d.kv.Created === '2026-10-03 14:40:12 (9 d before the gather)' && d.owner.includes('Deployment payments-api|workloads|deployment|payments-api')
@@ -293,6 +305,7 @@ try {
       calls.length === 1 && calls[0].reveal === true && calls[0].namespace === 'payments-demo' && calls[0].name === 'payments-api-secrets' && d.keys['api-token'].text === TOKEN && !d.keys['api-token'].masked
       && d.keys['client.properties'].pre && d.keys['client.properties'].text === `endpoint=https://api.example.com/v1\nuser=demo\npassword=${CLIENT}\n` && d.keys['keystore.p12'].text === 'binary, 48 B' && d.keys['signing-key'].text === 'not collected by must-gather'
       && d.reveal && d.reveal.text === 'Hide values' && d.reveal.status === '3 values shown', JSON.stringify({ calls, k: d.keys, r: d.reveal }));
+    check(`${theme}: Used by stays as it was after a Reveal (it is the page's record, the route's answer is the values) and still holds no value`, !!d.usedBy && d.usedBy.rows.length === 2 && d.sections.includes('Used by 2') && !d.usedBy.all.includes(TOKEN) && !d.usedBy.all.includes(CLIENT), JSON.stringify(d.usedBy));
     json = await jsonText(frame, 'Secret JSON');
     parsed = null; try { parsed = JSON.parse(json.text); } catch { /* checked below */ }
     check(`${theme}: after Reveal the JSON viewer shows the decoded values too (the bytes still a size)`, !!parsed && parsed.data['api-token'] === TOKEN && parsed.data['keystore.p12'] === '(binary, 48 B)', json.text.slice(0, 300));
@@ -318,14 +331,20 @@ try {
     check(`${theme}: a secret whose values were all emptied (the cross-link query opens it): the detail says the values were not collected by must-gather - in the Findings, the Summary and the Data section - and offers no Reveal`,
       d.open && d.title === 'payments-pull-secret' && d.badge === 'kubernetes.io/dockerconfigjson' && d.findings.includes('Values not collected by must-gather') && d.kv.Keys === '1 (values not collected by must-gather)' && !('Size' in d.kv) && d.reveal === null
       && /^The values were not collected by must-gather/.test(d.note) && d.keys['.dockerconfigjson'].text === 'not collected by must-gather', JSON.stringify({ t: d.title, f: d.findings, kv: d.kv, n: d.note, k: d.keys }));
+    check(`${theme}: the pull secret is used by the deployment and the pod that name it in imagePullSecrets: "image pull secret"`,
+      !!d.usedBy && d.usedBy.rows.join('\n') === ['Deployment|payments-api|workloads|deployment|detail=payments-demo/payments-api|image pull secret', `Pod|${API_POD}|workloads|pod|detail=payments-demo/${API_POD}|image pull secret`].join('\n'), JSON.stringify(d.usedBy));
     await frame.evaluate(() => window.diagDetail.back()); await sleep(300);
     await frame.evaluate(() => window.diagLinks.applyQuery('detail=payments-demo/payments-builder-token-x7k2p')); await sleep(400);
     d = await detail(frame);
     check(`${theme}: a service account token: its type, the service account's name, the public certificate masked, the token not collected`,
       d.open && d.badge === 'kubernetes.io/service-account-token' && d.kv['Service account'] === 'payments-builder' && d.keys['ca.crt'].masked && d.keys.token.text === 'not collected by must-gather' && d.reveal.status === '1 value masked' && /^3 values of 4 were not collected/.test(d.note), JSON.stringify({ b: d.badge, kv: d.kv, k: d.keys, n: d.note }));
+    const sa = d;
     await frame.evaluate(() => window.diagDetail.back()); await sleep(300);
     await frame.evaluate(() => window.diagLinks.applyQuery('detail=payments-demo/payments-api-tls')); await sleep(400);
     d = await detail(frame);
+    check(`${theme}: a secret no pod spec names (the service account's token) says so in Used by (count 0), never an empty table`, !!sa.usedBy && sa.usedBy.rows.length === 0 && sa.usedBy.text === 'No pod and no workload of payments-demo in the gather mounts or reads this secret.' && sa.sections.includes('Used by 0'), JSON.stringify(sa.usedBy));
+    check(`${theme}: a TLS secret is used by the deployment whose projected volume reads it and by the pod that mounts it`,
+      !!d.usedBy && d.usedBy.rows.join('\n') === ['Deployment|payments-api|workloads|deployment|detail=payments-demo/payments-api|projected volume settings', `Pod|${API_POD}|workloads|pod|detail=payments-demo/${API_POD}|volume tls`].join('\n') && calls.length === 2, JSON.stringify(d.usedBy));
     const certLink = await frame.evaluate(() => { const b = document.querySelector('.ui-detail:not([hidden]) button.ui-link[data-sub-tab="tls_secrets"]'); return b ? [b.textContent.trim(), b.getAttribute('data-tab'), b.getAttribute('data-query')].join('|') : null; });
     check(`${theme}: a TLS secret: the certificate's expiry is a link to its entry in Security & Certificates > TLS Secret Expiration (the certificate is parsed there, not here)`, d.open && d.badge === 'kubernetes.io/tls' && certLink === 'expires 2026-11-05 14:40:12|security|detail=payments-demo/payments-api-tls' && d.keys['tls.key'].masked && d.keys['tls.crt'].masked, JSON.stringify({ certLink, kv: d.kv }));
     await frame.evaluate(() => { document.querySelector('.ui-detail:not([hidden]) button.ui-link[data-sub-tab="tls_secrets"]').click(); });
@@ -365,6 +384,30 @@ try {
       const links = await deps.evaluate(() => { const v = document.querySelector('.ui-detail:not([hidden])'); if (!v) return null; const sec = (name) => Array.from(v.querySelectorAll('details.ui-detail-section')).find((d) => d.querySelector('summary').textContent.trim().startsWith(name)); const of = (s) => (s ? Array.from(s.querySelectorAll('button.ui-link[data-sub-tab="secret"]')).map((b) => [b.textContent.trim(), b.getAttribute('data-query')].join('|')) : []); return { summary: of(sec('Summary')), template: of(sec('Pod template')), text: sec('Pod template').textContent }; });
       check(`${theme}: the Deployment detail: the pod template's env source and env from, and the image pull secret in the Summary, are links to the secret's detail`,
         !!links && links.summary.join(',') === 'payments-pull-secret|detail=payments-demo/payments-pull-secret' && links.template.join(',') === 'payments-api-secrets|detail=payments-demo/payments-api-secrets,payments-api-secrets|detail=payments-demo/payments-api-secrets' && /API_TOKEN ← secret payments-api-secrets\/api-token/.test(links.text), JSON.stringify(links));
+    }
+    // ---- Used by's links open the user's detail; the Deployment detail's Volumes link back to the secret
+    const titled = (f, title) => (f ? f.waitForFunction((title) => { const v = document.querySelector('.ui-detail:not([hidden])'); return !!v && v.querySelector('.ui-detail-title').textContent === title; }, title, { timeout: 30000 }).then(() => true).catch(() => false) : false);
+    const secrets = await openTab(page, 'Workloads', 'Secret', 'secret');
+    check(`${theme}: the Secret page renders again`, !!secrets);
+    if (secrets) {
+      await secrets.evaluate(() => window.diagLinks.applyQuery('detail=payments-demo/payments-api-tls'));
+      await titled(secrets, 'payments-api-tls');
+      await secrets.evaluate(() => { document.querySelector('#secret-used-by button.ui-link[data-sub-tab="deployment"]').click(); });
+      const users = await frameFor(page, 'deployment');
+      const onDep = await titled(users, 'payments-api');
+      check(`${theme}: the Deployment link of Used by opens Workloads > Deployment on that deployment's detail`, onDep);
+      if (onDep) {
+        const before = calls.length;
+        await users.evaluate(() => { const v = document.querySelector('.ui-detail:not([hidden])'); const sec = Array.from(v.querySelectorAll('details.ui-detail-section')).find((x) => x.querySelector('summary').textContent.trim().startsWith('Volumes')); sec.open = true; sec.querySelector('button.ui-link[data-sub-tab="secret"]').click(); });
+        const again = await frameFor(page, 'secret');
+        const landed = await titled(again, 'payments-api-tls');
+        const ad = landed ? await detail(again) : { open: false };
+        check(`${theme}: the Deployment detail links back: its projected volume's secret opens the secret's detail again, masked, from the page's record (no request)`, landed && calls.length === before && !!ad.usedBy && ad.usedBy.rows.length === 2 && ad.keys['tls.key'].masked, JSON.stringify({ landed, calls: calls.length - before }));
+        if (landed) {
+          await again.evaluate(() => { document.querySelector('#secret-used-by button.ui-link[data-sub-tab="pod"]').click(); });
+          check(`${theme}: the Pod link of Used by opens Workloads > Pod on that pod's detail`, await titled(await frameFor(page, 'pod'), API_POD));
+        }
+      }
     }
     check(`${theme}: no page error`, errors.length === 0, errors.join(' | '));
     await context.close();

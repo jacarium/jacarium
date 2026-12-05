@@ -2,13 +2,16 @@ import { useEffect, useState } from 'react';
 import { Badge, Button, ButtonRow, Field, Group, InfoRow, InfoRows, Note, Section, Segmented, Select, StatusLine, TextInput } from './ui';
 import { Collapsible } from '../../../ui';
 import PathText from '../../PathText';
+import FilesUnavailableText from '../../FilesUnavailableText';
 import {
   chooseBlockFolder, chooseInterpreterBinary, deleteUserInterpreter, forgetRunTrust, markScanning, rescanInterpreters, runPanelAvailable, saveRunSettings, saveUserInterpreter, startRunPanel, useRunPanel,
 } from '../../../../utils/runPanel';
 import { terminalsAvailable } from '../../../../utils/runTerminals';
+import { hostSession } from '../../../../transport/hostBridge';
+import { filesUnavailable, runnerUnavailableHint } from '../../../../utils/filesAvailability';
 
 /**
- * Settings > Interpreters (the desktop app): what runs the files of the Files section (the Run button of a code
+ * Settings > Interpreters: what runs the files of the Files section (the Run button of a code
  * file, the Run panel). Everything here is kept on this device by the main process (electron/run-ipc.cjs) - a
  * change is in use at once, there is nothing to save with the dialog's footer.
  *
@@ -24,6 +27,12 @@ import { terminalsAvailable } from '../../../../utils/runTerminals';
  *   Defaults         the interpreter each language uses when nothing was chosen for a file or its folder.
  *   Your interpreters  user-defined ones: a name, the program (chosen with the system's file picker - a path
  *                    is never typed here), arguments, environment variables and the file extensions it runs.
+ *
+ * ON A SELF-HOSTED SERVER (config.remote: the same page over src/transport/serverBridge.js) the interpreters are
+ * the ones the server's RUNNER found in its own image - nothing of the app's container, nothing of the user's
+ * computer - and the settings are the account's, kept by the server. There are no interpreters of one's own
+ * there (nobody names a program on a server) and no folder to choose; a default that names an interpreter the
+ * runner no longer has shows as missing; an administrator also sees the runner itself, read-only.
  */
 export default function InterpretersSettings() {
   const available = runPanelAvailable();
@@ -32,7 +41,8 @@ export default function InterpretersSettings() {
   if (!available) {
     return (
       <Section title="Interpreters" testId="interpreters-settings">
-        <Note testId="interpreters-desktop-only">Running files is part of the desktop app. A browser cannot start programs on your computer.</Note>
+        {/* (running files comes with Files: the same reason, and the same thing to do about it) */}
+        <Note testId="interpreters-unavailable"><FilesUnavailableText reason={filesUnavailable()} /> Running files comes with Files: a browser cannot start programs on your computer.</Note>
       </Section>
     );
   }
@@ -44,8 +54,9 @@ export default function InterpretersSettings() {
       <RunningSection config={config} />
       <DetectedSection config={config} />
       <DefaultsSection config={config} />
-      <UserInterpretersSection config={config} />
+      {!config.remote && <UserInterpretersSection config={config} />}
       <AdvancedSection config={config} />
+      {config.remote && <RunnerSection />}
     </div>
   );
 }
@@ -64,10 +75,14 @@ function RunningSection({ config }) {
   return (
     <Section
       title="Running" testId="interpreters-running"
-      description="A file of the Files section is run with its interpreter when you press Run; its output shows in the Run panel under the editor, which also has terminals. Kept on this device only."
+      description={config.remote
+        ? 'A file of the Files section is run with its interpreter when you press Run; its output shows in the Run panel under the editor, which also has terminals. On this server programs run in the server\'s runner, in your own folder there. These settings are kept by the server, for your account.'
+        : 'A file of the Files section is run with its interpreter when you press Run; its output shows in the Run panel under the editor, which also has terminals. Kept on this device only.'}
     >
       <Note tone="warning" testId="interpreters-trust-note">
-        Running a file starts it as a program with your rights, and so does every command typed into a terminal: they can read, change and delete what you can. Only run files you trust. Jacarium starts a program only when you press Run or open a terminal, and asks once per Files folder before the first one.
+        {config.remote
+          ? 'Running a file starts it as a program in the server\'s runner, with your rights there, and so does every command typed into a terminal: they can read, change and delete everything in your folder on the server and use the network the runner has - not other people\'s folders, and not the app\'s own data. Only run files you trust. Jacarium starts a program only when you press Run or open a terminal, and asks once before the first one.'
+          : 'Running a file starts it as a program with your rights, and so does every command typed into a terminal: they can read, change and delete what you can. Only run files you trust. Jacarium starts a program only when you press Run or open a terminal, and asks once per Files folder before the first one.'}
       </Note>
       {terminalsAvailable() && (
         <Field label="Run in" testId="run-in-field" hint="Output: the program's output in the panel's Output tab, with a line for its input. Terminal: the program runs in a terminal of its own in the Terminal tab, where it can ask questions, draw and use colours as in a terminal.">
@@ -75,7 +90,7 @@ function RunningSection({ config }) {
         </Field>
       )}
       {terminalsAvailable() && (
-        <Field label="New terminals start in" htmlFor="terminal-cwd" hint="A terminal is your login shell. It opens in the Files folder, or in the folder of the file you are in." testId="terminal-cwd-field">
+        <Field label="New terminals start in" htmlFor="terminal-cwd" hint={config.remote ? 'A terminal is a shell in the server\'s runner. It opens in your folder there, or in the folder of the file you are in.' : 'A terminal is your login shell. It opens in the Files folder, or in the folder of the file you are in.'} testId="terminal-cwd-field">
           <Select id="terminal-cwd" value={config.terminalCwd || 'root'} onChange={(e) => saveRunSettings({ terminalCwd: e.target.value })} data-testid="terminal-cwd">
             {TERMINAL_CWD_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </Select>
@@ -85,7 +100,7 @@ function RunningSection({ config }) {
         <InfoRows testId="run-trust">
           <InfoRow>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="min-w-0 break-all">{config.folder}</span>
+              <span className="min-w-0 break-all">{config.remote ? 'Your folder on this server' : config.folder}</span>
               <Badge tone={config.trusted ? 'green' : 'neutral'}>{config.trusted ? 'Allowed to run code' : 'Asks before the first run or terminal'}</Badge>
               {config.trusted && <Button size="sm" className="ml-auto" onClick={() => forgetRunTrust()} data-testid="run-forget-trust">Ask again</Button>}
             </div>
@@ -96,7 +111,7 @@ function RunningSection({ config }) {
   );
 }
 
-const SOURCE_LABEL = { path: 'On the PATH', venv: 'Virtual environment', conda: 'Conda environment', pyenv: 'pyenv', nvm: 'nvm', rbenv: 'rbenv' };
+const SOURCE_LABEL = { server: 'In the runner', path: 'On the PATH', venv: 'Virtual environment', conda: 'Conda environment', pyenv: 'pyenv', nvm: 'nvm', rbenv: 'rbenv' };
 
 function DetectedSection({ config }) {
   const when = config.scannedAt ? new Date(config.scannedAt).toLocaleString() : '';
@@ -104,7 +119,9 @@ function DetectedSection({ config }) {
   return (
     <Section
       title="Detected interpreters" testId="interpreters-detected"
-      description="Found on this computer: on your shell's PATH and in the usual places, pyenv, nvm and rbenv versions, conda environments, and Python virtual environments (.venv, venv) in the Files folder and the folders above it."
+      description={config.remote
+        ? 'Found by this server\'s runner in its own image, on its own PATH, with the paths they have there. Nothing of the app\'s own container or of your computer is listed, and nothing else can be run.'
+        : 'Found on this computer: on your shell\'s PATH and in the usual places, pyenv, nvm and rbenv versions, conda environments, and Python virtual environments (.venv, venv) in the Files folder and the folders above it.'}
       actions={<Button size="sm" onClick={rescan} disabled={config.scanning} data-testid="interpreters-rescan">{config.scanning ? 'Scanning...' : 'Rescan'}</Button>}
     >
       <p className="text-xs text-os-text-muted" role="status" data-testid="interpreters-scan-status">
@@ -126,7 +143,7 @@ function DetectedSection({ config }) {
         </InfoRows>
       )}
       {!config.scanning && config.detected.length === 0 && config.scannedAt > 0 && (
-        <Note testId="interpreters-none">No interpreter was found. Install one (Python, Node.js, ...) and Rescan, or add your own below.</Note>
+        <Note testId="interpreters-none">{config.remote ? 'The server\'s runner has no interpreter. Its image provides them: ask the administrator.' : 'No interpreter was found. Install one (Python, Node.js, ...) and Rescan, or add your own below.'}</Note>
       )}
     </Section>
   );
@@ -138,20 +155,29 @@ function DefaultsSection({ config }) {
     ...config.detected.filter((d) => d.languages.includes(language.id)),
     ...config.user.filter((u) => u.extensions.some((ext) => language.extensions.includes(ext))).map((u) => ({ id: u.id, label: u.name })),
   ];
-  const languages = config.languages.map((language) => ({ language, options: optionsOf(language) })).filter((row) => row.options.length > 0);
+  // (a server: the default that names an interpreter its runner does not have any more - shown, as missing, never replaced)
+  const missingOf = (language) => (Array.isArray(config.missing) ? config.missing.find((m) => m.language === language.id) : null) || null;
+  const languages = config.languages.map((language) => ({ language, options: optionsOf(language), missing: missingOf(language) })).filter((row) => row.options.length > 0 || row.missing);
   if (!languages.length) return null;
   return (
     <Section
       title="Default interpreter per language" testId="interpreters-defaults"
-      description="What a file uses when no interpreter was chosen for it or for its folder (the interpreter in the status bar chooses those). Automatic prefers a virtual environment of the Files folder."
+      description={config.remote
+        ? 'What a file uses when no interpreter was chosen for it or for its folder (the interpreter in the status bar chooses those). Kept by the server for your account.'
+        : 'What a file uses when no interpreter was chosen for it or for its folder (the interpreter in the status bar chooses those). Automatic prefers a virtual environment of the Files folder.'}
     >
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {languages.map(({ language, options }) => {
-          const value = options.some((o) => o.id === config.defaults[language.id]) ? config.defaults[language.id] : '';
+        {languages.map(({ language, options, missing }) => {
+          const value = missing ? missing.id : options.some((o) => o.id === config.defaults[language.id]) ? config.defaults[language.id] : '';
           return (
-            <Field key={language.id} label={language.label} htmlFor={`run-default-${language.id}`} hint={language.extensions.join(' ')} testId={`run-default-field-${language.id}`}>
-              <Select id={`run-default-${language.id}`} value={value} onChange={(e) => saveRunSettings({ defaults: { [language.id]: e.target.value || null } })} data-testid={`run-default-${language.id}`}>
+            <Field
+              key={language.id} label={language.label} htmlFor={`run-default-${language.id}`} testId={`run-default-field-${language.id}`}
+              hint={missing ? null : language.extensions.join(' ')}
+              error={missing ? `Missing: ${missing.path} is not in the runner any more. Files that would use it are not run; choose another one.` : undefined}
+            >
+              <Select id={`run-default-${language.id}`} value={value} onChange={(e) => saveRunSettings({ defaults: { [language.id]: e.target.value || null } })} data-testid={`run-default-${language.id}`} data-missing={missing ? 'true' : undefined}>
                 <option value="">Automatic</option>
+                {missing && <option value={missing.id} disabled>{`${missing.path} (missing)`}</option>}
                 {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
               </Select>
             </Field>
@@ -183,7 +209,7 @@ function AdvancedSection({ config }) {
           {CWD_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
         </Select>
       </Field>
-      <Field
+      {!config.remote && <Field
         label="Folder for Document code blocks"
         hint={custom
           ? 'Where the code blocks of Documents run: a Document has no folder of its own.'
@@ -198,9 +224,42 @@ function AdvancedSection({ config }) {
           <Button size="sm" onClick={change} data-testid="block-folder-change">Change…</Button>
           {custom && <Button size="sm" onClick={() => { setStatus(null); saveRunSettings({ blockCwd: 'auto' }); }} data-testid="block-folder-default">Use the default</Button>}
         </div>
-      </Field>
+      </Field>}
+      {config.remote && <p className="text-xs text-os-text-muted" data-testid="block-folder-server">The code blocks of Documents run at the top of your folder on the server.</p>}
       {status && <StatusLine status={status} testId="block-folder-status" />}
     </Collapsible>
+  );
+}
+
+/**
+ * A server's runner as its administrator sees it: read-only. The container is the server's own (systemd starts,
+ * stops and restarts it); this app has no way to do that, by design. Everyone sees the state of their own
+ * session in the Run panel.
+ */
+function RunnerSection() {
+  const [overview, setOverview] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    const api = hostSession();
+    if (api) api.overview().then((answer) => { if (alive) setOverview(answer); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  const runner = overview && overview.ok ? overview.runner : null;
+  if (!runner) return null;   // (not an administrator, or not asked yet)
+  const since = runner.startedAt ? new Date(runner.startedAt).toLocaleString() : '';
+  return (
+    <Section title="Runner" testId="interpreters-runner" description="The container of this server that runs everyone's programs and terminals. Shown to administrators; nothing here changes it.">
+      <InfoRows testId="runner-overview">
+        <InfoRow>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={runner.reachable ? 'green' : 'red'}>{runner.reachable ? 'Reachable' : 'Not reachable'}</Badge>
+            {!runner.reachable && <span data-testid="runner-overview-hint"><FilesUnavailableText reason={runnerUnavailableHint()} /></span>}
+            {runner.reachable && <span data-testid="runner-overview-text">{`Version ${runner.version ?? '?'} · running since ${since || '?'} · ${runner.sessions ?? 0} active ${runner.sessions === 1 ? 'session' : 'sessions'} · ${runner.isolation === 'uid' ? 'a uid per user' : 'users NOT separated (shared)'}`}</span>}
+          </div>
+        </InfoRow>
+      </InfoRows>
+      <p className="text-xs text-os-text-muted">To restart the container, on the server: <span className="font-mono">systemctl --user restart jacarium-runner</span>. It ends every user&apos;s programs and terminals.</p>
+    </Section>
   );
 }
 

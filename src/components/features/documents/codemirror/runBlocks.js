@@ -1,5 +1,5 @@
 /**
- * The Run button of a fenced code block in the editor (the desktop app only; src/utils/runBlocks.js has the
+ * The Run button of a fenced code block in the editor (the desktop app, and a self-hosted server with Files on; src/utils/runBlocks.js has the
  * whole feature): a small button at the top right of a block whose language an interpreter on this computer
  * runs - a CodeMirror widget at the end of the block's opening fence line. It shows while the pointer is over
  * the block, while the caret is in the block, and while the block runs (then it is Stop).

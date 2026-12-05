@@ -103,6 +103,30 @@
     else if (e.value) span.appendChild(document.createTextNode(' = ' + e.value));
     return span;
   }
+  // the volumes of a pod spec (_detail.volumes): a config map and a secret linked to its detail, the ones a
+  // projected volume reads too (its other sources - the service account token, the downward API - as text)
+  function volumes(vols, ns) {
+    if (!vols || !vols.length) return D.el('p', 'ui-muted', 'No volumes.');
+    return D.table([{ text: 'Name', w: 'narrow' }, { text: 'Kind', w: 'status' }, { text: 'Source', w: 'wrap' }], vols.map(function (v) {
+      var source = v.source;
+      if (ns && v.source && (v.kind === 'configMap' || v.kind === 'secret')) source = (v.kind === 'secret' ? secretLink : configMapLink)(v.source, ns);
+      else if (ns && v.refs && v.refs.length) source = D.list(v.refs.map(function (f) { return sourceNode(f, ns); }).concat(v.source.split(', ').filter(function (k) { return k !== 'configMap' && k !== 'secret'; })));
+      return [v.name, v.kind, source];
+    }));
+  }
+  // who reads a config map or a secret (_detail.used_by: the namespace's workloads, then its pods), each linked to
+  // its detail, with how it reads it; noun: 'config map', id: the table's
+  var USER_TABS = { Pod: 'pod', Deployment: 'deployment', StatefulSet: 'statefulset', DaemonSet: 'daemonset', ReplicaSet: 'replicaset' };
+  function usedBy(used, noun, id) {
+    var items = used.items || [], wrap = D.el('div', 'ui-detail-stack');
+    if (!items.length) wrap.appendChild(D.el('p', 'ui-muted', 'No pod and no workload of ' + used.namespace + ' in the gather mounts or reads this ' + noun + '.'));
+    else wrap.appendChild(D.table([{ text: 'Kind', w: 'status' }, { text: 'Name', w: 'wrap' }, { text: 'How', w: 'wrap' }], items.map(function (u) {
+      return [u.kind, USER_TABS[u.kind] ? D.link(u.name, 'workloads', USER_TABS[u.kind], 'detail=' + used.namespace + '/' + u.name, 'Open the ' + u.kind) : u.name, D.list(u.uses)];
+    }), { id: id }));
+    if (used.total > items.length) wrap.appendChild(D.el('p', 'ui-muted', (used.total - items.length) + ' more not listed.'));
+    if (used.pods_unread) wrap.appendChild(D.el('p', 'ui-muted', used.pods_unread + ' more pod manifests of ' + used.namespace + ' were not read for this list; Open pods searches them all.'));
+    return wrap;
+  }
   function resources(map) { var keys = Object.keys(map || {}); return keys.length ? keys.sort().map(function (k) { return k + ' ' + map[k]; }).join(', ') : ''; }
   // one card per container: image, state and last state, restarts, ready, resources, ports, probes, mounts, env
   // ns (optional): the namespace of the object, so a config map an env reads is a link to it
@@ -171,6 +195,7 @@
     body.appendChild(D.section('Summary', D.kv(spec.summary), { open: true }));
     (spec.sections || []).forEach(function (s) { if (s) body.appendChild(D.section(s.title, s.content, { open: s.open !== false, count: s.count })); });
     if (d.containers && d.containers.length) body.appendChild(D.section('Pod template', containers(d.containers, spec.raw.metadata && spec.raw.metadata.namespace), { open: true, count: d.containers.length }));
+    if (d.volumes && d.volumes.length) body.appendChild(D.section('Volumes', volumes(d.volumes, spec.raw.metadata && spec.raw.metadata.namespace), { count: d.volumes.length }));
     // an empty Conditions section only where the kind reports conditions at all; an empty Events section only for a
     // namespaced object (a cluster-scoped kind's events live nowhere the gather lists)
     if (d.conditions && (d.conditions.length || (spec.raw.status && typeof spec.raw.status === 'object'))) body.appendChild(D.section('Conditions', conditions(d.conditions), { open: true, count: d.conditions.length }));
@@ -182,7 +207,8 @@
   }
 
   // ---- the detail of an object that holds keyed values: a ConfigMap, a Secret. The page's records are the parser's
-  // (`raw` masked, `_detail` with the key records), so a row opens its detail at once, like every Workloads detail;
+  // (`raw` masked, `_detail` with the key records and, when the parser found them, who reads the object: `used_by`),
+  // so a row opens its detail at once, like every Workloads detail;
   // only two buttons of the Data section ask the backend (o.route): "Reveal masked values" and "Show whole values".
   // o: { id (the prefix of the section's ids and attributes), route, directory, list, view, byKey ("namespace/name"
   //      -> record), noun ('config map'), value ('credential-like value': what a mask hides), empty (the text of an
@@ -258,6 +284,9 @@
       var spec = o.page(r, rec), d = rec._detail || {};
       spec.raw = rec.raw; spec.d = d;
       spec.sections = [{ title: 'Data', content: dataSection(view, r, rec), count: (d.keys || []).length }].concat(spec.sections || []);
+      // who reads it: in the page's own record (the backend's answer to a button is the values only)
+      var used = (r._detail || {}).used_by;
+      if (used) spec.sections.push({ title: 'Used by', content: usedBy(used, o.noun, o.id + '-used-by'), count: used.total });
       spec.codeOpts = { mask: false };   // the parser has masked the object already (the same values as the table): the viewer's own key masking is off
       return page(view, spec);
     }
@@ -282,7 +311,7 @@
     var names = ((spec || {}).imagePullSecrets || []).map(function (s) { return s && s.name; }).filter(Boolean);
     return names.length ? D.list(names.map(function (n) { return ns ? secretLink(n, ns) : document.createTextNode(n); })) : '';
   }
-  window.k8sDetail = { page: page, ownerLink: ownerLink, keyed: keyed, ownerList: ownerList, configMapLink: configMapLink, secretLink: secretLink, pullSecrets: pullSecrets, labels: labels, statusBadge: statusBadge, conditions: conditions, events: events, containers: containers, ownership: ownership, code: code, metadata: metadata, stateText: stateText, text: text };
+  window.k8sDetail = { page: page, ownerLink: ownerLink, keyed: keyed, ownerList: ownerList, configMapLink: configMapLink, secretLink: secretLink, pullSecrets: pullSecrets, volumes: volumes, usedBy: usedBy, labels: labels, statusBadge: statusBadge, conditions: conditions, events: events, containers: containers, ownership: ownership, code: code, metadata: metadata, stateText: stateText, text: text };
 })();
 </script>
 {%- endmacro %}

@@ -1,0 +1,71 @@
+# ~/.config/containers/systemd/jacarium-runner.container   (Quadlet; rootless podman 4.5+)
+#
+# The RUNNER of a self-hosted Jacarium: the container in which users' files live and their programs, code
+# blocks and terminals run (docs/SELF_HOSTING.md, "Files and running code"). It is the same image as the app,
+# started with another program; it has none of the app's data, secrets or environment.
+#
+# What it gets, and nothing else:
+#   /files                 the Files volume: one folder per account, owned by that account's own uid (mode 0700)
+#   /run/jacarium-runner   the volume it shares with the app container: its socket and the shared secret
+#
+# What it must never get: the app's data volume (/data), the podman or docker socket, more capabilities than
+# the four below, Privileged=, a host network or pid namespace. tests/server-files-deploy.test.mjs checks this file.
+[Unit]
+Description=Jacarium runner (Files and running code)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+ContainerName=jacarium-runner
+HostName=jacarium-runner
+# the SAME image and digest as jacarium.container (how to find and verify it: "Pinning a release")
+Image=quay.io/zerodayz/jacarium@sha256:<the release's digest>
+# (--image-volume ignore: the image declares /data, the app's data, as a volume; the runner has nothing to keep
+# there, so no anonymous volume is made for it - /data is the image's empty, read-only folder)
+PodmanArgs=--entrypoint /usr/bin/python3.14 --image-volume ignore
+Exec=-I /app/backend/runner/supervisor.py
+
+# The supervisor is the container's root - in rootless podman that is your own unprivileged account on the
+# host, not the host's root - because it gives every account a uid of its own and only root can do that. It
+# keeps exactly these four capabilities; users' programs have none and can gain none.
+User=0
+Group=0
+DropCapability=all
+AddCapability=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_KILL
+NoNewPrivileges=true
+ReadOnly=true
+Tmpfs=/tmp
+# limits for ALL users together (there are no per-user quotas): processes, memory, CPUs
+PodmanArgs=--pids-limit 512 --memory 1g --cpus 2
+
+# The Files volume: only the runner mounts it (the app container does not). A named volume, or a folder of
+# the host instead - owned by the account that runs podman, on a filesystem of its own if you want a size limit:
+#   Volume=%h/jacarium-files:/files:Z
+Volume=jacarium-files:/files:Z
+# the socket's volume: the same line is in jacarium.container (lower-case z: two containers share it)
+Volume=jacarium-runner-socket:/run/jacarium-runner:z
+
+# where users' programs look for interpreters: the image's own (bash, sh, python3.14, node) - not the app's Python environment
+Environment=JACARIUM_RUN_PATH=/usr/local/bin:/usr/bin:/bin
+# Environment=JACARIUM_RUN_TIMEOUT=900        seconds a program may run
+# Environment=JACARIUM_RUN_MAX_RUNS=4         programs at once, per user
+# Environment=JACARIUM_RUN_MAX_TERMINALS=4    terminals at once, per user
+# Environment=JACARIUM_RUN_MAX_PROCESSES=256  processes, per user
+
+# The network: on by default, so that pip, git and curl work. Users' programs can then reach what this host
+# can reach, your LAN included. To cut it (nothing in the runner reaches any network; the socket still works):
+# Network=none
+
+HealthCmd=/usr/bin/python3.14 -I /app/backend/runner/supervisor.py --health
+HealthInterval=30s
+HealthTimeout=8s
+HealthRetries=3
+HealthStartPeriod=20s
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target

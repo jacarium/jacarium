@@ -391,6 +391,13 @@ jobs:
           jq -S 'del(.timestamp) | .statements |= map(del(.timestamp, .action_statement_timestamp))' "$RUNNER_TEMP/fresh.json" > "$RUNNER_TEMP/b.json"
           cmp -s "$RUNNER_TEMP/a.json" "$RUNNER_TEMP/b.json" || { diff "$RUNNER_TEMP/a.json" "$RUNNER_TEMP/b.json" | head -40; echo "::error::$f does not match vex/decisions.yaml - run 'npm run vex' and commit"; exit 1; }
           mkdir -p out/vex && cp "$f" out/vex/
+          # jacarium-server, the operator's command for a self-hosted server (deploy/jacarium-server): a release
+          # file like the others - checksummed here, attested and signed with them, listed in SHA256SUMS.txt -
+          # so the documented install line can verify what it downloaded before running it. It must name the
+          # release it belongs to (scripts/release.cjs sets it), or `install` would pull another version.
+          grep -qx "JACARIUM_SERVER_VERSION=\"${version}\"" deploy/jacarium-server || { echo "::error::deploy/jacarium-server is not at version ${version} (JACARIUM_SERVER_VERSION)"; exit 1; }
+          bash -n deploy/jacarium-server
+          cp deploy/jacarium-server out/vex/jacarium-server
           ( cd out && sha256sum vex/* ) > "out/SHA256SUMS-vex.txt"
           mkdir -p out/sums && mv out/SHA256SUMS-vex.txt out/sums/
 

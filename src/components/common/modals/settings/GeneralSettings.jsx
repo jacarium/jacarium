@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Download, Cloud, Laptop, Archive } from 'lucide-react';
 import { useSyncStatus } from '../../../../hooks/useSyncStatus';
 import { useConfirmation } from '../../../../hooks/useConfirmation';
+import { runningOnServer } from '../../../../utils/runnerSession';
 import ConfirmationModal from '../ConfirmationModal';
 import { changePassword, devices as deviceApi, sessions as sessionApi, accountData, signOutAndReload, updateProfile, sso, ssoState, recallSsoResult } from '../../../../utils/auth';
 import { getBackendInfo, isDesktopApp } from '../../../../utils/platform';
@@ -194,8 +195,18 @@ function AccountSection({ account, remoteServer = null }) {
     }
   }
 
+  // Signing out ends what the account runs in the server's runner (when this is its last browser): asked only then.
+  async function signOut() {
+    const running = await runningOnServer();
+    if (running && !(await confirm({ title: 'Sign out?', type: 'warning', confirmLabel: 'Sign out',
+      message: `${running} of yours ${/^1 \w+$/.test(running) ? 'is' : 'are'} running on the server. Signing out stops your running programs and terminals, unless this account is still signed in on another browser.` }))) return;
+    await signOutAndReload({ before: stopCloudSync });
+  }
+
   async function endOtherSessions() {
-    if (!(await confirm({ title: 'Sign out everywhere else?', message: 'Every other browser signed in to this account is signed out; this one stays.', type: 'warning', confirmLabel: 'Sign out the others' }))) return;
+    const running = await runningOnServer();
+    const stops = running ? ` Your running programs and terminals on the server (${running}) are stopped.` : '';
+    if (!(await confirm({ title: 'Sign out everywhere else?', message: `Every other browser signed in to this account is signed out; this one stays.${stops}`, type: 'warning', confirmLabel: 'Sign out the others' }))) return;
     try {
       const r = await sessionApi.endOthers();
       setMessage({ ok: true, text: `${r.ended} other session(s) signed out.` });
@@ -276,7 +287,7 @@ function AccountSection({ account, remoteServer = null }) {
   const liveDevices = devices.filter((d) => !d.revoked);
   return (
     <Section title={remoteServer ? `Account on ${remoteServer}` : 'Account'} testId="account-section"
-      actions={<Button onClick={() => signOutAndReload({ before: stopCloudSync })} data-testid="sign-out">Sign out</Button>}>
+      actions={<Button onClick={signOut} data-testid="sign-out">Sign out</Button>}>
       <p className="text-xs text-os-text-primary">
         Signed in as <span className="font-medium">{displayName || account.username}</span>
         <span className="text-os-text-muted"> ({account.username}{account.role === 'admin' ? ', administrator' : ''})</span>
