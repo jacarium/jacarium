@@ -6,7 +6,7 @@ same answers and the same error codes, so the same Files UI drives both (src/sto
 
   - every call names a file or a folder RELATIVE to the root, POSIX separators; resolve_inside() refuses
     anything that is not a plain path below the root: not a string, too long, a NUL, a backslash, a drive
-    letter, a leading '/', a '.', '..' or empty segment, an excluded name (.git, node_modules, .trash ...), a
+    letter, a leading '/', a '.', '..' or empty segment, an internal name (INTERNAL_NAMES: the trash, the keys), a
     path that leaves the root through a symbolic link (the real path of the directory holding the entry must be
     the root's real path plus exactly the segments named), or an entry that is itself a symbolic link. Files are
     opened with O_NOFOLLOW on top of that;
@@ -19,13 +19,24 @@ What differs from the desktop: there is no system trash on a server, so Delete m
 folder's own `.trash/` (never listed, never reachable through this library; an administrator - or the user in a
 terminal - restores or empties it); and there is no watcher.
 
+Hidden names. Three kinds, as on the desktop:
+  - INTERNAL_NAMES and the atomic write's temp files: never listed, never reachable, whatever is asked;
+  - EXCLUDED_NAMES (what an explorer hides: .git, node_modules, .DS_Store ...): paths of the library, listed only
+    when a listing asks (list's include_hidden: the Files menu's "Show hidden files"), one folder at a time; the
+    walks of the whole tree (Find in Files, Move to Folder's targets, counts) never enter them, asked or not, and
+    no new entry can be given one of these names;
+  - any other dot name: listed as ever (the page leaves it out itself while "Show hidden files" is off).
+
 Standard library only.
 """
 import hashlib
+import json
 import os
 import re
 import secrets
+import shutil
 import stat as statmod
+import threading
 import time
 
 MARKDOWN_EXTENSIONS = ('.md', '.markdown')
@@ -52,11 +63,20 @@ EXTENSIONLESS_NAMES = frozenset([
     'contributors', 'changelog', 'readme', 'todo', 'version', 'commit_editmsg', 'git-rebase-todo',
 ])
 SNIFF_BYTES = 64 * 1024
-# (the desktop's list, plus two names of a server user's HOME - which is their folder: the ssh keys and the
-# passwords a version control tool stores are for the terminal, and are never listed, searched, read or written
-# through the Files panel)
-EXCLUDED_NAMES = frozenset(['.git', '.hg', '.svn', 'node_modules', '.DS_Store', 'Thumbs.db', '.obsidian', '.trash', '.ssh', '.git-credentials'])
 TRASH_NAME = '.trash'
+TRASH_INFO_NAME = '.info'                                  # .trash/.info: one small note per deleted entry
+TRASH_SLOT = re.compile(r'^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$')   # the folder remove() makes for one deleted entry
+# Never listed, searched, read, written, renamed or deleted through the Files panel, "Show hidden files" or not:
+#   .trash            this library's own trash (Delete moves entries into it): editing it from the panel would
+#                     break Delete and what it promises ("you can move it back")
+#   .ssh              the ssh keys of a server user's HOME - which is their folder
+#   .git-credentials  the passwords a version control tool stores there
+# The last two are for the terminal: a browser session must never be a way to read a private key or a password.
+INTERNAL_NAMES = frozenset([TRASH_NAME, '.ssh', '.git-credentials'])
+# Not listed unless a listing asks for them (include_hidden), never walked: the desktop's list, without .trash
+# (there the note app's, here this library's own: internal, above).
+HIDDEN_NAMES = frozenset(['.git', '.hg', '.svn', 'node_modules', '.DS_Store', 'Thumbs.db', '.obsidian'])
+EXCLUDED_NAMES = HIDDEN_NAMES | INTERNAL_NAMES
 TEMP_SUFFIX = '.jacarium-tmp'
 MAX_REL_LENGTH = 1024
 MAX_NAME_LENGTH = 255
@@ -103,7 +123,13 @@ def extname(name):
     return base[dot:] if dot > 0 else ''
 
 
+def is_internal_name(name):
+    """The library's own bookkeeping and the keys: never listed, never reachable, whatever is asked."""
+    return name in INTERNAL_NAMES or name.endswith(TEMP_SUFFIX)
+
+
 def is_excluded_name(name):
+    """Not listed by default, not walked, not given to a new entry: a hidden name or an internal one."""
     return name in EXCLUDED_NAMES or name.endswith(TEMP_SUFFIX)
 
 
@@ -157,7 +183,7 @@ def parse_relative(rel):
             fail('invalid-path', 'Only paths inside the folder are allowed.')
         if len(segment) > MAX_NAME_LENGTH or len(segment.encode('utf-8', 'surrogatepass')) > MAX_NAME_LENGTH:
             fail('invalid-path', 'A name in the path is too long.')
-        if is_excluded_name(segment):
+        if is_internal_name(segment):
             fail('invalid-path', 'That folder or file is not part of the library.')
     return segments
 
@@ -301,6 +327,92 @@ def _read_bytes(absolute, limit=None):
         os.close(fd)
 
 
+class FolderUsage:
+    """
+    How much of the disk one folder takes, and how much room the file system it is on has left - for the line
+    under the Files menu. Everything below the folder counts, as `du` counts it: what Files does not list (.git,
+    node_modules, .trash) included, a file with several names once, links never followed.
+
+    Walking a big tree takes time, so the answer is kept: `get()` walks only the first time; later it answers
+    with what it has and, when that is older than `max_age` (and at least twenty times as old as the walk
+    took), starts ONE walk in the background for the next question. The room left (statvfs) costs nothing and
+    is always read now. Nothing here limits anything: the limit is the file system's own.
+    """
+
+    def __init__(self, root, max_age=30.0, max_entries=2000000, clock=time.monotonic):
+        self.root, self.max_age, self.max_entries, self.clock = root, max_age, max_entries, clock
+        self.lock = threading.Lock()
+        self.value = None       # { used, entries, capped }
+        self.measured = None    # the clock's reading when the walk ended
+        self.measured_at = None  # ... and the time of day (milliseconds)
+        self.took = 0.0
+        self.walking = False
+        self.walks = 0
+
+    def measure(self):
+        used = entries = 0
+        capped = False
+        seen = set()
+        todo = [self.root]
+        while todo and not capped:
+            folder = todo.pop()
+            try:
+                with os.scandir(folder) as found:
+                    for entry in found:
+                        try:
+                            st = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        entries += 1
+                        if entries > self.max_entries:
+                            capped = True
+                            break
+                        if statmod.S_ISDIR(st.st_mode):
+                            todo.append(entry.path)
+                        elif st.st_nlink > 1:
+                            if (st.st_dev, st.st_ino) in seen:
+                                continue
+                            seen.add((st.st_dev, st.st_ino))
+                        used += st.st_blocks * 512
+            except OSError:
+                continue
+        return {'used': used, 'entries': entries, 'capped': capped}
+
+    def _walk(self):
+        started = self.clock()
+        try:
+            value = self.measure()
+        except Exception:   # noqa: BLE001 - a walk that fails leaves the last answer in place
+            value = None
+        with self.lock:
+            if value is not None:
+                self.value, self.measured, self.measured_at = value, self.clock(), int(time.time() * 1000)
+                self.took = max(0.0, self.measured - started)
+                self.walks += 1
+            self.walking = False
+
+    def get(self):
+        with self.lock:
+            first = self.value is None and not self.walking
+            stale = self.value is not None and not self.walking and self.clock() - self.measured > max(self.max_age, 20 * self.took)
+            if first or stale:
+                self.walking = True
+        if first:
+            self._walk()
+        elif stale:
+            threading.Thread(target=self._walk, daemon=True).start()
+        with self.lock:
+            value = dict(self.value or {'used': None, 'entries': 0, 'capped': False})
+            value['measuredAt'] = self.measured_at
+        try:
+            vfs = os.statvfs(self.root)
+            value['total'] = vfs.f_blocks * vfs.f_frsize
+            value['free'] = vfs.f_bavail * vfs.f_frsize
+        except OSError:
+            value['total'] = value['free'] = None
+        return value
+
+
 class FsLibrary:
     """The library over one root (its REAL path)."""
 
@@ -349,11 +461,12 @@ class FsLibrary:
             fail('invalid-path', 'That is not a folder.')
         return absolute, segments, st
 
-    def _children(self, segments):
+    def _children(self, segments, include_hidden=False):
         out = []
+        left_out = is_internal_name if include_hidden else is_excluded_name
         with os.scandir(self._abs(segments)) as entries:
             for entry in entries:
-                if is_excluded_name(entry.name) or entry.is_symlink():
+                if left_out(entry.name) or entry.is_symlink():
                     continue
                 if entry.is_dir(follow_symlinks=False):
                     out.append((entry.name, True))
@@ -362,11 +475,12 @@ class FsLibrary:
         out.sort(key=lambda e: (not e[1], natural_key(e[0])))
         return out
 
-    def list(self, folder='', cursor=None):
-        """The DIRECT children of one folder, in chunks: { folder, folders, files, total, next }."""
+    def list(self, folder='', cursor=None, include_hidden=False):
+        """The DIRECT children of one folder, in chunks: { folder, folders, files, total, next }.
+        include_hidden: the names that are otherwise left out too (.git, node_modules ...) - of this folder only."""
         rel = folder if isinstance(folder, str) else ''
         segments = self.resolve_inside(rel, kind='folder')[1] if rel else []
-        entries = self._children(segments)
+        entries = self._children(segments, include_hidden=include_hidden is True)
         offset = cursor.get('offset') if isinstance(cursor, dict) else 0
         offset = offset if isinstance(offset, int) and offset >= 0 else 0
         chunk = entries[offset:offset + self.limits['listChunk']]
@@ -702,20 +816,317 @@ class FsLibrary:
         return {'path': to_rel, 'from': rel}
 
     def remove(self, rel):
-        """A file or a folder (with what is in it) into the root's own .trash/. Never the root, never an unlink."""
+        """A file or a folder (with what is in it) into the root's own .trash/. Never the root, never an unlink.
+        Where it was, when, and how much it holds are noted beside it (.trash/.info): the Trash view's row."""
         absolute, segments, _st, is_file = self._entry(rel)
         if absolute == self.root or not absolute.startswith(self.root + os.sep):
             fail('outside-root', 'That path leaves the library folder.')
+        trash = self._trash_dir(create=True)
+        size, files, capped = self._measure(absolute)
+        slot_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}"
+        slot = os.path.join(trash, slot_id)
+        os.mkdir(slot, 0o700)
+        os.rename(absolute, os.path.join(slot, segments[-1]))
+        self._write_trash_info(slot_id, {'name': segments[-1], 'path': '/'.join(segments), 'deletedAt': int(time.time() * 1000), 'folder': not is_file,
+                                         'size': size, 'files': files, 'capped': capped})
+        return {'path': rel, 'folder': not is_file, 'trash': slot_id}
+
+    # --- the trash: what Delete moved into .trash/, listed, put back, or deleted for good -----------------------------
+    #
+    #   .trash/<yyyymmdd-hhmmss>-<8 hex>/<name>    one deleted entry (a "slot": remove() makes one per Delete)
+    #   .trash/.info/<sha256 of the id>.json       its note: { name, path (where it was), deletedAt (ms), folder,
+    #                                              size, files, capped }
+    #
+    # An item is named by its ID - the name of the direct child of .trash that holds it, never a path: one segment,
+    # looked up by lstat in .trash itself, so no id can name anything outside the trash. Anything else found
+    # directly in .trash (moved there in a terminal, or deleted by a runner older than the notes) is an item too:
+    # its place of origin is unknown (`path` None) and Restore puts it at the top level, or where it is told.
+    # The note is a cache and a hint, never an authority: the `path` in it goes through parse_relative and
+    # resolve_inside like any path a browser sends, and a note that is missing or rubbish is measured and written
+    # again. Sizes are measured ONCE - when the entry is deleted (or first seen) - so listing the trash and its
+    # totals reads the small notes and walks nothing; the totals are kept until .trash or .info changes.
+    # Only here does this library unlink: trash_delete and trash_empty, and only below .trash.
+
+    def _trash_dir(self, create=False):
+        """The trash folder's path (None when there is none and it is not to be made); never a link, never a file."""
         trash = os.path.join(self.root, TRASH_NAME)
         st = _lstat(trash)
         if st and (statmod.S_ISLNK(st.st_mode) or not statmod.S_ISDIR(st.st_mode)):
             fail('outside-root', 'The trash folder (.trash) of this folder is not a folder.')
         if not st:
+            if not create:
+                return None
             os.mkdir(trash, 0o700)
-        slot = os.path.join(trash, f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}")
-        os.mkdir(slot, 0o700)
-        os.rename(absolute, os.path.join(slot, segments[-1]))
-        return {'path': rel, 'folder': not is_file}
+        return trash
+
+    def _trash_info_dir(self, trash, create=False):
+        """.trash/.info, or None (absent and not to be made, or not a real folder: the notes are then done without)."""
+        info = os.path.join(trash, TRASH_INFO_NAME)
+        st = _lstat(info)
+        if st and (statmod.S_ISLNK(st.st_mode) or not statmod.S_ISDIR(st.st_mode)):
+            return None
+        if not st:
+            if not create:
+                return None
+            try:
+                os.mkdir(info, 0o700)
+            except OSError:
+                return None
+        return info
+
+    @staticmethod
+    def _trash_info_name(item_id):
+        return f"{hashlib.sha256(item_id.encode('utf-8', 'surrogatepass')).hexdigest()[:40]}.json"
+
+    def _write_trash_info(self, item_id, note):
+        """Best effort: a Delete that cannot write its note is still a Delete."""
+        try:
+            trash = self._trash_dir(create=True)
+            info = self._trash_info_dir(trash, create=True)
+            if not info:
+                return
+            target = os.path.join(info, self._trash_info_name(item_id))
+            temp = f'{target}.{secrets.token_hex(4)}{TEMP_SUFFIX}'
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                os.write(fd, json.dumps(note, ensure_ascii=False).encode('utf-8', 'surrogatepass'))
+            finally:
+                os.close(fd)
+            os.rename(temp, target)
+        except (OSError, FsError, ValueError):
+            pass
+
+    def _read_trash_info(self, trash, item_id):
+        info = self._trash_info_dir(trash)
+        if not info:
+            return None
+        try:
+            fd = os.open(os.path.join(info, self._trash_info_name(item_id)), os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:
+            return None
+        try:
+            if not statmod.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            raw = os.read(fd, 64 * 1024)
+        except OSError:
+            return None
+        finally:
+            os.close(fd)
+        try:
+            note = json.loads(raw.decode('utf-8', 'surrogatepass'))
+        except ValueError:
+            return None
+        if not isinstance(note, dict) or not isinstance(note.get('size'), int) or isinstance(note.get('size'), bool) or note['size'] < 0:
+            return None
+        return note
+
+    def _drop_trash_info(self, trash, item_id):
+        info = self._trash_info_dir(trash)
+        if info:
+            try:
+                os.unlink(os.path.join(info, self._trash_info_name(item_id)))
+            except OSError:
+                pass
+
+    def _measure(self, absolute):
+        """(bytes, files, capped) of a file or of all that is below a folder: lstat only, no link followed."""
+        st = _lstat(absolute)
+        if not st:
+            return 0, 0, False
+        if not statmod.S_ISDIR(st.st_mode):
+            return st.st_size, 1, False
+        size = files = 0
+        stack = [absolute]
+        while stack:
+            try:
+                with os.scandir(stack.pop()) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                                continue
+                            size += entry.stat(follow_symlinks=False).st_size
+                        except OSError:
+                            continue
+                        files += 1
+                        if files >= self.limits['maxCount']:
+                            return size, files, True
+            except OSError:
+                continue
+        return size, files, False
+
+    @staticmethod
+    def _valid_trash_id(item_id):
+        return (isinstance(item_id, str) and 0 < len(item_id) <= MAX_NAME_LENGTH and item_id not in ('.', '..', TRASH_INFO_NAME)
+                and not any(c in item_id for c in '/\\\0'))
+
+    def _trash_item(self, trash, item_id):
+        """One item of the trash by its id, or None: { id, holder (the direct child of .trash), absolute (the entry itself), ... }."""
+        if not self._valid_trash_id(item_id):
+            return None
+        holder = os.path.join(trash, item_id)
+        st = _lstat(holder)
+        if not st:
+            return None
+        absolute = holder
+        entry_st = st
+        if TRASH_SLOT.match(item_id) and statmod.S_ISDIR(st.st_mode):
+            try:
+                inner = os.listdir(holder)
+            except OSError:
+                return None
+            if len(inner) != 1:
+                if not inner:
+                    return None            # (a slot left empty: nothing to show; Empty Trash clears it)
+            else:
+                absolute = os.path.join(holder, inner[0])
+                entry_st = _lstat(absolute)
+                if not entry_st:
+                    return None
+        name = os.path.basename(absolute)
+        note = self._read_trash_info(trash, item_id)
+        link = statmod.S_ISLNK(entry_st.st_mode)
+        folder = statmod.S_ISDIR(entry_st.st_mode) and not link
+        if note is None:
+            size, files, capped = (0, 1, False) if link else self._measure(absolute)
+            deleted_at = None
+            if TRASH_SLOT.match(item_id):
+                try:
+                    deleted_at = int(time.mktime(time.strptime(item_id[:15], '%Y%m%d-%H%M%S')) * 1000)
+                except (ValueError, OverflowError):
+                    deleted_at = None
+            if deleted_at is None:
+                deleted_at = round(st.st_mtime * 1000)
+            note = {'name': name, 'path': None, 'deletedAt': deleted_at, 'folder': folder, 'size': size, 'files': files, 'capped': capped}
+            self._write_trash_info(item_id, note)
+        origin = note.get('path') if isinstance(note.get('path'), str) and note.get('path') else None
+        deleted_at = note.get('deletedAt')
+        return {'id': item_id, 'name': name, 'path': origin, 'deletedAt': deleted_at if isinstance(deleted_at, int) and not isinstance(deleted_at, bool) else round(st.st_mtime * 1000),
+                'folder': folder, 'size': note['size'], 'files': note.get('files') if isinstance(note.get('files'), int) else 0, 'capped': note.get('capped') is True,
+                'holder': holder, 'absolute': absolute, 'link': link}
+
+    def _trash_items(self):
+        trash = self._trash_dir()
+        if not trash:
+            return None, []
+        items = []
+        try:
+            names = os.listdir(trash)
+        except OSError:
+            return trash, []
+        for name in names:
+            item = self._trash_item(trash, name)
+            if item:
+                items.append(item)
+        items.sort(key=lambda item: (-item['deletedAt'], natural_key(item['name'])))
+        return trash, items
+
+    def _trash_key(self):
+        trash = os.path.join(self.root, TRASH_NAME)
+        st = _lstat(trash)
+        info = _lstat(os.path.join(trash, TRASH_INFO_NAME)) if st else None
+        return (st.st_mtime_ns, st.st_ino, info.st_mtime_ns if info else 0) if st else None
+
+    def trash_totals(self):
+        """{ count, size, capped }: how much is in the trash - kept until the trash changes (two lstat calls when it has not)."""
+        key = self._trash_key()
+        cached = getattr(self, '_trash_cache', None)
+        if cached and cached[0] == key:
+            return dict(cached[1])
+        _trash, items = self._trash_items()
+        totals = {'count': len(items), 'size': sum(item['size'] for item in items), 'capped': any(item['capped'] for item in items)}
+        # (first seeing an item without a note writes one: the key is taken after)
+        self._trash_cache = (self._trash_key(), totals)
+        return dict(totals)
+
+    def trash_list(self):
+        """{ items: [{ id, name, path, deletedAt, folder, size, files, capped }], count, size, capped } - newest first."""
+        _trash, items = self._trash_items()
+        public = [{k: item[k] for k in ('id', 'name', 'path', 'deletedAt', 'folder', 'size', 'files', 'capped')} for item in items]
+        return {'items': public, 'count': len(public), 'size': sum(i['size'] for i in public), 'capped': any(i['capped'] for i in public)}
+
+    def trash_restore(self, item_id, to=None, keep_both=False):
+        """Put one item back: where it was (its note), or into the folder `to` ('' = the top level), or - its place
+        unknown and none given - at the top level. Folders that are gone are made again. When something is there
+        now: 'exists' (the caller asks), unless keep_both - then the item comes back under a free name ("a 2.md")."""
+        trash = self._trash_dir()
+        item = self._trash_item(trash, item_id) if trash else None
+        if not item:
+            fail('not-found', 'That item is not in the trash any more.')
+        if item['link'] or not (item['folder'] or statmod.S_ISREG(os.lstat(item['absolute']).st_mode)):
+            fail('outside-root', 'Symbolic links are not part of the library.')
+        name = item['name']
+        if isinstance(to, str):
+            target_rel = f'{to}/{name}' if to else name
+        else:
+            target_rel = item['path'] or name
+        segments = parse_relative(target_rel)
+        if not segments or len(segments) > self.limits['maxDepth']:
+            fail('invalid-path', 'That is not a place in the library folder.')
+        if segments[-1] != name:
+            fail('invalid-path', 'That is not where this item was.')
+        self._ensure_folders(segments[:-1])
+        parent_absolute, parent_segments, _p = self.resolve_inside('/'.join(segments[:-1]), kind='folder', allow_root=True)
+        final = name
+        if _lstat(os.path.join(parent_absolute, name)) is not None:
+            if keep_both is not True:
+                fail('exists', f'"{name}" already exists there.')
+            final = self._free_name(parent_absolute, name)
+        to_rel = '/'.join(parent_segments + [final])
+        to_absolute, _s, st = self.resolve_inside(to_rel, kind='folder' if item['folder'] else 'anyfile', must_exist=False)
+        if st:
+            fail('exists', f'"{final}" already exists there.')
+        os.rename(item['absolute'], to_absolute)
+        if item['holder'] != item['absolute']:
+            try:
+                os.rmdir(item['holder'])
+            except OSError:
+                pass
+        self._drop_trash_info(trash, item['id'])
+        return {'id': item['id'], 'path': to_rel, 'folder': item['folder'], 'renamed': final != name}
+
+    def _destroy(self, trash, holder):
+        """Delete one direct child of .trash for good. Nothing is followed: a link is unlinked, a folder removed with what is in it."""
+        if os.path.dirname(holder) != trash or os.path.realpath(trash) != os.path.join(self.root, TRASH_NAME):
+            fail('outside-root', 'That path leaves the trash.')
+        st = os.lstat(holder)
+        if statmod.S_ISDIR(st.st_mode) and not statmod.S_ISLNK(st.st_mode):
+            shutil.rmtree(holder)
+        else:
+            os.unlink(holder)
+
+    def trash_delete(self, ids):
+        """Delete the named items for good: { deleted, size, failed: [{ id, code, message }] }."""
+        trash = self._trash_dir()
+        deleted = size = 0
+        failed = []
+        for item_id in (ids if isinstance(ids, list) else [])[:10000]:
+            item = self._trash_item(trash, item_id) if trash else None
+            if not item:
+                failed.append({'id': item_id if isinstance(item_id, str) else '', 'code': 'not-found', 'message': 'That item is not in the trash any more.'})
+                continue
+            try:
+                self._destroy(trash, item['holder'])
+            except (OSError, FsError) as error:
+                failed.append({'id': item['id'], 'code': getattr(error, 'code', 'io'), 'message': str(error)})
+                continue
+            self._drop_trash_info(trash, item['id'])
+            deleted += 1
+            size += item['size']
+        return {'deleted': deleted, 'size': size, 'failed': failed}
+
+    def trash_empty(self):
+        """Delete all that is in the trash for good (the notes too): { deleted, size }."""
+        trash, items = self._trash_items()
+        if not trash:
+            return {'deleted': 0, 'size': 0}
+        failed = 0
+        for name in os.listdir(trash):
+            try:
+                self._destroy(trash, os.path.join(trash, name))
+            except (OSError, FsError):
+                failed += 1
+        return {'deleted': len(items), 'size': sum(item['size'] for item in items), 'failed': failed}
 
     def read_all(self):
         """Every TEXT file with its text, for Find in Files: { documents, skipped, truncated }."""

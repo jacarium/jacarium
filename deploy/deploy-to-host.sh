@@ -40,8 +40,13 @@
 #                              with its own certificate): the console is then published
 #                              on the target's loopback only (127.0.0.1:<console-port>),
 #                              the proxy is the only way in and its URL is what
-#                              clients use. --no-public-url returns to publishing on
-#                              the LAN address
+#                              clients use. The console is told the URL
+#                              (JACARIUM_PUBLIC_URL), so live connections (Run output,
+#                              terminals, SSH sessions) are accepted from it even when
+#                              the proxy replaces the Host header; a name the proxy
+#                              serves besides it goes in --san. Single sign-on builds
+#                              its redirect URI from the same URL. --no-public-url
+#                              returns to publishing on the LAN address
 #   --proxy-ca-from <container> the reverse proxy on the target runs in this container
 #                              (e.g. caddy): its CA root certificate is read out of it
 #                              (`<engine> exec <container> cat <path>`, read-only, the
@@ -78,6 +83,11 @@
 #                              DOCKER it is the target's root, held by four capabilities
 #                              - the deploy says so. Read docs/SELF_HOSTING.md, "Files
 #                              and running code", first.
+#                              The users' files are a volume on the target's system
+#                              disk unless `jacarium-server files storage` (run ON the
+#                              target: it needs a terminal and sudo there) gave them a
+#                              disk, a partition or a fixed-size image of their own;
+#                              every later deploy keeps that, and `status` shows it.
 #   --files-run-network on|off the network of the users' programs (default on: pip, git
 #                              and curl work - and your LAN is reachable; off: none)
 #   --runner-uid-base <n>      rootful Docker only: the first host uid given to the
@@ -135,7 +145,7 @@ log_success() { echo -e "${GREEN}[OK]${NC} $1"; }
 log_warning() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_error()   { echo -e "${RED}[ERROR]${NC} $1"; }
 
-usage() { sed -n '2,99p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,104p' "$0" | sed 's/^# \{0,1\}//'; }
 
 TARGET="${1:-}"
 [ -n "$TARGET" ] || { usage; exit 1; }
@@ -428,6 +438,8 @@ fi
 PUBLIC_ORIGIN=""
 if [ -n "$PUBLIC_URL" ]; then
     case "$PUBLIC_URL" in https://*|http://*) ;; *) log_error "--public-url must start with https:// (or http://)"; exit 1 ;; esac
+    # (it goes into the container's definition as JACARIUM_PUBLIC_URL: a plain URL, nothing a shell or a unit file reads as more)
+    if [ -n "$PUBLIC_URL_OPT" ]; then case "$PUBLIC_URL" in *[!A-Za-z0-9.:/_~\[\]-]*) log_error "--public-url takes a plain URL (letters, digits and . : / [ ] _ ~ - only), e.g. https://jacarium.example.com"; exit 1 ;; esac; fi
     PUBLIC_ORIGIN="$(printf '%s' "$PUBLIC_URL" | sed -E 's#^(https?://[^/]+).*#\1#')"
     PUBLIC_HOST="$(printf '%s' "$PUBLIC_ORIGIN" | sed -E 's#^https?://##; s#:[0-9]+$##')"
 fi

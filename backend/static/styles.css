@@ -255,6 +255,15 @@
 #diagnostics-content .ui-table-wrap::-webkit-scrollbar-track, #diagnostics-content .ui-code-view::-webkit-scrollbar-track, #diagnostics-content .ui-xrow-body pre::-webkit-scrollbar-track { background: var(--os-card-secondary); }
 #diagnostics-content .ui-table-wrap::-webkit-scrollbar-thumb, #diagnostics-content .ui-code-view::-webkit-scrollbar-thumb, #diagnostics-content .ui-xrow-body pre::-webkit-scrollbar-thumb { background: var(--os-text-secondary); border: 2px solid var(--os-card-secondary); border-radius: 999px; }
 #diagnostics-content .ui-table-wrap::-webkit-scrollbar-thumb:hover, #diagnostics-content .ui-code-view::-webkit-scrollbar-thumb:hover, #diagnostics-content .ui-xrow-body pre::-webkit-scrollbar-thumb:hover { background: var(--os-text-primary); }
+/* Chromium and WebKit: the standard scrollbar-width / scrollbar-color properties, once set (here, and by the app's
+   own "* { scrollbar-width: thin }"), switch the ::-webkit-scrollbar rules above off and leave the system's
+   scrollbar - on macOS the overlay kind, which paints only while the box scrolls, so a wide table showed no
+   scrollbar at all. Where the pseudo-elements exist the standard properties go back to auto and the rules above
+   draw the bar: classic, in its own 9 px gutter, always there. Firefox has no pseudo-elements and keeps the thin
+   themed bar of the first rule. */
+@supports selector(::-webkit-scrollbar) {
+  #diagnostics-content .ui-table-wrap, #diagnostics-content .ui-code-view, #diagnostics-content .ui-xrow-body pre { scrollbar-width: auto; scrollbar-color: auto; }
+}
 #diagnostics-content .ui-table-wrap + .ui-pagebar, #diagnostics-content .ui-table-wrap + .ui-pager { margin-top: 8px; }
 #diagnostics-content table { width: 100%; max-width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: auto; }
 #diagnostics-content table.ui-table { table-layout: auto; }   /* the marked tables (the migrated templates); the generic rules above style every table the same */
@@ -306,7 +315,13 @@
 #diagnostics-content .ui-table-wrap.ui-wide > table.ui-fit { width: max-content; min-width: 100%; table-layout: fixed; }
 #diagnostics-content table.ui-fit.ui-wide th:first-child, #diagnostics-content table.ui-fit.ui-wide td:first-child { position: sticky; left: 0; z-index: 1; background: var(--os-card); box-shadow: 1px 0 0 var(--os-border); }
 #diagnostics-content table.ui-fit.ui-wide th:first-child { background: var(--os-card-secondary); }
-#diagnostics-content .ui-table-note { font-size: 12px; color: var(--os-text-secondary); margin-top: 4px; }
+#diagnostics-content .ui-table-note, #diagnostics-content .ui-table-empty-note { font-size: 12px; color: var(--os-text-secondary); margin-top: 4px; }
+/* <table data-hide-empty>: a column without a value in any row is out of the table (the row layout and the stacked
+   one); the line under the table (.ui-table-empty-note) counts and names them and brings them back */
+#diagnostics-content table.ui-table .ui-col-empty, #diagnostics-content table.ui-table.ui-fit td.ui-col-empty { display: none; }
+/* a cell's one-line summary of a longer value (the whole value in its title and in the row's details) */
+#diagnostics-content table td .ui-cell-sum { white-space: nowrap; }
+#diagnostics-content table td .ui-cell-sum[title] { cursor: help; }
 #diagnostics-content .ui-xrow-btn.ui-xrow-inline { margin-right: 6px; vertical-align: -3px; }
 @media (max-width: 640px) {
   /* every table stacks: each row a block, each cell a line with its header's text in front (data-label, filled by the script) */

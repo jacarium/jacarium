@@ -259,7 +259,14 @@ try {
   r = deploy(['--public-url', `https://pi.console:${CONSOLE_PORT}`, '--proxy-ca-from', CONSOLE, '--proxy-ca-path', '/data/certs/cert.pem']);
   check('a run with --proxy-ca-from reads the root out of the container and says so', r.status === 0 && /reverse proxy CA root: .* from container/.test(r.out), r.out.split('\n').filter((l) => /CA root|ERROR/.test(l)).join(' / '));
   check('...the root is in the data dir and served at /api/tls/root.crt', sha(`${stateDir}/console-data/tls/root.crt`) === sha(`${stateDir}/console-data/certs/cert.pem`) && curl('/api/tls/root.crt').includes('BEGIN CERTIFICATE') && /PROXY_CA_FROM=jacarium-/.test(remote(`cat ~/.config/jacarium/deploy-to-host.${INSTANCE}.conf`)));
+  const consoleEnv = () => remote(`podman inspect --format '{{range .Config.Env}}{{println .}}{{end}}' ${CONSOLE}`).split('\n');
+  check('...and the console was told its public URL (JACARIUM_PUBLIC_URL): live connections are accepted from it whatever Host the proxy sends', consoleEnv().includes(`JACARIUM_PUBLIC_URL=https://pi.console:${CONSOLE_PORT}`) && consoleEnv().includes('JACARIUM_BEHIND_PROXY=1'), consoleEnv().filter((l) => /^JACARIUM_/.test(l)).join(' '));
+  r = deploy([]);
+  check('...a re-run with no option keeps it (from the stored PUBLIC_URL)', r.status === 0 && consoleEnv().includes(`JACARIUM_PUBLIC_URL=https://pi.console:${CONSOLE_PORT}`), r.out.split('\n').filter((l) => /ERROR/.test(l)).join(' / '));
+  r = deploy(['--public-url', 'https://pi.console/$(id)']);
+  check('...a --public-url that is more than a plain URL is refused before anything is sent', r.status !== 0 && /--public-url takes a plain URL/.test(r.out), r.out.slice(-300));
   r = deploy(['--no-public-url', '--no-proxy-ca']);
+  check('...--no-public-url takes the variable away again', r.status === 0 && !consoleEnv().some((l) => /^JACARIUM_(PUBLIC_URL|BEHIND_PROXY)=/.test(l)), consoleEnv().filter((l) => /^JACARIUM_/.test(l)).join(' '));
   check('...--no-public-url --no-proxy-ca returns to the LAN address and stops refreshing it', r.status === 0 && !/PROXY_CA_FROM=jacarium/.test(remote(`cat ~/.config/jacarium/deploy-to-host.${INSTANCE}.conf`)), r.out.split('\n').filter((l) => /ERROR/.test(l)).join(' / '));
   remote(`rm -f ${stateDir}/console-data/tls/root.crt`);
 

@@ -25,6 +25,11 @@
 #                  the ones that are set are handed to the container by name
 #                  (never on its command line). Or put them in DATA_DIR/sso.env,
 #                  which the container reads at every start.
+#                  JACARIUM_PUBLIC_URL is also the address a reverse proxy in
+#                  front serves the console at (https://jacarium.example.com):
+#                  set it - or put the name in TLS_SAN - when that proxy does
+#                  not pass the browser's Host on, or the Run panel, terminals
+#                  and SSH sessions get no live connection.
 #   IMAGE_NAME     (default jacarium:latest)
 #   CONTAINER_NAME (default jacarium)
 #

@@ -4,16 +4,19 @@ Running Jacarium in a browser from a container on your own server, such as a
 Raspberry Pi (the home server): with the `jacarium-server` command, by hand,
 or deployed from another machine.
 
+Already running a version before 4.8.0? What to do, and what changes:
+[Updating from a version before 4.8.0](#updating-from-a-version-before-480).
+
 ## Quick start: `jacarium-server`
 
-From 4.7.0 a server is set up and looked after with one command, run on the
+From 4.8.0 a server is set up and looked after with one command, run on the
 server itself (Linux; rootless podman - preferred - or Docker). Three steps:
 
 **1. Get the command and check it.** It is one file of every release, listed
 in the release's signed `SHA256SUMS.txt`. Nothing is piped into a shell:
 
 ```bash
-V=4.7.0
+V=4.8.0
 curl -fsSLO https://github.com/jacarium/jacarium/releases/download/v$V/jacarium-server
 curl -fsSLO https://github.com/jacarium/jacarium/releases/download/v$V/SHA256SUMS.txt
 sha256sum --check --ignore-missing SHA256SUMS.txt      # must say:  jacarium-server: OK
@@ -36,7 +39,9 @@ port, and whether to turn on [Files and running code](#files-and-running-code)
 signature when `cosign` is installed (and says so when it is not), starts it
 so that it survives a reboot, and prints the address and the one-time setup
 code. Without questions: `jacarium-server install --yes --address 192.168.1.20
---name jacarium.lan --port 8443 --files off`.
+--name jacarium.lan --port 8443 --files off`. Behind a reverse proxy of your
+own, on the same machine: add `--public-url https://jacarium.example.com`
+(or later: `jacarium-server config --public-url ...`).
 
 **3. Open the address**, enter the setup code, and create the administrator
 account.
@@ -52,18 +57,23 @@ can become the other (see "Already running Jacarium? Adopt it").
 | `jacarium-server status` | what runs, where, the release and whether its signature was verified |
 | `jacarium-server logs [runner]` | follow the log |
 | `jacarium-server update [--version X]` | pull, verify, back up, swap, health-check; back to the previous version by itself when the new one does not start |
+| `jacarium-server config` | the address, the port and the public URL of this installation |
+| `jacarium-server config --public-url <url>` \| `--no-public-url` | Jacarium sits behind a reverse proxy of yours at that address (`https://jacarium.example.com`): it is told so (`JACARIUM_PUBLIC_URL`), which is what lets the Run panel, terminals and SSH sessions connect through the proxy, and it listens on `127.0.0.1:<port>` only - the proxy, on the same machine, is the way in. `install`, `update` and `adopt` take the same two options. See [When the live connection is blocked](#when-the-live-connection-is-blocked) |
 | `jacarium-server rollback` | back to the version before the last update (the data is not rolled back: `restore` does that) |
 | `jacarium-server backup [--to dir]` | the data and the users' files in one file (default `~/jacarium-backups`); the app is stopped for the moment it takes |
 | `jacarium-server restore <file>` | put a backup back; what is there is set aside as another backup first |
 | `jacarium-server files on\|off` | [Files and running code](#files-and-running-code); `--network off` runs the runner without a network |
 | `jacarium-server files import --user <name> <dir> [--to folder] [--force]` | copy a directory into one user's Files: unpacked in the runner as that user, no symbolic links, a size limit (`--max-size <MB>`, default 2048), nothing overwritten without `--force` |
 | `jacarium-server files export --user <name> <dir> [--from folder] [--force] [--include-secrets]` | the reverse: copy one user's Files (or one folder of them) into a directory of this machine, as ordinary files of the account that runs the command (no `podman unshare`, no sudo). The app and the runner keep running. The folders and the modification times are kept, `.git` comes along; left out, and named in the output: `.ssh`, `.git-credentials`, `.home`, `.netrc` and `.gnupg` (unless `--include-secrets`), every link that points outside the user's Files, at a folder or at nothing (a link to a file inside is exported as a copy of that file), and whatever is neither a file nor a folder. Nothing in `<dir>` is overwritten without `--force`; a missing `<dir>` is made. Only the Files: documents are exported from the app itself |
+| `jacarium-server files storage` | where the users' files live, on which file system, its size and free space - and a warning when that is the disk of the system and the app's data |
+| `jacarium-server files storage --path <dir> [--migrate]` | keep the users' files on a disk or partition of their own that is mounted at `<dir>` (ext4, xfs, btrfs), so Files can never fill the system disk: [A disk of their own for Files](#a-disk-of-their-own-for-files) |
+| `jacarium-server files storage --size <n>G [--image file] [--migrate]` | the same without a spare disk: a fixed-size ext4 image, mounted at every boot (needs sudo); a bigger `--size` later grows it, a smaller one is refused. `--migrate` copies the present files there with their owners, verifies the copy and keeps the old volume; without it, files that exist are never moved |
 | `jacarium-server users list` | accounts, roles, state |
 | `jacarium-server users reset-password <name> [--make-admin] [--revoke-devices]` | a one-time temporary password |
 | `jacarium-server users disable\|enable <name>`, `users delete <name> [--yes]` | as Settings > Users: the same rules (never the last administrator), the same audit trail; a deleted user's Files folder is kept as `.deleted-<id>-<time>` |
-| `jacarium-server doctor` | checks the engine, lingering, the port, the certificate, the runner, uid collisions, SELinux, rootful Docker - and says how to fix what is wrong |
+| `jacarium-server doctor` | checks the engine, lingering, the port, the certificate, the runner, where the users' files live (missing, nearly full, on the system disk), uid collisions, SELinux, rootful Docker - and says how to fix what is wrong |
 | `jacarium-server adopt` | take over a Jacarium that already runs here (below) |
-| `jacarium-server uninstall [--purge]` | remove it; the data and the users' files stay unless `--purge` |
+| `jacarium-server uninstall [--purge]` | remove it; the data and the users' files stay unless `--purge` (a Files storage of its own - `files storage` - is never removed, with or without it) |
 
 Every command takes `--instance <name>` for a second, separate installation
 on the same machine (its own port, data and files). `users disable`,
@@ -137,6 +147,237 @@ builds the image for the host's architecture, puts it there as
 `~/jacarium-<tag>-<arch>.tar.gz` with the command, and prints the install
 line; plain `deploy-to-host.sh` (below) still builds, sends and installs in
 one go, and what it installs is managed by `jacarium-server` on the host too.
+
+## Updating from a version before 4.8.0
+
+For a server that runs 4.6.x or older (4.7.0 was not released: update
+straight to 4.8.0; the same steps apply to any earlier version). Which version runs:
+Settings > About, or `curl -sk https://localhost:8443/api/version` on the
+server.
+
+Nothing has to be changed for 4.8.0. The data on `/data` is used as it is
+(no migration runs; the accounts and their sessions stay, so people stay
+signed in), the certificate is kept, and the port, the volume, the
+container's user and every environment variable mean what they meant - the
+command or unit that started the old version starts the new one. Everything
+new is off until you turn it on, and `jacarium-server`, new in this release,
+is optional.
+
+| I installed with ... | do this |
+|---|---|
+| `podman run` or `docker run` by hand (the website's quick start; "Quick start with the published image" below) | [by hand, as before](#by-hand-as-before) - or [hand it to `jacarium-server`](#or-hand-it-to-jacarium-server) once, and `jacarium-server update` from then on |
+| `deploy/deploy-to-host.sh` from a checkout | update the checkout and [run the script again](#installed-from-a-checkout-a-unit-or-a-compose-file) |
+| `deploy/deploy-podman.sh` on the machine itself | the same: update the checkout, run it again |
+| a Quadlet unit, a pod file (`podman kube play`) or a compose file of your own | put the new image into that file and restart it ([below](#installed-from-a-checkout-a-unit-or-a-compose-file)) |
+| any of these, behind a reverse proxy of your own (Caddy, nginx) | update as its row says, then check [the live connection](#behind-a-reverse-proxy-of-your-own) |
+| the two containers of 3.0.x or 3.1 (`jacarium` and `jacarium-central`) | `deploy/deploy-to-host.sh` moves them into one: "Upgrading a 3.0.x or 3.1 target" under [Deploying to another machine](#deploying-to-another-machine-eg-raspberry-pi) |
+| the desktop app | it updates as always. A desktop linked to a home server works with that server before and after the server's update, in either order |
+
+### First, every time: a backup
+
+Everything the server keeps is on `/data`. Copy it while the container is
+stopped, before any of the ways below. With the quick start's rootless
+podman the files belong to the container's user, so the copy is made in
+podman's user namespace (`podman unshare`; no sudo):
+
+```bash
+podman stop jacarium
+podman unshare tar -C ~/.config/jacarium/server -czpf ~/jacarium-before-4.8.tar.gz data
+podman start jacarium
+```
+
+With Docker and the named volume:
+
+```bash
+docker stop jacarium
+docker run --rm -v jacarium-data:/data:ro -v "$PWD":/backup alpine tar -C / -czpf /backup/jacarium-before-4.8.tar.gz data
+docker start jacarium
+```
+
+The file holds every account's data, the settings with their API keys and
+the server's keys, unencrypted: keep it private, and keep a copy on another
+machine. (`jacarium-server adopt` and `update` make a backup of their own
+first, in `~/jacarium-backups`; this one is yours either way.)
+
+### By hand, as before
+
+Pull the release, remove the container, start it again with the flags it
+was started with - the address, `TLS_SAN`, the port and the data path of
+your own command, not of this example. Podman remembers them: `podman
+inspect jacarium --format '{{.Config.CreateCommand}}'`.
+
+```bash
+podman pull quay.io/zerodayz/jacarium:4.8.0
+podman stop jacarium && podman rm jacarium
+podman run -d --name jacarium --hostname jacarium --restart unless-stopped \
+  -p 192.168.1.20:8443:8443 -e TLS_SAN="IP:192.168.1.20" \
+  -v ~/.config/jacarium/server/data:/data:Z,U \
+  quay.io/zerodayz/jacarium:4.8.0
+```
+
+On this machine only it is `-p 127.0.0.1:8443:8443` and no `TLS_SAN`; with
+Docker it is `docker` for `podman` and `-v jacarium-data:/data` for the `-v`
+line. `:latest` in place of `:4.8.0` works as it always did; a version tag
+says which release runs, and is what "Going back" below needs. Keep
+`--hostname`: it names the server in each browser's sync identity. Then
+reload the page: nobody has to sign in again, and no setup code is asked
+for.
+
+### Or hand it to `jacarium-server`
+
+Once, on the server. Get the command and check it against the release's
+checksums (nothing is piped into a shell):
+
+```bash
+V=4.8.0
+curl -fsSLO https://github.com/jacarium/jacarium/releases/download/v$V/jacarium-server
+curl -fsSLO https://github.com/jacarium/jacarium/releases/download/v$V/SHA256SUMS.txt
+sha256sum --check --ignore-missing SHA256SUMS.txt      # must say:  jacarium-server: OK
+mkdir -p ~/.local/bin && install -m 755 jacarium-server ~/.local/bin/
+```
+
+Then let it look at the machine, take the container over, and update it:
+
+```bash
+jacarium-server doctor           # what is here and what can be done with it; changes nothing
+jacarium-server adopt            # takes the container over as it is: same version, data, address, certificate
+jacarium-server update           # to 4.8.0: pull, verify, back up, swap, health-check
+jacarium-server adopt --finish   # when you are content: removes the old container that adopt kept
+```
+
+`adopt` reads what your container was started with, makes a backup, and
+starts it again with the same arguments on the same data; when that does not
+come up healthy, your container is put back and nothing was deleted
+([Already running Jacarium? Adopt it](#already-running-jacarium-adopt-it)
+has the details, and what it does not take over). When the container has
+another name than `jacarium`, or there are several: `jacarium-server adopt
+--container <name>`, and the command says which `--instance <name>` its
+other commands then take. `update` goes back to the version before by itself
+when the new one does not start.
+
+From then on an update is `jacarium-server update`. It installs the release
+the command itself belongs to, so for a later release either get that
+release's `jacarium-server` the same way (the lines above with the new `V`)
+or name the version: `jacarium-server update --version X.Y.Z`.
+
+### Installed from a checkout, a unit or a compose file
+
+**`deploy/deploy-to-host.sh`.** Make the backup on the target, update the
+checkout to the release, and run the command you deployed with:
+
+```bash
+deploy/deploy-to-host.sh pi@192.168.0.50 stop
+ssh pi@192.168.0.50 'podman unshare tar -C ~/.config/jacarium/server -czpf ~/jacarium-before-4.8.tar.gz data'
+git pull                                    # or: git fetch --tags && git checkout v4.8.0
+deploy/deploy-to-host.sh pi@192.168.0.50    # the same target; --instance <name> when you used one
+```
+
+The address, the name, the port and the other choices are remembered on the
+target, so no option has to be repeated, and the deploy starts the container
+again. (A named instance keeps its data in
+`~/.config/jacarium/instances/<name>/console-data`; on a Docker target the
+copy needs `sudo tar` in place of `podman unshare tar`.) This run also puts
+`jacarium-server` on the target (`~/.local/bin/jacarium-server`), and what
+the script deployed is managed by it already: `jacarium-server status`,
+`backup`, `users` and `doctor` work there, and there is nothing to adopt.
+
+**`deploy/deploy-podman.sh`.** The same on the machine itself: the backup
+(`deploy/deploy-podman.sh stop`, the `tar` line, the data is `DATA_DIR`),
+update the checkout, and run `deploy/deploy-podman.sh` again with the
+settings you pass it. It rebuilds the image and starts it on the same data.
+
+**A Quadlet unit, a pod file or a compose file.** The file stays the
+definition: put the new image into it - `quay.io/zerodayz/jacarium:4.8.0`,
+or its digest ("Pinning a release" below) - and restart it the way you
+always do (`systemctl --user daemon-reload && systemctl --user restart
+jacarium.service`, `podman kube play --replace jacarium.yaml`, `docker
+compose up -d`). `jacarium-server adopt --container <name> --external`
+registers such a container without ever recreating it: `status`, `backup`,
+`restore`, `users` and `doctor` then work for it, and `update` pulls and
+verifies the image and prints the line to put into your file.
+
+### Behind a reverse proxy of your own
+
+The update itself is the row of the table your container was started by. A
+proxy setup that worked before works after it: 4.8.0 accepts every live
+connection the older versions accepted, and more.
+
+One thing to check afterwards, because Files and the Run panel (once you
+turn them on) depend on it more visibly than anything before: the live
+connection. If the Run panel says **Live connection blocked**, or a terminal
+shows nothing until the page is reloaded, either the server does not know
+the address people open (the proxy replaced the `Host` header) or the
+browser does not trust the proxy's certificate.
+[When the live connection is blocked](#when-the-live-connection-is-blocked)
+has both, with the fix for each. In short:
+
+- **Tell the server its public address.** For a container you start by
+  hand, add one of these to its `run` line and recreate it (the data and
+  the certificate stay as they are):
+
+  ```bash
+  -e JACARIUM_PUBLIC_URL=https://jacarium.example.com      # the address exactly as the browser shows it
+  -e TLS_SAN="IP:192.168.1.20,DNS:jacarium.example.com"    # or: the name among the server's own names
+  ```
+
+  For one that `jacarium-server` looks after: `jacarium-server config
+  --public-url https://jacarium.example.com`; with `deploy-to-host.sh`:
+  `--public-url https://jacarium.example.com`. Adding a name to `TLS_SAN`
+  does not change a certificate that exists (the names go into it only when
+  one is generated), and behind a proxy browsers never see that certificate
+  anyway.
+- **Safari and a proxy with a certificate authority of its own** (Caddy's
+  `tls internal`): accepting the browser's warning is not enough for
+  Safari's live connections. Trust the proxy's root certificate on each
+  computer, or use a certificate the computers already trust; the linked
+  section has the commands for each system. Until then the Run panel works
+  over a slower connection where it can.
+
+### New in 4.8.0, and off until you turn it on
+
+| | |
+|---|---|
+| `jacarium-server files on` | [Files and running code](#files-and-running-code) in the browser: every signed-in user gets a folder on the server, the Run panel and terminals, in a second container (the runner). It is not a sandbox: turn it on only for people you would give a shell on that server. `files off` removes the runner and keeps the files. Without the command: the unit and the compose file in that section |
+| `jacarium-server files storage --path <dir>` or `--size <n>G` | the users' files on [a disk of their own](#a-disk-of-their-own-for-files), so that they can never fill the disk the system and the app's data are on |
+| `--public-url https://jacarium.example.com` | for a server behind a reverse proxy of your own, as above |
+| Trash for Files on a server | what a user deletes in Files goes to Trash in the Files menu; it comes with `files on` |
+
+None of it is needed for the server to run as it did. Without `files on`
+there is no runner and no second container, and the Files page in a browser
+says that Files is turned off on this server.
+
+### Going back
+
+Going back is two things, the old image and the data from before: the
+backup. By hand - the present data is moved aside, not deleted:
+
+```bash
+podman stop jacarium && podman rm jacarium
+podman unshare mv ~/.config/jacarium/server/data ~/.config/jacarium/server/data-4.8
+podman unshare tar -C ~/.config/jacarium/server -xzpf ~/jacarium-before-4.8.tar.gz
+podman run -d --name jacarium --hostname jacarium --restart unless-stopped \
+  -p 192.168.1.20:8443:8443 -e TLS_SAN="IP:192.168.1.20" \
+  -v ~/.config/jacarium/server/data:/data:Z,U \
+  quay.io/zerodayz/jacarium:4.6.0
+```
+
+(`:4.6.0` stands for the version you ran. With Docker and the named volume,
+empty the volume and unpack into it - `docker run --rm -v jacarium-data:/data
+-v "$PWD":/backup alpine sh -c 'find /data -mindepth 1 -delete && tar -C /
+-xzpf /backup/jacarium-before-4.8.tar.gz'` - then `docker run` with the old
+tag.)
+
+With `jacarium-server`:
+
+```bash
+jacarium-server rollback        # the container from before the last update runs again
+jacarium-server restore ~/jacarium-backups/<the file the update wrote>
+```
+
+`rollback` changes the version and leaves the data; `restore` puts a
+backup's data back, and sets what is there aside as another backup first.
+What was written after the backup - documents synchronised since, new
+accounts - is not in it.
 
 ## Quick start with the published image
 
@@ -711,7 +952,7 @@ JACARIUM_OIDC_CLIENT_SECRET=<the client secret>
 
 | Setting | Default | What it does |
 |---|---|---|
-| `JACARIUM_PUBLIC_URL` | required | The address people open Jacarium at; the redirect URI is built from it |
+| `JACARIUM_PUBLIC_URL` | required | The address people open Jacarium at; the redirect URI is built from it. A console deployed with `deploy-to-host.sh --public-url` has it already, in its environment (which wins over `sso.env`); it is also the origin live connections are accepted from behind a reverse proxy |
 | `JACARIUM_OIDC_ISSUER` | required | The provider's issuer URL (https; its discovery document must name the same issuer) |
 | `JACARIUM_OIDC_CLIENT_ID`, `JACARIUM_OIDC_CLIENT_SECRET` | required | The client you registered |
 | `JACARIUM_OIDC_SCOPES` | `openid profile email` | Add your provider's groups scope here if it has one |
@@ -894,8 +1135,9 @@ folder is mode 0700 and owned by that uid - the kernel refuses, not only
 the app), the socket and the secret the app talks to the runner with, and
 anything of the app: the runner has no access to the app's data volume, its
 database, its settings and API keys, its environment or its TLS keys. All
-users share the runner's processor, memory and disk limits; there are no
-per-user quotas (see "Limits").
+users share the runner's processor and memory limits and the Files storage;
+there are no per-user quotas (see "Limits", and "A disk of their own for
+Files" for what keeps Files from filling the server's disk).
 
 **Turning it on with `deploy-to-host.sh`.** On a machine deployed with
 `deploy/deploy-to-host.sh` (podman or Docker, sign-in on) one option does all
@@ -923,7 +1165,7 @@ is left out, with a warning that says which. `--files-run-network off`
 starts the runner without a network (`on` gives it back); `status` and
 `logs` show the runner too. On a Docker target read the next part first.
 
-**git in the runner.** From 4.7.0 the image carries `git` (the `git-core`
+**git in the runner.** From 4.8.0 the image carries `git` (the `git-core`
 package: clone, commit, push, pull over https and ssh - no Perl, so no
 `git svn`, `git send-email` or `git add -p`). It is a command for the
 terminal of the Run panel; Jacarium itself has no git integration. Everyone
@@ -943,7 +1185,8 @@ git clone git@example.com:team/project.git         # asks about the host's key t
 `git config --global credential.helper store`, `~/.git-credentials` belong
 to the user's uid alone, like the rest of the folder: another user cannot
 read them. The Files panel never lists or opens `.ssh` and
-`.git-credentials` (nor a repository's `.git`); the administrator of the
+`.git-credentials`, whatever **Show hidden files** says (a repository's
+`.git` is listed only while that is on); the administrator of the
 server can read all of it, as every file on it - a key made here is a key
 kept on this server, so give it only the access the server should have.
 The first connection to a host asks in the terminal whether to trust its
@@ -1066,13 +1309,15 @@ to the account that runs podman (that account is the runner's root). Do
 not add `:U` and do not use `UserNS=keep-id` on the runner. The runner
 refuses to start, with the reason in `journalctl --user -u
 jacarium-runner`, when `/files` is not a mounted volume, is not its own,
-or cannot be written.
+or cannot be written. (`jacarium-server files storage --path` does this for
+an installation it manages, on a disk of the files' own: see "A disk of
+their own for Files".)
 
 *What is on the Files volume.*
 
 | Path                         | Contents                                                |
 |------------------------------|---------------------------------------------------------|
-| `<account id>/`              | one account's folder (mode 0700, owned by the account's uid); `.trash/` in it holds what the user deleted |
+| `<account id>/`              | one account's folder (mode 0700, owned by the account's uid); `.trash/` in it holds what the user deleted, until they restore it or delete it permanently from **Trash** in the Files menu (it counts toward the volume's use; nothing empties it by itself), with one small note per item in `.trash/.info/` |
 | `.runner/uids.json`          | which uid belongs to which account (20000 and up; never reused) |
 | `.deleted-<account id>-<time>/` | the folder of an account an administrator deleted: kept, out of everybody's reach, until you remove it |
 
@@ -1086,6 +1331,119 @@ files.tar .` or as root, and restore the same way so the owners survive.
 Per-account answers (the folder was allowed, the code blocks allowed with
 "Always", the chosen interpreters) are in the app's data,
 `users/<id>/.jacarium/server-files.json`.
+
+#### A disk of their own for Files
+
+Out of the box the users' files are in the volume `jacarium-files`, which
+lives in the engine's storage: on the system disk, next to the app's data.
+Files and terminals have no size limit of their own, so one `pip install`
+too many fills that disk, and a server whose disk is full stops saving
+documents for everybody. The remedy that holds for everything a user can do
+is the file system's own: put Files on a file system of their own, and
+its size is the limit. `jacarium-server status` and `doctor` say where the
+files live, how big and how full that is, and warn while it is the system
+disk.
+
+There are two ways, and one command for both:
+
+```bash
+jacarium-server files storage                                  # where the files live now
+jacarium-server files storage --path /mnt/jacarium-files --migrate   # a disk or partition you mounted
+jacarium-server files storage --size 20G --migrate             # no spare disk: a fixed-size image
+```
+
+- **`--path <dir>`** - recommended when there is a disk for it. `<dir>` is
+  a mount point (or a directory on one) of a disk or partition with a Linux
+  file system - ext4, xfs or btrfs; exFAT, FAT and NTFS are refused,
+  because every account's folder belongs to a uid of its own and those keep
+  no owners. A directory on the system disk, or on the file system that
+  holds the app's data, is refused too: it would limit nothing.
+- **`--size <n>G`** - for a machine without a spare disk. The command makes
+  an image file of exactly that size (`/var/lib/jacarium/jacarium-files.img`;
+  `--image <file>` puts it elsewhere), reserves all of it at once, formats
+  it as ext4 and writes a systemd mount unit that mounts it at
+  `/var/lib/jacarium/jacarium-files` now and at every boot. This needs
+  `sudo`; every step that runs as root is one named command. A file that
+  exists is never formatted. The same command with a bigger size grows the
+  image later (`--size 40G`: the runner is stopped, the image unmounted,
+  extended, checked and grown, mounted again); a smaller size is refused -
+  to shrink, set up a new storage and `--migrate` to it.
+
+Either way the files end up in a directory **below** the mount point
+(`<dir>/jacarium-files`, owned by the runner's root, mode 0711), and the
+runner is recreated with that directory at `/files` in place of the volume:
+`Volume=<dir>/jacarium-files:/files:Z` in its unit under podman, `--mount
+type=bind,...` under Docker. The choice is kept in the instance's config,
+so `update`, `files on|off` and a later `deploy-to-host.sh` keep it; the
+storage itself is set up on the server (it needs a terminal there, and
+`sudo` for an image), not through `deploy-to-host.sh`.
+
+*When the disk is not there, nothing is written anywhere else.* The
+directory the runner is given exists only on the mounted file system, and
+neither engine is allowed to make it: podman refuses a source that is
+missing, and Docker gets `--mount`, which - unlike `-v` - does not create
+it. So after a boot without the disk the runner does not start, the app
+says "runner unavailable", `status` and `doctor` say which directory is
+missing - and no file lands on the system disk in the meantime. Mount the
+disk and run `jacarium-server start`. The image's mount unit is *wanted* by
+`local-fs.target`: it is mounted before the engine starts, and a failure
+does not stop the boot.
+
+*Moving the files that exist* is never done unasked. Without `--migrate`
+the command refuses to switch while there are files in the old place. With
+it (and after a question; `--yes` answers it): the runner is stopped, which
+ends the users' programs and terminals; the files are copied by the image's
+own root with their numeric owners, modes, times and links; the copy is
+compared with the original entry by entry - path, kind, mode, owner, group,
+size and SHA-256 of every file; only when both are identical the runner is
+started on the new place, and when it does not become healthy there it is
+put back on the old one. The new place must be empty and big enough, or
+nothing is copied. **The old volume is kept**, untouched: remove it yourself
+when you are content (`docker volume rm jacarium-files`, or `podman volume
+rm`). `backup` and `restore` follow the files to wherever they live.
+
+*A Raspberry Pi with a USB SSD.* Format the disk as ext4 once - this erases
+it, so look at `lsblk -f` first and take the right device where the example
+says `/dev/sdX1` - mount it by its label with `nofail` (the Pi still boots
+when the disk is unplugged; `x-systemd.before=docker.service` makes Docker
+wait for the disk at boot, so the runner finds it - should the runner be
+down after a boot all the same, `jacarium-server start` once the disk is
+mounted), and hand the mount point to Jacarium:
+
+```bash
+lsblk -f                                             # which device is the SSD?
+sudo mkfs.ext4 -L jacarium-files /dev/sdX1           # ERASES that partition
+sudo mkdir -p /mnt/jacarium-files
+echo 'LABEL=jacarium-files /mnt/jacarium-files ext4 defaults,nofail,nodev,nosuid,noatime,x-systemd.device-timeout=30s,x-systemd.before=docker.service 0 2' | sudo tee -a /etc/fstab
+sudo systemctl daemon-reload && sudo mount /mnt/jacarium-files
+jacarium-server files storage --path /mnt/jacarium-files --migrate
+jacarium-server status                               # files: directory /mnt/jacarium-files/jacarium-files (ext4 on ...)
+```
+
+*A Raspberry Pi without a spare disk.* One command; pick a size the SD card
+or system disk can spare (the command refuses one that would leave less
+than 1 GB free):
+
+```bash
+jacarium-server files storage --size 20G --migrate
+jacarium-server status
+```
+
+*Removing it again.* `uninstall`, with or without `--purge`, never removes a
+Files storage of its own. A directory on your disk is yours to delete. For
+an image: `sudo systemctl disable --now "$(systemd-escape -p --suffix=mount
+/var/lib/jacarium/jacarium-files)"`, then remove that unit file from
+`/etc/systemd/system` and the image file.
+
+*A container that another tool manages* (compose, a unit of your own):
+`files storage` does not change it. Mount the directory at `/files` in the
+runner yourself - `Volume=/mnt/jacarium-files/jacarium-files:/files:Z` in
+the unit, a bind mount with `create_host_path: false` in the compose file -
+and make it with the owner of the runner's root.
+
+*What this is not.* It is one limit for all users together, not a quota per
+user. SELinux: podman labels the directory itself (`:Z`); Docker on an
+SELinux host needs the label set by hand (`chcon -Rt container_file_t`).
 
 *The questions users are asked* are the desktop app's: once per account
 before anything in their folder runs or a terminal opens; the first run of
@@ -1116,13 +1474,24 @@ minutes per program, capped output (`JACARIUM_RUN_MAX_RUNS`,
 `JACARIUM_RUN_MAX_TERMINALS`, `JACARIUM_RUN_MAX_PROCESSES`,
 `JACARIUM_RUN_TIMEOUT` in the runner's unit); files up to 16 MB in the
 editor. For everybody together: the unit's `--pids-limit`, `--memory` and
-`--cpus`. Disk: no quota - put the Files folder on a filesystem of its own
-if one user must not be able to fill the disk for all.
+`--cpus`. Disk: by default the users' files are a volume on the system
+disk, with nothing between a user's `git clone` and a full disk - the disk
+the app's database is on. `jacarium-server files storage` gives Files a
+file system of their own (a disk, a partition, or a fixed-size image):
+then the limit is that file system's size, it holds for everything -
+terminals and programs that are already running included - and a full
+Files storage leaves the app and the system alone. See "A disk of their own
+for Files" below. That limit is for all users together: there is no quota
+per user, and one user can still use up the room of the others. The Files
+menu (the ☰ of the Files section) shows everyone how much their own folder
+takes and how much room the storage has left.
 
 *The runner's indicator.* The Run panel shows each user their own session
-in the runner - Running, Stopped or Unavailable - with Start, Stop and
-Restart. Stop ends every program and terminal of that user and nobody
-else's. Administrators see the runner's version, uptime and number
+in the runner - Running, Stopped or Unavailable. A click on the state
+opens its menu: Terminate and Restart while it is Running, Start while it
+is Stopped. Terminate ends every program and terminal of that user and
+nobody else's; Restart does the same and starts a fresh session. Both
+ask first when something of theirs runs. Administrators see the runner's version, uptime and number
 of sessions in Settings > Interpreters, read-only. Restarting the runner
 itself is done on the server: `systemctl --user restart jacarium-runner`.
 
@@ -1294,6 +1663,100 @@ import `cert.pem` as trusted. To use your own certificate, place `cert.pem`
 and `key.pem` in that directory before starting (or set `TLS_CERT_FILE` /
 `TLS_KEY_FILE` to mounted files).
 
+### When the live connection is blocked
+
+The Run panel's output, its terminals and the interactive SSH sessions
+arrive over a live connection (Socket.IO: a WebSocket and, when that one
+cannot be opened, long-polling over ordinary requests). When neither can be
+made the Run panel says **Live connection blocked**: programs and terminals
+still start on the server, but nothing they print reaches the page. Two
+things cause it on a self-hosted server.
+
+**The browser does not trust the certificate.** Accepting a browser's
+warning for the page is not the same as trusting the certificate: Safari
+does not apply that exception to WebSockets (its console says "WebSocket
+connection ... failed: The certificate for this server is invalid"). The
+page falls back to long-polling where it can, but the fix is to trust the
+certificate's authority on each computer that uses the server - or to give
+the server a certificate from an authority the computers already trust.
+
+Which certificate: the console's own `cert.pem` (`<DATA_DIR>/certs/`) when
+browsers reach the console directly; behind a reverse proxy, the proxy's
+root. For Caddy with `tls internal` that is
+`/data/caddy/pki/authorities/local/root.crt` in the proxy's container
+(`docker exec caddy cat /data/caddy/pki/authorities/local/root.crt >
+root.crt`), and a console deployed with `--proxy-ca-from` serves the same
+file at `https://<name>/api/tls/root.crt`. Compare its fingerprint with the
+server's before trusting it (`openssl x509 -in root.crt -noout -fingerprint
+-sha256` on both sides), then:
+
+- **macOS**: `sudo security add-trusted-cert -d -r trustRoot -k
+  /Library/Keychains/System.keychain root.crt` (or open the file in
+  Keychain Access, then Get Info > Trust > Always Trust). Restart the
+  browser.
+- **Windows** (an administrator's terminal): `certutil -addstore -f Root
+  root.crt`. Firefox uses it when `security.enterprise_roots.enabled` is on.
+- **Linux**: Debian / Ubuntu `sudo cp root.crt
+  /usr/local/share/ca-certificates/console-root.crt && sudo
+  update-ca-certificates`; Fedora / RHEL `sudo cp root.crt
+  /etc/pki/ca-trust/source/anchors/ && sudo update-ca-trust`. Chrome and
+  Firefox keep stores of their own: import it under Settings >
+  Certificates > Authorities there.
+- **iOS / iPadOS**: install the file as a profile, then turn it on under
+  Settings > General > About > Certificate Trust Settings.
+
+**A reverse proxy in front does not pass the browser's Host on.** The
+server accepts a live connection only from its own origin. It knows that
+origin from the request's `Host` - and a proxy may replace it (seen with
+Caddy 2.11 and an HTTPS upstream, `reverse_proxy https://127.0.0.1:8443`:
+the upstream's address arrives as `Host`). The console's log then says `https://<name>
+is not an accepted origin` and answers `/socket.io/` with 400, while the
+rest of the app works. A console from 4.8.0 on also accepts the names it
+was deployed under - the names of its certificate (`TLS_SAN`, which the
+deploy scripts set from `--name` and `--san`) and the origin of
+`JACARIUM_PUBLIC_URL` - so such a proxy needs no change.
+
+**Your own domain** (`https://jacarium.example.com` on your proxy) is such a
+name only when the console is told about it:
+
+- `--public-url https://jacarium.example.com` is what makes it work - of
+  `jacarium-server install`, of `jacarium-server config` on an installation
+  that exists (`jacarium-server config --public-url
+  https://jacarium.example.com`; `update` and `adopt` take it too), and of
+  `deploy-to-host.sh`. The URL is stored with the installation and handed
+  to the container as `JACARIUM_PUBLIC_URL` - on every later run and
+  update too, with no option, so a deployment made before this was added
+  gets it at its next update. The console then listens on `127.0.0.1` only
+  and the proxy, on the same machine, forwards to
+  `https://127.0.0.1:<port>`; a container taken over with `adopt` keeps
+  the port it was published on. `--no-public-url` undoes it. Without
+  `--public-url` the domain must be among the certificate's names: `--san
+  jacarium.example.com` (the console's own certificate is not what browsers
+  see behind a proxy; the name is there so that the console knows it).
+- A container you run yourself (`podman run`, a Quadlet unit, compose,
+  `deploy-podman.sh`): set `JACARIUM_PUBLIC_URL=https://jacarium.example.com`
+  in its environment (or as a line of `/data/sso.env`), or put the name in
+  `TLS_SAN`.
+
+`JACARIUM_PUBLIC_URL` is the origin exactly as the browser shows it (scheme,
+name, and the port when it is not 443); the names of `TLS_SAN` count over
+https on any port. It is the same setting single sign-on builds its redirect
+URI from, and it has one meaning - the address people open - so one value
+serves both; a value in the container's environment wins over the one in
+`sso.env`, and the deploy says so when the two differ. `jacarium-server
+status` and `doctor` say when a console behind a proxy was not told its
+public URL.
+
+With an older console, or a name the console was not told about, make the proxy pass
+the Host on; in Caddy:
+
+```
+reverse_proxy https://127.0.0.1:8443 {
+	header_up Host {host}
+	...
+}
+```
+
 ### Team features: the central server comes with the home server
 
 Shared documents, boards and workflows, presence, chat and the multiplayer
@@ -1417,10 +1880,23 @@ on the target's loopback only (`127.0.0.1:8443`; the proxy forwards to
 `https://pi.console` for the app and `https://pi.console/central` for the
 central server behind it - the proxy needs no change for it, it is one
 origin. The console's own certificate stays self-signed (only the proxy sees
-it, with verification off on loopback). The proxy must pass the Host header
-through (Caddy does) so that Socket.IO's origin check sees the browser's
-origin; WebSocket upgrades, the cross-site guard and long requests work
-through the extra hop - verified against a Pi running exactly that.
+it, with verification off on loopback). Socket.IO's origin check must see
+the browser's origin: `--public-url` is what tells the console that origin
+(the container gets it as `JACARIUM_PUBLIC_URL`), so your own domain works
+- `--public-url https://jacarium.example.com` - even when the proxy replaces
+the Host header (seen with Caddy 2.11 and an HTTPS upstream) and the domain
+is in none of the certificate's names. A further name the proxy serves the
+console under goes in `--san`; for a name the console was not told either
+way the proxy must pass the Host header through
+(see [When the live connection is blocked](#when-the-live-connection-is-blocked)).
+A deployment made before the console was told its public URL gets it at the
+next run of the script or `jacarium-server update`, from the stored setting.
+Single sign-on reads the same variable for its redirect URI
+(`<public URL>/api/auth/sso/callback`): leave `JACARIUM_PUBLIC_URL` out of
+`sso.env`, or keep it the same.
+WebSocket upgrades, the cross-site guard and long requests work through the
+extra hop. Each computer must trust the proxy's certificate authority, not
+only accept the browser's warning (the same section says how).
 `--no-public-url` returns to publishing on the LAN address.
 
 Add `--proxy-ca-from caddy` (the proxy's container name; `--proxy-ca-path`

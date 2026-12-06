@@ -1,0 +1,302 @@
+{#
+  System > Open Files (parsers/sosreport/open_files.py): the Findings
+  strip, three chart cards (the open files by type, the processes with the
+  most as horizontal bars that filter the files to a process on a click,
+  the open files by user), then two views switched by the chips above the
+  table, built like the Processes page:
+
+    Open files      one row per open file with the process that holds it;
+                    the rows come a page at a time from the backend
+                    (POST /sosreport_open_files: sorted, searched and
+                    filtered there), the first page with the tab itself.
+                    The row that opens on a click has the whole name with
+                    a copy button, the device and the node.
+    Top processes   the parser's sums per process, the most open files
+                    first, with the breakdown by type; a click on a
+                    process shows its files in the other view.
+
+  Every column sorts, numbers as numbers. Every control, table, chart and
+  badge is the shared design; the script never builds HTML from report
+  content (textContent only).
+#}
+{% import "tabs/_ui.html" as ui %}
+{{ ui.findings(findings) }}
+
+{% if data.source and data.counts.rows %}
+<div class="ui-grid-charts">
+  <div class="panel rounded-lg shadow-sm" data-chart-card>
+    {% call ui.card_title('Open files by type') %}<span class="ui-card-sub" title="A deleted file that is still open is counted as deleted, whatever its type">deleted apart</span>{% endcall %}
+    <canvas id="ofTypeChart" aria-label="Open files by type"></canvas>
+  </div>
+  <div class="panel rounded-lg shadow-sm" data-chart-card>
+    {{ ui.card_title('Top ' ~ (data.top | length) ~ ' processes by open files') }}
+    <canvas id="ofTopChart" aria-label="Processes with the most open files"></canvas>
+  </div>
+  <div class="panel rounded-lg shadow-sm" data-chart-card>
+    {{ ui.card_title('Open files by user') }}
+    <canvas id="ofUserChart" aria-label="Open files by user"></canvas>
+  </div>
+</div>
+
+<div class="ui-chips" id="of-views" role="group" aria-label="View">
+  {# the shared chip (ui.chip's markup; its attrs argument is escaped, so the view's attributes are written here) #}
+  <button type="button" class="ui-chip ui-on" data-view="files" aria-pressed="true">Open files <span class="ui-chip-count">{{ data.counts.kept }}</span></button>
+  <button type="button" class="ui-chip" data-view="processes" aria-pressed="false">Top processes <span class="ui-chip-count">{{ data.processes | length }}</span></button>
+</div>
+
+<div class="panel rounded-lg shadow-sm" id="of-files-panel">
+  {% call ui.filter_bar(id='of-files-toolbar') %}
+    {{ ui.search('ofSearch', 'Search files, processes, users (a regex works)') }}
+    <label class="ui-rows">Type<span class="ui-select-wrap ui-narrow"><select id="ofType" class="ui-select" aria-label="Type"><option value="">All</option>{% for t in data.by_type if t.key != 'deleted' %}<option value="{{ t.key }}">{{ t.label }}</option>{% endfor %}</select>{{ ui.icon('chevron') }}</span></label>
+    {{ ui.numfield('ofPid', 'PID', 'min="0" step="1"', placeholder='any') }}
+    {{ ui.check('ofDeleted', 'Deleted only') }}
+    {% call ui.end() %}{{ ui.xrow_all('#openFilesTable') }}{% endcall %}
+  {% endcall %}
+  <div class="ui-table-wrap">
+    <table id="openFilesTable" class="ui-table">
+      <thead><tr>{{ ui.xrow_th() }}</tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  {% call ui.pagebar('of-files-status', 'of-files-pager') %}<select id="ofPageSize" class="ui-select" aria-label="Rows per page">{% for n in data.page_sizes %}<option value="{{ n }}"{% if n == data.first_page.page_size %} selected{% endif %}>{{ n }}</option>{% endfor %}</select>{% endcall %}
+</div>
+
+<div class="panel rounded-lg shadow-sm" id="of-processes-panel" hidden>
+  {% call ui.filter_bar(id='of-processes-toolbar') %}
+    {# the shared search field without data-ui-search: a Findings link's query goes to the Open files view's field, the page's one #}
+    {% call ui.field('search') %}<input type="search" id="ofProcSearch" class="ui-input" placeholder="Search processes (a regex works)" aria-label="Search processes (a regex works)" autocomplete="off">{% endcall %}
+    {{ ui.numfield('ofProcMin', 'Open files ≥', 'min="0" step="1"') }}
+  {% endcall %}
+  <div class="ui-table-wrap">
+    <table id="openFilesProcesses" class="ui-table">
+      <thead><tr></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  {% call ui.pagebar('of-processes-status', 'of-processes-pager') %}<select id="ofProcPageSize" class="ui-select" aria-label="Rows per page"><option value="50">50</option><option value="100" selected>100</option><option value="250">250</option><option value="500">500</option><option value="-1">All</option></select>{% endcall %}
+</div>
+
+<script>
+(function () {
+  var data = {{ data | tojson }};
+  var directory = {{ directory | tojson }};
+  var fmt = window.diagChart ? window.diagChart.fmt : { num: String, bytes: String, pct: String };
+  var exact = function (n) { return Number(n || 0).toLocaleString('en-US'); };
+  var el = function (tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined && text !== null) n.textContent = String(text); return n; };
+  var busy = function (control, fn) { return window.diagBusy ? window.diagBusy.filter(control, fn) : Promise.resolve(fn()); };
+  // lsof's FD column: a descriptor number with its mode and lock, or what the file is to the process
+  var FD_HELP = { cwd: 'current working directory', rtd: 'root directory', txt: 'program text (code and data)', mem: 'memory-mapped file', DEL: 'deleted file that is still mapped', NOFD: 'the descriptors could not be read', err: 'descriptor information error', mmap: 'memory-mapped device', pd: 'parent directory', ctty: 'controlling terminal' };
+  var MODE_HELP = { r: 'open for reading', w: 'open for writing', u: 'open for reading and writing', '-': 'mode unknown' };
+  function describeFd(fd) { var m = /^(\d+)(.)?(.)?$/.exec(fd || ''); if (!m) return FD_HELP[fd] || ''; return 'descriptor ' + m[1] + (m[2] && MODE_HELP[m[2]] ? ', ' + MODE_HELP[m[2]] : '') + (m[3] && m[3] !== ' ' ? ', lock ' + m[3] : ''); }
+  var TYPE_LABEL = {}; (data.by_type || []).forEach(function (t) { TYPE_LABEL[t.key] = t.label; });
+
+  // ---- the shared pieces of both tables: the sortable header, its marker ----
+  function buildHead(tr, columns, sort, onSort, withXrow) {
+    tr.textContent = '';
+    if (withXrow) { var x = el('th', 'ui-xrow-th'); x.setAttribute('aria-label', 'Details'); tr.appendChild(x); }
+    columns.forEach(function (c) {
+      var th = el('th', c.num ? 'ui-num' : '');
+      th.setAttribute('data-key', c.key); th.setAttribute('data-w', c.w || (c.num ? 'num' : 'narrow'));
+      if (c.p) th.setAttribute('data-p', String(c.p));
+      if (c.title) th.title = c.title;
+      var b = el('button', 'lc-sort', c.label); b.type = 'button'; b.addEventListener('click', function () { onSort(c); });
+      th.appendChild(b); tr.appendChild(th);
+    });
+    markSort(tr, sort);
+  }
+  function markSort(tr, sort) {
+    Array.prototype.forEach.call(tr.children, function (th) {
+      var b = th.querySelector('.lc-sort');
+      if (th.getAttribute('data-key') === sort.key) { th.setAttribute('aria-sort', sort.dir === 'asc' ? 'ascending' : 'descending'); if (b) { b.classList.add('lc-sorted'); b.classList.toggle('lc-asc', sort.dir === 'asc'); } }
+      else { th.removeAttribute('aria-sort'); if (b) b.classList.remove('lc-sorted', 'lc-asc'); }
+    });
+  }
+  function bytesCell(size) {
+    var td = el('td', 'ui-num');
+    if (size === null || size === undefined) { td.textContent = '-'; return td; }
+    td.textContent = fmt.bytes(size); td.title = exact(Math.round(size / 1024)) + ' KiB (' + exact(size) + ' bytes)';
+    return td;
+  }
+
+  // ---- the views ----
+  var views = document.getElementById('of-views');
+  var panels = { files: document.getElementById('of-files-panel'), processes: document.getElementById('of-processes-panel') };
+  function show(view) {
+    Object.keys(panels).forEach(function (k) { panels[k].hidden = k !== view; });
+    Array.prototype.forEach.call(views.querySelectorAll('[data-view]'), function (chip) { var on = chip.getAttribute('data-view') === view; chip.classList.toggle('ui-on', on); chip.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    if (window.diagTables && window.diagTables.fitAll) window.diagTables.fitAll();
+  }
+  views.addEventListener('click', function (e) { var chip = e.target.closest ? e.target.closest('[data-view]') : null; if (chip) show(chip.getAttribute('data-view')); });
+
+  // ---- Open files: a page at a time from the backend ----
+  var FILE_COLUMNS = [
+    { key: 'command', label: 'Command', w: 'text' }, { key: 'pid', label: 'PID', num: true }, { key: 'user', label: 'User', p: 3 },
+    { key: 'fd', label: 'FD', p: 2, title: 'the descriptor with its mode (r, w, u), or cwd, rtd, txt, mem, DEL' }, { key: 'type', label: 'Type', p: 2 },
+    { key: 'size', label: 'Size', num: true, title: 'the file\'s size; a socket, a pipe or a device has an offset instead' }, { key: 'name', label: 'Name', w: 'flex' },
+  ];
+  var files = { page: data.first_page.page, pageSize: data.first_page.page_size, sort: { key: data.first_page.sort, dir: data.first_page.dir }, rows: data.first_page.rows, total: data.first_page.total, all: data.first_page.all, note: '' };
+  var filesTable = document.getElementById('openFilesTable');
+  var filesHead = filesTable.querySelector('thead tr'), filesBody = filesTable.querySelector('tbody');
+  var filesStatus = document.getElementById('of-files-status'), filesPager = document.getElementById('of-files-pager');
+  var api = function (path, body) {
+    return window.diagnosticsApiRequest ? window.diagnosticsApiRequest(path, body)
+      : fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, json: j }; }); });
+  };
+  function fileQuery() {
+    var pid = document.getElementById('ofPid').value.trim();
+    return { directory: directory, page: files.page, page_size: files.pageSize, sort: files.sort.key, dir: files.sort.dir,
+      search: document.getElementById('ofSearch').value.trim(), cls: document.getElementById('ofType').value, pid: pid === '' ? null : pid, deleted: document.getElementById('ofDeleted').checked };
+  }
+  var seq = 0;
+  // one answer at a time: a newer request makes the older answer stale
+  function loadFiles(control) {
+    var mine = ++seq;
+    return busy(control || filesTable, function () {
+      return api('/sosreport_open_files', fileQuery()).then(function (res) {
+        if (mine !== seq) return;
+        if (!res || !res.ok || !res.json || !res.json.rows) throw new Error((res && res.json && res.json.error) || 'the rows could not be loaded');
+        files.rows = res.json.rows; files.total = res.json.total; files.all = res.json.all; files.page = res.json.page; files.note = res.json.note || '';
+        renderFiles();
+      });
+    }).catch(function (e) { if (mine === seq) filesStatus.textContent = 'Could not load the rows: ' + (e && e.message || e); });
+  }
+  function fileRow(r) {
+    var tr = el('tr', 'ui-xrow'); tr.setAttribute('data-pid', r.pid); tr.setAttribute('tabindex', '0'); tr.setAttribute('aria-expanded', 'false');
+    tr.appendChild(window.diagTables.xrowCell());
+    var cmd = el('td', '', r.command); cmd.title = r.command; tr.appendChild(cmd);
+    tr.appendChild(el('td', 'ui-num', r.pid));
+    var user = el('td', '', r.user); if (r.uid && r.uid !== r.user) user.title = 'uid ' + r.uid; tr.appendChild(user);
+    var fd = el('td', '', r.fd); fd.title = describeFd(r.fd); tr.appendChild(fd);
+    var type = el('td', '', r.type || '-'); tr.appendChild(type);
+    tr.appendChild(bytesCell(r.size));
+    var name = el('td', 'ui-cmd', r.name); name.title = r.name;
+    if (r.deleted) { name.textContent = ''; var badge = el('span', 'ui-badge ui-badge-warn', 'deleted'); name.appendChild(badge); name.appendChild(document.createTextNode(' ' + r.name)); }
+    tr.appendChild(name);
+    return tr;
+  }
+  function filePanel(r, cols) {
+    var body = el('div');
+    var kv = el('dl', 'ui-kv');
+    [['Command', r.command], ['PID', r.pid], ['User', r.uid && r.uid !== r.user ? r.user + ' (uid ' + r.uid + ')' : r.user], ['FD', r.fd + (describeFd(r.fd) ? ' (' + describeFd(r.fd) + ')' : '')], ['Type', r.type],
+      ['Size', r.size !== null && r.size !== undefined ? fmt.bytes(r.size) + ' (' + exact(r.size) + ' bytes)' : ''], ['Offset', r.size === null && r.size_off ? r.size_off : ''], ['Device', r.device], ['Node', r.node]].forEach(function (it) {
+      if (it[1] === '' || it[1] === null || it[1] === undefined) return;
+      var d = el('div'); d.appendChild(el('dt', '', it[0])); d.appendChild(el('dd', '', it[1])); kv.appendChild(d);
+    });
+    body.appendChild(kv);
+    body.appendChild(window.diagTables.codeBlock(r.name || '-', 'Copy name'));
+    return window.diagTables.xrowPanel(cols + 1, body);
+  }
+  function renderFiles() {
+    var frag = document.createDocumentFragment();
+    files.rows.forEach(function (r) { frag.appendChild(fileRow(r)); frag.appendChild(filePanel(r, FILE_COLUMNS.length)); });
+    filesBody.textContent = ''; filesBody.appendChild(frag);
+    var start = (files.page - 1) * files.pageSize;
+    window.diagPager.status(filesStatus, { start: files.total ? start + 1 : 0, end: start + files.rows.length, total: files.total, unit: 'open files', filteredFrom: files.all, extra: files.note ? '(' + files.note + ')' : '' });
+    window.diagPager.render(filesPager, { page: files.page, total: files.total, pageSize: files.pageSize, go: function (p) { files.page = p; loadFiles(filesPager); } });
+  }
+  function sortFiles(c) {
+    if (files.sort.key === c.key) files.sort.dir = files.sort.dir === 'asc' ? 'desc' : 'asc';
+    else files.sort = { key: c.key, dir: c.num ? 'desc' : 'asc' };
+    files.page = 1; markSort(filesHead, files.sort); loadFiles();
+  }
+  function refilter(control) { files.page = 1; return loadFiles(control); }
+  // a process's files: the PID filter alone, in the Open files view
+  function filterToPid(pid) {
+    document.getElementById('ofSearch').value = ''; document.getElementById('ofType').value = ''; document.getElementById('ofDeleted').checked = false;
+    var f = document.getElementById('ofPid'); f.value = String(pid);
+    show('files'); refilter(); f.scrollIntoView({ block: 'nearest' });
+  }
+  ['ofSearch', 'ofPid'].forEach(function (id) { var c = document.getElementById(id); var t = null; c.addEventListener('input', function () { clearTimeout(t); t = setTimeout(function () { refilter(c); }, 250); }); });
+  ['ofType', 'ofDeleted'].forEach(function (id) { var c = document.getElementById(id); c.addEventListener('change', function () { refilter(c); }); });
+  document.getElementById('ofPageSize').addEventListener('change', function () { files.pageSize = parseInt(this.value, 10) || 100; files.page = 1; loadFiles(this); });
+
+  // ---- Top processes: the parser's sums, sorted and filtered here ----
+  var hasLimits = data.counts.limits > 0;
+  var PROC_COLUMNS = [{ key: 'command', label: 'Command', w: 'flex' }, { key: 'pid', label: 'PID', num: true }, { key: 'user', label: 'User' },
+    { key: 'total', label: 'Open files', num: true, title: 'every line lsof lists for the process: descriptors, working and root directory, program text, mapped files' },
+    { key: 'fds', label: 'Descriptors', num: true, title: 'the numbered descriptors: what counts against the open-files limit' }]
+    .concat((data.types || []).map(function (k) { return { key: k, label: { reg: 'REG', dir: 'DIR', ipv4: 'IPv4', ipv6: 'IPv6', unix: 'unix', fifo: 'FIFO', other: 'Other' }[k] || k, num: true, p: 2, title: TYPE_LABEL[k] || k }; }))
+    .concat([{ key: 'deleted', label: 'Deleted', num: true, title: 'deleted files the process still holds open (counted under their type too)' }])
+    .concat(hasLimits ? [{ key: 'limit_pct', label: 'Of limit', num: true, title: 'the descriptors against the soft limit of proc/<pid>/limits (Max open files)' }] : []);
+  var procs = { rows: data.processes || [], filtered: [], page: 1, pageSize: 100, sort: { key: 'total', dir: 'desc' } };
+  var procTable = document.getElementById('openFilesProcesses');
+  var procHead = procTable.querySelector('thead tr'), procBody = procTable.querySelector('tbody');
+  var procStatus = document.getElementById('of-processes-status'), procPager = document.getElementById('of-processes-pager');
+  function sortProcs() {
+    var key = procs.sort.key, dir = procs.sort.dir === 'asc' ? 1 : -1, num = PROC_COLUMNS.some(function (c) { return c.key === key && c.num; });
+    procs.filtered.sort(function (a, b) {
+      var av = a[key], bv = b[key];
+      // an absent value (no captured limit) after every real one, whichever way the column sorts
+      if (num) { var an = av === null || av === undefined, bn = bv === null || bv === undefined; if (an || bn) return an === bn ? a.pid - b.pid : (an ? 1 : -1); return (av - bv) * dir || a.pid - b.pid; }
+      return String(av).localeCompare(String(bv), undefined, { sensitivity: 'base' }) * dir || a.pid - b.pid;
+    });
+  }
+  function filterProcs() {
+    var q = document.getElementById('ofProcSearch').value.trim(), min = parseFloat(document.getElementById('ofProcMin').value) || 0, re = null;
+    if (q) { try { re = new RegExp(q, 'i'); } catch (e) { re = null; } }
+    procs.filtered = procs.rows.filter(function (p) {
+      if (p.total < min) return false;
+      if (!q) return true;
+      var hay = p.command + ' ' + p.pid + ' ' + p.user;
+      return re ? re.test(hay) : hay.toLowerCase().indexOf(q.toLowerCase()) >= 0;
+    });
+    procs.page = 1; sortProcs(); renderProcs();
+  }
+  function procRow(p) {
+    var tr = el('tr'); tr.setAttribute('data-pid', p.pid);
+    PROC_COLUMNS.forEach(function (c) {
+      var td = el('td', c.num ? 'ui-num' : '');
+      if (c.key === 'command') { var b = el('button', 'ui-link', p.command); b.type = 'button'; b.title = 'Show the open files of ' + p.command + ' (pid ' + p.pid + ')'; b.addEventListener('click', function () { filterToPid(p.pid); }); td.appendChild(b); }
+      else if (c.key === 'user') { td.textContent = p.user; if (p.uid && p.uid !== p.user) td.title = 'uid ' + p.uid; }
+      else if (c.key === 'limit_pct') { if (p.limit_pct === null || p.limit_pct === undefined) td.textContent = '-'; else { td.textContent = fmt.pct(p.limit_pct); td.title = exact(p.fds) + ' of ' + exact(p.limit) + ' descriptors'; } }
+      else if (c.key === 'deleted') { td.textContent = exact(p.deleted); if (p.deleted_bytes) td.title = fmt.bytes(p.deleted_bytes) + ' in deleted files'; }
+      else td.textContent = c.num && c.key !== 'pid' ? exact(p[c.key]) : p[c.key];
+      tr.appendChild(td);
+    });
+    return tr;
+  }
+  function renderProcs() {
+    var total = procs.filtered.length;
+    var start = procs.pageSize === -1 ? 0 : (procs.page - 1) * procs.pageSize, end = procs.pageSize === -1 ? total : Math.min(start + procs.pageSize, total);
+    var frag = document.createDocumentFragment();
+    procs.filtered.slice(start, end).forEach(function (p) { frag.appendChild(procRow(p)); });
+    procBody.textContent = ''; procBody.appendChild(frag);
+    window.diagPager.status(procStatus, { start: total ? start + 1 : 0, end: end, total: total, unit: 'processes', filteredFrom: procs.rows.length, extra: data.processes_cut ? '(the ' + exact(procs.rows.length) + ' with the most open files)' : '' });
+    window.diagPager.render(procPager, { page: procs.page, total: total, pageSize: procs.pageSize, go: function (p) { procs.page = p; renderProcs(); } });
+  }
+  function sortProcsBy(c) {
+    if (procs.sort.key === c.key) procs.sort.dir = procs.sort.dir === 'asc' ? 'desc' : 'asc';
+    else procs.sort = { key: c.key, dir: c.num ? 'desc' : 'asc' };
+    procs.page = 1; sortProcs(); markSort(procHead, procs.sort); renderProcs();
+  }
+  ['ofProcSearch', 'ofProcMin'].forEach(function (id) { var c = document.getElementById(id); var t = null; c.addEventListener('input', function () { clearTimeout(t); t = setTimeout(function () { busy(c, filterProcs); }, 250); }); });
+  document.getElementById('ofProcPageSize').addEventListener('change', function () { procs.pageSize = parseInt(this.value, 10); procs.page = 1; renderProcs(); });
+
+  // ---- the charts ----
+  function drawCharts() {
+    if (!window.diagChart) return;
+    var types = data.by_type || [], all = data.counts.rows || 1;
+    window.diagChart.make('ofTypeChart', {
+      type: 'doughnut',
+      data: { labels: types.map(function (t) { return t.label; }), datasets: [{ data: types.map(function (t) { return t.count; }), roles: types.map(function (t) { return t.role; }) }] },
+      options: { plugins: { tooltip: { callbacks: { label: function (it) { return ' ' + fmt.num(it.raw) + ' open files (' + fmt.pct(100 * it.raw / all) + ')'; } } } } },
+    });
+    var top = (data.top || []).map(function (t) { return { name: t.label, key: String(t.pid), title: t.name + ' (pid ' + t.pid + ', ' + t.user + ')', count: t.count, pid: t.pid, fds: t.fds, deleted: t.deleted }; });
+    window.diagChart.categoryBars('ofTopChart', top, {
+      label: 'open files', format: function (v) { return fmt.num(v); },
+      tooltip: function (r) { return [fmt.num(r.fds) + ' descriptors'].concat(r.deleted ? [fmt.num(r.deleted) + ' deleted, still open'] : []); },
+      onRow: function (r) { filterToPid(r.pid); },
+    });
+    var users = (data.by_user || []).map(function (u) { return { name: u.name, title: u.other ? 'every other user' : 'user ' + u.name, count: u.count, role: u.other ? 'other' : undefined, other: !!u.other }; });
+    window.diagChart.categoryBars('ofUserChart', users, { label: 'open files', format: function (v) { return fmt.num(v); }, tooltip: function (r) { return [fmt.pct(100 * r.count / all) + ' of the open files']; } });
+  }
+
+  buildHead(filesHead, FILE_COLUMNS, files.sort, sortFiles, true);
+  buildHead(procHead, PROC_COLUMNS, procs.sort, sortProcsBy, false);
+  renderFiles();
+  procs.filtered = procs.rows.slice(); sortProcs(); renderProcs();
+  drawCharts();
+  window.openFilesOfPid = filterToPid;
+})();
+</script>
+{% endif %}

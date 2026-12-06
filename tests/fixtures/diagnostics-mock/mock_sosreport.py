@@ -336,6 +336,116 @@ SLICES = {
 }
 
 
+# --------------------------------------------------------------------------
+# System > Open Files (lsof)
+# --------------------------------------------------------------------------
+UIDS = {"root": 0, "apache": 48, "chrony": 994, "svcuser": 990, "user": 1000}
+
+
+def lsof_text(rows, tid=True, taskcmd=True, size_header="SIZE/OFF", header=True):
+    """An lsof listing the way lsof prints it: every column as wide as its widest value, PID / TID / USER / TYPE /
+    DEVICE / SIZE/OFF / NODE right-aligned under their headers, the FD's mode after its number, the NAME last.
+    rows: dicts with command, pid, user (the numeric id of `lsof -l`), fd, type, device, size, node, name and
+    optionally tid / taskcmd. tid / taskcmd choose the columns of the lsof version (4.82: neither, 4.87: TID,
+    4.91+: both)."""
+    def fd_parts(fd):
+        m = re.match(r"^(\d+)(.*)$", fd)
+        return (m.group(1), m.group(2)) if m else (fd, "")
+    cols = [("command", "COMMAND", "<"), ("pid", "PID", ">")] + ([("tid", "TID", ">")] if tid else []) + ([("taskcmd", "TASKCMD", "<")] if tid and taskcmd else []) + [("user", "USER", ">")]
+    tail = [("type", "TYPE", ">"), ("device", "DEVICE", ">"), ("size", size_header, ">"), ("node", "NODE", ">")]
+    width = {k: max([len(h)] + [len(str(r.get(k, ""))) for r in rows]) for k, h, _ in cols + tail}
+    fdw = max([2] + [len(fd_parts(r["fd"])[0]) for r in rows])
+    lines = []
+    if header:
+        lines.append(" ".join(f"{h:{a}{width[k]}}" for k, h, a in cols) + " " + f"{'FD':>{fdw}}" + "   " + " ".join(f"{h:{a}{width[k]}}" for k, h, a in tail) + " NAME")
+    for r in rows:
+        num, mode = fd_parts(r["fd"])
+        lines.append(" ".join(f"{str(r.get(k, '')):{a}{width[k]}}" for k, h, a in cols) + " " + f"{num:>{fdw}}{mode:<2}" + " " + " ".join(f"{str(r.get(k, '')):{a}{width[k]}}" for k, h, a in tail) + " " + r.get("name", ""))
+    return "\n".join(lines) + "\n"
+
+
+def open_file_rows(rnd, quiet=False):
+    """The open files of the mock's processes: the working directory, the program text and its libraries, the
+    standard descriptors, then what each service holds (listening sockets, pipes, logs). Planted unless quiet:
+    example-worker (pid 4311) at 980 of its 1024 descriptors, a 6 GiB deleted log it still writes, a deleted
+    file in shared memory; its threads' lines repeat its descriptors."""
+    rows = []
+    node = [130000]
+
+    def add(pid, cmd, user, fd, ftype, device, size, name, n=None, **extra):
+        node[0] += 7
+        rows.append(dict(command=cmd, pid=pid, user=UIDS[user], fd=fd, type=ftype, device=device, size=size, node=n if n is not None else node[0], name=name, **extra))
+
+    for pid, user, _cpu, _mem, _rss, _stat, cmdline, _cg in PROCS:
+        exe = cmdline.split()[0].lstrip("-")
+        cmd = os.path.basename(exe.rstrip(":")) or "bash"
+        cmd = {"php-fpm": "php-fpm", "platform-python": "tuned" if "tuned" in cmdline else "sos", "python3": "setroubleshootd"}.get(cmd, cmd)[:15]
+        add(pid, cmd, user, "cwd", "DIR", "253,0", 224, "/", n=128)
+        add(pid, cmd, user, "rtd", "DIR", "253,0", 224, "/", n=128)
+        add(pid, cmd, user, "txt", "REG", "253,0", 100000 + pid * 37, exe if exe.startswith("/") else "/usr/bin/" + cmd)
+        for lib in ("libc.so.6", "libm.so.6", "libsystemd.so.0", "libcrypto.so.3", "ld-linux-x86-64.so.2")[: 3 + pid % 3]:
+            add(pid, cmd, user, "mem", "REG", "253,0", 900000 + len(lib) * 4099, "/usr/lib64/" + lib)
+        for n_fd, mode in ((0, "r"), (1, "w"), (2, "w")):
+            add(pid, cmd, user, f"{n_fd}{mode}", "CHR", "1,3", "0t0", "/dev/null", n=1028)
+        fd = 3
+        if cmd in ("httpd", "sshd"):
+            port = 443 if cmd == "httpd" else 22
+            add(pid, cmd, user, f"{fd}u", "IPv4", 41000 + pid, "0t0", f"*:{port} (LISTEN)", n="TCP"); fd += 1
+            add(pid, cmd, user, f"{fd}u", "IPv6", 42000 + pid, "0t0", f"*:{port} (LISTEN)", n="TCP"); fd += 1
+        if cmd == "httpd":
+            for name in ("access_log", "error_log", "ssl_access_log"):
+                add(pid, cmd, user, f"{fd}w", "REG", "253,3", rnd.randint(20000, 9000000), "/var/log/httpd/" + name); fd += 1
+            for k in range(6):
+                add(pid, cmd, user, f"{fd}u", "IPv4", 43000 + pid + k, "0t0", f"192.0.2.10:443->198.51.100.{20 + k}:{51000 + k} (ESTABLISHED)", n="TCP"); fd += 1
+        if cmd in ("systemd", "systemd-journald", "NetworkManager", "php-fpm"):
+            for k in range(8 if cmd == "systemd" else 3):
+                add(pid, cmd, user, f"{fd}u", "unix", f"0xffff9a{pid:04x}{k:04x}0c00", "0t0", f"/run/{cmd}/socket-{k} type=STREAM"); fd += 1
+            add(pid, cmd, user, f"{fd}u", "a_inode", "0,14", 0, "[eventpoll]", n=10538); fd += 1
+            add(pid, cmd, user, f"{fd}u", "netlink", "", "0t0", "KOBJECT_UEVENT"); fd += 1
+        if cmd == "systemd-journald":
+            for k in range(4):
+                add(pid, cmd, user, f"{fd}u", "REG", "253,3", 8388608 * (k + 1), f"/var/log/journal/0123456789abcdef0123456789abcdef/system@{k:04d}.journal"); fd += 1
+        if cmd in ("crond", "bash", "chronyd", "auditd"):
+            add(pid, cmd, user, f"{fd}r", "FIFO", "0,13", "0t0", "pipe"); fd += 1
+            add(pid, cmd, user, f"{fd}w", "FIFO", "0,13", "0t0", "pipe"); fd += 1
+        if cmd == "example-worker":
+            count = {4200: 12, 4311: 110 if quiet else 977, 4312: 64}[pid]
+            for k in range(count):
+                kind = k % 5
+                if kind == 0:
+                    add(pid, cmd, user, f"{fd}u", "IPv4", 60000 + k, "0t0", f"192.0.2.10:{40000 + k}->198.51.100.40:5432 (ESTABLISHED)", n="TCP")
+                elif kind == 1:
+                    add(pid, cmd, user, f"{fd}r", "REG", "253,4", rnd.randint(4096, 64 * 1024 ** 2), f"/srv/example/queue/batch {k:05d}.dat")
+                elif kind == 2:
+                    add(pid, cmd, user, f"{fd}u", "unix", f"0xffff9b{k:08x}0400", "0t0", "type=STREAM")
+                elif kind == 3:
+                    add(pid, cmd, user, f"{fd}r", "FIFO", "0,13", "0t0", "pipe")
+                else:
+                    add(pid, cmd, user, f"{fd}r", "DIR", "253,4", 4096, f"/srv/example/queue/shard-{k % 16:02d}")
+                fd += 1
+            if pid == 4311 and not quiet:
+                add(pid, cmd, user, f"{fd}w", "REG", "253,3", 6 * 1024 ** 3 + 123456, "/var/log/example/worker payments.log.1 (deleted)"); fd += 1
+                add(pid, cmd, user, f"{fd}w", "REG", "253,3", 734003200, "/var/log/example/worker-trace.log (deleted)"); fd += 1
+                add(pid, cmd, user, f"{fd}u", "REG", "0,1", 268435456, "/memfd:example-cache (deleted)"); fd += 1
+                add(pid, cmd, user, "DEL", "REG", "0,5", "", "/dev/zero")
+            if pid == 4311:
+                own = [r for r in rows if r["pid"] == pid]
+                for k in range(3):
+                    for r in own[:40]:
+                        rows.append(dict(r, tid=pid + 1 + k, taskcmd=f"worker-{k}"))
+    return rows
+
+
+def write_open_files(t, rnd):
+    t.write("sos_commands/process/lsof_M_-n_-l_-c", lsof_text(open_file_rows(rnd, quiet=QUIET)))
+    t.write("etc/passwd", "".join(f"{name}:x:{uid}:{uid}::/home/{name}:/sbin/nologin\n" for name, uid in UIDS.items()))
+    for pid in (1, 2301, 4200, 4311, 4312):
+        soft = 1024 if pid >= 4200 else 65536
+        t.write(f"proc/{pid}/limits", "Limit                     Soft Limit           Hard Limit           Units     \n"
+                f"Max cpu time              unlimited            unlimited            seconds   \n"
+                f"Max open files            {soft:<20} {262144:<20} files     \n")
+
+
 def write_processes(t, rnd):
     header = "USER         PID %CPU %MEM      VSZ    RSS TTY      STAT START   TIME COMMAND"
     lines = [header]
@@ -1179,6 +1289,7 @@ def _build(base, rnd_seed, journal_lines, var_log_lines):
     write_packages(t)
     write_services(t)
     write_processes(t, rnd)
+    write_open_files(t, random.Random(rnd_seed + 7))   # its own generator: the other captures' values stay as they were
     write_sched_debug(t, rnd)
     write_cstates(t, rnd)
     write_hardware(t)

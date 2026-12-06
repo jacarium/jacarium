@@ -8,10 +8,13 @@
  *                           Nothing is run anywhere else.
  *            'unknown'      not asked yet
  *
- * start / stop / restart act on the USER'S OWN session only: Stop ends every program and terminal of this user
+ * start / stop / restart act on the USER'S OWN session only: Stop (the indicator's Terminate) ends every program and terminal of this user
  * in the runner (the runner kills by the user's uid), Restart is Stop then Start - a fresh session, for when
  * something hangs. Nobody else's session is touched, and the runner CONTAINER is not this page's (or the
  * app's) to start or stop: that is systemd's on the server.
+ *
+ *   live     'blocked' when the page's live connection to the server cannot be made (src/transport/serverBridge.js):
+ *            programs and terminals still start, but what they print cannot reach this page. '' otherwise.
  *
  * The desktop app has no session - it runs locally - and this store stays empty there (hostSession() is null).
  * Kept current by the server's pushes (session:changed) and a slow poll while an indicator is shown.
@@ -20,7 +23,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { hostSession } from '../transport/hostBridge.js';
 
 const POLL_MS = 20000;
-const EMPTY = Object.freeze({ status: 'unknown', runs: 0, terminals: 0, reason: '', hint: '', busy: '', announcement: '' });
+const EMPTY = Object.freeze({ status: 'unknown', runs: 0, terminals: 0, reason: '', hint: '', busy: '', announcement: '', live: '' });
 let state = EMPTY;
 const listeners = new Set();
 let wired = false;
@@ -84,7 +87,13 @@ function wire() {
   if (wired || !api) return;
   wired = true;
   // (the server says "something changed" - a session ended, the runner went away, the socket came back: ask)
-  api.onChanged(() => { refreshRunnerSession(); });
+  const liveNow = () => (typeof api.live === 'function' && api.live() === 'blocked' ? 'blocked' : '');
+  api.onChanged((change) => {
+    const live = change && change.state === 'live-blocked' ? 'blocked' : change && change.state === 'connected' ? '' : liveNow();
+    if (live !== state.live) set({ live });
+    refreshRunnerSession();
+  });
+  if (liveNow() !== state.live) set({ live: liveNow() });
 }
 const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 

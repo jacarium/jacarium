@@ -108,6 +108,12 @@ def verify_sosreport(client, directory):
     check(f"Processes: {len(procs)} processes from ps auxwwwm, {nthreads} threads attached to their process", len(procs) >= 18 and nthreads >= 3 and len(procs) + nthreads >= 25)
     check("Processes: example-worker pid 4311 at 88.6% CPU / 61.2% MEM (planted)",
           any(p["PID"] == "4311" and p["%CPU"] == "88.6" and p["%MEM"] == "61.2" for p in procs))
+    of = d["open_files"] or {}
+    check(f"Open Files: {of.get('counts', {}).get('rows')} open files of {of.get('counts', {}).get('processes')} processes from lsof, the tasks' lines left out",
+          of.get("counts", {}).get("rows", 0) >= 1300 and of.get("counts", {}).get("processes") == 22 and of.get("counts", {}).get("task_lines") == 120, str(of.get("counts")))
+    check("Open Files: example-worker pid 4311 at 983 of 1024 descriptors, two deleted logs holding 6.7 GiB (planted)",
+          [(f["severity"], f["title"]) for f in of.get("findings", [])][:2] == [("bad", "1 process near the open-files limit"), ("warn", "2 deleted files still open, holding 6.7 GiB on disk")],
+          str([(f["severity"], f["title"]) for f in of.get("findings", [])]))
     zprocs = (d["processes"] or {}).get("ps_auxZww", {}).get("processes", [])
     check("Processes: ps auxZww carries SELinux labels (httpd_t)", any("httpd_t" in p.get("LABEL", "") for p in zprocs))
 

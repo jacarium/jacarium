@@ -12,8 +12,10 @@
  *     arrive as events and the exit code is reported; the working directory is the file's folder, or the
  *     Files folder when the setting says so; the environment is the login environment given - not the app's
  *     own process.env - plus the interpreter's;
- *   - confinement: a path outside the folder (.., absolute, through a symbolic link), a folder, an excluded
- *     name and a missing file are refused and nothing is started; so is a run with no Files folder at all;
+ *   - confinement: a path outside the folder (.., absolute, through a symbolic link), a folder, one of the
+ *     library's own temp files and a missing file are refused and nothing is started; so is a run with no
+ *     Files folder at all. A name an explorer hides (a version-control folder) is part of the folder like any
+ *     other - "Show hidden files" lists it - so a file in it runs and a terminal starts in it;
  *   - no shell: a file whose name has spaces, `;` and `$(...)` runs, and nothing in the name is executed;
  *   - Stop ends the run; input reaches it; one live run per file;
  *   - the interpreter of a file: chosen per file and per folder, remembered in the saved settings (per Files
@@ -144,6 +146,8 @@ try {
   await fsp.symlink(path.join(OUTSIDE, 'evil.py'), path.join(ROOT, 'link.py'));
   await fsp.symlink(OUTSIDE, path.join(ROOT, 'linked-dir'));
   await write(path.join(ROOT, '.git', 'hook.py'), 'echo "git"\n');
+  await write(path.join(ROOT, '.save.py.0a1b2c.jacarium-tmp'), 'echo "temp"\n');
+  await write(path.join(ROOT, 'work.jacarium-tmp', 'inner.py'), 'echo "temp"\n');
   process.env.JACARIUM_TEST_APP_SECRET = 'the-apps-own-token';   // (what the app's settings put into process.env)
 
   const saved = {};
@@ -197,9 +201,12 @@ try {
 
   // --- confinement ----------------------------------------------------------------------------------------------
   const refused = {};
-  for (const rel of ['../outside/evil.py', path.join(OUTSIDE, 'evil.py'), 'link.py', 'linked-dir/evil.py', 'tools', '.git/hook.py', 'missing.py', '', 'tools/../../outside/evil.py', 'a\\b.py']) refused[rel] = await t.invoke('run:start', rel);
-  check('a path outside the folder (.., absolute, a symbolic link), a folder, an excluded name and a missing file are refused', Object.values(refused).every((a) => a.ok === false) && refused['link.py'].code === 'outside-root' && refused['linked-dir/evil.py'].code === 'outside-root' && refused['missing.py'].code === 'not-found' && refused['../outside/evil.py'].code === 'invalid-path', JSON.stringify(Object.fromEntries(Object.entries(refused).map(([k, v]) => [k, v.code]))));
+  for (const rel of ['../outside/evil.py', path.join(OUTSIDE, 'evil.py'), 'link.py', 'linked-dir/evil.py', 'tools', '.save.py.0a1b2c.jacarium-tmp', 'work.jacarium-tmp/inner.py', 'missing.py', '', 'tools/../../outside/evil.py', 'a\\b.py']) refused[rel] = await t.invoke('run:start', rel);
+  check('a path outside the folder (.., absolute, a symbolic link), a folder, the library\'s own temp files and a missing file are refused', Object.values(refused).every((a) => a.ok === false) && refused['.save.py.0a1b2c.jacarium-tmp'].code === 'invalid-path' && refused['work.jacarium-tmp/inner.py'].code === 'invalid-path' && refused['link.py'].code === 'outside-root' && refused['linked-dir/evil.py'].code === 'outside-root' && refused['missing.py'].code === 'not-found' && refused['../outside/evil.py'].code === 'invalid-path', JSON.stringify(Object.fromEntries(Object.entries(refused).map(([k, v]) => [k, v.code]))));
   check('...and nothing was started for any of them', !fs.existsSync(path.join(OUTSIDE, 'RAN')) && t.sent.filter((s) => s.channel === 'run:event' && s.payload.type === 'started').length === 1);
+  answer = await t.invoke('run:start', '.git/hook.py');
+  await waitFor(() => t.exited('.git/hook.py'));
+  check('a file under a name an explorer hides is part of the folder: it runs, in its own folder', answer.ok === true && t.output('.git/hook.py') === 'git\n' && t.sent.filter((s) => s.channel === 'run:event' && s.payload.type === 'started').length === 2, JSON.stringify({ answer, output: t.output('.git/hook.py') }));
   check('a file no interpreter runs is refused with words that say where to add one', (await t.invoke('run:start', 'notes.md')).code === 'no-interpreter' && /Settings > Interpreters/.test((await t.invoke('run:start', 'notes.md')).message));
 
   // --- no shell -------------------------------------------------------------------------------------------------
@@ -316,8 +323,8 @@ try {
   check('...in the folder that was named relatively, with the size asked for', spec.cwd === path.join(ROOT, 'tools') && spec.cols === 100 && spec.rows === 30 && spec.cwdLabel === '~/Library folder/tools');
   check('...with the login environment and a terminal\'s own variables - not the app\'s process.env, not the window\'s', spec.env.FROM_LOGIN_ENV === 'yes' && spec.env.TERM === 'xterm-256color' && spec.env.COLORTERM === 'truecolor' && spec.env.TERM_PROGRAM === 'Jacarium' && !('JACARIUM_TEST_APP_SECRET' in spec.env) && !('EVIL' in spec.env));
   const outside = {};
-  for (const folder of ['..', '../outside', OUTSIDE, 'linked-dir', 'hello.py', 'missing', '.git', 'tools/../..']) outside[folder] = await t.invoke('terminal:start', { folder });
-  check('a folder outside the Files folder (.., absolute, a symbolic link), a file, an excluded or a missing folder is refused', Object.values(outside).every((a) => a.ok === false) && t.terminals.created.length === 1, JSON.stringify(Object.fromEntries(Object.entries(outside).map(([k, v]) => [k, v.code]))));
+  for (const folder of ['..', '../outside', OUTSIDE, 'linked-dir', 'hello.py', 'missing', 'work.jacarium-tmp', 'tools/../..']) outside[folder] = await t.invoke('terminal:start', { folder });
+  check('a folder outside the Files folder (.., absolute, a symbolic link), a file, one of the library\'s own temp names or a missing folder is refused', Object.values(outside).every((a) => a.ok === false) && t.terminals.created.length === 1, JSON.stringify(Object.fromEntries(Object.entries(outside).map(([k, v]) => [k, v.code]))));
   answer = await t.invoke('terminal:start', {});
   check('with no folder named a terminal starts in the Files folder; the folder is not asked about again', answer.ok === true && t.terminals.created[1].cwd === ROOT && t.dialogs.messages.length === 2);
   check('the same answer covers running files: the first Run in that folder does not ask', (await t.invoke('run:start', 'hello.py')).ok === true && t.dialogs.messages.length === 2);
@@ -326,6 +333,10 @@ try {
   check('keys, a resize, a new name and the replay go to the terminal by its id', (await t.invoke('terminal:send', termId, 'ls\n')).ok === true && (await t.invoke('terminal:resize', termId, 120, 40)).cols === 120 && (await t.invoke('terminal:retitle', termId, 'logs')).terminal.title === 'logs' && (await t.invoke('terminal:attach', termId)).replay === 'earlier output' && (await t.invoke('terminal:ack', termId, 10)).ok === true && JSON.stringify(t.terminals.written) === JSON.stringify([[termId, 'ls\n']]));
   check('a terminal that is not there, or no id at all, is an answer and not an exception', (await t.invoke('terminal:send', 'term-999', 'x')).ok === false && (await t.invoke('terminal:send', null, 'x')).code === 'not-found' && (await t.invoke('terminal:attach', 'term-999')).ok === false);
   check('closing a terminal is by its id', (await t.invoke('terminal:end', termId)).ok === true && t.terminals.closed.includes(termId) && (await t.invoke('terminal:all')).terminals.length === 1);
+  answer = await t.invoke('terminal:start', { folder: '.git' });
+  const hiddenTerm = t.terminals.created[t.terminals.created.length - 1];
+  check('a terminal starts in a folder an explorer hides (it is part of the Files folder); nothing is asked again', answer.ok === true && hiddenTerm.cwd === path.join(ROOT, '.git') && t.dialogs.messages.length === 2, JSON.stringify({ ok: answer.ok, cwd: hiddenTerm && hiddenTerm.cwd, asked: t.dialogs.messages.length }));
+  await t.invoke('terminal:end', answer.terminal.id);
 
   // Run in: Terminal
   answer = await t.invoke('run:save-settings', { runIn: 'terminal', terminalCwd: 'file' });

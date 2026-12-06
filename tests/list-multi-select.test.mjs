@@ -134,7 +134,7 @@ try {
   const hookSrc = src('hooks', 'useMultiSelect.js');
   check('section 1: the shared hook tells the status bar (useSelectionStatus, through useSelectionKeys), so every list with a selection does',
     /export function useSelectionStatus\(scope, count\)/.test(hookSrc) && /setStatusBarSelection\(scope, count\)/.test(hookSrc) && /clearStatusBarSelection\(scope\)/.test(hookSrc)
-    && /useSelectionKeys\(\{ scope: keys && active \? scope : null, count: selected\.length,/.test(hookSrc) && /count: activeSelection\?\.count/.test(src('components', 'DocumentsPage.jsx'))
+    && /useSelectionKeys\(\{ scope: keys === true && active \? scope : null, count: selected\.length,/.test(hookSrc) && /count: activeSelection\?\.count/.test(src('components', 'DocumentsPage.jsx'))
     && !/selection=|status-bar-selection/.test(src('components', 'features', 'documents', 'storage', 'StatusBar.jsx') + src('components', 'DocumentsPage.jsx')));
   for (const name of ['WorkflowList', 'KanbanBoardList', 'TaskInstanceList', 'ReportsSidebar']) {
     check(`section 1: ${name} has no status-bar code of its own`, !/StatusBar|statusBarSlot|Esc to cancel/.test(lists[name]));

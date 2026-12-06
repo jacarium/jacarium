@@ -41,6 +41,7 @@ import json
 import os
 import signal
 import socket
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -324,6 +325,86 @@ try:
     gone = call(bob, 'fs.trash', 'old.md')
     check('Delete moves a file into the folder\'s own .trash (nothing is unlinked), which is never listed', gone.get('ok') and os.path.isdir(os.path.join(FILES, bob['id'], '.trash'))
           and call(bob, 'fs.list', '.trash').get('code') == 'invalid-path' and 'old.md' not in [f['path'] for f in call(bob, 'fs.list', '')['files']], json.dumps(gone))
+
+    # --- the Files menu's line: the user's own usage, and the room left on the Files storage -----------------------------
+    used = call(bob, 'fs.usage')
+    vfs = os.statvfs(FILES)
+    check('fs.usage: what the user\'s own folder takes (the trash included), and the storage\'s size and free space - read from the runner', used.get('ok') is True
+          and isinstance(used['usage'].get('used'), int) and used['usage']['used'] > 0 and used['usage'].get('total') == vfs.f_blocks * vfs.f_frsize
+          and isinstance(used['usage'].get('free'), int) and 0 < used['usage']['free'] <= used['usage']['total'] and used['usage'].get('measuredAt'), json.dumps(used))
+    theirs = call(alice, 'fs.usage')
+    check('...each account is told about its own folder only (no name, no path, nobody else\'s numbers)', theirs.get('ok') is True and set(theirs['usage']) == {'used', 'entries', 'capped', 'measuredAt', 'total', 'free'}
+          and theirs['usage']['entries'] == 1 and used['usage']['entries'] > theirs['usage']['entries'], json.dumps(theirs))
+    r = web.post('/api/server-files/call', json={'channel': 'fs.usage', 'args': []}, headers=HDR, base_url=BASE)
+    check('...and nobody who is not signed in', r.status_code == 401, str(r.status_code))
+
+    # --- the trash: listed, restored, deleted for good - through the backend, as the account's own uid in the runner ----
+    totals = call(bob, 'fs.trashTotals')
+    listed = call(bob, 'fs.trashList')
+    item = (listed.get('items') or [{}])[0]
+    check('the trash is listed with its totals: the file, where it was, when, its size', totals.get('ok') and totals.get('count') == 1 and totals.get('size') == 1 and listed.get('count') == 1
+          and item.get('name') == 'old.md' and item.get('path') == 'old.md' and item.get('size') == 1 and item.get('folder') is False and isinstance(item.get('deletedAt'), int), json.dumps([totals, listed]))
+    check('...and nothing in the answer is a path of the server\'s disk', FILES not in json.dumps(listed) and TMP not in json.dumps(listed))
+    check('another account has a trash of its own: empty', call(alice, 'fs.trashList').get('items') == [] and call(alice, 'fs.trashTotals').get('count') == 0)
+    codes = [call(alice, 'fs.trashRestore', item['id']).get('code'), call(alice, 'fs.trashRestore', f"../{bob['id']}/.trash/{item['id']}").get('code'),
+             call(alice, 'fs.trashRestore', f"../../{bob['id']}/.trash/{item['id']}", {'to': ''}).get('code')]
+    stolen = call(alice, 'fs.trashDelete', [item['id'], f"../{bob['id']}/.trash/{item['id']}", '..', f"../{bob['id']}"])
+    check('...and cannot restore or delete an item of another account\'s trash, by its id or by a path', all(c == 'not-found' for c in codes) and stolen.get('deleted') == 0 and len(stolen.get('failed', [])) == 4
+          and os.listdir(os.path.join(FILES, alice['id'])) == ['secret.md'] and os.path.isdir(os.path.join(FILES, bob['id'], '.trash', item['id'])), json.dumps([codes, stolen]))
+    bad_ids = ['..', '../' + alice['id'], '/etc', '.info', item['id'] + '/old.md', 'a\\b', 'x\0y', '', 7, None, {'id': item['id']}]
+    codes = [call(bob, 'fs.trashRestore', i).get('code') for i in bad_ids]
+    removed = call(bob, 'fs.trashDelete', bad_ids)
+    check('an id that is not one item of the trash is refused: .., a path, the notes folder, not text', all(c == 'not-found' for c in codes) and removed.get('deleted') == 0, json.dumps([codes, removed]))
+    codes = [call(bob, 'fs.trashRestore', item['id'], {'to': t}).get('code') for t in ('..', '../' + alice['id'], '/tmp', os.path.join(FILES, alice['id']), 'a/../..', '.ssh', '.trash', 'door')]
+    check('Restore refuses a place outside the folder, an internal name, and a place through a link', all(c in ('invalid-path', 'outside-root') for c in codes)
+          and os.listdir(os.path.join(FILES, alice['id'])) == ['secret.md'] and not os.path.exists(os.path.join(FILES, bob['id'], '.ssh')), json.dumps(codes))
+    call(bob, 'fs.createFile', '', 'old.md', 'newer')
+    clash = call(bob, 'fs.trashRestore', item['id'])
+    both = call(bob, 'fs.trashRestore', item['id'], {'keepBoth': True})
+    check('Restore where a file of that name is now: "exists"; asked to keep both, it comes back under a new name', clash.get('code') == 'exists' and both.get('ok') and both['restored']['path'] == 'old 2.md'
+          and open(os.path.join(FILES, bob['id'], 'old 2.md')).read() == 'x' and open(os.path.join(FILES, bob['id'], 'old.md')).read() == 'newer' and call(bob, 'fs.trashTotals').get('count') == 0, json.dumps([clash, both]))
+    call(bob, 'fs.createFolder', '', 'gone')
+    call(bob, 'fs.createFile', 'gone', 'inner.md', 'inner')
+    call(bob, 'fs.trash', 'gone/inner.md')
+    call(bob, 'fs.trash', 'gone')
+    inner = next(i for i in call(bob, 'fs.trashList')['items'] if i['name'] == 'inner.md')
+    back = call(bob, 'fs.trashRestore', inner['id'])
+    check('Restore when the folder is gone: it is made again', back.get('ok') and back['restored']['path'] == 'gone/inner.md' and open(os.path.join(FILES, bob['id'], 'gone', 'inner.md')).read() == 'inner.md'[:0] + 'inner', json.dumps(back))
+    call(bob, 'fs.trash', 'old 2.md')
+    call(bob, 'fs.trash', 'old.md')
+    ids = [i['id'] for i in call(bob, 'fs.trashList')['items']]
+    removed = call(bob, 'fs.trashDelete', ids[:1])
+    check('Delete permanently: that item is gone for good, the others stay', removed.get('deleted') == 1 and removed.get('failed') == [] and call(bob, 'fs.trashTotals').get('count') == len(ids) - 1
+          and not os.path.exists(os.path.join(FILES, bob['id'], '.trash', ids[0])), json.dumps(removed))
+    emptied = call(bob, 'fs.trashEmpty')
+    check('Empty Trash: nothing is left in it, and the folder is untouched', emptied.get('ok') and emptied.get('deleted') == len(ids) - 1 and os.listdir(os.path.join(FILES, bob['id'], '.trash')) == []
+          and call(bob, 'fs.trashList').get('items') == [] and os.path.isfile(os.path.join(FILES, bob['id'], 'notes.md')) and os.path.isfile(os.path.join(FILES, bob['id'], 'gone', 'inner.md')), json.dumps(emptied))
+    shutil.rmtree(os.path.join(FILES, bob['id'], 'gone'))
+
+    # --- hidden names: "Show hidden files" asks the runner for them (synthetic folders: nothing here is a repository) ----
+    vcs = '.' + 'git'
+    for rel in (f'{vcs}/config', 'node_modules/pkg/index.js', '.DS_Store', '.ssh/id_synthetic', '.git-credentials', '.bashrc'):
+        absolute = os.path.join(FILES, bob['id'], *rel.split('/'))
+        os.makedirs(os.path.dirname(absolute), exist_ok=True)
+        write(absolute, f'{rel}\n')
+    entries = lambda answer: [f['path'] for f in answer.get('folders', [])] + [f['path'] for f in answer.get('files', [])]   # noqa: E731
+    plain = entries(call(bob, 'fs.list', ''))
+    check('by default the listing has no hidden name an explorer hides (as before); an ordinary dot file is listed', plain == ['.bashrc', 'notes.md'], json.dumps(plain))
+    shown = entries(call(bob, 'fs.list', '', None, {'includeHidden': True}))
+    check('asked (includeHidden): the version-control folder, node_modules and .DS_Store are listed too', shown == [vcs, 'node_modules', '.bashrc', '.DS_Store', 'notes.md'], json.dumps(shown))
+    check('...and never the trash, the ssh keys or the stored passwords', not {'.trash', '.ssh', '.git-credentials'} & set(shown))
+    check('anything but exactly true is the default listing', all(entries(call(bob, 'fs.list', '', None, o)) == plain for o in ({'includeHidden': 'yes'}, {'includeHidden': 1}, {}, 'true', ['includeHidden'])))
+    check('a hidden folder is listed when it is asked for, and its file is read', entries(call(bob, 'fs.list', vcs, None, {'includeHidden': True})) == [f'{vcs}/config']
+          and call(bob, 'fs.read', f'{vcs}/config')['file']['content'] == f'{vcs}/config\n')
+    codes = [call(bob, 'fs.list', '.trash', None, {'includeHidden': True}).get('code'), call(bob, 'fs.list', '.ssh', None, {'includeHidden': True}).get('code'),
+             call(bob, 'fs.read', '.ssh/id_synthetic').get('code'), call(bob, 'fs.read', '.git-credentials').get('code'), call(bob, 'fs.trash', '.ssh').get('code'),
+             call(bob, 'fs.write', '.ssh/authorized_keys', 'x', {'force': True}).get('code'), call(bob, 'fs.move', 'notes.md', '.ssh').get('code')]
+    check('the internal names stay unreachable with the option: list, read, delete, write, move into', all(c == 'invalid-path' for c in codes), json.dumps(codes))
+    check('Move to Folder\'s targets and Find in Files do not enter the hidden folders', call(bob, 'fs.folders').get('folders') == []
+          and sorted(d['path'] for d in call(bob, 'fs.readAll').get('documents', [])) == ['.bashrc', 'notes.md'], json.dumps(call(bob, 'fs.folders')))
+    for rel in (vcs, 'node_modules', '.DS_Store', '.ssh', '.git-credentials', '.bashrc'):
+        target = os.path.join(FILES, bob['id'], rel)
+        shutil.rmtree(target) if os.path.isdir(target) else os.remove(target)
 
     # --- the websocket ------------------------------------------------------------------------------------------------------
     check('the websocket without a session cookie is refused', not connect().is_connected(NS))

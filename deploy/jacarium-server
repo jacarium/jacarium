@@ -1,7 +1,7 @@
 #!/bin/bash
 # jacarium-server - Jacarium on your own server, run ON that server. One self-contained file (Linux, bash 4+; rootless
 # podman with a systemd user session - preferred - or Docker): install, status, logs, update, rollback, backup,
-# restore, files, users, doctor, adopt, uninstall (`jacarium-server help`). It builds nothing: it runs the
+# restore, files, users, config, doctor, adopt, uninstall (`jacarium-server help`). It builds nothing: it runs the
 # published, signed image of a release, pinned by its digest.
 #
 # It is also the target-side half of deploy/deploy-to-host.sh, which copies this file to the target over SSH on
@@ -35,6 +35,10 @@
 # of the console's own unit otherwise). Volumes: <name>-files (the users'
 # files; the runner only; kept until `uninstall --purge`) and
 # <name>-runner-socket (the two containers' socket). See render_runner.
+# FILES_DIR in the config (`jacarium-server files storage`): the users' files
+# live in that directory - on a disk, a partition or a fixed-size image of
+# their own - instead of the volume, so they can never fill the disk that
+# holds the system and the app's data. See "where the users' files live".
 #
 # Images: this script removes only what its own deploys left behind (see
 # prune_images); rollback images are tagged per instance.
@@ -56,7 +60,7 @@ set -uo pipefail
 
 # The release this file belongs to (scripts/release.cjs keeps it at package.json's version): what `install` and
 # `update` run unless --version says otherwise.
-JACARIUM_SERVER_VERSION="4.7.0"
+JACARIUM_SERVER_VERSION="4.8.0"
 IMAGE_REPO="${JACARIUM_IMAGE_REPO:-quay.io/zerodayz/jacarium}"
 SELF="${BASH_SOURCE[0]}"
 declare -A OPT=()
@@ -72,7 +76,7 @@ else
     case "$CMD" in -h|--help) CMD=help ;; -v|--version) CMD=version ;; esac
     while [ $# -gt 0 ]; do
         case "$1" in
-            --yes|--purge|--force|--finish|--external|--make-admin|--revoke-devices|--no-backup|--no-verify|--include-secrets|--help) OPT[${1#--}]=1; shift ;;
+            --yes|--purge|--force|--finish|--external|--make-admin|--revoke-devices|--no-backup|--no-verify|--include-secrets|--migrate|--no-public-url|--help) OPT[${1#--}]=1; shift ;;
             --*=*) _k="${1%%=*}"; OPT[${_k#--}]="${1#*=}"; shift ;;
             --*) [ $# -ge 2 ] || { echo "jacarium-server: $1 needs a value" >&2; exit 2; }; OPT[${1#--}]="$2"; shift 2 ;;
             *) POS+=("$1"); shift ;;
@@ -82,7 +86,7 @@ else
     INSTANCE="${OPT[instance]:-}"
     case "$INSTANCE" in ""|default) ;; *[!a-z0-9-]*|-*) echo "jacarium-server: an instance name is lower-case letters, digits and dashes" >&2; exit 2 ;; esac
     case "$CMD" in
-        help|version|install|status|logs|stop|start|update|rollback|backup|restore|files|users|doctor|adopt|uninstall) CMD="cli:$CMD" ;;
+        help|version|install|status|logs|stop|start|update|rollback|backup|restore|files|users|doctor|adopt|config|uninstall) CMD="cli:$CMD" ;;
         *) echo "jacarium-server: unknown command '$CMD' (jacarium-server help)" >&2; exit 2 ;;
     esac
     set --
@@ -162,6 +166,7 @@ load_conf() {
     FILES_RUN="${FILES_RUN:-off}"
     FILES_RUN_NETWORK="${FILES_RUN_NETWORK:-on}"
     RUNNER_UID_BASE="${RUNNER_UID_BASE:-}"
+    FILES_DIR="${FILES_DIR:-}"; FILES_IMAGE="${FILES_IMAGE:-}"
     # an adopted container (MODE=plain) or one that another tool manages (MODE=external): its own name, its data
     # mount and the arguments it was started with (see `adopt`)
     CONTAINER_NAME="${CONTAINER_NAME:-}"; IMAGE_REF="${IMAGE_REF:-}"; PREVIOUS_IMAGE_REF="${PREVIOUS_IMAGE_REF:-}"
@@ -175,6 +180,53 @@ load_conf() {
         if [ -n "$(podman_version)" ]; then ENGINE=podman; elif [ -n "$(docker_version)" ]; then ENGINE=docker; else ENGINE=podman; fi
     fi
     E="$ENGINE"
+}
+
+# The public URL (deploy-to-host.sh --public-url, kept in the config as PUBLIC_URL), as the console is told it.
+# Only a plain URL goes into a unit file or an engine's arguments: nothing a shell or systemd would read as more.
+public_url_usable() {
+    case "${PUBLIC_URL:-}" in https://?*|http://?*) ;; *) return 1 ;; esac
+    case "$PUBLIC_URL" in *[!A-Za-z0-9.:/_~\[\]-]*) return 1 ;; esac
+    return 0
+}
+public_origin() { printf '%s' "${PUBLIC_URL:-}" | sed -E 's#^(https?://[^/]+).*#\1#' | tr '[:upper:]' '[:lower:]'; }
+public_host() { public_origin | sed -E 's#^https?://##; s#:[0-9]+$##; s#^\[(.*)\]$#\1#'; }
+# --public-url <url> / --no-public-url of install, config, update and adopt -> PUBLIC_URL_NEW: empty when neither
+# was given, "-" for --no-public-url, else the URL - checked as deploy-to-host.sh checks its --public-url.
+public_url_option() {
+    local PUBLIC_URL
+    PUBLIC_URL_NEW=""
+    if [ -n "${OPT[no-public-url]:-}" ]; then
+        [ -z "${OPT[public-url]+given}" ] || die "--public-url and --no-public-url exclude each other"
+        PUBLIC_URL_NEW="-"; return 0
+    fi
+    [ -n "${OPT[public-url]+given}" ] || return 0
+    PUBLIC_URL="${OPT[public-url]}"
+    case "$PUBLIC_URL" in https://?*|http://?*) ;; *) die "--public-url must start with https:// (or http://)" ;; esac
+    public_url_usable || die "--public-url takes a plain URL (letters, digits and . : / [ ] _ ~ - only), e.g. https://jacarium.example.com"
+    PUBLIC_URL_NEW="$PUBLIC_URL"
+}
+sso_env_public_url() { sed -n 's/^JACARIUM_PUBLIC_URL=//p' "$CONSOLE_DATA/sso.env" 2>/dev/null | head -1; }
+# Does the console know the public URL's origin as its own? $1: its environment, one NAME=value a line.
+# Yes when JACARIUM_PUBLIC_URL has that origin, or (https) the host is a name of the certificate (TLS_SAN) -
+# backend/extensions.py, _own_origins.
+public_url_covered() {
+    local env="$1" told san host entry
+    told="$(printf '%s\n' "$env" | sed -n 's/^JACARIUM_PUBLIC_URL=//p' | head -1 | sed -E 's#^(https?://[^/]+).*#\1#' | tr '[:upper:]' '[:lower:]')"
+    [ -n "$told" ] && [ "$told" = "$(public_origin)" ] && return 0
+    case "$PUBLIC_URL" in https://*) ;; *) return 1 ;; esac
+    san="$(printf '%s\n' "$env" | sed -n 's/^TLS_SAN=//p' | head -1)"; host="$(public_host)"
+    for entry in $(printf '%s' "$san" | tr ',' ' '); do
+        case "$entry" in DNS:*|IP:*) [ "$(printf '%s' "${entry#*:}" | tr '[:upper:]' '[:lower:]')" = "$host" ] && return 0 ;; esac
+    done
+    return 1
+}
+# One line for status and doctor when a running console behind a proxy was not told its public URL; nothing otherwise.
+public_url_gap() {
+    [ -n "${PUBLIC_URL:-}" ] || return 1
+    [ "$("$E" inspect --format '{{.State.Running}}' "$CONSOLE_NAME" 2>/dev/null)" = true ] || return 1
+    public_url_covered "$("$E" inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$CONSOLE_NAME" 2>/dev/null)" && return 1
+    echo "the console was not told its public URL ($PUBLIC_URL): neither JACARIUM_PUBLIC_URL nor the names of its certificate (TLS_SAN) cover $(public_host), so behind a proxy that replaces the Host header the Run panel, terminals and SSH sessions get no live connection (\"not an accepted origin\")."
 }
 
 # engine-neutral helpers (E = podman|docker); ids without the sha256: prefix
@@ -278,6 +330,63 @@ choose_uid_base() {
     die "runner: no free block of $RUNNER_UID_COUNT uids found on this host; choose one with --runner-uid-base <n>"
 }
 volume_exists() { "$E" volume inspect "$1" >/dev/null 2>&1; }
+# -- where the users' files live ---------------------------------------------------------------------------------
+# By default the volume <name>-files, which is in the engine's own storage: on the system disk, beside the app's
+# data, so a user's `git clone` can fill the disk the database is on. FILES_DIR (set by `jacarium-server files
+# storage`, kept in the instance's config, never changed by an update or a deploy) names a directory on a file
+# system of its own instead - a disk or partition the administrator mounted, or the fixed-size image that
+# command makes (FILES_IMAGE) - and the runner mounts THAT at /files. The limit is then the file system's: it
+# holds for everything, a terminal and a running program included.
+# FAIL CLOSED: FILES_DIR is always a directory BELOW the mount point (<mount>/<name>-files), never the mount
+# point itself, and it is bound without being created (podman refuses a -v source that is not there; Docker gets
+# --mount type=bind, which - unlike -v - does not make it). When the disk is not mounted the directory does not
+# exist, the runner does not start, the app says "runner unavailable" - and nothing is written to the system disk.
+files_source() { if [ -n "${FILES_DIR:-}" ]; then echo "$FILES_DIR"; else echo "$FILES_VOLUME"; fi; }
+files_label() { if [ -n "${FILES_DIR:-}" ]; then echo "directory $FILES_DIR"; else echo "volume $FILES_VOLUME"; fi; }
+files_present() { if [ -n "${FILES_DIR:-}" ]; then [ -d "$FILES_DIR" ]; else volume_exists "$FILES_VOLUME"; fi; }
+# (a path that goes into a unit file, a `run` line and the config as it is: nothing in it that any of them reads)
+valid_files_dir() {
+    case "$1" in /*) ;; *) return 1 ;; esac
+    case "$1" in *[!A-Za-z0-9/._-]*|*/../*|*/..|*/./*|*//*) return 1 ;; esac
+    return 0
+}
+fs_of() { PATH="$PATH:/usr/sbin:/sbin" findmnt -n -o SOURCE,FSTYPE,TARGET --target "$1" 2>/dev/null | head -1; }   # -> source type mount-point
+# FILES_AT (the directory on this machine, or the nearest one above it this account may look at), FILES_FS,
+# FILES_SIZE / FILES_USED / FILES_FREE / FILES_PCT (of the file system it is on), FILES_ON_SYSTEM (yes: the
+# file system of / or of the app's data; no; empty: could not be told), FILES_MISSING (yes: FILES_DIR is not there)
+files_facts() {
+    local at src type target dtarget data
+    FILES_AT=""; FILES_FS=""; FILES_SIZE=""; FILES_USED=""; FILES_FREE=""; FILES_PCT=""; FILES_ON_SYSTEM=""; FILES_MISSING=""
+    if [ -n "$FILES_DIR" ]; then
+        [ -d "$FILES_DIR" ] || { FILES_MISSING=yes; return 0; }
+        at="$FILES_DIR"
+    else
+        at="$("$E" volume inspect --format '{{.Mountpoint}}' "$FILES_VOLUME" 2>/dev/null)"
+        case "$at" in /*) ;; *) return 0 ;; esac
+        # (rootful Docker keeps its volumes where only root may look: the file system is the same one level up)
+        while [ "$at" != / ] && ! df -P "$at" >/dev/null 2>&1; do at="$(dirname "$at")"; done
+    fi
+    FILES_AT="$at"
+    read -r FILES_SIZE FILES_USED FILES_FREE FILES_PCT <<< "$(df -Ph "$at" 2>/dev/null | awk 'NR==2 {print $2, $3, $4, $5}')"
+    read -r src type target <<< "$(fs_of "$at")"
+    [ -n "$target" ] || return 0
+    FILES_FS="$type on $src, mounted at $target"
+    data="$(data_source)"; dtarget=""
+    case "$data" in /*) read -r _ _ dtarget <<< "$(fs_of "$data")" ;; esac
+    if [ "$target" = / ] || [ "$target" = "$dtarget" ]; then FILES_ON_SYSTEM=yes; else FILES_ON_SYSTEM=no; fi
+}
+files_report() {   # $1 what each line starts with
+    files_facts
+    if [ -n "$FILES_MISSING" ]; then
+        echo "$1files:     directory $FILES_DIR - NOT THERE (is its disk mounted?). The runner does not start without it; nothing is written to the system disk"
+        return 0
+    fi
+    echo "$1files:     $(files_label)${FILES_FS:+ ($FILES_FS)} - one folder per account; mounted into the runner only"
+    [ -z "$FILES_SIZE" ] || echo "$1space:     $FILES_SIZE in all, $FILES_USED used, $FILES_FREE free ($FILES_PCT used)${FILES_IMAGE:+; a fixed-size image, $FILES_IMAGE}"
+    if [ "$FILES_ON_SYSTEM" = yes ] || { [ -z "$FILES_DIR" ] && [ -z "$FILES_ON_SYSTEM" ]; }; then
+        echo "$1           WARNING: the users' files share the disk of the system and the app's data, and can fill it. $(by_caller "jacarium-server files storage$(with_instance)" "On the target: jacarium-server files storage") gives them a disk, a partition or a fixed-size image of their own"
+    fi
+}
 # Limits Docker can enforce here (a kernel without the memory cgroup - Raspberry Pi OS until cgroup_enable=memory
 # is in /boot/firmware/cmdline.txt - ignores --memory with a warning of its own: left out, and said).
 docker_runner_limits() {
@@ -302,7 +411,11 @@ docker_runner_args() {   # $1 image -> RUNNER_ARGS, the arguments of `docker run
     # shellcheck disable=SC2206
     [ -n "$limits" ] && RUNNER_ARGS+=($limits)
     [ "$FILES_RUN_NETWORK" = off ] && RUNNER_ARGS+=(--network none)
-    RUNNER_ARGS+=(-v "$FILES_VOLUME:/files" -v "$SOCKET_VOLUME:/run/jacarium-runner"
+    # (the users' files: the volume - or FILES_DIR, bound WITHOUT being created: see "where the users' files live")
+    if [ -z "$FILES_DIR" ]; then RUNNER_ARGS+=(-v "$FILES_VOLUME:/files")
+    elif [ "$ENGINE" = docker ]; then RUNNER_ARGS+=(--mount "type=bind,source=$FILES_DIR,target=/files")
+    else RUNNER_ARGS+=(-v "$FILES_DIR:/files:Z"); fi
+    RUNNER_ARGS+=(-v "$SOCKET_VOLUME:/run/jacarium-runner"
         -e "JACARIUM_RUN_PATH=$RUNNER_PATH" -e "JACARIUM_RUNNER_UID_BASE=$RUNNER_UID_BASE" -e "JACARIUM_RUNNER_UID_COUNT=$RUNNER_UID_COUNT"
         --health-cmd "$RUNNER_HEALTH" --health-interval 30s --health-timeout 8s --health-retries 3 --health-start-period 20s
         --entrypoint /usr/bin/python3.14 "$image" -I /app/backend/runner/supervisor.py)
@@ -371,7 +484,7 @@ NoNewPrivileges=true
 ReadOnly=true
 Tmpfs=/tmp
 ${limits:+PodmanArgs=$limits
-}Volume=$FILES_VOLUME:/files:Z
+}Volume=$(files_source):/files:Z
 Volume=$SOCKET_VOLUME:/run/jacarium-runner:z
 Environment=JACARIUM_RUN_PATH=$RUNNER_PATH
 $(runner_extra_quadlet)HealthCmd=$RUNNER_HEALTH
@@ -401,7 +514,7 @@ Restart=always
 RestartSec=5
 TimeoutStartSec=600
 TimeoutStopSec=70
-ExecStart=/usr/bin/podman run --cidfile=%t/%n.ctr-id --cgroups=no-conmon --rm --sdnotify=conmon --replace -d --pull=never --name $RUNNER_NAME --hostname $RUNNER_NAME --user 0:0 --cap-drop=all$caps --security-opt no-new-privileges --read-only --tmpfs /tmp --image-volume ignore${limits:+ $limits} -v $FILES_VOLUME:/files:Z -v $SOCKET_VOLUME:/run/jacarium-runner:z -e JACARIUM_RUN_PATH=$RUNNER_PATH$(runner_extra_args) --health-cmd \"$RUNNER_HEALTH\" --health-interval 30s --health-timeout 8s --health-retries 3 --health-start-period 20s --entrypoint /usr/bin/python3.14 $image -I /app/backend/runner/supervisor.py
+ExecStart=/usr/bin/podman run --cidfile=%t/%n.ctr-id --cgroups=no-conmon --rm --sdnotify=conmon --replace -d --pull=never --name $RUNNER_NAME --hostname $RUNNER_NAME --user 0:0 --cap-drop=all$caps --security-opt no-new-privileges --read-only --tmpfs /tmp --image-volume ignore${limits:+ $limits} -v $(files_source):/files:Z -v $SOCKET_VOLUME:/run/jacarium-runner:z -e JACARIUM_RUN_PATH=$RUNNER_PATH$(runner_extra_args) --health-cmd \"$RUNNER_HEALTH\" --health-interval 30s --health-timeout 8s --health-retries 3 --health-start-period 20s --entrypoint /usr/bin/python3.14 $image -I /app/backend/runner/supervisor.py
 ExecStop=/usr/bin/podman stop --ignore --cidfile=%t/%n.ctr-id
 ExecStopPost=/usr/bin/podman rm -f --ignore --cidfile=%t/%n.ctr-id
 Type=notify
@@ -601,6 +714,7 @@ plain_conf() {   # writes the config of an adopted (plain) or externally managed
         echo "DATA_MOUNT=$DATA_MOUNT"; echo "DATA_OPTS=${DATA_OPTS:-}"; echo "PUBLISH='${PUBLISH:-}'"; echo "RESTART=${RESTART:-}"
         echo "NETWORK=${NETWORK:-}"; echo "USERNS=${USERNS:-}"; echo "RUN_USER=${RUN_USER:-}"; echo "HOSTNAME_ARG=${HOSTNAME_ARG:-}"
         echo "FILES_RUN=$FILES_RUN"; echo "FILES_RUN_NETWORK=$FILES_RUN_NETWORK"; echo "RUNNER_UID_BASE=${RUNNER_UID_BASE:-}"; echo "ADOPTED=${ADOPTED:-}"
+        echo "FILES_DIR=${FILES_DIR:-}"; echo "FILES_IMAGE=${FILES_IMAGE:-}"; echo "PUBLIC_URL=${PUBLIC_URL:-}"
     } > "$CONF.tmp"
     chmod 600 "$CONF.tmp"; mv "$CONF.tmp" "$CONF"
 }
@@ -622,8 +736,8 @@ plain_args() {   # $1 image -> PLAIN_ARGS, the arguments of `run` for the adopte
 # The swap of an adopted console: the running container is stopped and kept under <name>-previous, the new one
 # starts with the same arguments, and when it does not become healthy it is removed and the previous one is put
 # back and started. Nothing but the container made here is removed.
-plain_swap() {   # $1 image
-    local keep="$CONSOLE_NAME-previous"
+plain_swap() {   # $1 image[, $2 what the container set aside is called: <name>-previous unless said]
+    local keep="$CONSOLE_NAME-${2:-previous}"
     plain_args "$1"
     if container_exists "$keep"; then "$E" rm "$keep" >/dev/null 2>&1 || true; fi
     "$E" stop "$CONSOLE_NAME" >/dev/null 2>&1 || true
@@ -637,6 +751,31 @@ plain_swap() {   # $1 image
     "$E" rename "$keep" "$CONSOLE_NAME" >/dev/null && "$E" start "$CONSOLE_NAME" >/dev/null
     await_health "$CONSOLE_NAME" 120 && warn "ROLLED BACK - the previous container is running again" || warn "the previous container was put back but is not healthy yet: jacarium-server status$(with_instance)"
     return 1
+}
+# The public URL of an adopted console: JACARIUM_PUBLIC_URL in the environment file it is started with, and the
+# container recreated with otherwise the same arguments (its published port is its own and stays as it is). The
+# container of the last update (<name>-previous, what `rollback` goes back to) is not touched.
+plain_public_url() {   # $1 the URL, or nothing to take it away
+    local env saved
+    env="$(ENV_FILE)"; saved="$env.before-public-url"
+    ( umask 077
+      if [ -f "$env" ]; then cp -p "$env" "$saved"; else : > "$saved"; fi
+      { grep -v '^JACARIUM_PUBLIC_URL=' "$saved" || true; [ -z "$1" ] || echo "JACARIUM_PUBLIC_URL=$1"; } > "$env" )
+    if plain_swap "$IMAGE_REF" reconfigured; then
+        "$E" rm "$CONSOLE_NAME-reconfigured" >/dev/null 2>&1 || true
+        rm -f "$saved"; PUBLIC_URL="$1"; plain_conf
+        return 0
+    fi
+    mv -f "$saved" "$env"
+    return 1
+}
+# install's, config's, update's and adopt --finish's: the public URL of this installation is set (or taken away).
+set_public_url() {   # $1 the URL, or nothing
+    case "$MODE" in
+        external) die "this installation is managed externally (${ADOPTED:-by another tool}): put JACARIUM_PUBLIC_URL=${1:-<the address people open>} into its own definition (the compose file's environment, the unit's Environment=) and restart it with the tool that owns it" ;;
+        plain) plain_public_url "$1" || die "the app container did not come back healthy with the change: nothing changed" ;;
+        *) printf 'PUBLIC_URL=%s\n' "$1" | self apply "$INSTANCE" || die "the change did not succeed (see above)" ;;
+    esac
 }
 plain_runner() {   # $1 image: the runner beside an adopted console, as deploy-to-host.sh starts it under Docker
     [ -n "${RUNNER_UID_BASE:-}" ] || { STORED_UID_BASE=""; RUNNER_UID_BASE_ASKED=""; choose_uid_base; }
@@ -687,6 +826,206 @@ account_cmd() {
         else note "The runner is not running either: nothing runs for any account now, and there is no session to stop."; fi
     fi
     "$E" run --rm --network none -w /app/backend --entrypoint python "${APP_ARGS[@]}" "$image" -m accounts "$@"
+}
+
+# -- files storage: a disk of their own for the users' files -------------------------------------------------------
+# `jacarium-server files storage --path <mounted directory>` or `--size <n>G` (see "where the users' files live"
+# for what the runner is given, and why a missing mount stops it). What needs root - making the image, the mount
+# unit, a directory on a disk that is root's - is done through sudo, one named command at a time; everything
+# else as the account that runs this. Nothing existing is ever formatted, overwritten or removed: an image file
+# that is there already is refused, the old volume is kept after a migration.
+STORAGE_ROOT="${JACARIUM_STORAGE_ROOT:-/var/lib/jacarium}"          # (JACARIUM_STORAGE_ROOT, JACARIUM_SYSTEMD_DIR: the tests)
+SYSTEMD_DIR="${JACARIUM_SYSTEMD_DIR:-/etc/systemd/system}"
+as_root() {
+    if [ "$(id -u)" = 0 ]; then "$@"; return $?; fi
+    command -v sudo >/dev/null 2>&1 || die "this step needs root and there is no sudo here. As root: $*"
+    sudo "$@"
+}
+need_tools() { local t; for t in "$@"; do command -v "$t" >/dev/null 2>&1 || die "this needs '$t', which is not installed here (Debian, Raspberry Pi OS: sudo apt install util-linux e2fsprogs; Fedora: sudo dnf install util-linux e2fsprogs)"; done; }
+is_mounted() { mountpoint -q "$1" 2>/dev/null; }
+file_bytes() { ls -ln "$1" 2>/dev/null | awk '{print $5}'; }
+size_bytes() {   # 20G | 500M -> bytes
+    local n="${1%[GM]}"
+    case "$n" in ""|*[!0-9]*|0*) return 1 ;; esac
+    case "$1" in *G) echo $(( n * 1024 * 1024 * 1024 )) ;; *M) echo $(( n * 1024 * 1024 )) ;; *) return 1 ;; esac
+}
+mb() { echo "$(( $1 / 1024 / 1024 )) MB"; }
+# The owner the runner's root has on this machine (the runner refuses a /files that is not its own): root under
+# rootful Docker, the first uid of the remapped range under userns-remap (Docker names its directory after it),
+# this account under rootless podman and rootless Docker.
+runner_root_owner() {
+    local remap
+    case "$(runner_root)" in
+        rootful) echo "0:0" ;;
+        userns-remap)
+            remap="$(basename "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)")"
+            case "$remap" in *[!0-9.]*|"") return 1 ;; *.*) echo "${remap%%.*}:${remap##*.}" ;; *) return 1 ;; esac ;;
+        *) echo "$(id -u):$(id -g)" ;;
+    esac
+}
+prepare_files_dir() {   # $1 the directory: made, owned by the runner's root, 0711 (the runner's own choice of mode)
+    local dir="$1" owner
+    owner="$(runner_root_owner)" || die "cannot tell which uid Docker's userns-remap maps the runner's root to (docker info, DockerRootDir)"
+    if [ ! -d "$dir" ]; then mkdir "$dir" 2>/dev/null || as_root mkdir "$dir" || die "cannot make $dir"; fi
+    [ "$(ls -dn "$dir" | awk '{print $3 ":" $4}')" = "$owner" ] || as_root chown "$owner" "$dir" || die "cannot give $dir to the runner's root ($owner)"
+    chmod 0711 "$dir" 2>/dev/null || as_root chmod 0711 "$dir" || die "cannot set the mode of $dir"
+}
+runner_stop() {
+    [ "$FILES_RUN" = on ] || return 0
+    if [ "$ENGINE" = podman ] && [ "$MODE" != plain ]; then systemctl --user stop "$(unit_name "$RUNNER_NAME")" >/dev/null 2>&1 || true; fi
+    "$E" stop "$RUNNER_NAME" >/dev/null 2>&1 || true
+    ! running "$RUNNER_NAME"
+}
+runner_start() {
+    [ "$FILES_RUN" = on ] || return 0
+    if [ "$ENGINE" = podman ] && [ "$MODE" != plain ]; then systemctl --user start "$(unit_name "$RUNNER_NAME")" >/dev/null 2>&1 || true
+    else "$E" start "$RUNNER_NAME" >/dev/null 2>&1 || true; fi
+}
+image_unit() { systemd-escape -p --suffix=mount "$1"; }   # (a mount unit must be named after its mount point)
+# A new fixed-size image: reserved in full now (never sparse: an image that only promises its size would let the
+# system disk fill after all), ext4, mounted by a systemd mount unit that local-fs.target WANTS - before the
+# engine starts at boot, and without stopping the boot when it fails.   -> IMAGE_FILE, IMAGE_MOUNT
+storage_image_new() {   # $1 the size as given, $2 in bytes
+    local size="$1" bytes="$2" image="${OPT[image]:-$STORAGE_ROOT/$FILES_VOLUME.img}" mount="$STORAGE_ROOT/$FILES_VOLUME" unit free_kb
+    valid_files_dir "$image" || die "--image <file>: an absolute path of letters, digits, / . _ and -"
+    need_tools fallocate mkfs.ext4 systemctl systemd-escape mountpoint findmnt
+    [ "$bytes" -ge $(( 256 * 1024 * 1024 )) ] || die "--size: at least 256M"
+    unit="$(image_unit "$mount")" || die "systemd-escape could not name the mount unit of $mount"
+    # (an earlier attempt that got as far as mounting its image - the move itself did not complete: that image is used)
+    if is_mounted "$mount" && grep -qxF "What=$image" "$SYSTEMD_DIR/$unit" 2>/dev/null; then
+        note "The image $image of an earlier attempt is mounted at $mount: it is used as it is (its size is not changed)."
+        IMAGE_FILE="$image"; IMAGE_MOUNT="$mount"
+        return 0
+    fi
+    # (never over anything: a file that is there is not formatted, a mount point in use is not mounted over)
+    as_root test ! -e "$image" || die "$image exists already, and an existing file is never formatted. Another file: --image <file>. If it is the image of an earlier attempt and holds nothing: sudo rm $image"
+    is_mounted "$mount" && die "$mount is a mount point already: something is mounted there. Unmount it first, or use it as it is: --path $mount"
+    as_root mkdir -p "$(dirname "$image")" "$mount" || die "cannot make $(dirname "$image") and $mount"
+    free_kb="$(df -Pk "$(dirname "$image")" 2>/dev/null | awk 'NR==2 {print $4}')"
+    [ -n "$free_kb" ] && [ $(( free_kb - bytes / 1024 )) -ge 1048576 ] \
+        || die "$(dirname "$image") has $(( ${free_kb:-0} / 1024 )) MB free: an image of $size would leave less than 1024 MB for the system. A smaller --size, or --image <a file on a bigger disk>"
+    note "Reserving $size for the users' files in $image ..."
+    as_root fallocate -l "$bytes" "$image" || { as_root rm -f "$image"; die "could not reserve $size in $image (the file system there may not support it, or is full). Nothing was changed."; }
+    as_root chmod 600 "$image"
+    as_root mkfs.ext4 -q -F -m 0 -L jacarium-files "$image" || { as_root rm -f "$image"; die "mkfs.ext4 failed on the new image. Nothing was changed."; }
+    printf '%s\n' "[Unit]" "Description=Jacarium Files storage ($FILES_VOLUME)" "" "[Mount]" "What=$image" "Where=$mount" "Type=ext4" "Options=loop,nodev,nosuid,noatime" "" "[Install]" "WantedBy=local-fs.target" \
+        | as_root tee "$SYSTEMD_DIR/$unit" >/dev/null || die "cannot write $SYSTEMD_DIR/$unit (the image $image is made and kept)"
+    as_root systemctl daemon-reload
+    as_root systemctl enable --now "$unit" >/dev/null 2>&1 || true
+    is_mounted "$mount" || die "the image did not mount at $mount (sudo systemctl status '$unit' says why). The image and the unit are kept; nothing else was changed. To start over: sudo rm '$SYSTEMD_DIR/$unit' $image"
+    note "Mounted at $mount, now and at every boot (the unit $unit)."
+    IMAGE_FILE="$image"; IMAGE_MOUNT="$mount"
+}
+# A bigger image: the runner stopped, the image unmounted, extended, checked, the file system grown into it,
+# mounted again. Never smaller: resize2fs can shrink, but a wrong size there loses files.
+storage_image_grow() {   # $1 the size as given, $2 in bytes
+    local size="$1" bytes="$2" image="$FILES_IMAGE" mount unit now free_kb ok=yes rc
+    mount="$(dirname "$FILES_DIR")"
+    now="$(file_bytes "$image")"
+    [ -n "$now" ] || die "the image $image is not there"
+    [ "$bytes" -ne "$now" ] || { note "The image is $(mb "$now") already: nothing to do."; return 0; }
+    [ "$bytes" -gt "$now" ] || die "the image is $(mb "$now"), and making it smaller is not supported (shrinking a file system in place can lose files). --size takes a bigger one; for a smaller one, set up a new storage and --migrate to it."
+    need_tools fallocate e2fsck resize2fs systemctl systemd-escape mountpoint
+    unit="$(image_unit "$mount")" || die "systemd-escape could not name the mount unit of $mount"
+    free_kb="$(df -Pk "$(dirname "$image")" 2>/dev/null | awk 'NR==2 {print $4}')"
+    [ -n "$free_kb" ] && [ $(( free_kb - (bytes - now) / 1024 )) -ge 1048576 ] \
+        || die "$(dirname "$image") has $(( ${free_kb:-0} / 1024 )) MB free: growing the image to $size would leave less than 1024 MB for the system"
+    confirm "Grow the Files storage from $(mb "$now") to $size? The runner is stopped meanwhile: the users' programs and terminals end" || die "nothing changed"
+    runner_stop || die "the runner ($RUNNER_NAME) did not stop: nothing changed"
+    as_root systemctl stop "$unit" >/dev/null 2>&1 || true
+    if is_mounted "$mount"; then runner_start; die "$mount could not be unmounted (something still uses it): nothing changed"; fi
+    as_root fallocate -l "$bytes" "$image" || ok=""
+    if [ -n "$ok" ]; then as_root e2fsck -f -p "$image" >/dev/null 2>&1; rc=$?; [ "$rc" -le 1 ] || ok=""; fi
+    [ -z "$ok" ] || as_root resize2fs "$image" >/dev/null 2>&1 || ok=""
+    as_root systemctl start "$unit" >/dev/null 2>&1 || true
+    is_mounted "$mount" || die "the image did not mount again at $mount (sudo systemctl status '$unit'). The runner stays stopped: it does not start without its storage. Once it is mounted: jacarium-server start$(with_instance)"
+    runner_start
+    [ -n "$ok" ] || die "the image could not be grown (fallocate, e2fsck or resize2fs failed); it is mounted again as it was"
+    note "The Files storage is $size now."
+}
+# The copy from where the files are to the new directory: by the image's own root with numeric owners (the way a
+# backup is packed and unpacked), into a place that is EMPTY, and verified - what the new place holds must be,
+# entry for entry, what the old one holds - before anything points at it. The runner is stopped by the caller.
+migrate_files() {   # $1 the new directory -> 0 when it holds a verified copy
+    local to="$1" from before after need_kb free_kb
+    from="$(files_source)"
+    after="$(helper_manifest "$to")" || { note "could not look into $to"; return 1; }
+    [ "$(manifest_field "$after" entries)" = 0 ] || { note "$to is not empty ($(manifest_field "$after" entries) entries): files are only ever copied into an empty place. Empty it, or name another."; return 1; }
+    note "Reading the files in the $(files_label) ..."
+    before="$(helper_manifest "$from")" || { note "could not read the $(files_label)"; return 1; }
+    [ -n "$(manifest_field "$before" digest)" ] || { note "could not read the $(files_label)"; return 1; }
+    need_kb=$(( $(manifest_field "$before" bytes) / 1024 ))
+    free_kb="$(df -Pk "$to" 2>/dev/null | awk 'NR==2 {print $4}')"
+    [ $(( need_kb + need_kb / 20 + 1024 )) -le "${free_kb:-0}" ] || { note "the files take $(( need_kb / 1024 )) MB and $to has $(( ${free_kb:-0} / 1024 )) MB free: it does not fit."; return 1; }
+    note "Copying $(manifest_field "$before" entries) files and folders ($(( need_kb / 1024 )) MB) to $to ..."
+    if ! helper_pack "$from" | helper_unpack "$to"; then
+        helper_empty "$to" || true
+        note "the copy did not complete (what was copied was removed from $to again)."; return 1
+    fi
+    after="$(helper_manifest "$to")" || after=""
+    if [ "$(manifest_field "$after" digest)" != "$(manifest_field "$before" digest)" ] || [ "$(manifest_field "$after" entries)" != "$(manifest_field "$before" entries)" ]; then
+        helper_empty "$to" || true
+        note "the copy is NOT identical to the original (names, owners, modes or contents differ): it was removed from $to again."; return 1
+    fi
+    note "Verified: $(manifest_field "$after" entries) files and folders, identical to the original (names, owners, modes, contents)."
+}
+# The runner is pointed at the new directory - and back at where it was when it does not become healthy there.
+storage_point() {   # $1 FILES_DIR, $2 FILES_IMAGE
+    if [ "$MODE" = plain ]; then
+        FILES_DIR="$1"; FILES_IMAGE="$2"
+        if [ "$FILES_RUN" = on ]; then plain_runner "$IMAGE_REF" || return 1; fi
+        plain_conf
+    else
+        printf '%s\n' "FILES_DIR=$1" "FILES_IMAGE=$2" | self apply "$INSTANCE" || return 1
+    fi
+}
+# Is the directory one the users' files can live in: on a file system of its own, of a kind that keeps owners?
+storage_check() {   # $1 the directory
+    local base="${1%/}" src type target dtarget data
+    valid_files_dir "$base" || die "--path <directory>: an absolute path of letters, digits, / . _ and -"
+    [ -d "$base" ] || die "$base is not a directory: mount the disk there first (docs/SELF_HOSTING.md, \"A disk of their own for Files\")"
+    need_tools findmnt
+    read -r src type target <<< "$(fs_of "$base")"
+    [ -n "$target" ] || die "cannot tell which file system $base is on (findmnt --target $base)"
+    case "$type" in
+        ext4|ext3|xfs|btrfs|f2fs|zfs|bcachefs) ;;
+        *) die "$base is on a $type file system ($src). The users' files need a Linux file system that keeps owners and modes - every account's folder belongs to a uid of its own: ext4 is the usual choice. A disk that came as exFAT, FAT or NTFS has to be formatted first (docs/SELF_HOSTING.md, \"A disk of their own for Files\")" ;;
+    esac
+    [ "$target" != / ] || die "$base is on the system disk (nothing is mounted at or above it: its file system is /). Mount the disk or partition first - or let this command make a fixed-size image: --size <n>G"
+    data="$(data_source)"; dtarget=""
+    case "$data" in /*) read -r _ _ dtarget <<< "$(fs_of "$data")" ;; esac
+    [ "$target" != "$dtarget" ] || die "$base is on the file system that holds the app's data ($target): files there could still fill it. Name a disk, a partition or an image of the files' own"
+}
+# Asked BEFORE anything is made: are there files to move, and may they be moved?   -> STORAGE_HAD
+storage_ask() {   # $1 what the new place is called in the question
+    STORAGE_HAD=""
+    [ -z "$FILES_DIR" ] || [ -d "$FILES_DIR" ] || die "the present Files storage $FILES_DIR is not there (is its disk mounted?): mount it first, so that nothing is left behind"
+    files_present && STORAGE_HAD=yes
+    [ -n "$STORAGE_HAD" ] || return 0
+    [ -n "${OPT[migrate]:-}" ] || die "the users' files are in the $(files_label) now, and a move is never made unasked. Add --migrate: the runner is stopped, the files are copied to $1 with their owners and modes, the copy is verified, and only then the runner uses it. The $(files_label) is kept, untouched, until you remove it."
+    confirm "Move the users' files from the $(files_label) to $1? The runner is stopped meanwhile: the users' programs and terminals end" || die "nothing changed"
+}
+storage_use() {   # $1 a directory on the file system the files are to live on, $2 the image behind it (or nothing)
+    local base="${1%/}" image="$2" dir old_dir="$FILES_DIR" old_image="$FILES_IMAGE" old_label had="$STORAGE_HAD"
+    dir="$base/$FILES_VOLUME"
+    old_label="$(files_label)"
+    prepare_files_dir "$dir"
+    if [ -n "$had" ]; then
+        runner_stop || die "the runner ($RUNNER_NAME) did not stop: nothing changed"
+        if ! migrate_files "$dir"; then runner_start; die "nothing changed: the users' files are where they were, in the $old_label"; fi
+    fi
+    if ! storage_point "$dir" "$image"; then
+        warn "the runner did not become healthy on $dir - going back to the $old_label"
+        storage_point "$old_dir" "$old_image" || warn "and it is not healthy there either: jacarium-server logs runner$(with_instance)"
+        die "nothing changed: the users' files are in the $old_label$([ -z "$had" ] || echo "; the verified copy in $dir is kept")"
+    fi
+    load_conf
+    note "The users' files live in $dir now."
+    files_report "  "
+    if [ -n "$had" ]; then
+        if [ -n "$old_dir" ]; then note "The old directory $old_dir is kept, untouched. When you are content, remove it yourself."
+        else note "The old volume $FILES_VOLUME is kept, untouched. When you are content:  $E volume rm $FILES_VOLUME"; fi
+    fi
 }
 
 # -- backup and restore ----------------------------------------------------------------------------------------
@@ -758,6 +1097,47 @@ helper_check() {    # a tar on stdin: is every member one that unpacking accepts
 helper_unpack() {   # $1 destination (dir or volume) <- a tar on stdin
     "$E" run --rm -i --network none --user 0:0 --security-opt label=disable -v "$1:/dst" --entrypoint python3 "$(current_image)" -I -c "$HELPER_PY" unpack
 }
+helper_empty() {    # $1 a dir or volume: everything in it is removed (restore; a migration's own unfinished copy)
+    "$E" run --rm --network none --user 0:0 --security-opt label=disable -v "$1:/dst" --entrypoint sh "$(current_image)" -c 'find /dst -mindepth 1 -maxdepth 1 -exec rm -rf {} +'
+}
+# What a directory or volume holds, as one line of JSON: { entries, bytes, digest } - the digest over every file,
+# folder and link below it in a fixed order: its path, kind, mode, owner and group (numbers, as the container's
+# root sees them), a file's size and the SHA-256 of its contents, a link's target. Two places with the same
+# digest hold the same files. What a copy leaves out (sockets, pipes, devices) is left out here too. Read-only.
+MANIFEST_PY='import json, os, stat, sys
+from hashlib import sha256
+total = sha256()
+entries = size = 0
+todo = [("/src", "")]
+while todo:
+    folder, rel = todo.pop()
+    for name in sorted(os.listdir(folder), reverse=True):
+        path = os.path.join(folder, name)
+        st = os.lstat(path)
+        mode = st.st_mode
+        if stat.S_ISDIR(mode):
+            kind, more = "d", ""
+            todo.append((path, rel + "/" + name))
+        elif stat.S_ISREG(mode):
+            h = sha256()
+            with open(path, "rb") as f:
+                for block in iter(lambda: f.read(1 << 20), b""):
+                    h.update(block)
+            kind, more = "f", "%d:%s" % (st.st_size, h.hexdigest())
+            size += st.st_size
+        elif stat.S_ISLNK(mode):
+            kind, more = "l", os.readlink(path)
+        else:
+            continue
+        bits = 0 if kind == "l" else stat.S_IMODE(mode)
+        line = "\0".join([kind, rel + "/" + name, "%o" % bits, str(st.st_uid), str(st.st_gid), more])
+        total.update(sha256(line.encode("utf-8", "surrogateescape")).digest())
+        entries += 1
+print(json.dumps({"entries": entries, "bytes": size, "digest": total.hexdigest()}))'
+helper_manifest() {   # $1 a dir or volume -> { "entries": n, "bytes": n, "digest": "..." }
+    "$E" run --rm --network none --user 0:0 --security-opt label=disable -v "$1:/src:ro" --entrypoint python3 "$(current_image)" -I -c "$MANIFEST_PY"
+}
+manifest_field() { echo "$1" | sed -n "s/.*\"$2\": \"\{0,1\}\([0-9a-f]*\)\"\{0,1\}.*/\1/p" | head -1; }
 # -- files export -----------------------------------------------------------------------------------------------
 # One user's Files, out of the runner's volume into a directory of this machine. Two halves, a tar stream between:
 #   - the packer runs IN the runner as that user (the user's uid and gid, no capability): the kernel keeps it to
@@ -931,13 +1311,13 @@ make_backup() {   # $1 directory -> BACKUP_FILE
     [ -n "$was_running" ] && { note "Stopping Jacarium for the backup (it is started again right after) ..."; stop_all; }
     {
         echo "instance=$INSTANCE"; echo "made=$stamp"; echo "engine=$ENGINE"; echo "mode=${MODE:-}"; echo "version=$(release_fact VERSION)"
-        echo "image=$(current_image)"; echo "data=$(data_source)"; echo "files_volume=$(volume_exists "$FILES_VOLUME" && echo "$FILES_VOLUME")"
+        echo "image=$(current_image)"; echo "data=$(data_source)"; echo "files_volume=$(files_present && files_source)"
         echo "runner_uid_base=${RUNNER_UID_BASE:-}"; echo "tool=jacarium-server $JACARIUM_SERVER_VERSION"
     } > "$work/manifest"
     local ok=yes
     helper_pack "$(data_source)" > "$work/data.tar" || ok=""
-    if [ -n "$ok" ] && volume_exists "$FILES_VOLUME"; then
-        helper_pack "$FILES_VOLUME" > "$work/files.tar" || ok=""
+    if [ -n "$ok" ] && files_present; then
+        helper_pack "$(files_source)" > "$work/files.tar" || ok=""
     fi
     [ -n "$was_running" ] && start_all
     if [ -z "$ok" ] || ! tar -C "$work" -cf "$BACKUP_FILE" . ; then rm -rf "$work" "$BACKUP_FILE"; die "the backup could not be written to $dir (nothing was changed)"; fi
@@ -1026,6 +1406,8 @@ apply)
     case "$FILES_RUN" in on|off) ;; *) die "FILES_RUN must be on or off" ;; esac
     case "$FILES_RUN_NETWORK" in on|off) ;; *) die "FILES_RUN_NETWORK must be on or off" ;; esac
     case "$RUNNER_UID_BASE" in ""|*[!0-9]*) [ -z "$RUNNER_UID_BASE" ] || die "RUNNER_UID_BASE must be a number" ;; esac
+    [ -z "$FILES_DIR" ] || valid_files_dir "$FILES_DIR" || die "FILES_DIR must be an absolute path of letters, digits, / . _ and -"
+    [ -z "$FILES_IMAGE" ] || valid_files_dir "$FILES_IMAGE" || die "FILES_IMAGE must be an absolute path of letters, digits, / . _ and -"
     if [ "$FILES_RUN" = on ]; then
         [ "$AUTH_MODE" = accounts ] || die "Files and running code ($(by_caller "jacarium-server files on" "--files-run on")) need sign-in ($(by_caller "accounts" "--auth-mode accounts"))"
         choose_uid_base
@@ -1036,6 +1418,7 @@ apply)
         echo "CONSOLE_PORT=$CONSOLE_PORT"; echo "CONSOLE_TAG=$CONSOLE_TAG"
         echo "MODE=$MODE"; echo "AUTH_MODE=$AUTH_MODE"; echo "FILES_RUN=$FILES_RUN"
         echo "FILES_RUN_NETWORK=$FILES_RUN_NETWORK"; echo "RUNNER_UID_BASE=$RUNNER_UID_BASE"
+        echo "FILES_DIR=$FILES_DIR"; echo "FILES_IMAGE=$FILES_IMAGE"
     } > "$CONF.tmp"
     chmod 600 "$CONF.tmp"
 
@@ -1331,6 +1714,23 @@ $image"
     # only (the proxy is the only way in); the entrypoint's certificate
     # already carries localhost / 127.0.0.1, the proxy does not verify it
     CONSOLE_BIND="$ADDRESS"; [ -n "$PUBLIC_URL" ] && CONSOLE_BIND="127.0.0.1"
+    # ...and the console is told that URL (JACARIUM_PUBLIC_URL): a proxy may replace the Host header, and the
+    # backend accepts a live connection (Socket.IO: Run output, terminals, SSH sessions) only from an origin it
+    # knows as its own - the certificate's names (TLS_SAN) and this one. Without it a domain that is not also
+    # in --san got "not an accepted origin". It comes from the stored PUBLIC_URL, so an update of an existing
+    # deployment adds it with no new option. Single sign-on reads the same variable for its redirect URI: the
+    # same address, and - as before - a value in the environment wins over data/sso.env (said here when the
+    # two differ).
+    PUBLIC_URL_ENV=""
+    if public_url_usable; then
+        PUBLIC_URL_ENV="$PUBLIC_URL"
+        sso_public="$(sso_env_public_url)"
+        if [ -n "$sso_public" ] && [ "${sso_public%/}" != "${PUBLIC_URL%/}" ]; then
+            warn "data/sso.env names JACARIUM_PUBLIC_URL=$sso_public, the deployment's public URL is $PUBLIC_URL: the container gets the deployment's (the environment wins over sso.env) and single sign-on builds its redirect URI from it - make the two the same, or register ${PUBLIC_URL%/}/api/auth/sso/callback with the identity provider"
+        fi
+    elif [ -n "$PUBLIC_URL" ]; then
+        warn "the public URL '$PUBLIC_URL' is not a plain http(s) URL (letters, digits and . : / [ ] _ ~ - only): the console is not told it, and behind a proxy that replaces the Host header the live connection needs its name among the certificate's names (--san)"
+    fi
     # The CA root of the certificate clients see, for the desktop app to pin
     # (electron/tls-trust.cjs): behind a reverse proxy it is the proxy's,
     # read out of its container (exec cat: read-only, nothing in that
@@ -1398,6 +1798,7 @@ Volume=$CONSOLE_DATA:/data
 Env=TLS_SAN=IP:$ADDRESS${TLS_SAN:+,$TLS_SAN}
 Env=JACARIUM_AUTH_MODE=$AUTH_MODE
 ${PUBLIC_URL:+Env=JACARIUM_BEHIND_PROXY=1}
+${PUBLIC_URL_ENV:+Env=JACARIUM_PUBLIC_URL=$PUBLIC_URL_ENV}
 $FILES_RUN_SPEC
 EOF
     then RESTART_NEEDED=yes; fi
@@ -1518,14 +1919,22 @@ EOF
     # Files and running code: the runner beside the console - installed and updated with it when the feature is
     # on (the same image: a new one restarts it, which ends the users' programs and terminals), removed when off.
     update_runner() {
-        local file other rendered want changed=""
+        local file other rendered want changed="" gone=""
         if [ "$FILES_RUN" != on ]; then
             if runner_installed; then
                 remove_runner
                 say "files and running code: off - the runner, its definition and the socket's volume are removed"
-                volume_exists "$FILES_VOLUME" && say "files and running code: the users' files are kept in the volume $FILES_VOLUME (\`$E volume rm $FILES_VOLUME\` deletes them)"
+                if [ -n "$FILES_DIR" ]; then say "files and running code: the users' files are kept in the $(files_label)"
+                elif volume_exists "$FILES_VOLUME"; then say "files and running code: the users' files are kept in the volume $FILES_VOLUME (\`$E volume rm $FILES_VOLUME\` deletes them)"; fi
             fi
             return 0
+        fi
+        if [ -n "$FILES_DIR" ] && [ ! -d "$FILES_DIR" ]; then
+            # (fail closed, and said at once instead of after a health check that cannot succeed: Docker would refuse
+            #  the bind; podman's unit is still written, and keeps trying until the disk is back)
+            gone=yes
+            warn "runner: the Files storage $FILES_DIR is not there (is its disk mounted?) - the runner does not start until it is, and nothing is written to the system disk. Mount it, then: $(by_caller "jacarium-server files on$(with_instance)" "deploy again")"
+            [ "$ENGINE" != docker ] || return 1
         fi
         if [ "$ENGINE" = docker ]; then update_docker_runner; return $?; fi
         if [ "$(runner_mode)" = quadlet ]; then file="$QUADLET_DIR/$RUNNER_NAME.container"; other="$UNIT_DIR/$RUNNER_NAME.service"
@@ -1543,8 +1952,9 @@ EOF
         say "runner: (re)starting $RUNNER_NAME with image ${want:0:12} ($(runner_mode)); the users' programs and terminals end"
         systemctl --user enable "$(unit_name "$RUNNER_NAME")" >/dev/null 2>&1 || true
         systemctl --user restart "$(unit_name "$RUNNER_NAME")" 2>&1 | sed 's/^/[remote]   /' || true
+        [ -z "$gone" ] || return 1
         if wait_healthy "$RUNNER_NAME" 90; then
-            say "runner: healthy - Files and running code are on for every signed-in user (files: volume $FILES_VOLUME)"
+            say "runner: healthy - Files and running code are on for every signed-in user (files: $(files_label))"
             return 0
         fi
         warn "runner: it did not become healthy within 90s (state: $(container_health "$RUNNER_NAME")); the console says \"runner unavailable\" and runs nothing itself"
@@ -1570,7 +1980,7 @@ EOF
         "$E" rm -f "$RUNNER_NAME" >/dev/null 2>&1 || true
         "$E" run "${RUNNER_ARGS[@]}" 2>&1 >/dev/null | sed 's/^/[remote]   /' || true
         if wait_healthy "$RUNNER_NAME" 90; then
-            say "runner: healthy - Files and running code are on for every signed-in user (files: volume $FILES_VOLUME; uids $RUNNER_UID_BASE and up)"
+            say "runner: healthy - Files and running code are on for every signed-in user (files: $(files_label); uids $RUNNER_UID_BASE and up)"
             return 0
         fi
         warn "runner: it did not become healthy within 90s (state: $(container_health "$RUNNER_NAME")); the console says \"runner unavailable\" and runs nothing itself"
@@ -1605,6 +2015,7 @@ status)
     if [ -n "$PUBLIC_URL" ]; then
         echo "  url:       $PUBLIC_URL  (through the reverse proxy; the console listens on 127.0.0.1:$CONSOLE_PORT)"
         echo "  central:   $PUBLIC_URL/central/api/health"
+        if gap="$(public_url_gap)"; then echo "  WARNING:   $gap  Fix: $(by_caller "jacarium-server update$(with_instance)" "run deploy-to-host.sh again")"; fi
     else
         echo "  url:       https://${NAME:-$ADDRESS}:$CONSOLE_PORT  (by address: https://$ADDRESS:$CONSOLE_PORT)"
         echo "  central:   https://${NAME:-$ADDRESS}:$CONSOLE_PORT/central/api/health"
@@ -1623,7 +2034,7 @@ status)
         fi
         echo "  network:   $([ "$FILES_RUN_NETWORK" = off ] && echo "none ($(by_caller "jacarium-server files on --network off" "--files-run-network off"))" || echo "on (users' programs reach what this host reaches; $(by_caller "jacarium-server files on --network off$(with_instance)" "--files-run-network off") cuts it)")"
         echo "  container: $("$E" ps -a --filter "name=^$RUNNER_NAME\$" --format '{{.Status}}' 2>/dev/null | head -1)  health: $(container_health "$RUNNER_NAME")"
-        echo "  files:     volume $FILES_VOLUME (one folder per account; mounted into the runner only)"
+        files_report "  "
     else
         echo "--- files and running code: off ($(by_caller "jacarium-server files on$(with_instance)" "--files-run on") turns it on)"
     fi
@@ -1681,6 +2092,8 @@ uninstall)
     if runner_installed; then remove_runner; say "runner: container, definition and the socket's volume removed"; fi
     "$E" volume rm "$SOCKET_VOLUME" >/dev/null 2>&1 || true
     rm -f "$QUADLET_DIR/$CONSOLE_NAME.container.d/files-run.conf"; rmdir "$QUADLET_DIR/$CONSOLE_NAME.container.d" 2>/dev/null || true
+    # (a storage of its own - FILES_DIR - is never removed here: it is a disk or an image the administrator set up)
+    [ -z "$FILES_DIR" ] || say "the users' files kept: $(files_label)$([ -z "$FILES_IMAGE" ] || echo " (the image $FILES_IMAGE)") - not removed by this command, with or without --purge (docs/SELF_HOSTING.md, \"A disk of their own for Files\")"
     if [ "$PURGE" = "--purge" ]; then
         "$E" volume rm "$FILES_VOLUME" >/dev/null 2>&1 && say "the users' files removed (volume $FILES_VOLUME)"
     elif volume_exists "$FILES_VOLUME"; then
@@ -1711,6 +2124,14 @@ jacarium-server $JACARIUM_SERVER_VERSION - Jacarium on your own server, from the
   jacarium-server install             set Jacarium up here (asks a few questions; flags answer them:
                                       --address <ip> --name <dns name> --port <n> --files on|off
                                       --engine podman|docker --version <x.y.z> --yes)
+                                      --public-url <url>: behind your own reverse proxy (below)
+  jacarium-server config              the address, port and public URL of this installation
+  jacarium-server config --public-url <url> | --no-public-url
+                                      Jacarium sits behind a reverse proxy of yours at that address
+                                      (https://jacarium.example.com): it is told so, which is what
+                                      lets the Run panel, terminals and SSH sessions connect through
+                                      a proxy, and it listens on 127.0.0.1 only - the proxy, on this
+                                      machine, is the way in. --no-public-url: back on the address
   jacarium-server status              what runs, where, how to reach it
   jacarium-server logs [runner]       follow the log (--tail <n>)
   jacarium-server update              to this command's release (--version <x.y.z> for another):
@@ -1724,6 +2145,16 @@ jacarium-server $JACARIUM_SERVER_VERSION - Jacarium on your own server, from the
                                       copy a directory into one user's Files
   jacarium-server files export --user <name> <dir> [--from <folder>] [--force] [--include-secrets]
                                       copy one user's Files out, as files of your own
+  jacarium-server files storage       where the users' files live, how big, how full
+  jacarium-server files storage --path <dir> [--migrate]
+                                      keep them on a disk or partition of their own, mounted at <dir>
+                                      (ext4, xfs, btrfs: a file system that keeps owners) - Files can
+                                      then never fill the disk of the system and the app's data
+  jacarium-server files storage --size <n>G [--image <file>] [--migrate]
+                                      the same without a spare disk: a fixed-size ext4 image, mounted
+                                      at every boot (needs sudo). Later, with a bigger --size: grow it
+                                      --migrate copies the present files there, verifies the copy and
+                                      keeps the old volume; without it nothing that exists is moved
   jacarium-server users list
   jacarium-server users reset-password <name> [--make-admin] [--revoke-devices]
   jacarium-server users disable|enable <name>
@@ -1731,7 +2162,8 @@ jacarium-server $JACARIUM_SERVER_VERSION - Jacarium on your own server, from the
   jacarium-server doctor              check this machine and say how to fix what is wrong
   jacarium-server adopt               take over a Jacarium container that already runs here
                                       (--container <name>; --finish removes the kept old container;
-                                      --external only registers one that something else manages)
+                                      --external only registers one that something else manages;
+                                      --public-url <url> with either: as config, its port unchanged)
   jacarium-server stop | start
   jacarium-server uninstall [--purge] remove it (--purge: the data and the users' files too)
   jacarium-server version
@@ -1752,8 +2184,13 @@ cli:status)
         echo "  container: $("$E" ps -a --filter "name=^$CONSOLE_NAME\$" --format '{{.Status}}' 2>/dev/null | head -1)  health: $(container_health "$CONSOLE_NAME")"
         echo "  image:     ${IMAGE_REF:-$(cfact "$CONSOLE_NAME" '{{.Config.Image}}')}"
         if [ -n "$CONSOLE_PORT" ]; then echo "  url:       https://${NAME:-$ADDRESS}:$CONSOLE_PORT"; else echo "  url:       (no published port: reached through whatever is in front of it)"; fi
+        if [ -n "$PUBLIC_URL" ]; then
+            echo "  public:    $PUBLIC_URL  (through your reverse proxy)"
+            if gap="$(public_url_gap)"; then echo "  WARNING:   $gap  Fix: jacarium-server config --public-url $PUBLIC_URL$(with_instance)"; fi
+        fi
         echo "  state:     $(data_source)"
-        echo "--- files and running code: $FILES_RUN$([ "$FILES_RUN" = on ] && echo " ($RUNNER_NAME: $(container_health "$RUNNER_NAME"); files: volume $FILES_VOLUME)" || { [ "$MODE" = plain ] && echo " (jacarium-server files on$(with_instance) turns it on)"; })"
+        echo "--- files and running code: $FILES_RUN$([ "$FILES_RUN" = on ] && echo " ($RUNNER_NAME: $(container_health "$RUNNER_NAME"))" || { [ "$MODE" = plain ] && echo " (jacarium-server files on$(with_instance) turns it on)"; })"
+        [ "$FILES_RUN" != on ] || files_report "  "
         container_exists "$CONSOLE_NAME-pre-adopt" && echo "--- the container from before the adoption is kept, stopped, as $CONSOLE_NAME-pre-adopt: 'jacarium-server adopt --finish$(with_instance)' removes it once you are content"
     else
         self status "$INSTANCE"
@@ -1787,7 +2224,7 @@ cli:stop|cli:start)
 cli:install)
     load_conf
     if installed; then
-        die "Jacarium is already installed here$([ "$INSTANCE" = default ] || echo " as instance $INSTANCE") (jacarium-server status). To change it: update, files on|off. A second, separate copy: --instance <name> with its own --port."
+        die "Jacarium is already installed here$([ "$INSTANCE" = default ] || echo " as instance $INSTANCE") (jacarium-server status). To change it: update, config, files on|off. A second, separate copy: --instance <name> with its own --port."
     fi
     # an installation this command does not manage yet: it is adopted, never doubled
     others="$(find_installs | grep -v '|managed|' || true)"
@@ -1826,6 +2263,7 @@ cli:install)
     fi
     case "$CONSOLE_PORT" in ""|*[!0-9]*) die "the port must be a number" ;; esac
     case "$FILES_RUN" in on|off) ;; y|yes) FILES_RUN=on ;; n|no) FILES_RUN=off ;; *) die "--files on or off" ;; esac
+    public_url_option; PUBLIC_URL="${PUBLIC_URL_NEW#-}"
     case "$ADDRESS" in ""|*[!0-9A-Fa-f.:]*) die "the address must be an IP address of this machine (a name goes in --name)" ;; esac
     port_taken "$CONSOLE_PORT" && die "port $CONSOLE_PORT is already in use on this machine: choose another with --port (two installations never share a port)"
     used="$(data_in_use "$CONSOLE_DATA" || true)"
@@ -1838,11 +2276,16 @@ cli:install)
     fetch_release "${OPT[version]:-$JACARIUM_SERVER_VERSION}"
     "$E" tag "$RELEASE_REF" "localhost/jacarium:$CONSOLE_TAG" || die "could not tag the image"
     record_release
-    if printf '%s\n' "ENGINE=$ENGINE" "ADDRESS=$ADDRESS" "NAME=${NAME:-$ADDRESS}" "PUBLIC_URL=" "SAN=${OPT[san]:-}" "CONSOLE_PORT=$CONSOLE_PORT" "CONSOLE_TAG=$CONSOLE_TAG" \
+    if printf '%s\n' "ENGINE=$ENGINE" "ADDRESS=$ADDRESS" "NAME=${NAME:-$ADDRESS}" "PUBLIC_URL=$PUBLIC_URL" "SAN=${OPT[san]:-}" "CONSOLE_PORT=$CONSOLE_PORT" "CONSOLE_TAG=$CONSOLE_TAG" \
         "AUTH_MODE=accounts" "FILES_RUN=$FILES_RUN" "FILES_RUN_NETWORK=${OPT[network]:-on}" "RUNNER_UID_BASE_ASKED=${OPT[runner-uid-base]:-}" "UNCHANGED=" | self apply "$INSTANCE"; then
         echo ""
-        note "Jacarium is running:  https://${NAME:-$ADDRESS}:$CONSOLE_PORT"
-        note "  Its certificate is its own (self-signed): the browser asks once. docs/SELF_HOSTING.md, \"HTTPS\", has the alternatives."
+        if [ -n "$PUBLIC_URL" ]; then
+            note "Jacarium is running:  $PUBLIC_URL  (through your reverse proxy)"
+            note "  It listens on 127.0.0.1:$CONSOLE_PORT only: point the proxy, on this machine, at https://127.0.0.1:$CONSOLE_PORT (its certificate there is self-signed; the proxy's is the one browsers see)."
+        else
+            note "Jacarium is running:  https://${NAME:-$ADDRESS}:$CONSOLE_PORT"
+            note "  Its certificate is its own (self-signed): the browser asks once. docs/SELF_HOSTING.md, \"HTTPS\", has the alternatives."
+        fi
         if [ -s "$CONSOLE_DATA/setup-code" ]; then
             note "  Setup code:  $(cat "$CONSOLE_DATA/setup-code")"
             note "  Open the address, enter the code, and create the administrator account. The code works once."
@@ -1856,6 +2299,8 @@ cli:install)
 
 cli:update)
     need_installed; load_conf
+    public_url_option
+    [ -z "$PUBLIC_URL_NEW" ] || [ "$MODE" != external ] || set_public_url "${PUBLIC_URL_NEW#-}"
     version="${OPT[version]:-$JACARIUM_SERVER_VERSION}"
     was="$(release_fact VERSION)"
     if [ "$MODE" = external ]; then
@@ -1874,6 +2319,7 @@ cli:update)
         previous="$IMAGE_REF"
         if plain_swap "$RELEASE_REF"; then
             PREVIOUS_IMAGE_REF="$previous"; IMAGE_REF="$RELEASE_REF"; plain_conf; record_release
+            if [ -n "$PUBLIC_URL_NEW" ] && [ "${PUBLIC_URL_NEW#-}" != "$PUBLIC_URL" ]; then set_public_url "${PUBLIC_URL_NEW#-}"; fi
             if [ "$FILES_RUN" = on ]; then plain_runner "$RELEASE_REF" || warn "the runner did not become healthy with the new image: jacarium-server logs runner$(with_instance)"; fi
             note "Updated${was:+ from $was} to $RELEASE_VERSION. The previous container is kept, stopped, as $CONSOLE_NAME-previous: 'jacarium-server rollback$(with_instance)' goes back to it."
             exit 0
@@ -1886,7 +2332,7 @@ cli:update)
     hold="localhost/jacarium:$PREVIOUS_TAG-held"
     image_exists "localhost/jacarium:$PREVIOUS_TAG" && "$E" tag "localhost/jacarium:$PREVIOUS_TAG" "$hold" >/dev/null 2>&1
     "$E" tag "$RELEASE_REF" "localhost/jacarium:$CONSOLE_TAG" || die "could not tag the image"
-    if self apply "$INSTANCE" < /dev/null; then
+    if { [ -z "$PUBLIC_URL_NEW" ] || printf 'PUBLIC_URL=%s\n' "${PUBLIC_URL_NEW#-}"; } | self apply "$INSTANCE"; then
         "$E" rmi "$hold" >/dev/null 2>&1 || true   # (the tag alone; an image another tag holds stays)
         record_release
         if [ -n "$was" ] && [ "$was" = "$RELEASE_VERSION" ]; then note "Already at $RELEASE_VERSION: the same image as before, running again. There is no other version to go back to from this update."
@@ -1897,6 +2343,31 @@ cli:update)
         if image_exists "$hold"; then "$E" tag "$hold" "localhost/jacarium:$PREVIOUS_TAG" >/dev/null 2>&1; "$E" rmi "$hold" >/dev/null 2>&1 || true; fi
         die "the update to $version did not succeed: the previous version is running again (see above). The backup is ${BACKUP_FILE:-not made}."
     fi
+    ;;
+
+cli:config)
+    need_installed; load_conf
+    public_url_option
+    if [ -z "$PUBLIC_URL_NEW" ]; then
+        [ ${#POS[@]} -eq 0 ] || die "config takes --public-url <url> or --no-public-url (and shows the settings without either)"
+        echo "instance:    $INSTANCE ($CONSOLE_NAME, $ENGINE${MODE:+, $MODE})"
+        echo "address:     ${ADDRESS:-?}${NAME:+  name: $NAME}  port: ${CONSOLE_PORT:-none published}"
+        echo "public URL:  ${PUBLIC_URL:-none (jacarium-server config --public-url https://...$(with_instance) when a reverse proxy of yours is in front)}"
+        exit 0
+    fi
+    new="${PUBLIC_URL_NEW#-}"
+    if [ "$new" = "$PUBLIC_URL" ] && ! public_url_gap >/dev/null; then note "The public URL is ${PUBLIC_URL:-not set} already: nothing changed."; exit 0; fi
+    case "$MODE" in
+        plain|external) ;;
+        *)
+            if [ -n "$new" ] && [ -z "$PUBLIC_URL" ]; then
+                note "Behind a reverse proxy Jacarium listens on 127.0.0.1:$CONSOLE_PORT only: https://${NAME:-$ADDRESS}:$CONSOLE_PORT stops answering, and the proxy - on this machine, forwarding to https://127.0.0.1:$CONSOLE_PORT - is the only way in."
+                confirm "Put it behind $new" || die "nothing changed"
+            fi ;;
+    esac
+    set_public_url "$new"
+    if [ -n "$new" ]; then note "The public URL is $new: Jacarium is told so and accepts live connections (Run panel, terminals, SSH sessions) from it$([ "$MODE" = plain ] && echo "; its published port is unchanged" || echo "; it listens on 127.0.0.1:$CONSOLE_PORT")."
+    else note "No public URL any more$([ "$MODE" = plain ] || echo ": Jacarium is back on https://${NAME:-$ADDRESS}:$CONSOLE_PORT")."; fi
     ;;
 
 cli:rollback)
@@ -1952,6 +2423,7 @@ cli:restore)
     # (checked before anything is stopped or emptied: a file that would be refused halfway changes nothing)
     helper_check < "$work/data.tar" || die "$file was refused (see above): nothing was changed"
     if [ -f "$work/files.tar" ]; then helper_check < "$work/files.tar" || die "$file was refused (see above): nothing was changed"; fi
+    if [ -f "$work/files.tar" ] && [ -n "$FILES_DIR" ] && [ ! -d "$FILES_DIR" ]; then die "the Files storage $FILES_DIR is not there (is its disk mounted?): nothing was changed"; fi
     aside="$HOME/jacarium-backups"
     make_backup "$aside"; before="$BACKUP_FILE"
     note "The present state is kept as $before."
@@ -1959,12 +2431,12 @@ cli:restore)
     if [ "$MODE" = plain ] && [ "$FILES_RUN" = on ]; then "$E" stop "$RUNNER_NAME" >/dev/null 2>&1 || true; fi
     ok=yes
     # (emptied and filled by the image's own root, so every owner comes back as it was - podman unshare is not needed)
-    "$E" run --rm --network none --user 0:0 --security-opt label=disable -v "$(data_source):/dst" --entrypoint sh "$(current_image)" -c 'find /dst -mindepth 1 -maxdepth 1 -exec rm -rf {} +' || ok=""
+    helper_empty "$(data_source)" || ok=""
     [ -n "$ok" ] && { helper_unpack "$(data_source)" < "$work/data.tar" || ok=""; }
     if [ -n "$ok" ] && [ -f "$work/files.tar" ]; then
-        volume_exists "$FILES_VOLUME" || "$E" volume create "$FILES_VOLUME" >/dev/null
-        "$E" run --rm --network none --user 0:0 --security-opt label=disable -v "$FILES_VOLUME:/dst" --entrypoint sh "$(current_image)" -c 'find /dst -mindepth 1 -maxdepth 1 -exec rm -rf {} +' || ok=""
-        [ -n "$ok" ] && { helper_unpack "$FILES_VOLUME" < "$work/files.tar" || ok=""; }
+        [ -n "$FILES_DIR" ] || volume_exists "$FILES_VOLUME" || "$E" volume create "$FILES_VOLUME" >/dev/null
+        helper_empty "$(files_source)" || ok=""
+        [ -n "$ok" ] && { helper_unpack "$(files_source)" < "$work/files.tar" || ok=""; }
     fi
     start_all
     if [ "$MODE" = plain ] && [ "$FILES_RUN" = on ]; then "$E" start "$RUNNER_NAME" >/dev/null 2>&1 || true; fi
@@ -1990,7 +2462,7 @@ cli:files)
                     plain_runner "$IMAGE_REF" || warn "the runner did not become healthy: jacarium-server logs runner$(with_instance)"
                 else
                     "$E" rm -f "$RUNNER_NAME" >/dev/null 2>&1 || true; "$E" volume rm "$SOCKET_VOLUME" >/dev/null 2>&1 || true
-                    volume_exists "$FILES_VOLUME" && note "The users' files are kept in the volume $FILES_VOLUME."
+                    files_present && note "The users' files are kept in the $(files_label)."
                 fi
                 plain_conf
                 note "Files and running code: $action"
@@ -2070,7 +2542,44 @@ cli:files)
             [ -z "$(list "$packed" links)" ] || note "  Left out, links that point outside the user's Files, at a folder, or at nothing: $(list "$packed" links)"
             [ -z "$(list "$packed" odd)" ] || note "  Left out, neither a file nor a folder, or not readable: $(list "$packed" odd)"
             ;;
-        *) die "files on | off | import --user <name> <directory> | export --user <name> <directory>" ;;
+        storage)
+            # where the users' files live: shown, or moved to a file system of their own
+            export PATH="$PATH:/usr/sbin:/sbin"   # (mkfs.ext4, findmnt and their kind are not on every account's PATH)
+            path="${OPT[path]:-}"; size="${OPT[size]:-}"
+            if [ -z "$path" ] && [ -z "$size" ]; then
+                [ -z "${OPT[migrate]:-}" ] || die "files storage --migrate goes with --path <directory> or --size <n>G"
+                files_report ""
+                files_facts
+                if [ -z "$FILES_DIR" ]; then
+                    note ""
+                    note "A disk of their own, so that Files can never fill the system disk (docs/SELF_HOSTING.md):"
+                    note "  jacarium-server files storage --path <a mounted disk or partition>$(with_instance) [--migrate]"
+                    note "  jacarium-server files storage --size <n>G$(with_instance) [--migrate]        (a fixed-size image, when there is no spare disk)"
+                fi
+                exit 0
+            fi
+            [ "$MODE" != external ] || die "this installation is managed externally (${ADOPTED:-by another tool}): mount the directory at /files in the runner's own unit or compose file (docs/SELF_HOSTING.md, \"A disk of their own for Files\")"
+            [ -z "$path" ] || [ -z "$size" ] || die "files storage takes --path <a mounted directory> or --size <n>G, not both"
+            if [ -n "$size" ]; then
+                bytes="$(size_bytes "$size")" || die "--size <n>G or <n>M (20G, 500M)"
+                if [ -n "$FILES_IMAGE" ]; then
+                    [ -z "${OPT[migrate]:-}" ] || die "the files are in the image $FILES_IMAGE already: --size alone grows it"
+                    storage_image_grow "$size" "$bytes"
+                    files_report "  "
+                    exit 0
+                fi
+                storage_ask "a new image of $size"
+                storage_image_new "$size" "$bytes"
+                storage_check "$IMAGE_MOUNT"
+                storage_use "$IMAGE_MOUNT" "$IMAGE_FILE"
+            else
+                storage_check "$path"
+                if [ "${path%/}/$FILES_VOLUME" = "$FILES_DIR" ]; then note "The users' files live in $FILES_DIR already."; files_report "  "; exit 0; fi
+                storage_ask "${path%/}/$FILES_VOLUME"
+                storage_use "$path" ""
+            fi
+            ;;
+        *) die "files on | off | import --user <name> <directory> | export --user <name> <directory> | storage [--path <directory> | --size <n>G] [--migrate]" ;;
     esac
     ;;
 
@@ -2113,9 +2622,9 @@ cli:uninstall)
         if [ -n "${OPT[purge]:-}" ]; then
             "$E" volume rm "$FILES_VOLUME" >/dev/null 2>&1 || true
             case "$DATA_MOUNT" in /*) "$E" run --rm --network none --user 0:0 --security-opt label=disable -v "$DATA_MOUNT:/dst" --entrypoint sh "$IMAGE_REF" -c 'find /dst -mindepth 1 -maxdepth 1 -exec rm -rf {} +' >/dev/null 2>&1 || true ;; *) "$E" volume rm "$DATA_MOUNT" >/dev/null 2>&1 || true ;; esac
-            note "Removed, with the data."
+            note "Removed, with the data.$([ -z "$FILES_DIR" ] || echo " The users' files in the $(files_label) are NOT removed by this command.")"
         else
-            note "Removed. Kept: the data ($DATA_MOUNT)$(volume_exists "$FILES_VOLUME" && echo " and the users' files (volume $FILES_VOLUME)")."
+            note "Removed. Kept: the data ($DATA_MOUNT)$(files_present && echo " and the users' files ($(files_label))")."
         fi
         rm -f "$CONF" "$(RELEASE_FILE)" "$(ENV_FILE)"
     else
@@ -2127,13 +2636,22 @@ cli:uninstall)
 
 cli:adopt)
     load_conf
+    public_url_option
     if [ -n "${OPT[finish]:-}" ]; then
         need_installed
         old="$CONSOLE_NAME-pre-adopt"
-        container_exists "$old" || { note "Nothing is kept from before the adoption."; exit 0; }
+        if ! container_exists "$old"; then
+            note "Nothing is kept from before the adoption."
+            if [ -n "$PUBLIC_URL_NEW" ] && [ "${PUBLIC_URL_NEW#-}" != "$PUBLIC_URL" ]; then set_public_url "${PUBLIC_URL_NEW#-}"; note "The public URL is ${PUBLIC_URL:-not set any more}."; fi
+            exit 0
+        fi
         [ "$(container_health "$CONSOLE_NAME")" = healthy ] || die "$CONSOLE_NAME is not healthy: the container from before the adoption ($old) is kept until it is"
         "$E" rm "$old" >/dev/null || die "could not remove $old"
         note "The container from before the adoption is removed. Its data was never a copy: it is the data $CONSOLE_NAME runs on."
+        if [ -n "$PUBLIC_URL_NEW" ] && [ "${PUBLIC_URL_NEW#-}" != "$PUBLIC_URL" ]; then
+            set_public_url "${PUBLIC_URL_NEW#-}"
+            note "The public URL is ${PUBLIC_URL:-not set any more}; the published port is as it was."
+        fi
         exit 0
     fi
     target="${OPT[container]:-}"; engine=""; kind=""
@@ -2166,8 +2684,12 @@ cli:adopt)
         [ -n "$dst" ] || continue
         if [ "$dst" = /data ]; then DATA_MOUNT="$src"; else extra="$extra $dst"; fi
     done <<< "$mounts"
-    spec="$(echo "$binds" | awk -F: '$2 == "/data" { print $3 }' | head -1)"
-    for o in $(echo "$spec" | tr ',' ' '); do case "$o" in Z|z|U) DATA_OPTS="${DATA_OPTS:+$DATA_OPTS,}$o" ;; esac; done
+    spec="$(echo "$binds" | awk -F: '$2 == "/data" { print $3 }' | head -1 || true)"
+    # (podman does not keep Z, z and U in the binds it reports - "rw,rprivate,rbind" is what is left of ":Z,U" - but
+    # it keeps the command the container was made with. Without them the recreated container gets another SELinux
+    # label than the one the directory was given for the old one, and cannot read its own data.)
+    [ "$engine" != podman ] || spec="$spec,$(cfact "$target" '{{range .Config.CreateCommand}}{{println .}}{{end}}' | sed 's/^--volume=//; s/^-v//' | awk -F: '$2 == "/data" { print $3 }' | head -1 || true)"
+    for o in $(echo "$spec" | tr ',' ' '); do case "$o" in Z|z|U) case ",$DATA_OPTS," in *",$o,"*) ;; *) DATA_OPTS="${DATA_OPTS:+$DATA_OPTS,}$o" ;; esac ;; esac; done
     PUBLISH=""; ADDRESS=""; CONSOLE_PORT=""
     # (as JSON: the field is HostIp to Docker's templates and HostIP to podman's, and the same in both as JSON)
     for b in $(cfact "$target" '{{json .HostConfig.PortBindings}}' | tr -d ' \n' | sed 's/"\([0-9]*\/[a-z]*\)":/\n@\1\n/g; s/{"HostIp":"\([^"]*\)","HostPort":"\([^"]*\)"}/\n=\1|\2\n/g' \
@@ -2188,6 +2710,10 @@ cli:adopt)
     NAME="$(echo "$own_env" | sed -n 's/^TLS_SAN=.*DNS:\([^,]*\).*/\1/p' | head -1)"; NAME="${NAME:-$ADDRESS}"
     AUTH_MODE="$(echo "$own_env" | sed -n 's/^JACARIUM_AUTH_MODE=//p' | head -1)"; AUTH_MODE="${AUTH_MODE:-accounts}"
     FILES_RUN=off; FILES_RUN_NETWORK=on; RUNNER_UID_BASE=""; PREVIOUS_IMAGE_REF=""
+    # its public URL: what it was started with, unless this call says otherwise (--public-url / --no-public-url)
+    PUBLIC_URL="$(echo "$own_env" | sed -n 's/^JACARIUM_PUBLIC_URL=//p' | head -1)"; public_url_usable || PUBLIC_URL=""
+    PUBLIC_URL_ASKED=""
+    if [ -n "$PUBLIC_URL_NEW" ] && [ "${PUBLIC_URL_NEW#-}" != "$PUBLIC_URL" ]; then PUBLIC_URL_ASKED=yes; fi
     # what cannot be taken over as it is: said, and registered as managed externally when asked
     why=""
     case "$kind" in
@@ -2206,6 +2732,7 @@ cli:adopt)
         MODE=external; ADOPTED="$kind"; [ "$kind" = plain ] && ADOPTED="by hand"
         plain_conf
         note "'$target' is registered as managed externally ($why). Nothing about it was changed."
+        [ -z "$PUBLIC_URL_ASKED" ] || note "  Its public URL is not changed here either: put JACARIUM_PUBLIC_URL=${PUBLIC_URL_NEW#-} into its own definition and restart it with the tool that owns it."
         note "  jacarium-server status | backup | users | update$([ "$INSTANCE" = default ] || echo "   (with --instance $INSTANCE)")"
         exit 0
     fi
@@ -2213,6 +2740,11 @@ cli:adopt)
     note "The same data, address and certificate; the container is recreated with the arguments it has now. A backup comes first, and the present container is kept, stopped, until 'jacarium-server adopt --finish$(with_instance)'."
     confirm "Go ahead" || die "nothing changed"
     MODE=plain; ADOPTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    if [ -n "$PUBLIC_URL_ASKED" ]; then
+        PUBLIC_URL="${PUBLIC_URL_NEW#-}"
+        own_env="$(printf '%s\n' "$own_env" | grep -v '^JACARIUM_PUBLIC_URL=' || true)${PUBLIC_URL:+
+JACARIUM_PUBLIC_URL=$PUBLIC_URL}"
+    fi
     ( umask 077; printf '%s\n' "$own_env" | grep . > "$(ENV_FILE)" || true )
     plain_conf
     undo() { rm -f "$CONF" "$(ENV_FILE)"; }
@@ -2301,6 +2833,10 @@ cli:doctor)
                     || fail "it does not answer on https://$ADDRESS:$CONSOLE_PORT although the container is healthy.  Fix: check the address (ip addr) and the firewall (firewall-cmd --add-port=$CONSOLE_PORT/tcp, or ufw allow $CONSOLE_PORT/tcp)"
             fi
         fi
+        if [ -n "$PUBLIC_URL" ]; then
+            if gap="$(public_url_gap)"; then hint "$gap  Fix: jacarium-server update$(with_instance)"
+            elif running "$CONSOLE_NAME"; then good "behind a reverse proxy at $PUBLIC_URL: the console knows that address as its own (live connections are accepted from it)"; fi
+        fi
         if running "$CONSOLE_NAME"; then
             end="$("$E" exec "$CONSOLE_NAME" openssl x509 -in /data/certs/cert.pem -noout -enddate 2>/dev/null | sed 's/^notAfter=//')"
             if [ -n "$end" ]; then
@@ -2313,6 +2849,18 @@ cli:doctor)
                 healthy) good "Files and running code: the runner is healthy" ;;
                 *) fail "Files and running code are on but the runner ($RUNNER_NAME) is $(container_health "$RUNNER_NAME").  Fix: jacarium-server logs runner$(with_instance); jacarium-server files off$(with_instance), then on, recreates it" ;;
             esac
+            files_facts
+            if [ -n "$FILES_MISSING" ]; then
+                fail "the Files storage $FILES_DIR is not there: the runner does not start without it (and nothing is written to the system disk).  Fix: mount its disk$([ -z "$FILES_IMAGE" ] || echo " (the image $FILES_IMAGE: sudo systemctl start '$(systemd-escape -p --suffix=mount "$(dirname "$FILES_DIR")" 2>/dev/null)')"), then jacarium-server start$(with_instance)  (or, when the runner's container is gone: jacarium-server files on$(with_instance))"
+            elif [ -n "$FILES_DIR" ]; then
+                good "the users' files are in $FILES_DIR${FILES_FS:+ ($FILES_FS)}${FILES_SIZE:+: $FILES_SIZE, $FILES_FREE free}"
+                [ "$FILES_ON_SYSTEM" != yes ] || fail "the Files storage $FILES_DIR is on the disk of the system or the app's data after all (its file system is not mounted?).  Fix: mount its disk, then jacarium-server stop$(with_instance) and start"
+                case "${FILES_PCT%\%}" in 9[0-9]|100) hint "the Files storage is ${FILES_PCT} full: users' saves and programs fail when it is full (the app and its data are not affected)$([ -z "$FILES_IMAGE" ] || echo ".  jacarium-server files storage --size <bigger>$(with_instance)  grows it")" ;; esac
+            elif [ "$FILES_ON_SYSTEM" = no ]; then
+                good "the users' files are in the volume $FILES_VOLUME, on a file system of the engine's own ($FILES_FS${FILES_FREE:+; $FILES_FREE free})"
+            else
+                hint "the users' files are in the volume $FILES_VOLUME, on the disk of the system and the app's data${FILES_FREE:+ ($FILES_FREE free)}: a user can fill it.  jacarium-server files storage$(with_instance)  gives them a disk, a partition or a fixed-size image of their own"
+            fi
             if running "$CONSOLE_NAME"; then
                 "$E" exec "$CONSOLE_NAME" sh -c 'test -r /run/jacarium-runner/secret && test -S /run/jacarium-runner/runner.sock' >/dev/null 2>&1 && good "the app reaches the runner's socket and secret" \
                     || fail "the app container cannot read the runner's socket or secret.  Fix: jacarium-server files off$(with_instance), then on"

@@ -51,7 +51,7 @@ import {
 } from '../storage/library';
 import {
   isFsId, fsIdOf, fsPathOf, nameOf, folderOf, isFsLibraryAvailable, isFsLibraryRemote, isFsStateLoaded, refreshFsState, listFsLibrary, closeFsLibrary, openFsLibrary,
-  revealInFileManager, onFsChanged, diskVersionOf, fsDocumentOf, listFsFolders, countFsPaths, knownVersionOf, wasOwnChange, isMarkdownPath,
+  revealInFileManager, onFsChanged, diskVersionOf, fsDocumentOf, listFsFolders, countFsPaths, fsUsage, knownVersionOf, wasOwnChange, isMarkdownPath,
   createFsFolder, renameFsFolder, moveFsFolder, deleteFsFolder, deleteFsDocument, duplicateFsFile, FsConflictError, fsKindOf,
 } from '../storage/fsLibrary';
 import { useFsLibrary } from '../hooks/useFsLibrary';
@@ -64,6 +64,7 @@ import {
 import { countLines, effectiveRule, ruleLabel, useFilesAutoSave } from '../utils/filesAutoSave';
 import UnsavedFilesDialog from './features/documents/storage/UnsavedFilesDialog';
 import FilesSidebar from './features/documents/storage/FilesSidebar';
+import { filterListing, getFilesHidden, isPathListed, useFilesHidden } from '../utils/filesHidden';
 import FolderDialog from './features/documents/storage/FolderDialog';
 import DocumentStatusItems from './features/documents/storage/StatusBar';
 import RunPanelLayout from './features/run/RunPanelLayout';
@@ -104,7 +105,9 @@ const filesScopeOf = (folder) => (folder ? `${FILES_SCOPE}/${folder}` : FILES_SC
 /** Find in Files' documents: the Documents with their categories, then the files under their 'Files/...' scopes. */
 async function loadSearchDocuments() {
   const all = await getAllDocumentsWithContent();
-  return all.map((d) => (d.library === LIBRARY_FS ? { ...d, category: filesScopeOf(d.category) } : d));
+  // (hidden files - dot names - are searched only while the Files menu's "Show hidden files" is on)
+  const hidden = getFilesHidden();
+  return all.filter((d) => d.library !== LIBRARY_FS || isPathListed(d.path, hidden)).map((d) => (d.library === LIBRARY_FS ? { ...d, category: filesScopeOf(d.category) } : d));
 }
 
 /**
@@ -367,6 +370,8 @@ export default function DocumentsPage({
   /** Read the folder's tree again (cheap: names and sizes, no text). Answers the list it set. */
   // The tree is listed AS FAR AS IT IS OPEN: the library folder and the folders the sidebar has expanded
   // (expandedFoldersRef; the sidebar says when that changes). Nothing below a closed folder is read.
+  // ("Show hidden files" changes what the library is asked for - .git and the like - so the tree is read again)
+  const showHiddenFiles = useFilesHidden().show;
   async function refreshFiles(expanded = null) {
     if (Array.isArray(expanded)) expandedFoldersRef.current = expanded;
     const state = fsRef.current;
@@ -392,7 +397,7 @@ export default function DocumentsPage({
   useEffect(() => {
     refreshFiles();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshFiles is recreated per render and reads the library's state through a ref
-  }, [fs.root, fs.visible, fs.missing, fsStateLoaded]);
+  }, [fs.root, fs.visible, fs.missing, fsStateLoaded, showHiddenFiles]);
   /** Is a file's tab still good? Unknown yet, or the Files section is shown: kept. */
   const fileTabKept = (id) => {
     const list = filesRef.current;
@@ -2962,7 +2967,9 @@ export default function DocumentsPage({
     // every folder of the library (Move to Folder's targets) and what paths hold (a delete confirmation's counts):
     // asked of the main process when they are needed - the tree itself lists only the open folders
     listFolders: () => listFsFolders().catch(() => []),
+    refresh: () => refreshFiles(),   // (something came back from the Trash: the tree is read again)
     countPaths: (paths) => countFsPaths(paths).catch(() => null),
+    usage: fsUsage,   // (the same function every time: the Files menu asks once per opening)
     toggleFiles: toggleFilesSection,
     chooseFolder: () => { if (!fsRef.current.remote) setFolderDialogOpen(true); },
     reveal: async (library, target = '') => {
@@ -4084,21 +4091,27 @@ export default function DocumentsPage({
     );
   }
 
+  // What the page LISTS of the folder: without the hidden files (dot names) unless the Files menu's "Show hidden
+  // files" is on (src/utils/filesHidden.js). A view filter: `files` itself - the tabs, the saves, what changed
+  // outside - is the whole listing, and the sidebar is handed that (it filters alike, and knows what it left out).
+  const filesHidden = useFilesHidden();
+  const listedFiles = useMemo(() => filterListing(files, filesHidden), [files, filesHidden]);
   // Find in Files: the top-level folders of the Files folder (a folder's scope covers what is nested in it)
   const topLevelFolders = useMemo(() => {
     const top = new Set();
-    for (const f of files.folders) top.add(f.split('/')[0]);
-    for (const d of files.documents) if (d.category) top.add(d.category.split('/')[0]);
+    for (const f of listedFiles.folders) top.add(f.split('/')[0]);
+    for (const d of listedFiles.documents) if (d.category) top.add(d.category.split('/')[0]);
     return Array.from(top).sort((a, b) => a.localeCompare(b));
-  }, [files]);
+  }, [listedFiles]);
   // Files: the selected rows that still exist (a file another app removed is no longer selected)
   const liveFileKeys = useMemo(() => {
     if (!selectedFileKeys.length) return selectedFileKeys;
-    const paths = new Set(files.documents.map((d) => `file:${d.path}`));
-    const folderKeys = new Set(files.folders.map((f) => `folder:${f}`));
-    for (const d of files.documents) for (let f = folderOf(d.path); f; f = folderOf(f)) folderKeys.add(`folder:${f}`);
+    // (...nor is a row that is not listed any more: hidden files that were ticked when "Show hidden files" went off)
+    const paths = new Set(listedFiles.documents.map((d) => `file:${d.path}`));
+    const folderKeys = new Set(listedFiles.folders.map((f) => `folder:${f}`));
+    for (const d of listedFiles.documents) for (let f = folderOf(d.path); f; f = folderOf(f)) folderKeys.add(`folder:${f}`);
     return selectedFileKeys.filter((k) => paths.has(k) || folderKeys.has(k));
-  }, [selectedFileKeys, files]);
+  }, [selectedFileKeys, listedFiles]);
   // the section that is selecting, for the keys and the status bar ("3 selected · Esc to cancel": the shared
   // line of every list that selects, through useSelectionKeys)
   const activeSelection = documentSelectionMode ? { section: 'documents', count: selectedDocuments.length }
@@ -4115,7 +4128,7 @@ export default function DocumentsPage({
     onSelectAll: () => {
       if (selectingSection === 'documents') setSelectedDocuments(documents.map((d) => d.id));
       if (selectingSection === 'templates') setSelectedTemplates(slashTemplates.map((t) => t.id));
-      if (selectingSection === 'files') setSelectedFileKeys([...files.folders.map((f) => `folder:${f}`), ...files.documents.map((d) => `file:${d.path}`)]);
+      if (selectingSection === 'files') setSelectedFileKeys([...listedFiles.folders.map((f) => `folder:${f}`), ...listedFiles.documents.map((d) => `file:${d.path}`)]);   // (the rows in the tree: never a hidden file that is not shown)
     },
   });
 
@@ -4996,7 +5009,8 @@ export default function DocumentsPage({
         fileFolders={filesShown ? topLevelFolders : null}
         filesRoot={FILES_SCOPE}
         // (the window reloads its text when this list changes: the files' part is "the tree was refreshed")
-        documents={filesShown ? [...documents, { id: 'fs:#refresh', updatedAt: filesTick }] : documents}
+        // (...and "hidden files are shown / are not" changed what is searched)
+        documents={filesShown ? [...documents, { id: 'fs:#refresh', updatedAt: filesTick }, { id: 'fs:#hidden', updatedAt: `${filesHidden.show}:${filesHidden.revealed.size}` }] : documents}
         loadDocuments={filesShown ? loadSearchDocuments : undefined}
         onClose={closeFindInFiles}
         onOpenDocument={handleOpenFindResult}

@@ -45,6 +45,8 @@ import {
   PanelLeftOpen,
   PanelRight,
   Plus,
+  Power,
+  PowerOff,
   RefreshCw,
   Search,
   Settings,
@@ -146,6 +148,10 @@ export const MENU_ICONS = {
   // the Run panel: run a file of the Files section with its interpreter, stop it
   run: Play,
   stop: Square,
+  // the runner's indicator in the Run panel (a server): the user's session in it
+  sessionStart: Power,
+  sessionTerminate: PowerOff,
+  sessionRestart: RefreshCw,
   // a checked row of a menu (ContextMenuItem `checked`)
   checked: Check
 };

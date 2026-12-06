@@ -46,6 +46,8 @@ import { SELECTED_BAR, SELECTED_TINT } from './selectionStyle';
  *   true, the selected-row look. Left undefined: no checkbox.
  * @param {boolean} showCount - false: no number after the name (a folder of the Files tree, as in an IDE's
  *   explorer: the name has the whole row). Default: the count, as the Documents categories show it
+ * @param {boolean} muted - the name in the muted text colour (a hidden folder of the Files tree, when those are
+ *   shown); on a selected row's tint it takes the secondary colour, as the count does
  * @param {function} onChevronClick - what the chevron does when it is not what the name does (while selecting,
  *   the name ticks the folder and the chevron still opens it)
  */
@@ -84,6 +86,7 @@ export default function CategorySection({
   isChecked,
   onChevronClick,
   showCount = true,
+  muted = false,
 }) {
   const categoryGlyph = categoryIcon ? getCategoryIcon(categoryIcon) : null;
   const selectable = isSelected !== undefined;
@@ -115,6 +118,7 @@ export default function CategorySection({
         style={depth || selectable ? { paddingLeft: `calc(0.5rem${selectable ? ' - 4px' : ''} + ${depth} * 0.875rem)` } : undefined}
         data-testid={testId}
         data-key={dataKey}
+        data-hidden={muted ? 'true' : undefined}
         data-selected={selectable ? String(!!isSelected) : undefined}
         aria-current={isSelected ? 'true' : undefined}
         data-multi-selected={checkable && isChecked ? 'true' : undefined}
@@ -188,7 +192,7 @@ export default function CategorySection({
                   <Cloud size={12} className="text-(--brand-accent) shrink-0" />
                 )}
                 {folder && <Folder size={14} className="text-os-text-secondary shrink-0" aria-hidden="true" />}
-                <span className={`text-sm font-medium truncate ${isCloudCategory ?'text-(--status-brand-fg)':'text-os-text-primary'}`}>
+                <span className={`text-sm font-medium truncate ${isCloudCategory ? 'text-(--status-brand-fg)' : muted ? (isSelected || isChecked ? 'text-os-text-secondary' : 'text-os-text-muted') : 'text-os-text-primary'}`}>
                   {shownName}
                 </span>
               </div>

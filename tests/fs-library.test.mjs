@@ -86,8 +86,11 @@ try {
   // --- names and relative paths ------------------------------------------------
   const refused = (rel) => { try { parseRelative(rel); return false; } catch (e) { return e.code === 'invalid-path'; } };
   check('parseRelative: a plain relative path is its segments', JSON.stringify(parseRelative('Runbooks/Incident triage.md')) === '["Runbooks","Incident triage.md"]' && parseRelative('').length === 0);
-  check('parseRelative refuses .., ., empty segments, absolute paths, drive letters, backslashes, NUL, hidden and skipped segments, non-strings',
-    ['../x.md', 'a/../b.md', './a.md', 'a//b.md', '/etc/passwd', 'C:/x.md', 'a\\b.md', 'a\0.md', '.git/config.md', 'a/.git/x', 'node_modules/x.md', '.obsidian/app.json', 'a/.DS_Store', 'a/Thumbs.db', 'a/.x.md.abc123.jacarium-tmp', 'a/'].every(refused) && refused(42) && refused(null));
+  check('parseRelative refuses .., ., empty segments, absolute paths, drive letters, backslashes, NUL, the library\'s own temp files, non-strings',
+    ['../x.md', 'a/../b.md', './a.md', 'a//b.md', '/etc/passwd', 'C:/x.md', 'a\\b.md', 'a\0.md', 'a/.x.md.abc123.jacarium-tmp', '.x.jacarium-tmp/a.md', 'a/'].every(refused) && refused(42) && refused(null));
+  // ("Show hidden files": what an explorer hides is a path of the library - it is LISTED only when asked for)
+  check('parseRelative takes the names an explorer hides (.git, node_modules, .DS_Store ...): they are reachable, and listed only when asked',
+    ['.git/config.md', 'a/.git/x', 'node_modules/x.md', '.obsidian/app.json', 'a/.DS_Store', 'a/Thumbs.db', '.trash/old.md'].every((rel) => !refused(rel)));
   check('parseRelative takes other dotfiles and any extension (they are ordinary files)', JSON.stringify(parseRelative('a/.hidden.md')) === '["a",".hidden.md"]' && JSON.stringify(parseRelative('.gitignore')) === '[".gitignore"]' && JSON.stringify(parseRelative('img/logo.png')) === '["img","logo.png"]');
   check('parseRelative refuses an over-long path', refused(`${'a/'.repeat(600)}x.md`));
   const badName = (name, options) => { try { validName(name, options); return false; } catch (e) { return e.code === 'invalid-name'; } };
@@ -105,7 +108,26 @@ try {
   const runbooks = await library.list('Runbooks');
   check('list(folder): that folder\'s direct children, with their paths from the root', JSON.stringify(runbooks.folders.map((f) => f.path)) === JSON.stringify(['Runbooks/Deep']) && JSON.stringify(runbooks.files.map((f) => f.path)) === JSON.stringify(['Runbooks/Incident triage.md', 'Runbooks/logo.png']) && runbooks.folder === 'Runbooks', JSON.stringify(runbooks));
   check('list: a row is a name - no file is stat-ed for the listing (no size, no time)', rootListing.files.every((f) => Object.keys(f).join() === 'path'));
-  check('list refuses a folder outside, a link and a file', await codeOf(() => library.list('../outside')) === 'invalid-path' && await codeOf(() => library.list('linked-dir')) === 'outside-root' && await codeOf(() => library.list('README.md')) !== null && await codeOf(() => library.list('.git')) === 'invalid-path');
+  check('list refuses a folder outside, a link and a file', await codeOf(() => library.list('../outside')) === 'invalid-path' && await codeOf(() => library.list('linked-dir')) === 'outside-root' && await codeOf(() => library.list('README.md')) !== null);
+  // --- hidden names: listed only when the listing asks (the Files menu's "Show hidden files") ---
+  {
+    const names = (part) => [...part.folders, ...part.files].map((f) => f.path);
+    const asked = await library.list('', null, { includeHidden: true });
+    check('list(includeHidden): the folder\'s direct children with what an explorer hides - .git, node_modules, .DS_Store - folders first; still no links', JSON.stringify(asked.folders.map((f) => f.path)) === JSON.stringify(['.git', '.obsidian', 'Drafts', 'node_modules', 'Runbooks']) && JSON.stringify(asked.files.map((f) => f.path)) === JSON.stringify(['.DS_Store', '.gitignore', 'notes.txt', 'README.md']) && asked.total === 9, JSON.stringify(asked));
+    check('...and only when it is exactly true: nothing, false, "yes", 1 are the default listing', (await Promise.all([undefined, {}, { includeHidden: false }, { includeHidden: 'yes' }, { includeHidden: 1 }].map((o) => library.list('', null, o)))).every((part) => JSON.stringify(names(part)) === JSON.stringify(names(rootListing))));
+    check('a hidden folder is listed when IT is asked for - one folder, nothing below it', JSON.stringify(names(await library.list('.git', null, { includeHidden: true }))) === JSON.stringify(['.git/config.md']) && JSON.stringify(names(await library.list('node_modules', null, { includeHidden: true }))) === JSON.stringify(['node_modules/pkg']));
+    check('...and is reachable without the option too (a tab that is open stays usable when hidden files go off)', JSON.stringify(names(await library.list('.git'))) === JSON.stringify(['.git/config.md']) && (await library.read('.git/config.md')).content === 'hidden\n');
+    await fsp.writeFile(path.join(ROOT, '.note.md.0a1b2c.jacarium-tmp'), 'half-written\n');
+    const withTemp = await library.list('', null, { includeHidden: true });
+    check('the library\'s own temp files are never listed, asked or not, and never reachable', !names(withTemp).some((p) => p.endsWith('.jacarium-tmp')) && !names(await library.list()).some((p) => p.endsWith('.jacarium-tmp')) && await codeOf(() => library.read('.note.md.0a1b2c.jacarium-tmp')) === 'invalid-path' && await codeOf(() => library.remove('.note.md.0a1b2c.jacarium-tmp')) === 'invalid-path');
+    await fsp.rm(path.join(ROOT, '.note.md.0a1b2c.jacarium-tmp'));
+    const everyFolder = await library.folders();
+    check('the walks of the whole tree never enter them: Move to Folder\'s targets have no .git or node_modules', !everyFolder.folders.some((f) => /(^|\/)(\.git|node_modules)(\/|$)/.test(f)), JSON.stringify(everyFolder.folders));
+    const searched = await library.readAll();
+    check('...and Find in Files does not read .git or node_modules', searched.documents.length > 0 && !searched.documents.some((d) => /(^|\/)(\.git|node_modules)\//.test(d.path)), searched.documents.map((d) => d.path).join());
+    const counted = await library.count(['.git']);
+    check('a hidden folder can be counted (its delete confirmation)', counted.folders === 1 && counted.inside === 1, JSON.stringify(counted));
+  }
   // the whole tree, walked folder by folder (what the old one-call listing answered), for the checks below
   const listing = { files: [], folders: [] };
   for (const queue = ['']; queue.length;) { const part = await library.list(queue.shift()); for (const f of part.folders) { listing.folders.push(f); queue.push(f.path); } for (const f of part.files) listing.files.push(f); }
@@ -142,7 +164,7 @@ try {
   check('read refuses a symbolic link to a file outside', await codeOf(() => library.read('link.md')) === 'outside-root');
   check('read refuses a path through a linked directory', await codeOf(() => library.read('linked-dir/secret.md')) === 'outside-root');
   check('read opens a text file that is not Markdown (text is decided on the bytes), and refuses an image or a PDF by its kind', (await library.read('notes.txt')).content === 'not markdown\n' && await codeOf(() => library.read('Runbooks/logo.png')) === 'not-text' && await codeOf(() => library.read('manual.pdf')) === 'not-text');
-  check('read refuses a hidden path', await codeOf(() => library.read('.git/config.md')) === 'invalid-path');
+  check('read refuses the library\'s own temp file', await codeOf(() => library.read('Runbooks/.x.md.abc123.jacarium-tmp')) === 'invalid-path');
   check('write refuses to go through a linked directory', await codeOf(() => library.write('linked-dir/secret.md', 'x', { force: true })) === 'outside-root' && fs.readFileSync(path.join(OUTSIDE, 'secret.md'), 'utf8') === 'SECRET\n');
   check('write refuses a symbolic link', await codeOf(() => library.write('link.md', 'x', { force: true })) === 'outside-root' && fs.readFileSync(path.join(OUTSIDE, 'secret.md'), 'utf8') === 'SECRET\n');
   check('createFile refuses a linked directory and a traversing folder', await codeOf(() => library.createFile('linked-dir', 'new')) === 'outside-root' && await codeOf(() => library.createFile('..', 'new')) === 'invalid-path' && !fs.existsSync(path.join(OUTSIDE, 'new.md')) && !fs.existsSync(path.join(WORK, 'new.md')));

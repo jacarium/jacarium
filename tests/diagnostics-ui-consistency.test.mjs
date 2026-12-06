@@ -61,6 +61,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { startDiagnosticsApi } from './helpers/diagnostics-api-server.mjs';
 import { probeComponents, rowOverlap, stability, toggleDetails, exerciseXrows, exerciseSort, exercisePager, pagerShapes, containment, barSizingCheck, roleColours, fontCheck, tablesFit, stackGaps, hiddenColumns, headerButtons, chartGrid, expandStability, nestedTables, panelClipping, yLabelsInside, codeBlocks, emptyBoxes, stripOnly, clickableCharts, lastPick, controlRadius } from './helpers/diagnostics-probe.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -255,7 +256,9 @@ for (let i = 0; i < 240 && !ready; i++) { try { ready = (await fetch(BASE + '/')
 if (!ready) { vite.kill(); console.log('SKIP: Vite did not start'); process.exit(failed ? 1 : 0); }
 let browser;
 try { browser = await pw.chromium.launch(); } catch (e) { vite.kill(); console.log('SKIP: no Chromium for playwright-core: ' + e.message.slice(0, 100)); process.exit(failed ? 1 : 0); }
-const stop = async () => { try { await browser.close(); } catch { /* gone */ } try { vite.kill('SIGTERM'); } catch { /* gone */ } };
+// System > Open Files asks the backend for every page, sort and filter of its rows: the real route, kept up on a loopback port
+const rowsApi = await startDiagnosticsApi(PYTHON, REPO);
+const stop = async () => { try { await browser.close(); } catch { /* gone */ } try { vite.kill('SIGTERM'); } catch { /* gone */ } if (rowsApi) rowsApi.stop(); };
 
 // The Audit search answer: a lab-like histogram - two capture windows (2026-10-21 18:00 to 20:55 and 2026-10-23
 // 03:40 to 04:56) 30 h 44 min apart in 5-minute buckets, 361,608 events in all, 17 status codes, 8 verbs - the
@@ -289,11 +292,11 @@ const WIDE_TABLES = {
   // C States: one Time + Usage column per C-state (14 numeric columns, every one a figure the reader compares across
   // CPUs): at 1360 they run some 70 px past the box, so the table scrolls with its CPU column sticky
   cstateTable: 'one Time + Usage column per C-state; 14 numeric columns',
-  // OpenStack DPDK: the raw OVS / PMD counter tables, one numeric column per counter (16 / 21 / 14 / 18 columns)
+  // OpenStack DPDK: the raw OVS / PMD counter tables, one numeric column per counter (16 / 21 / 14 columns). The
+  // Instances table is not one of them: it fits its box (tests/diagnostics-dpdk-tables.test.mjs)
   'ovs-interface-table': 'OVS interface counters: 16 columns',
   'pmd-stats-table': 'PMD statistics: 21 counter columns',
   'pmd-perf-table': 'PMD performance counters: 14 columns',
-  'instance-table': 'instance / port counters: 18 columns',
 };
 // What a click on a chart's bar must do on each page: the filter control that takes the bar's key and how the
 // table shows only its rows (null: the page has no table filter for this chart; the pick alone is checked)
@@ -303,6 +306,8 @@ const PICK_FILTERS = {
   severityChart: { control: '#severity-filter', rows: '#log-table-container tbody tr', attr: 'data-severity' },
   cpuChart: { control: '#processFilter', rows: '#processesTable tbody tr.ui-xrow', cell: 2 },
   memChart: { control: '#processFilter', rows: '#processesTable tbody tr.ui-xrow', cell: 2 },
+  // System > Open Files: a bar of the top processes sets the PID filter of the Open files view (its rows come from the backend)
+  ofTopChart: { control: '#ofPid', rows: '#openFilesTable tbody tr.ui-xrow', cell: 2 },
   'audit-events-codes': { chip: 'status' },
   'audit-events-verbs': { chip: 'verbs' },
   // Log Collection > Histogram: a source lists its messages; a time bucket is the "Window:" chip over the anomalies
@@ -389,6 +394,7 @@ async function open(theme) {
   // Log Collection > Histogram: the real analysis of the synthetic report, after `delay` ms (the busy check)
   await context.route('http://localhost:8080/log_histogram_stream', async (r) => { let body = {}; try { body = r.request().postDataJSON() || {}; } catch { /* no body */ } if (delay) await sleep(delay); const a = backendRoute('/log_histogram_stream', body); r.fulfill({ status: a.status, contentType: a.text !== undefined ? 'text/event-stream' : 'application/json', body: a.text !== undefined ? a.text : JSON.stringify(a.json) }); });
   await context.route('http://localhost:8080/log_histogram_cancel', (r) => r.fulfill({ json: { ok: true } }));
+  if (rowsApi) await context.route('http://localhost:8080/sosreport_open_files', rowsApi.route);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e.message)));

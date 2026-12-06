@@ -206,7 +206,8 @@ function installFsLibraryIpc({ ipcMain, dialog, shell, windows, windowOf = () =>
   });
 
   // (one folder's direct children, in chunks; the root's listing also re-checks that the folder is there)
-  handle('fs-library:list', async (_event, folder, cursor) => { if (!folder && !cursor) await recheck(); return lib().list(typeof folder === 'string' ? folder : '', cursor && typeof cursor === 'object' ? { token: String(cursor.token), offset: Number(cursor.offset) } : null); });
+  // (options.includeHidden: the Files menu's "Show hidden files" - .git, node_modules and the like are listed too; anything but true is the default)
+  handle('fs-library:list', async (_event, folder, cursor, options) => { if (!folder && !cursor) await recheck(); return lib().list(typeof folder === 'string' ? folder : '', cursor && typeof cursor === 'object' ? { token: String(cursor.token), offset: Number(cursor.offset) } : null, { includeHidden: !!options && typeof options === 'object' && options.includeHidden === true }); });
   handle('fs-library:folders', async () => lib().folders());
   handle('fs-library:count', async (_event, paths) => ({ count: await lib().count(Array.isArray(paths) ? paths.filter((p) => typeof p === 'string') : []) }));
   handle('fs-library:read', async (_event, rel) => ({ file: await lib().read(rel) }));

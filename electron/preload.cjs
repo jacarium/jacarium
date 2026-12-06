@@ -127,7 +127,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     close: () => ipcRenderer.invoke('fs-library:close'),
     setWatch: (enabled) => ipcRenderer.invoke('fs-library:set-watch', enabled),
     reveal: (rel) => ipcRenderer.invoke('fs-library:reveal', rel),
-    list: (folder, cursor) => ipcRenderer.invoke('fs-library:list', folder, cursor),
+    // (options: { includeHidden } - the Files menu's "Show hidden files")
+    list: (folder, cursor, options) => ipcRenderer.invoke('fs-library:list', folder, cursor, options),
     folders: () => ipcRenderer.invoke('fs-library:folders'),
     count: (paths) => ipcRenderer.invoke('fs-library:count', paths),
     read: (rel) => ipcRenderer.invoke('fs-library:read', rel),

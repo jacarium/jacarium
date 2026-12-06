@@ -403,7 +403,134 @@ o.close()
   r = dth.run(['update', '--instance', 'pi', '--version', '4.7.1', '--no-backup']);
   check('...and update takes it to a release image', r.status === 0 && container(dth, 'docker', 'jacarium-pi').image === id('b'), r.out);
   r = dock.run(['--remote', 'apply', 'notes'], { input: 'ENGINE=docker\nADDRESS=192.0.2.20\n' });
+
   check('deploy-to-host.sh cannot redeploy over an adopted container: it is told where it is updated', r.status !== 0 && /adopted installation/.test(r.out) && /jacarium-server update/.test(r.out) && container(dock, 'docker', 'notes').running, r.out);
+
+  // ---- behind the administrator's own proxy: the console is told its public URL ---------------------------------------------
+  console.log('--- a public URL (deploy-to-host.sh --public-url): JACARIUM_PUBLIC_URL in the container, on update too');
+  check('an instance without a public URL gets no JACARIUM_PUBLIC_URL', !valuesOf(container(dth, 'docker', 'jacarium-pi'), '-e').some((e) => /^JACARIUM_PUBLIC_URL=/.test(e)));
+  const DOMAIN = 'https://jacarium.their-domain.example';
+  const TOLD = `JACARIUM_PUBLIC_URL=${DOMAIN}`;
+  const confOf = (url, engine = 'docker') => `ENGINE=${engine}\nADDRESS=192.0.2.20\nNAME=pi.example.test\nPUBLIC_URL=${url}\nSAN=\nCONSOLE_PORT=8443\nCONSOLE_TAG=px\nAUTH_MODE=accounts\nFILES_RUN=off\nUNCHANGED=\n`;
+  const px = machine('proxied', { engines: ['docker'], initial: { docker: { images: { 'localhost/jacarium:px': id('a') }, registry: release('4.7.1', 'b') } } });
+  r = px.run(['--remote', 'apply', 'px'], { input: confOf(DOMAIN) });
+  c = container(px, 'docker', 'jacarium-px');
+  check('deployed with a public URL: the container has it, for a domain that is not a name of its certificate, and listens on loopback', r.status === 0 && valuesOf(c, '-e').includes(TOLD)
+    && !valuesOf(c, '-e').some((e) => /^TLS_SAN=.*their-domain/.test(e)) && valuesOf(c, '-p').join() === '127.0.0.1:8443:8443', r.out + JSON.stringify(c && c.args));
+  // the same deployment as a version before this one left it: the URL in the config, not in the container
+  const spec = path.join(px.home, '.config', 'jacarium', 'deploy', 'spec', 'jacarium-px.docker');
+  fs.writeFileSync(spec, fs.readFileSync(spec, 'utf8').replace(`-e ${TOLD} `, ''));
+  px.update((s) => { const k = s.docker.containers['jacarium-px']; k.args = k.args.filter((x, n) => x !== TOLD && k.args[n + 1] !== TOLD); });
+  check('(the stand-in for an earlier deployment has the URL in its config and not in its container)', !valuesOf(container(px, 'docker', 'jacarium-px'), '-e').some((e) => /PUBLIC_URL/.test(e))
+    && valuesOf(container(px, 'docker', 'jacarium-px'), '-e').includes('JACARIUM_BEHIND_PROXY=1') && new RegExp(`^PUBLIC_URL=${DOMAIN}$`, 'm').test(fs.readFileSync(path.join(px.home, '.config', 'jacarium', 'deploy-to-host.px.conf'), 'utf8')));
+  r = px.run(['status', '--instance', 'px']);
+  check('status warns: the console was not told its public URL, with what that breaks and the fix', r.status === 0 && /WARNING: +the console was not told its public URL \(https:\/\/jacarium\.their-domain\.example\)/.test(r.out)
+    && /cover jacarium\.their-domain\.example/.test(r.out) && /not an accepted origin/.test(r.out) && /Fix: jacarium-server update --instance px/.test(r.out), r.out);
+  r = px.run(['doctor', '--instance', 'px']);
+  check('doctor says the same', /note +the console was not told its public URL/.test(r.out) && /Fix: jacarium-server update --instance px/.test(r.out), r.out);
+  r = px.run(['update', '--instance', 'px', '--version', '4.7.1', '--no-backup']);
+  c = container(px, 'docker', 'jacarium-px');
+  check('update, with no new option: the container gets JACARIUM_PUBLIC_URL from the stored PUBLIC_URL', r.status === 0 && c.image === id('b') && valuesOf(c, '-e').filter((e) => e === TOLD).length === 1, r.out + JSON.stringify(c && c.args));
+  r = px.run(['doctor', '--instance', 'px']);
+  check('...and doctor and status are content', /ok +behind a reverse proxy at https:\/\/jacarium\.their-domain\.example: the console knows that address as its own/.test(r.out) && !/was not told/.test(r.out) && !/was not told/.test(px.run(['status', '--instance', 'px']).out), r.out);
+  // a public URL whose host is a name of the certificate was accepted before too (TLS_SAN): nothing to warn about
+  const san = machine('proxied-san', { engines: ['docker'], initial: { docker: { images: { 'localhost/jacarium:px': id('a') } } } });
+  r = san.run(['--remote', 'apply', 'px'], { input: confOf('https://PI.example.test').replace('SAN=\n', 'SAN=pi.example.test,other.example.test\n') });
+  san.update((s) => { const k = s.docker.containers['jacarium-px']; k.args = k.args.filter((x, n) => !/^JACARIUM_PUBLIC_URL=/.test(x) && !/^JACARIUM_PUBLIC_URL=/.test(k.args[n + 1] || '')); });
+  check('a public URL at a name of the certificate needs no warning even without the variable (TLS_SAN covers it)', r.status === 0 && !valuesOf(container(san, 'docker', 'jacarium-px'), '-e').some((e) => /^JACARIUM_PUBLIC_URL=/.test(e))
+    && !/was not told/.test(san.run(['status', '--instance', 'px']).out) && /the console knows that address as its own/.test(san.run(['doctor', '--instance', 'px']).out), san.run(['status', '--instance', 'px']).out);
+
+  // rootless podman (here: the podman-run unit of podman before Quadlet; systemd is a stand-in that starts what the unit says)
+  const pm = machine('proxied-podman', { engines: ['podman'], initial: { podman: { images: { 'localhost/jacarium:px': id('a') } } } });
+  fs.writeFileSync(path.join(pm.bin, 'systemctl'), ['#!/bin/sh', 'case "$*" in', '  *is-system-running*) echo running ;;', '  *is-enabled*) echo enabled ;;', '  *is-active*) echo active ;;', '  *" restart "*)',
+    '    for unit in "$@"; do :; done',
+    '    line="$(sed -n "s#^ExecStart=/usr/bin/podman run ##p" "$HOME/.config/systemd/user/$unit" | sed "s/ --rm / /; s/%[tn]/x/g")"',
+    '    if [ -n "$line" ]; then podman rm -f "${unit%.service}" >/dev/null 2>&1; podman run $line >/dev/null; fi ;;', 'esac', 'exit 0', ''].join('\n'), { mode: 0o755 });
+  r = pm.run(['--remote', 'apply', 'px'], { input: confOf(DOMAIN, 'podman') });
+  const unitFile = path.join(pm.home, '.config', 'systemd', 'user', 'jacarium-px.service');
+  const unitText = fs.existsSync(unitFile) ? fs.readFileSync(unitFile, 'utf8') : '';
+  c = container(pm, 'podman', 'jacarium-px');
+  check('rootless podman: the unit carries JACARIUM_PUBLIC_URL, and so does the container it starts', r.status === 0 && (unitText.match(/ -e JACARIUM_PUBLIC_URL=https:\/\/jacarium\.their-domain\.example /g) || []).length === 1
+    && !!c && valuesOf(c, '-e').includes(TOLD) && valuesOf(c, '-p').join() === '127.0.0.1:8443:8443', r.out + unitText);
+  r = pm.run(['--remote', 'apply', 'px'], { input: confOf('', 'podman') });
+  check('...and neither does without a public URL', r.status === 0 && !/JACARIUM_PUBLIC_URL|JACARIUM_BEHIND_PROXY/.test(fs.readFileSync(unitFile, 'utf8')) && !valuesOf(container(pm, 'podman', 'jacarium-px'), '-e').some((e) => /PUBLIC_URL/.test(e)), r.out);
+
+  // ---- jacarium-server's own installations behind a proxy: install --public-url, config, update, adopt ----------------------
+  console.log('--- install --public-url, config --public-url / --no-public-url, update and adopt with it');
+  const NEXT = 'https://notes.their-domain.example:8443';
+  const envAll = (k) => [...valuesOf(k, '-e'), ...valuesOf(k, '--env-file').flatMap((f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean) : []))];
+  const urlsOf = (k) => envAll(k).filter((e) => /^JACARIUM_PUBLIC_URL=/.test(e)).join();
+  const own = machine('own-proxy', { engines: ['docker'], cosign: true, initial: { setupCode: 'SETUP-OWN', docker: { registry: { ...release('4.7.0', 'a'), ...release('4.7.1', 'b') } }, cosign: { ...signed('4.7.0', 'a'), ...signed('4.7.1', 'b') } } });
+  const ownConf = () => fs.readFileSync(path.join(own.home, '.config', 'jacarium', 'deploy-to-host.conf'), 'utf8');
+  const installArgs = ['install', '--yes', '--address', '192.0.2.10', '--name', 'notes.example.test', '--port', '8443', '--files', 'off', '--version', '4.7.0'];
+  const refused = [['ftp://jacarium.their-domain.example', /must start with https:\/\//], ['jacarium.their-domain.example', /must start with https:\/\//], ['https://', /must start with https:\/\//],
+    ['https://jacarium.their-domain.example/$(id)', /takes a plain URL/], ['https://jacarium.their-domain.example/a b', /takes a plain URL/], ['https://jacarium.their-domain.example/%n', /takes a plain URL/], ['', /must start with https:\/\//]]
+    .map(([url, why]) => { const x = own.run([...installArgs, '--public-url', url]); return x.status !== 0 && why.test(x.out) ? '' : `${url}: ${x.out}`; }).filter(Boolean);
+  check('install --public-url refuses what is not a plain http(s) URL, as deploy-to-host.sh does - and installs nothing', refused.length === 0 && !container(own, 'docker', 'jacarium') && !fs.existsSync(path.join(own.home, '.config', 'jacarium', 'deploy-to-host.conf'))
+    && !own.state().log.some((l) => l.split(' ')[1] === PULL), refused.join(' ; '));
+  r = own.run([...installArgs, '--public-url', DOMAIN, '--no-public-url']);
+  check('...and the two options together', r.status !== 0 && /exclude each other/.test(r.out) && !container(own, 'docker', 'jacarium'), r.out);
+  r = own.run([...installArgs, '--public-url', DOMAIN]);
+  c = container(own, 'docker', 'jacarium');
+  check('install --public-url: the container is told the URL (JACARIUM_PUBLIC_URL) and the config keeps it', r.status === 0 && !!c && urlsOf(c) === TOLD && envAll(c).includes('JACARIUM_BEHIND_PROXY=1') && new RegExp(`^PUBLIC_URL=${DOMAIN}$`, 'm').test(ownConf()), r.out + JSON.stringify(c && c.args));
+  check('...on loopback only, as deploy-to-host.sh publishes a console behind a proxy; the certificate still names the address and the name', valuesOf(c, '-p').join() === '127.0.0.1:8443:8443' && envAll(c).some((e) => /^TLS_SAN=IP:192\.0\.2\.10/.test(e)), JSON.stringify(c.args));
+  check('...and it says where it is reached and what the proxy forwards to, with the setup code', r.out.includes(`Jacarium is running:  ${DOMAIN}`) && /point the proxy, on this machine, at https:\/\/127\.0\.0\.1:8443/.test(r.out) && /Setup code:\s+SETUP-OWN/.test(r.out), r.out);
+  r = own.run(['config']);
+  check('config without an option shows the settings and changes nothing', r.status === 0 && r.out.includes(`public URL:  ${DOMAIN}`) && /port: 8443/.test(r.out) && container(own, 'docker', 'jacarium').id === c.id, r.out);
+  check('status shows it; doctor is content', own.run(['status']).out.includes(`url:       ${DOMAIN}`) && /the console knows that address as its own/.test(own.run(['doctor']).out));
+  r = own.run(['config', '--public-url', 'https://notes.their-domain.example/;reboot']);
+  check('config --public-url refuses an invalid URL: nothing changes', r.status !== 0 && /takes a plain URL/.test(r.out) && container(own, 'docker', 'jacarium').id === c.id && urlsOf(container(own, 'docker', 'jacarium')) === TOLD && new RegExp(`^PUBLIC_URL=${DOMAIN}$`, 'm').test(ownConf()), r.out);
+  r = own.run(['config', '--public-url', NEXT]);
+  let c2 = container(own, 'docker', 'jacarium');
+  check('config --public-url <another>: the container is started again with the new URL, and only that one; the image is not pulled again', r.status === 0 && urlsOf(c2) === `JACARIUM_PUBLIC_URL=${NEXT}` && c2.id !== c.id && c2.image === id('a')
+    && new RegExp(`^PUBLIC_URL=${NEXT}$`, 'm').test(ownConf()) && own.state().log.filter((l) => l.split(' ')[1] === PULL).length === 1 && r.out.includes(`The public URL is ${NEXT}`), r.out + JSON.stringify(c2.args));
+  r = own.run(['config', '--public-url', NEXT]);
+  check('...the same URL again changes nothing', r.status === 0 && /nothing changed/.test(r.out) && container(own, 'docker', 'jacarium').id === c2.id, r.out);
+  r = own.run(['config', '--no-public-url']);
+  c2 = container(own, 'docker', 'jacarium');
+  check('config --no-public-url: the variable goes, and Jacarium is back on its address', r.status === 0 && urlsOf(c2) === '' && !envAll(c2).includes('JACARIUM_BEHIND_PROXY=1') && valuesOf(c2, '-p').join() === '192.0.2.10:8443:8443' && /^PUBLIC_URL=$/m.test(ownConf())
+    && /back on https:\/\/notes\.example\.test:8443/.test(r.out), r.out + JSON.stringify(c2.args));
+  r = own.run(['config', '--public-url', DOMAIN], { input: '' });
+  check('putting a running installation behind a proxy asks first (its address stops answering): refused without a terminal and without --yes', r.status !== 0 && /stops answering/.test(r.out) && /--yes/.test(r.out) && container(own, 'docker', 'jacarium').id === c2.id && /^PUBLIC_URL=$/m.test(ownConf()), r.out);
+  r = own.run(['config', '--public-url', DOMAIN, '--yes']);
+  check('...with --yes it is done', r.status === 0 && urlsOf(container(own, 'docker', 'jacarium')) === TOLD && valuesOf(container(own, 'docker', 'jacarium'), '-p').join() === '127.0.0.1:8443:8443', r.out);
+  r = own.run(['update', '--version', '4.7.1', '--no-backup', '--public-url', NEXT]);
+  c2 = container(own, 'docker', 'jacarium');
+  check('update --public-url: the new version and the new URL in one go', r.status === 0 && c2.image === id('b') && urlsOf(c2) === `JACARIUM_PUBLIC_URL=${NEXT}` && new RegExp(`^PUBLIC_URL=${NEXT}$`, 'm').test(ownConf()), r.out + JSON.stringify(c2.args));
+  r = own.run(['update', '--version', '4.7.1', '--no-backup', '--public-url', 'not-a-url']);
+  check('...an invalid one is refused before anything is pulled or stopped', r.status !== 0 && /must start with https/.test(r.out) && container(own, 'docker', 'jacarium').id === c2.id, r.out);
+  check('a plain install has no public URL and no JACARIUM_PUBLIC_URL (the first installation of this test)', urlsOf(container(box, 'docker', 'jacarium') || { args: [] }) === '' && !/their-domain/.test(JSON.stringify(box.state().docker.containers)));
+
+  // an adopted container: the URL goes into the environment it is started with; its own port stays as it is
+  const ad = machine('adopt-proxy', { engines: ['docker'], initial: { docker: { images: { [`${REPO_NAME}:latest`]: id('a') } } } });
+  const adData = path.join(ad.home, 'data'); fs.mkdirSync(adData, { recursive: true });
+  ad.engine('docker', ['run', '-d', '--name', 'jacarium', '--restart', 'unless-stopped', '-p', '192.0.2.40:8443:8443', '-v', `${adData}:/data`, '-e', 'TLS_SAN=IP:192.0.2.40', `${REPO_NAME}:latest`]);
+  r = ad.run(['adopt', '--yes', '--public-url', 'https://x.example/"; rm']);
+  check('adopt --public-url refuses an invalid URL before it touches anything', r.status !== 0 && /takes a plain URL/.test(r.out) && Object.keys(ad.state().docker.containers).join() === 'jacarium' && !fs.existsSync(path.join(ad.home, '.config', 'jacarium', 'deploy-to-host.conf')), r.out);
+  r = ad.run(['adopt', '--yes']);
+  check('(adopted without a public URL: none in its environment)', r.status === 0 && urlsOf(container(ad, 'docker', 'jacarium')) === '', r.out);
+  r = ad.run(['adopt', '--finish', '--public-url', DOMAIN]);
+  let a2 = container(ad, 'docker', 'jacarium');
+  check('adopt --finish --public-url: the kept container is removed and the adopted one is told its public URL', r.status === 0 && !container(ad, 'docker', 'jacarium-pre-adopt') && urlsOf(a2) === TOLD && envAll(a2).includes('TLS_SAN=IP:192.0.2.40') && a2.running, r.out + JSON.stringify(a2 && a2.args));
+  check('...its published port and its other arguments are as they were (an adopted container keeps its own), and nothing is left behind', valuesOf(a2, '-p').join() === '192.0.2.40:8443:8443' && valuesOf(a2, '-v').join() === `${adData}:/data`
+    && Object.keys(ad.state().docker.containers).join() === 'jacarium' && /published port is as it was/.test(r.out), JSON.stringify(ad.state().docker.containers));
+  check('...the config keeps it; status shows it; doctor is content', new RegExp(`^PUBLIC_URL=${DOMAIN}$`, 'm').test(fs.readFileSync(path.join(ad.home, '.config', 'jacarium', 'deploy-to-host.conf'), 'utf8')) && ad.run(['status']).out.includes(`public:    ${DOMAIN}`)
+    && /the console knows that address as its own/.test(ad.run(['doctor']).out), ad.run(['status']).out);
+  ad.update((st) => { st.healthOf = { [id('a')]: 'unhealthy' }; });
+  r = ad.run(['config', '--public-url', NEXT]);
+  a2 = container(ad, 'docker', 'jacarium');
+  check('a change that does not come back healthy is undone: the container and its URL as before', r.status !== 0 && /nothing changed/.test(r.out) && urlsOf(a2) === TOLD && a2.running && Object.keys(ad.state().docker.containers).join() === 'jacarium'
+    && new RegExp(`^PUBLIC_URL=${DOMAIN}$`, 'm').test(fs.readFileSync(path.join(ad.home, '.config', 'jacarium', 'deploy-to-host.conf'), 'utf8')), r.out);
+  ad.update((st) => { st.healthOf = {}; });
+  r = ad.run(['config', '--no-public-url']);
+  check('config --no-public-url on an adopted one takes it out of its environment', r.status === 0 && urlsOf(container(ad, 'docker', 'jacarium')) === '' && envAll(container(ad, 'docker', 'jacarium')).includes('TLS_SAN=IP:192.0.2.40'), r.out);
+  const ad2 = machine('adopt-proxy-now', { engines: ['docker'], initial: { docker: { images: { [`${REPO_NAME}:latest`]: id('a') } } } });
+  fs.mkdirSync(path.join(ad2.home, 'data'), { recursive: true });
+  ad2.engine('docker', ['run', '-d', '--name', 'jacarium', '--restart', 'unless-stopped', '-p', '192.0.2.40:8443:8443', '-v', `${path.join(ad2.home, 'data')}:/data`, '-e', 'JACARIUM_PUBLIC_URL=https://old.their-domain.example', `${REPO_NAME}:latest`]);
+  r = ad2.run(['adopt', '--yes', '--public-url', DOMAIN]);
+  check('adopt --public-url: taken over with the URL given - in place of the one it was started with', r.status === 0 && urlsOf(container(ad2, 'docker', 'jacarium')) === TOLD && urlsOf(container(ad2, 'docker', 'jacarium-pre-adopt')) === 'JACARIUM_PUBLIC_URL=https://old.their-domain.example', r.out);
+  r = comp.run(['config', '--public-url', DOMAIN, '--instance', 'stack']);
+  check('an installation managed externally is told what to put where; nothing is changed', r.status !== 0 && /managed externally/.test(r.out) && r.out.includes(`JACARIUM_PUBLIC_URL=${DOMAIN}`) && JSON.stringify(comp.state().docker.containers) === before, r.out);
 
   // ---- a version before its release: an image archive, on the maintainer's kind of host (rootful Docker) ---------------------
   console.log('--- before a release: --image-archive, a separate instance on rootful Docker');
@@ -443,7 +570,7 @@ o.close()
   check('its version is package.json\'s', new RegExp(`^JACARIUM_SERVER_VERSION="${version.replace(/\./g, '\\.')}"$`, 'm').test(text) && box.run(['version']).out.trim() === `jacarium-server ${version}`);
   check('it is self-contained: it sources nothing but an instance\'s own config', !/^\s*source\s/m.test(text) && (text.match(/^\s*(\[[^\n]*&& )?\. "\$/gm) || []).length === 1 && !/lib\.sh/.test(text));
   check('it builds nothing and never pipes a download into a shell', !/\b(podman|docker|"\$E") build\b/.test(text) && !/curl[^\n]*\|\s*(ba)?sh/.test(text));
-  check('help lists every command', ['install', 'status', 'logs', 'update', 'rollback', 'backup', 'restore', 'files on|off', 'files import', 'files export', 'users list', 'reset-password', 'disable|enable', 'users delete', 'doctor', 'adopt', 'uninstall', 'version'].every((w) => box.run(['help']).out.includes(w)));
+  check('help lists every command', ['install', 'status', 'logs', 'update', 'rollback', 'backup', 'restore', 'files on|off', 'files import', 'files export', 'users list', 'reset-password', 'disable|enable', 'users delete', 'doctor', 'adopt', 'config --public-url <url> | --no-public-url', 'uninstall', 'version'].every((w) => box.run(['help']).out.includes(w)));
   r = box.run(['frobnicate']);
   check('an unknown command is refused with a pointer to help', r.status === 2 && /jacarium-server help/.test(r.out));
 } finally {

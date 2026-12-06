@@ -28,6 +28,8 @@ import { hostKind } from '../transport/hostBridge.js';
 
 /** "Files and running code" in the self-hosting guide (the same form as Settings > About's update link). */
 export const FILES_DOC = 'https://github.com/jacarium/jacarium/blob/main/docs/SELF_HOSTING.md#files-and-running-code';
+/** "When the live connection is blocked" in the self-hosting guide. */
+export const LIVE_CONNECTION_DOC = 'https://github.com/jacarium/jacarium/blob/main/docs/SELF_HOSTING.md#when-the-live-connection-is-blocked';
 export const FILES_ON_COMMAND = 'jacarium-server files on';
 export const DOCTOR_COMMAND = 'jacarium-server doctor';
 
@@ -53,4 +55,14 @@ export function filesUnavailable() {
  */
 export function runnerUnavailableHint() {
   return answer('runner', `The runner is not running. An administrator can find out why, and how to start it, with "${DOCTOR_COMMAND}" on the server.`, DOCTOR_COMMAND, FILES_DOC);
+}
+
+/**
+ * The page's live connection to the server cannot be made (neither a WebSocket nor long-polling): programs and
+ * terminals still start on the server, but nothing they print arrives here. The usual cause on a self-hosted
+ * server is a certificate the browser does not trust - the exception made for the page is not one for its
+ * live connections - or a proxy in front of the server that does not pass them on.
+ */
+export function liveConnectionBlocked() {
+  return answer('live', 'Live connection blocked: what your programs and terminals print cannot reach this page. The browser may not trust this server\'s certificate, or a proxy in front of the server does not pass the connection on.', '', LIVE_CONNECTION_DOC);
 }

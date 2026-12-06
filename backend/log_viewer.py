@@ -20,6 +20,11 @@ PARSERS = {
                     'icon': 'fas fa-list-check',
                     'label': 'Processes'
                 },
+                'open_files': {
+                    'module': 'parsers.sosreport.open_files',
+                    'icon': 'fas fa-folder-tree',
+                    'label': 'Open Files'
+                },
                 'pci_devices': {
                     'module': 'parsers.sosreport.pci_devices',
                     'icon': 'fas fa-microchip',
@@ -651,6 +656,23 @@ def mustgather_secret():
     /get_tab_data. Containment and lookup as for a config map."""
     from parsers.mustgather import secret
     return _keyed_object(secret, "secret")
+
+
+@log_viewer.route("/sosreport_open_files", methods=["POST"])
+def sosreport_open_files():
+    """One page of a sosreport's lsof listing (System > Open Files): the rows of the page's Open files view, sorted,
+    searched and filtered by the parser's own store (parsers/sosreport/open_files.py), so the page never holds the
+    whole listing. The directory goes through the same containment as every tab; every other field of the request
+    is validated by the parser and reaches its SQL as a bound parameter."""
+    data = request.json or {}
+    directory, refusal = _report_directory(data.get("directory"))
+    if refusal:
+        return refusal
+    from parsers.sosreport import open_files
+    try:
+        return jsonify(open_files.rows(directory, data))
+    except Exception:  # noqa: BLE001 - a readable reason, never the raw exception
+        return jsonify({"error": "the lsof listing could not be read"}), 500
 
 
 def _keyed_object(module, noun):

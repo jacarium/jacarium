@@ -285,14 +285,43 @@ def parse(directory):
         instances = {}
         if not os.path.isdir(path_dir):
             return instances
-        nova_ns = {'nova': 'http://openstack.org/xmlns/libvirt/nova/1.1'}
+        # Nova writes its <nova:instance> metadata under a versioned namespace: .../nova/1.0 in the older releases,
+        # .../nova/1.1 in the newer ones. The version is read from each file: a fixed 1.1 found nothing in a 1.0
+        # domain, and every flavor / owner / image column of the Instances table stayed empty.
+        nova_ns_re = re.compile(r'^\{(http://openstack\.org/xmlns/libvirt/nova/[\w.]+)\}instance$')
 
-        for filename in os.listdir(path_dir):
+        def nova_namespace(root):
+            for elem in root.iter():
+                m = nova_ns_re.match(elem.tag) if isinstance(elem.tag, str) else None
+                if m:
+                    return {'nova': m.group(1)}
+            return {'nova': 'http://openstack.org/xmlns/libvirt/nova/1.1'}
+
+        def int_or_none(text):
+            try:
+                return int(str(text).strip())
+            except (TypeError, ValueError):
+                return None
+
+        # <memory unit='GiB'>: libvirt's own dump is always KiB, a hand-written domain may use another unit
+        unit_kib = {'b': 1 / 1024, 'bytes': 1 / 1024, 'kb': 1000 / 1024, 'k': 1, 'kib': 1, 'mb': 1000 ** 2 / 1024, 'm': 1024, 'mib': 1024,
+                    'gb': 1000 ** 3 / 1024, 'g': 1024 ** 2, 'gib': 1024 ** 2, 'tb': 1000 ** 4 / 1024, 't': 1024 ** 3, 'tib': 1024 ** 3}
+
+        def kib_of(elem):
+            if elem is None:
+                return None
+            value = int_or_none(elem.text)
+            if value is None:
+                return None
+            return int(value * unit_kib.get((elem.attrib.get('unit') or 'KiB').lower(), 1))
+
+        for filename in sorted(os.listdir(path_dir)):   # by name: the table's first order is the same on every run
             if re.match(r'instance-.*\.xml$', filename):
                 full_path = os.path.join(path_dir, filename)
                 try:
                     tree = ET.parse(full_path)
                     root = tree.getroot()
+                    nova_ns = nova_namespace(root)
 
                     name_elem = root.find('name')
                     instance_name = name_elem.text if name_elem is not None else filename
@@ -301,8 +330,12 @@ def parse(directory):
                     for elem in root.findall(".//vcpupin"):
                         vcpu = elem.attrib.get('vcpu')
                         cpuset = elem.attrib.get('cpuset')
-                        if vcpu is not None and cpuset is not None:
-                            vcpu_pins[int(vcpu)] = int(cpuset)
+                        if vcpu is None or cpuset is None or int_or_none(vcpu) is None:
+                            continue
+                        # one host CPU per vCPU is the dedicated policy; a list or a range ("4,52", "24-27") is a
+                        # valid cpuset too and stays as text (int() on it raised and the whole instance was dropped)
+                        host = int_or_none(cpuset)
+                        vcpu_pins[int(vcpu)] = host if host is not None else cpuset.strip()
 
                     interfaces = []
                     for iface in root.findall(".//interface"):
@@ -333,17 +366,20 @@ def parse(directory):
                     memory_elem = root.find('memory')
                     current_memory_elem = root.find('currentMemory')
                     memory = {
-                        'total_kib': int(memory_elem.text) if memory_elem is not None else None,
-                        'current_kib': int(current_memory_elem.text) if current_memory_elem is not None else None,
+                        'total_kib': kib_of(memory_elem),
+                        'current_kib': kib_of(current_memory_elem),
                         'hugepages': []
                     }
 
                     pages = root.findall(".//memoryBacking/hugepages/page")
                     for page in pages:
+                        unit = page.attrib.get('unit', 'KiB')
+                        size = int_or_none(page.attrib.get('size'))
+                        size_kib = int(size * unit_kib.get(unit.lower(), 1)) if size is not None else 0
                         memory['hugepages'].append({
-                            'size_kib': int(page.attrib.get('size', 0)),
+                            'size_kib': size_kib,
                             'nodeset': page.attrib.get('nodeset'),
-                            'unit': page.attrib.get('unit', 'KiB')
+                            'unit': unit
                         })
 
                     metadata_elem = root.find(".//metadata/nova:instance", namespaces=nova_ns)
@@ -362,6 +398,8 @@ def parse(directory):
                                 'ephemeral': flavor_elem.findtext('nova:ephemeral', default=None, namespaces=nova_ns),
                                 'vcpus': flavor_elem.findtext('nova:vcpus', default=None, namespaces=nova_ns)
                             }
+                            flavor_mib = int_or_none(metadata['flavor']['memory'])   # the flavor's RAM is in MiB
+                            metadata['flavor']['memory_kib'] = flavor_mib * 1024 if flavor_mib is not None else None
 
                         owner_elem = metadata_elem.find("nova:owner", namespaces=nova_ns)
                         if owner_elem is not None:
@@ -397,9 +435,11 @@ def parse(directory):
                                 })
                             metadata['ports'].append({'uuid': port_uuid, 'ips': ips})
 
+                    vcpu_pins = dict(sorted(vcpu_pins.items()))
                     instances[filename] = {
                         'name': instance_name,
                         'vcpupins': vcpu_pins,
+                        'pinning': {},
                         'interfaces': interfaces,
                         'disks': disks,
                         'memory': memory,
@@ -580,9 +620,72 @@ def parse(directory):
     raw_cpuinfo = read_key_value_file(os.path.join(directory, 'sos_commands', 'processor', 'lscpu'))
     result['cpuinfo'] = postprocess_cpuinfo(raw_cpuinfo)
     result['free_memory'] = parse_free(os.path.join(directory, 'sos_commands', 'memory', 'free_-m'))
+    cpu_numa = {}
+    for key, cpus in result['cpuinfo'].items():
+        m = re.match(r'NUMA node(\d+) CPU\(s\) \(parsed\)$', key)
+        if m:
+            for cpu in cpus:
+                cpu_numa[cpu] = int(m.group(1))
+    for instance in result['instances'].values():
+        instance['pinning'] = pin_summary(instance.get('vcpupins') or {}, cpu_numa)
     result['findings'] = findings_for(result)
 
     return result
+
+def cpu_ranges(cpus):
+    """[4, 5, 6, 7, 52, 53] -> '4-7,52-53' (the cpuset notation the host tools print)."""
+    out = []
+    run = []
+    for cpu in sorted(set(cpus)):
+        if run and cpu == run[-1] + 1:
+            run.append(cpu)
+            continue
+        if run:
+            out.append(run)
+        run = [cpu]
+    if run:
+        out.append(run)
+    return ','.join(str(r[0]) if len(r) == 1 else f"{r[0]}-{r[-1]}" for r in out)
+
+
+def _cpuset_cpus(value):
+    """The host CPUs of one <vcpupin cpuset>: an int, or a list / range text ('4,52', '24-27'; '^' exclusions skipped)."""
+    if isinstance(value, int):
+        return [value]
+    cpus = []
+    for part in str(value).split(','):
+        part = part.strip()
+        if not part or part.startswith('^'):
+            continue
+        if '-' in part:
+            try:
+                start, end = (int(x) for x in part.split('-', 1))
+            except ValueError:
+                continue
+            if 0 <= end - start <= 4096:
+                cpus.extend(range(start, end + 1))
+        elif part.isdigit():
+            cpus.append(int(part))
+    return cpus
+
+
+def pin_summary(vcpupins, cpu_numa):
+    """The Instances table's one-line pinning: {'count', 'cpus' ('4-11,52-59'), 'numa' ([0]), 'text' ('16 pinned \u00b7
+    NUMA 0'), 'title' (every vCPU -> host CPU pair, the cell's tooltip), 'split' (the pins cross NUMA nodes)}.
+    cpu_numa: host CPU -> NUMA node, from lscpu; without it the host CPU ranges stand in for the node."""
+    if not vcpupins:
+        return {'count': 0, 'cpus': '', 'numa': [], 'text': '', 'title': '', 'split': False}
+    host = []
+    for value in vcpupins.values():
+        host.extend(_cpuset_cpus(value))
+    nodes = sorted({cpu_numa[c] for c in host if c in cpu_numa})
+    cpus = cpu_ranges(host)
+    count = len(vcpupins)
+    where = ('NUMA ' + ','.join(str(n) for n in nodes)) if nodes else ('CPUs ' + cpus if cpus else '')
+    text = f"{count} pinned" + (f" \u00b7 {where}" if where else '')
+    title = ', '.join(f"{v}\u2192{c}" for v, c in vcpupins.items())
+    return {'count': count, 'cpus': cpus, 'numa': nodes, 'text': text, 'title': f"vCPU\u2192host CPU: {title}", 'split': len(nodes) > 1}
+
 
 RE_PCT = re.compile(r'\(\s*([\d.]+)\s*%\s*\)')
 

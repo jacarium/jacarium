@@ -90,6 +90,7 @@ class Agent:
         self.lock = threading.RLock()
         self.root = os.path.realpath(config['root'])
         self.library = fslib.FsLibrary(self.root)
+        self.usage = fslib.FolderUsage(self.root)
         self.interpreters = {i['id']: i for i in config.get('interpreters', [])}
         self.limits = {**DEFAULT_LIMITS, **(config.get('limits') or {})}
         self.env = dict(config.get('env') or {})
@@ -639,7 +640,7 @@ class Agent:
 
     # Files: the library's own answers, shaped as the desktop's IPC shapes them (electron/fs-library-ipc.cjs)
     def op_fs_list(self, a):
-        return self.library.list(a.get('folder') or '', a.get('cursor'))
+        return self.library.list(a.get('folder') or '', a.get('cursor'), include_hidden=a.get('includeHidden') is True)
 
     def op_fs_folders(self, _a):
         return self.library.folders()
@@ -683,15 +684,35 @@ class Agent:
     def op_fs_trash(self, a):
         return self.library.remove(a.get('path'))
 
+    # the trash (the user's own .trash): listed, put back, deleted for good - ids, never paths (fslib.py)
+    def op_fs_trash_totals(self, _a):
+        return self.library.trash_totals()
+
+    def op_fs_trash_list(self, _a):
+        return self.library.trash_list()
+
+    def op_fs_trash_restore(self, a):
+        return {'restored': self.library.trash_restore(a.get('id'), to=a.get('to') if isinstance(a.get('to'), str) else None, keep_both=a.get('keepBoth') is True)}
+
+    def op_fs_trash_delete(self, a):
+        return self.library.trash_delete(a.get('ids'))
+
+    def op_fs_trash_empty(self, _a):
+        return self.library.trash_empty()
+
     def op_fs_read_all(self, _a):
         return self.library.read_all()
+
+    def op_fs_usage(self, _a):
+        """What the user's folder takes and what its file system has left (kept and refreshed: fslib.FolderUsage)."""
+        return {'usage': self.usage.get()}
 
     def op_fs_is_file(self, a):
         self.file_target(a.get('path'))
         return {}
 
     FS_MESSAGES = {'EACCES': 'Jacarium is not allowed to do that in this folder.', 'EPERM': 'Jacarium is not allowed to do that in this folder.',
-                   'ENOENT': 'The file or folder does not exist any more.', 'ENOSPC': 'The disk is full.', 'EDQUOT': 'The disk is full.'}
+                   'ENOENT': 'The file or folder does not exist any more.', 'ENOSPC': 'The Files storage of this server is full. Delete something, or ask the administrator for more room.', 'EDQUOT': 'The Files storage of this server is full. Delete something, or ask the administrator for more room.'}
 
     def handle(self, message):
         request_id = message.get('id')

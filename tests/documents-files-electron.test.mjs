@@ -125,12 +125,19 @@ try {
   check('the sidebar section is headed DOCUMENTS and there is no FILES section yet', (await tid('documents-header').textContent()).trim() === 'Documents' && (await tid('files-section').count()) === 0);
 
   // --- the Documents menu > View: Documents alone by default; Files asks for a folder the first time --------------------
+  // The submenu is open only while the pointer is over its row, so a stray pointer event (the machine's own pointer
+  // over this window, another window taking the focus during a long suite) closes it between the hover and the next
+  // step. It is opened again then - a few times at most, so a submenu that really does not stay open still fails.
   const openView = async (header = 'documents-header') => {
-    await page.keyboard.press('Escape').catch(() => {});
-    await page.locator(`[data-testid="${header}"] button[aria-label="Menu"]`).click();
-    await tid('view-menu').hover();
-    await tid('view-menu-submenu').waitFor({ timeout: 4000 });
-    await sleep(200);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await page.keyboard.press('Escape').catch(() => {});
+      await page.locator(`[data-testid="${header}"] button[aria-label="Menu"]`).click();
+      await tid('view-menu').hover();
+      const shown = await tid('view-menu-submenu').waitFor({ timeout: 4000 }).then(() => true, () => false);
+      await sleep(200);
+      if (shown && (await tid('view-menu-templates').count()) === 1) return;
+      await page.mouse.move(900, 400);   // (off the row, so the next hover is a new one)
+    }
   };
   const viewState = () => page.evaluate(() => Object.fromEntries(['documents', 'files', 'templates'].map((id) => { const el = document.querySelector(`[data-testid="view-menu-${id}"]`); return [id, { role: el.getAttribute('role'), checked: el.getAttribute('aria-checked'), disabled: el.disabled, title: el.getAttribute('title') }]; })));
   const closeMenus = async () => { await page.keyboard.press('Escape'); await page.mouse.click(900, 400); await sleep(250); };

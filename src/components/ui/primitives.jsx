@@ -323,6 +323,17 @@ export function StatusLine({ status, testId }) {
   );
 }
 
+/** A thin bar that says how full something is: `value` from 0 to 1; `tone` warning/danger colours it. */
+export function Meter({ value, tone = 'neutral', label, className = '', testId }) {
+  const percent = Math.round(Math.min(1, Math.max(0, Number(value) || 0)) * 100);
+  const fills = { neutral: 'bg-os-blue', warning: 'bg-(--status-warning-fg)', danger: 'bg-(--status-danger-fg)' };
+  return (
+    <div className={`sc-meter h-1 w-full rounded-full bg-os-border overflow-hidden ${className}`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label={label} data-tone={tone} data-testid={testId}>
+      <div className={`h-full rounded-full ${fills[tone] || fills.neutral}`} style={{ width: `${percent}%` }} />
+    </div>
+  );
+}
+
 /** A small label: neutral, blue, green, amber, red, purple; `pill` rounds it fully. */
 export function Badge({ tone = 'neutral', pill = false, children, className = '', title }) {
   const tones = {

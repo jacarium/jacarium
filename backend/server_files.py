@@ -46,7 +46,7 @@ from flask import Blueprint, Response, jsonify, request
 from flask_socketio import disconnect, emit, join_room
 
 import server_files_logic as logic
-from extensions import ACCOUNTS, socketio
+from extensions import ACCOUNTS, origin_is_own, socketio
 from runner_client import RunnerClient
 import central_ticket
 from sync_store import SyncStore
@@ -253,7 +253,8 @@ def _same_origin():
     if not origin:
         return True   # (not a browser page: the session cookie is SameSite=Strict and still required)
     hosts = {h.strip().lower() for h in (request.host, request.headers.get('X-Forwarded-Host', '')) if h and h.strip()}
-    return (urlsplit(origin).netloc or '').lower() in hosts
+    # (...or a name this server was deployed under: a second proxy in front may not pass the browser's Host on)
+    return (urlsplit(origin).netloc or '').lower() in hosts or origin_is_own(origin)
 
 
 @socketio.on('connect', namespace=NAMESPACE)
@@ -513,7 +514,9 @@ def _call(user, channel, args):
     if channel in ('fs.chooseFolder', 'fs.reveal'):
         refuse('unavailable', 'On a server your Files folder is the one the server gives you: there is nothing to choose or to show in a file manager.')
     if channel == 'fs.list':
-        return run('fs.list', {'folder': _arg(args, 0, ''), 'cursor': _arg(args, 1)})
+        # (the third argument: { includeHidden } - the Files menu's "Show hidden files"; anything but true is the default)
+        options = _arg(args, 2)
+        return run('fs.list', {'folder': _arg(args, 0, ''), 'cursor': _arg(args, 1), 'includeHidden': isinstance(options, dict) and options.get('includeHidden') is True})
     if channel == 'fs.folders':
         return run('fs.folders')
     if channel == 'fs.count':
@@ -543,8 +546,24 @@ def _call(user, channel, args):
         return run('fs.duplicate', {'path': _arg(args, 0)})
     if channel == 'fs.trash':
         return run('fs.trash', {'path': _arg(args, 0)})
+    # the trash of the user's folder: its items are named by an id the runner gave, never by a path
+    if channel == 'fs.trashTotals':
+        return run('fs.trash_totals')
+    if channel == 'fs.trashList':
+        return run('fs.trash_list')
+    if channel == 'fs.trashRestore':
+        options = _arg(args, 1) if isinstance(_arg(args, 1), dict) else {}
+        return run('fs.trash_restore', {'id': _arg(args, 0), 'to': options.get('to') if isinstance(options.get('to'), str) else None, 'keepBoth': options.get('keepBoth') is True})
+    if channel == 'fs.trashDelete':
+        ids = _arg(args, 0)
+        return run('fs.trash_delete', {'ids': [i for i in ids if isinstance(i, str)][:10000] if isinstance(ids, list) else []}, timeout=120)
+    if channel == 'fs.trashEmpty':
+        return run('fs.trash_empty', timeout=120)
     if channel == 'fs.readAll':
         return run('fs.read_all', timeout=120)
+    if channel == 'fs.usage':
+        # (the user's own folder and the room left on the Files storage; the runner keeps the answer: fslib.FolderUsage)
+        return run('fs.usage', timeout=120)
 
     # --- the Run panel ---
     settings = store.load()

@@ -43,12 +43,14 @@ const done = (code = 0) => { save(); process.exit(code); };
 const format = () => (a.includes('--format') ? a[a.indexOf('--format') + 1] : '');
 const imageId = (ref) => me.images[ref] || Object.values(me.images).find((id) => id === ref || `sha256:${id}` === ref || id.startsWith(ref));
 const VALUE = new Set(['--name', '--hostname', '--restart', '--user', '--userns', '--cap-drop', '--cap-add', '--security-opt', '--tmpfs', '--pids-limit', '--memory', '--cpus', '--network', '-v', '-e', '-p',
-  '--label', '--env-file', '-w', '--health-cmd', '--health-interval', '--health-timeout', '--health-retries', '--health-start-period', '--entrypoint']);
+  '--label', '--env-file', '-w', '--mount', '--health-cmd', '--health-interval', '--health-timeout', '--health-retries', '--health-start-period', '--entrypoint']);
 const values = (args, flag) => args.flatMap((x, k) => (args[k - 1] === flag ? [x] : []));
 const first = (args, flag, fallback = '') => values(args, flag)[0] || fallback;
 const volumeDir = (name) => { const d = path.join(DIR, 'volumes', name); fs.mkdirSync(d, { recursive: true }); return d; };
 const hostOf = (source) => (source.startsWith('/') ? source : volumeDir(source));
-const mountsOf = (c) => values(c.args, '-v').map((v) => { const [source, destination, options = ''] = v.split(':'); return { source, destination, options, volume: !source.startsWith('/') }; });
+// (-v source:destination[:options], and --mount type=bind,source=...,target=... - a directory bound without being made)
+const bindOf = (m) => { const f = Object.fromEntries(m.split(',').map((x) => x.split('='))); return { source: f.source || f.src || '', destination: f.target || f.destination || f.dst || '', options: '', volume: false, strict: true }; };
+const mountsOf = (c) => [...values(c.args, '-v').map((v) => { const [source, destination, options = ''] = v.split(':'); return { source, destination, options, volume: !source.startsWith('/') }; }), ...values(c.args, '--mount').map(bindOf)];
 const envOf = (c) => [...(s.imageEnv || []), ...values(c.args, '-e'), ...values(c.args, '--env-file').flatMap((f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean) : []))];
 const labelsOf = (c) => ({ ...(/jacarium/.test(c.imageRef) || c.titled ? { 'org.opencontainers.image.title': 'Jacarium' } : {}), ...Object.fromEntries(values(c.args, '--label').map((l) => l.split('='))), ...(c.labels || {}) });
 const portsOf = (c) => values(c.args, '-p').map((p) => { const parts = p.split(':'); return parts.length === 3 ? { ip: parts[0], host: parts[1], container: parts[2] } : { ip: '', host: parts[0], container: parts[1] }; });
@@ -77,7 +79,8 @@ if (a[0] === 'version') { out(me.version || (ENGINE === 'podman' ? '5.2.2' : '29
 if (a[0] === 'info') {
   const f = format();
   if (me.down) done(1);
-  if (f.includes('SecurityOptions')) out(JSON.stringify(me.security || ['name=seccomp,profile=builtin', 'name=rootless']));
+  if (f.includes('DockerRootDir')) out(me.rootDir || '/var/lib/docker');
+  else if (f.includes('SecurityOptions')) out(JSON.stringify(me.security || ['name=seccomp,profile=builtin', 'name=rootless']));
   else if (f.includes('PidsLimit')) out('true true true');
   done();
 }
@@ -121,7 +124,10 @@ if (a[0] === 'inspect') {
   else if (f.includes('.State.Running')) out(String(!!c.running));
   else if (f.includes('RestartPolicy')) out(first(c.args, '--restart', 'no'));
   else if (f.includes('json .HostConfig.PortBindings')) out(JSON.stringify(Object.fromEntries(portsOf(c).map((p) => [`${p.container}/tcp`, [{ HostIp: p.ip, HostPort: String(p.host) }]]))));
-  else if (f.includes('.HostConfig.Binds')) out(values(c.args, '-v').join('\n'));
+  // (as the real engines answer: Docker's binds are the -v arguments as given; podman's have lost Z, z and U -
+  // "<source>:<destination>:rw,rprivate,rbind" - and only the command the container was made with still has them)
+  else if (f.includes('.Config.CreateCommand')) { if (ENGINE !== 'podman') done(1); out(['podman', 'run', ...c.args, c.imageRef, ...(c.command || [])].join('\n')); }
+  else if (f.includes('.HostConfig.Binds')) out(values(c.args, '-v').map((v) => (ENGINE !== 'podman' ? v : `${v.split(':').slice(0, 2).join(':')}:${/(^|,)ro(,|$)/.test(v.split(':')[2] || '') ? 'ro' : 'rw'},rprivate,rbind`)).join('\n'));
   else if (f.includes('range .Mounts') && f.includes('.Destination')) out(mountsOf(c).map((m) => `${m.destination}|${m.source}`).join('\n'));
   else if (f.includes('range .Mounts')) out(mountsOf(c).map((m) => m.source).join(' ') + ' ');
   else if (f.includes('NetworkMode')) out(first(c.args, '--network', ENGINE === 'podman' ? 'slirp4netns' : 'bridge'));
@@ -158,6 +164,10 @@ if (a[0] === 'run') {
   }
   const name = first(options, '--name');
   if (me.containers[name]) { process.stderr.write('the container name is already in use\n'); done(125); }
+  // a bind source that is not there: --mount never makes it (either engine), and podman's -v does not either
+  for (const m of [...values(options, '--mount').map(bindOf), ...(ENGINE === 'podman' ? values(options, '-v').map((v) => ({ source: v.split(':')[0] })) : [])]) {
+    if (m.source.startsWith('/') && !fs.existsSync(m.source)) { process.stderr.write(`bind source path does not exist: ${m.source}\n`); done(125); }
+  }
   for (const v of values(options, '-v')) { const source = v.split(':')[0]; if (!source.startsWith('/') && !me.volumes.includes(source)) me.volumes.push(source); }
   const health = (s.healthOf || {})[image] || s.health || 'healthy';
   me.containers[name] = { args: options, image, imageRef: target, command, running: true, health, id: (s.nextId = (s.nextId || 0) + 1).toString(16).padStart(64, 'c') };
@@ -212,7 +222,7 @@ if (a[0] === 'ps') {
 if (a[0] === 'logs') { out(`synthetic log of ${a[a.length - 1]}`); done(); }
 if (a[0] === 'volume') {
   const name = a[a.length - 1];
-  if (a[1] === 'inspect') done(me.volumes.includes(name) ? 0 : 1);
+  if (a[1] === 'inspect') { if (!me.volumes.includes(name)) done(1); if (format().includes('Mountpoint')) out(volumeDir(name)); done(0); }
   if (a[1] === 'create') { if (!me.volumes.includes(name)) me.volumes.push(name); out(name); done(); }
   if (a[1] === 'rm') {
     const used = Object.values(me.containers).some((c) => mountsOf(c).some((m) => m.source === name));

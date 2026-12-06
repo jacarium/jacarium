@@ -13,7 +13,7 @@
 //     ('run:choose-binary' keeps the answer here; no channel takes a path to execute from the window) - with
 //     the file as ONE argument: spawn(file, args, { shell: false }) in electron/run-manager.cjs. No command line.
 //   - The file is named relative to the Files folder and resolved by the library's own resolveInside()
-//     (electron/fs-library.cjs): a path that leaves the folder, a symbolic link or an excluded name is refused.
+//     (electron/fs-library.cjs): a path that leaves the folder, a symbolic link or one of the library's own temp files is refused (a name an explorer hides - .git, node_modules - is part of the folder, as in the Files section).
 //   - The environment is the user's login environment (electron/launch-env.cjs: never the app's own settings
 //     and tokens) plus what the interpreter's definition adds.
 //   - Output is kept in a ring buffer; Stop ends that run's own process group; quitting asks when programs are

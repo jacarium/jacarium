@@ -14,6 +14,9 @@ helpers here hold the knowledge once:
   parse_free      `free -m` of procps 3.3.10 (RHEL 7: buffers and cached
                   as two columns, no `available`) and of procps 3.3.11+
                   (RHEL 8/9/10: buff/cache and available), by header name
+  parse_hugepages the hugepage pools, every page size: the per-size sysfs
+                  counters (sys/kernel/mm/hugepages, else the NUMA nodes'),
+                  else the default size's lines of proc/meminfo
   parse_ps_file   `ps auxwwwm` / `ps auxZww` (the thread rows of -m, the
                   LABEL column of -Z), one copy for Processes and the two
                   Control Groups tabs
@@ -141,6 +144,106 @@ def parse_free(path, unit='MiB'):
         out['available_estimated'] = estimated
         return out
     return {}
+
+
+# ---------------------------------------------------------------------------
+# hugepages
+# ---------------------------------------------------------------------------
+_HUGEPAGE_DIR = re.compile(r'^hugepages-(\d+)kB$')
+
+
+def _read_count(path):
+    """A sysfs counter (one non-negative integer), or None."""
+    text = read_text(path, 64).strip()
+    return int(text) if text.isdigit() else None
+
+
+def _hugepage_pools(base):
+    """{size_kib: (pages, free pages)} of one hugepages directory (hugepages-<size>kB/nr_hugepages and
+    free_hugepages); a size without a readable nr_hugepages is left out, a missing free count reads as none free."""
+    pools = {}
+    try:
+        entries = sorted(os.listdir(base))
+    except OSError:
+        return pools
+    for entry in entries:
+        m = _HUGEPAGE_DIR.match(entry)
+        if not m:
+            continue
+        total = _read_count(os.path.join(base, entry, 'nr_hugepages'))
+        if total is None:
+            continue
+        free = _read_count(os.path.join(base, entry, 'free_hugepages'))
+        pools[int(m.group(1))] = (total, 0 if free is None else free)
+    return pools
+
+
+def _meminfo_kib(root):
+    """proc/meminfo as {name: number} (kB for the sized lines, a count for HugePages_*)."""
+    out = {}
+    for line in read_lines(os.path.join(root, 'proc', 'meminfo')):
+        name, sep, rest = line.partition(':')
+        parts = rest.split()
+        if sep and parts and parts[0].isdigit():
+            out[name.strip()] = int(parts[0])
+    return out
+
+
+def parse_hugepages(root):
+    """The hugepage pools of a report, or None when it has none (no counters, or every pool empty).
+
+    Every page size counts, not only the default one: a host with 1 GiB pages for DPDK beside the default 2 MiB
+    has two pools, and proc/meminfo's HugePages_* lines describe the default size alone. The sources, the first
+    that has counters:
+
+      sysfs    sys/kernel/mm/hugepages/hugepages-<size>kB/{nr_hugepages,free_hugepages}, one directory per size
+      numa     sys/devices/system/node/node*/hugepages/..., the same counters per NUMA node, summed
+      meminfo  HugePages_Total / HugePages_Free x Hugepagesize: the default size only. When the kernel's
+               Hugetlb line (every size, kB) is larger than that pool, the rest is added to the total and
+               reported as other_sizes_kib with `partial` set: those pages exist, how many are in use is not known
+
+    Returns {source, sizes: [{size_kib, pages, free_pages, used_pages, total_kib, used_kib, free_kib}] (largest
+    page first, empty pools left out), total_kib, used_kib, free_kib, other_sizes_kib, partial}. used is
+    total - free per size (pages a process has faulted in or reserved pages already handed out are both "not
+    free"); a free count above the total reads as nothing used."""
+    pools = _hugepage_pools(os.path.join(root, 'sys', 'kernel', 'mm', 'hugepages'))
+    source = 'sysfs'
+    if not pools:
+        source = 'numa'
+        node_base = os.path.join(root, 'sys', 'devices', 'system', 'node')
+        try:
+            nodes = sorted(e for e in os.listdir(node_base) if re.match(r'^node\d+$', e))
+        except OSError:
+            nodes = []
+        for node in nodes:
+            for size, (total, free) in _hugepage_pools(os.path.join(node_base, node, 'hugepages')).items():
+                have = pools.get(size, (0, 0))
+                pools[size] = (have[0] + total, have[1] + free)
+    other = 0
+    if not pools:
+        source = 'meminfo'
+        mi = _meminfo_kib(root)
+        size, total = mi.get('Hugepagesize', 0), mi.get('HugePages_Total', 0)
+        if size and total:
+            pools[size] = (total, mi.get('HugePages_Free', 0))
+        other = max(0, mi.get('Hugetlb', 0) - size * total)
+    sizes = []
+    for size in sorted(pools, reverse=True):
+        total, free = pools[size]
+        if total <= 0 or size <= 0:
+            continue
+        free = min(max(free, 0), total)
+        sizes.append({'size_kib': size, 'pages': total, 'free_pages': free, 'used_pages': total - free,
+                      'total_kib': total * size, 'used_kib': (total - free) * size, 'free_kib': free * size})
+    if not sizes and not other:
+        return None
+    return {
+        'source': source, 'sizes': sizes,
+        'total_kib': sum(s['total_kib'] for s in sizes) + other,
+        'used_kib': sum(s['used_kib'] for s in sizes),
+        'free_kib': sum(s['free_kib'] for s in sizes),
+        'other_sizes_kib': other, 'partial': other > 0,
+    }
 
 
 # ---------------------------------------------------------------------------

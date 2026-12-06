@@ -11,6 +11,11 @@
  </h3>
  {% if dataset and 'cgroup_data' in dataset %}
  <canvas id="totalMemoryUsageChart" height="50"></canvas>
+ {% if data.free_memory and data.free_memory.hugepages %}
+ {# the hugepage pools: only in the page when the report has hugepages. How the two series relate to Used; the
+    script below fills the figures with the shared byte formatter (the series' legend is the chart's own) #}
+ <p class="ui-muted mt-2" id="memoryHugepagesNote"></p>
+ {% endif %}
  {% else %}
  {% endif %}
  </div>
@@ -119,35 +124,59 @@
  applyCgroupsMemoryView();
  }
 
- var ctx = document.getElementById('totalMemoryUsageChart');
- var totalMemoryUsageChart = window.diagChart.make(ctx, {
+ // ---- the Total Memory Usage chart ----
+ // One bar per figure, in MiB like `free -m` prints them, coloured by the shared chart helper (diagChart): the
+ // figures of `free` and the cgroups are one series. When the report has hugepages (free_memory.hugepages, from
+ // the parser) two more series join it right after Used, each with its own palette role and its own entry in
+ // the chart's legend: Hugepages Reserved is the whole pool (every page size), Hugepages Used the part of it
+ // that is not free. `free` counts the WHOLE pool inside Used - the kernel takes the pages out of MemFree and
+ // MemAvailable when it reserves them, in use or not - so both are parts of Used, never an addition to it; the
+ // tooltip and the note under the chart say so. Without hugepages the chart is the one series, as before.
+ var memFmt = window.diagChart ? window.diagChart.fmt : { bytes: String, num: String };
+ var memHugepages = (allDatasets['free_memory'] || {}).hugepages || null;
+ function memoryBars() {
+ var bars = [
+ { label: 'Cgroup Used', key: 'cgroup' },
+ { label: 'Total', key: 'total' },
+ { label: 'Used', key: 'used' },
+ { label: 'Free', key: 'free' },
+ { label: 'Available', key: 'available' },
+ { label: 'Buff/Cache', key: 'buff_cache' },
+ { label: 'Shared', key: 'shared' }
+ ];
+ if (memHugepages) {
+ // right after Used, which contains them; role = the categorical colour of the series (the theme's palette)
+ bars.splice(3, 0,
+ { label: 'Hugepages Reserved', key: 'hugepages_total', role: 'cat3', kib: memHugepages.total_kib },
+ { label: 'Hugepages Used', key: 'hugepages_used', role: 'cat7', kib: memHugepages.used_kib });
+ }
+ return bars;
+ }
+ // the bar's value for the tooltip: the shared byte formatter, the exact figure beside it
+ function memoryBarText(bar, mib) {
+ if (bar.kib !== undefined) return memFmt.bytes(bar.kib * 1024) + ' (' + Number(bar.kib).toLocaleString('en-US') + ' KiB)';
+ return memFmt.bytes(Number(mib || 0) * 1048576) + ' (' + Number(mib || 0).toLocaleString('en-US') + ' MiB)';
+ }
+ function memoryBarHelp(bar) {
+ if (!memHugepages) return [];
+ if (bar.key === 'used') return ['includes the whole hugepage pool (' + memFmt.bytes(memHugepages.total_kib * 1024) + '), in use or not'];
+ if (bar.key === 'hugepages_total') return ['the pool set aside for hugepages, every page size', 'part of Used, not added to it'];
+ if (bar.key === 'hugepages_used') return ['the part of the pool that is not free', memHugepages.partial ? 'default page size only: the other sizes have no counters here' : 'part of Hugepages Reserved'];
+ return [];
+ }
+ function memoryChartConfig() {
+ var bars = memoryBars();
+ // the main series holds every figure of `free` (nothing at a hugepage bar's place); a hugepage series holds its
+ // one bar. grouped: false draws each bar on its category's full slot instead of splitting the slot per series.
+ var datasets = [{ label: 'Memory Usage', grouped: false, data: bars.map(function (b) { return b.role ? null : 0; }) }];
+ bars.forEach(function (bar, at) {
+ if (!bar.role) return;
+ datasets.push({ label: bar.label, role: bar.role, grouped: false, data: bars.map(function (b, i) { return i === at ? parseFloat((bar.kib / 1024).toFixed(2)) : null; }) });
+ });
+ return {
  type: 'bar',
- data: {
- labels: ['Cgroup Used', 'Total', 'Used', 'Free', 'Available', 'Buff/Cache', 'Shared'],
- datasets: [{
- label: 'Memory Usage',
- data: [0, 0, 0, 0, 0, 0],
- backgroundColor: [
- 'rgba(59, 130, 246, 0.7)',
- 'rgba(156, 163, 175, 0.7)',
- 'rgba(99, 102, 241, 0.7)',
- 'rgba(234, 179, 8, 0.7)',
- 'rgba(34, 197, 94, 0.7)',
- 'rgba(168, 85, 247, 0.7)',
- 'rgba(236, 72, 153, 0.7)'
- ],
- borderColor: [
- 'rgba(59, 130, 246, 1)',
- 'rgba(156, 163, 175, 1)',
- 'rgba(99, 102, 241, 1)',
- 'rgba(234, 179, 8, 1)',
- 'rgba(34, 197, 94, 1)',
- 'rgba(168, 85, 247, 1)',
- 'rgba(236, 72, 153, 1)'
- ],
- borderWidth: 1
- }]
- },
+ bars: bars,
+ data: { labels: bars.map(function (b) { return b.label; }), datasets: datasets },
  options: {
  responsive: true,
  animation: false,
@@ -165,20 +194,47 @@
  plugins: {
  legend: { labels: { color: diagnosticsThemeColor('text') } },
  tooltip: {
- backgroundColor: diagnosticsThemeColor('tooltip'),
- titleColor: '#facc15',
- bodyColor: diagnosticsThemeColor('text'),
- borderColor: '#374151',
- borderWidth: 1,
  callbacks: {
  label: function(context) {
- return `${context.label}: ${context.raw} MB`;
+ return `${context.label}: ${memoryBarText(bars[context.dataIndex] || {}, context.raw)}`;
+ },
+ afterLabel: function(context) {
+ return memoryBarHelp(bars[context.dataIndex] || {});
  }
  }
  }
  }
  }
- });
+ };
+ }
+ var memoryBarList = [];
+ function makeMemoryChart() {
+ var config = memoryChartConfig();
+ memoryBarList = config.bars; delete config.bars;
+ return window.diagChart.make(document.getElementById('totalMemoryUsageChart'), config);
+ }
+ var totalMemoryUsageChart = makeMemoryChart();
+
+ // The note under the chart (only in the page when the report has hugepages): the figures through the shared
+ // byte formatter, the exact KiB on hover like the Processes table's sizes, the pools per page size.
+ (function () {
+ var note = document.getElementById('memoryHugepagesNote');
+ if (!note || !memHugepages) return;
+ var mem = allDatasets['free_memory'] || {};
+ var size = function (kib) { var s = document.createElement('strong'); s.textContent = memFmt.bytes(kib * 1024); s.title = Number(kib).toLocaleString('en-US') + ' KiB'; return s; };
+ var say = function () { for (var i = 0; i < arguments.length; i++) note.appendChild(typeof arguments[i] === 'string' ? document.createTextNode(arguments[i]) : arguments[i]); };
+ say('Hugepages reserved (', size(memHugepages.total_kib), ') is the pool the kernel set aside out of Total. ',
+ 'The free command counts the whole pool inside Used, whether a page is in use or not, so these bars are parts of Used and are not added to it. ',
+ 'Hugepages used (', size(memHugepages.used_kib), ') is the part of the pool that is not free');
+ if (!memHugepages.partial) say('; ', size(memHugepages.total_kib - memHugepages.used_kib), ' of it is reserved but idle');
+ say('.');
+ if (mem.used !== undefined) {
+ say(' Used without the pool: ', size(Math.max(0, mem.used * 1024 - memHugepages.total_kib)), '.');
+ }
+ var pools = (memHugepages.sizes || []).map(function (p) { return Number(p.pages).toLocaleString('en-US') + ' × ' + memFmt.bytes(p.size_kib * 1024) + ' (' + Number(p.used_pages).toLocaleString('en-US') + ' used)'; });
+ if (pools.length) say(' Pools: ' + pools.join(', ') + '.');
+ if (memHugepages.partial) say(' ', size(memHugepages.other_sizes_kib), ' of the pool is in other page sizes: this report has no per-size counters (sys/kernel/mm/hugepages), so how much of that is in use is not known.');
+ })();
 
 
 
@@ -207,15 +263,9 @@
  });
 
  if (!totalMemoryUsageChart) return;   // no chart without data
- totalMemoryUsageChart.data.datasets[0].data = [
- parseFloat(cgroupTotal.toFixed(2)),
- mem.total || 0,
- mem.used || 0,
- mem.free || 0,
- mem.available || 0,
- mem.buff_cache || 0,
- mem.shared || 0
- ];
+ const figures = Object.assign({}, mem, { cgroup: parseFloat(cgroupTotal.toFixed(2)) });
+ // the main series only: a hugepage series keeps its own bar
+ totalMemoryUsageChart.data.datasets[0].data = memoryBarList.map(function (bar) { return bar.role ? null : (Number(figures[bar.key]) || 0); });
  totalMemoryUsageChart.update();
  }
 
@@ -372,75 +422,14 @@
  const themeObserver = new MutationObserver((mutations) => {
  mutations.forEach((mutation) => {
  if (mutation.type === 'attributes' && mutation.attributeName === 'class') {
- // Theme has changed, recreate chart with new theme colors
- const currentData = totalMemoryUsageChart ? totalMemoryUsageChart.data : null;
-
+ // Theme has changed: the chart is built again from the theme's colours (every series' palette role
+ // included), then filled with the current figures
+ const hadChart = !!totalMemoryUsageChart;
  if (totalMemoryUsageChart) {
  totalMemoryUsageChart.destroy();
  }
-
- const ctx = document.getElementById('totalMemoryUsageChart');
- totalMemoryUsageChart = window.diagChart.make(ctx, {
- type: 'bar',
- data: currentData || {
- labels: ['Cgroup Used', 'Total', 'Used', 'Free', 'Available', 'Buff/Cache', 'Shared'],
- datasets: [{
- label: 'Memory Usage',
- data: [0, 0, 0, 0, 0, 0],
- backgroundColor: [
- 'rgba(59, 130, 246, 0.7)',
- 'rgba(156, 163, 175, 0.7)',
- 'rgba(99, 102, 241, 0.7)',
- 'rgba(234, 179, 8, 0.7)',
- 'rgba(34, 197, 94, 0.7)',
- 'rgba(168, 85, 247, 0.7)',
- 'rgba(236, 72, 153, 0.7)'
- ],
- borderColor: [
- 'rgba(59, 130, 246, 1)',
- 'rgba(156, 163, 175, 1)',
- 'rgba(99, 102, 241, 1)',
- 'rgba(234, 179, 8, 1)',
- 'rgba(34, 197, 94, 1)',
- 'rgba(168, 85, 247, 1)',
- 'rgba(236, 72, 153, 1)'
- ],
- borderWidth: 1
- }]
- },
- options: {
- responsive: true,
- animation: false,
- scales: {
- x: {
- grid: { color: diagnosticsThemeColor('grid') },
- ticks: { color: diagnosticsThemeColor('text') }
- },
- y: {
- beginAtZero: true,
- grid: { color: diagnosticsThemeColor('grid') },
- ticks: { color: diagnosticsThemeColor('text') }
- }
- },
- plugins: {
- legend: { labels: { color: diagnosticsThemeColor('text') } },
- tooltip: {
- backgroundColor: diagnosticsThemeColor('tooltip'),
- titleColor: '#facc15',
- bodyColor: diagnosticsThemeColor('text'),
- borderColor: '#374151',
- borderWidth: 1,
- callbacks: {
- label: function(context) {
- return `${context.label}: ${context.raw} MB`;
- }
- }
- }
- }
- }
- });
-
- if (currentData) {
+ totalMemoryUsageChart = makeMemoryChart();
+ if (hadChart) {
  updateTotalMemoryUsage();
  }
  }

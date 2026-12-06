@@ -7,6 +7,12 @@ a canned answer):
 prints {"status": <http status>, "json": <the answer>} (a streamed route:
 {"status", "text": the whole event stream}); the body file holds the
 request JSON (its "directory" is used as sent).
+
+  backend/venv/bin/python tests/helpers/diagnostics-api.py --serve
+keeps the same app up on a loopback port the system picks, for a page that
+asks often and expects an answer at once (System > Open Files sorts and
+pages through POST /sosreport_open_files): prints {"port": N} on its first
+line and serves until its stdin closes (the test that started it is gone).
 """
 import argparse
 import json
@@ -20,18 +26,31 @@ BACKEND = os.path.join(REPO, "backend")
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--path", required=True)
-    ap.add_argument("--body-file", required=True)
+    ap.add_argument("--path")
+    ap.add_argument("--body-file")
+    ap.add_argument("--serve", action="store_true", help="serve the routes on 127.0.0.1 (a free port, printed first) until stdin closes")
     args = ap.parse_args(argv)
+    if not args.serve and not (args.path and args.body_file):
+        ap.error("--path and --body-file are required without --serve")
     sys.path.insert(0, BACKEND)
     from flask import Flask  # noqa: E402
     import log_viewer  # noqa: E402
-    with open(args.body_file, encoding="utf-8") as f:
-        body = json.load(f)
     app = Flask(__name__, template_folder=os.path.join(BACKEND, "templates"))
     app.register_blueprint(log_viewer.log_viewer)
     app.secret_key = "diagnostics-api-helper"
     import contextlib
+    if args.serve:
+        import threading
+        from werkzeug.serving import make_server
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        sys.stdout.write(json.dumps({"port": server.server_port}) + "\n")
+        sys.stdout.flush()
+        threading.Thread(target=lambda: (sys.stdin.read(), server.shutdown()), daemon=True).start()
+        with contextlib.redirect_stdout(sys.stderr):
+            server.serve_forever()
+        return 0
+    with open(args.body_file, encoding="utf-8") as f:
+        body = json.load(f)
     # the parsers print progress lines; stdout carries the one JSON answer, so they go to stderr
     with contextlib.redirect_stdout(sys.stderr):
         res = app.test_client().post(args.path, json=body)

@@ -10,7 +10,13 @@
  *     published address and port are the script's defaults); nothing in
  *     them is a secret, a host path or a machine name; the Quadlet unit has
  *     the restart policy and WantedBy the deploy script's own unit has
- *     (deploy/jacarium-server);
+ *     (deploy/jacarium-server); "Updating from a version before 4.8.0" is
+ *     linked from the top of the page and from the README, has a row for
+ *     every way of installing, the backup before any update, a run line
+ *     that is the quick start's own (only the image differs), the download
+ *     lines of the quick start, only commands and options the command has,
+ *     links that lead somewhere, and the way back (its by-hand commands are
+ *     run for real by tests/upgrade-from-published.test.mjs);
  *   - live, when the tooling is there (SKIP otherwise): the unit passes
  *     `quadlet -dryrun` (the binary on this machine, or inside the podman
  *     machine), and the pod file plays with podman - a local jacarium image
@@ -108,6 +114,101 @@ const noHostBits = (text) => !/\/Users\/|\/home\/[a-z]|\/var\/folders|\.local\b|
   check('pod file: a readiness probe on /health, resource requests and limits', /readinessProbe:/.test(yaml) && /resources:\n\s+requests:/.test(yaml) && /limits:/.test(yaml));
   check('pod file: hostname jacarium, no secret value, no host path, no machine name', y(/^\s+hostname: (\S+)/m) === 'jacarium' && noSecret(yaml) && noHostBits(yaml));
   check('the doc gives podman kube play / --replace / down / down --force and the Kubernetes caveat (Deployment, Service or Ingress, the certificate, fsGroup)', /podman kube play jacarium\.yaml/.test(doc) && /podman kube play --replace/.test(doc) && /podman kube down --force jacarium\.yaml/.test(doc) && /`Deployment`/.test(doc) && /`Service` or an Ingress/.test(doc) && /\/data\/certs/.test(doc) && /fsGroup: 0` needs/.test(doc));
+}
+
+// ---------------------------------------------------------------------------
+// "Updating from a version before 4.8.0": the commands a self-hoster copies
+// ---------------------------------------------------------------------------
+{
+  const TITLE = 'Updating from a version before 4.8.0';
+  const SLUG = '#updating-from-a-version-before-480';
+  const start = doc.indexOf(`\n## ${TITLE}\n`);
+  const section = start < 0 ? '' : doc.slice(start, doc.indexOf('\n## ', start + 4));
+  check(`the page has the section "${TITLE}", before the by-hand quick start`, section.length > 2000 && start < doc.indexOf('\n## Quick start with the published image\n'));
+  check('it is linked from the top of the page (before the first section) and from the README', doc.slice(0, doc.indexOf('\n## ')).includes(`](${SLUG})`) && read('README.md').includes(`docs/SELF_HOSTING.md${SLUG}`));
+
+  // GitHub's anchors: lower case, punctuation dropped, spaces to dashes
+  const slug = (title) => title.toLowerCase().replace(/[^\w\- ]/g, '').replace(/ /g, '-');
+  const anchors = new Set([...doc.matchAll(/^#{1,4} (.+)$/gm)].map((m) => slug(m[1])));
+  const links = [...section.matchAll(/\]\(#([^)]+)\)/g)].map((m) => m[1]);
+  check('every link of the section leads to a heading of the page', links.length >= 8 && links.every((l) => anchors.has(l)), links.filter((l) => !anchors.has(l)).join(' '));
+  check('it links "When the live connection is blocked", Files, the Files storage and "Adopt it"',
+    ['when-the-live-connection-is-blocked', 'files-and-running-code', 'a-disk-of-their-own-for-files', 'already-running-jacarium-adopt-it'].every((l) => links.includes(l)));
+
+  // the decision table: one row per way of installing
+  const table = section.slice(section.indexOf('| I installed with'), section.indexOf('\n### '));
+  const rows = table.split('\n').filter((l) => l.startsWith('|')).slice(2);
+  const rowFor = (re) => rows.find((r) => re.test(r.split('|')[1])) || '';
+  check('the decision table: by hand (podman run / docker run) -> by hand as before, or jacarium-server', /#by-hand-as-before/.test(rowFor(/`podman run` or `docker run`/)) && /#or-hand-it-to-jacarium-server/.test(rowFor(/`podman run` or `docker run`/)));
+  check('the decision table: deploy-to-host.sh and deploy-podman.sh -> run the script again', /run the script again/.test(rowFor(/deploy-to-host\.sh/)) && /run it again/.test(rowFor(/deploy-podman\.sh/)));
+  check('the decision table: a Quadlet unit, a pod file, a compose file; a reverse proxy; 3.1; the desktop app', !!rowFor(/Quadlet unit.*pod file.*compose file/) && /#behind-a-reverse-proxy-of-your-own/.test(rowFor(/reverse proxy/)) && !!rowFor(/3\.0\.x or 3\.1/) && /updates as always/.test(rowFor(/desktop app/)));
+
+  // the parts, in the order somebody follows them: the backup first
+  const at = (title) => section.indexOf(`\n### ${title}\n`);
+  const order = ['First, every time: a backup', 'By hand, as before', 'Or hand it to `jacarium-server`', 'Installed from a checkout, a unit or a compose file', 'Behind a reverse proxy of your own', 'New in 4.8.0, and off until you turn it on', 'Going back'].map(at);
+  check('the parts are all there, the backup before every way of updating', order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), order.join(' '));
+  const part = (title) => { const from = at(title); const to = section.indexOf('\n### ', from + 5); return section.slice(from, to < 0 ? undefined : to); };
+  const bash = (text) => [...text.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1].replace(/^ {2}/gm, ''));
+
+  const backups = bash(part('First, every time: a backup'));
+  check('the backup: the container is stopped, the data copied (podman unshare tar; the Docker volume through a container), started again',
+    backups.length === 2 && /^podman stop jacarium\npodman unshare tar -C ~\/\.config\/jacarium\/server -czpf (\S+) data\npodman start jacarium\n$/.test(backups[0])
+    && /^docker stop jacarium\ndocker run --rm -v jacarium-data:\/data:ro .* tar -C \/ -czpf \/backup\/\S+ data\ndocker start jacarium\n$/.test(backups[1]), backups.join('---').replace(/\n/g, ' / '));
+  const backupFile = (/-czpf (\S+) data/.exec(backups[0] || '') || [])[1];
+
+  // the run line is the quick start's own: whoever followed "Sharing it on your network" has exactly these flags
+  const runOf = (text) => ((/podman run -d[\s\S]*?quay\.io\/zerodayz\/jacarium:\S+/.exec(text) || [''])[0]).replace(/\\\n\s*/g, ' ').replace(/\s+/g, ' ');
+  const quickStart = runOf((/2\. Recreate the container published on that address[\s\S]*?```bash\n([\s\S]*?)```/.exec(doc) || [])[1] || '');
+  const byHand = bash(part('By hand, as before'))[0] || '';
+  check("the update by hand: pull, stop and rm, then the quick start's run line with the release's tag (nothing else differs)",
+    quickStart.length > 100 && byHand.startsWith(`podman ${'pull'} quay.io/zerodayz/jacarium:4.8.0\npodman stop jacarium && podman rm jacarium\npodman run -d `) && runOf(byHand) === quickStart.replace(':latest', ':4.8.0'), `${runOf(byHand)} | ${quickStart}`);
+  check(`the run line publishes the image's port and mounts its volume (${want.port}, ${want.volume})`, runOf(byHand).includes(`:${want.port}:${want.port} `) && runOf(byHand).includes(`:${want.volume}:Z,U `));
+  const back = bash(part('Going back'));
+  check('going back by hand: the data is moved aside (not deleted), the backup of the first step unpacked, the same run line with the old tag',
+    /^podman stop jacarium && podman rm jacarium\npodman unshare mv ~\/\.config\/jacarium\/server\/data ~\/\.config\/jacarium\/server\/data-4\.8\n/.test(back[0] || '') && (back[0] || '').includes(`podman unshare tar -C ~/.config/jacarium/server -xzpf ${backupFile}\n`)
+    && runOf(back[0] || '') === quickStart.replace(':latest', ':4.6.0') && !/rm -rf/.test(part('Going back')), (back[0] || '').replace(/\n/g, ' / '));
+  check('going back with the command: rollback (the version) and restore (the data), and what a backup does not hold', /^jacarium-server rollback\b/m.test(back[1] || '') && /^jacarium-server restore ~\/jacarium-backups\//m.test(back[1] || '') && /What was written after the backup/.test(part('Going back')));
+
+  // the command: downloaded and checked as in the quick start, then doctor, adopt, update
+  const firstQuickStart = (/```bash\n(V=\d+\.\d+\.\d+\n[\s\S]*?)```/.exec(doc) || [])[1] || '';
+  const handOver = bash(part('Or hand it to `jacarium-server`'));
+  check("getting the command: the quick start's own lines for 4.8.0 (checked against SHA256SUMS.txt, nothing piped into a shell)",
+    firstQuickStart.length > 100 && (handOver[0] || '').replace(/^V=.*$/m, 'V=') === firstQuickStart.replace(/^V=.*$/m, 'V=') && /^V=4\.8\.0$/m.test(handOver[0] || '') && /sha256sum --check/.test(handOver[0]) && !/\|\s*(ba)?sh\b/.test(section), (handOver[0] || '').replace(/\n/g, ' / '));
+  const steps = (handOver[1] || '').split('\n').map((l) => l.replace(/\s+#.*$/, '').trim()).filter(Boolean);
+  check('then: doctor, adopt, update, adopt --finish - in that order', JSON.stringify(steps) === JSON.stringify(['jacarium-server doctor', 'jacarium-server adopt', 'jacarium-server update', 'jacarium-server adopt --finish']), steps.join(' ; '));
+  check('it says what update installs later on (the release of the command, or --version)', /update --version X\.Y\.Z/.test(part('Or hand it to `jacarium-server`')));
+
+  // only what the command has. `config` and --public-url arrive with fix/public-url-origin, for the same release:
+  // until that is merged they are the two names this check lets through.
+  const verbs = new Set(((/^\s+(help\|version\|install\|[a-z|]+)\) CMD="cli:\$CMD"/m.exec(remoteHost) || [])[1] || '').split('|'));
+  const pending = (name) => ['config', 'public-url'].includes(name) && !remoteHost.includes('OPT[public-url]');
+  const used = [...new Set([...section.matchAll(/jacarium-server ([a-z]+)\b/g)].map((m) => m[1]))];
+  check(`every jacarium-server command the section names exists (${used.join(', ')})`, verbs.size > 10 && used.length >= 8 && used.every((v) => verbs.has(v) || pending(v)), used.filter((v) => !verbs.has(v)).join(' '));
+  const flags = [...new Set([...section.matchAll(/jacarium-server[^`\n|]*/g)].flatMap((m) => [...m[0].matchAll(/ --([a-z-]+)/g)].map((f) => f[1])))];
+  const hasFlag = (f) => remoteHost.includes(`OPT[${f}]`) || new RegExp(`--[a-z|-]*\\b${f}\\b[a-z|-]*\\) OPT\\[`).test(remoteHost) || pending(f);
+  check(`and every option (${flags.map((f) => `--${f}`).join(', ')})`, flags.length >= 5 && flags.every(hasFlag), flags.filter((f) => !hasFlag(f)).join(' '));
+  const isNew = part('New in 4.8.0, and off until you turn it on');
+  check('files on and files storage are subcommands the command has', /^cli:files\)[\s\S]{0,400}^\s+on\|off\)/m.test(remoteHost) && /^\s+storage\)/m.test(remoteHost) && isNew.includes('`jacarium-server files on`') && isNew.includes('`jacarium-server files storage --path <dir>` or `--size <n>G`'));
+
+  // from a checkout; a unit, a pod file, a compose file
+  const checkout = part('Installed from a checkout, a unit or a compose file');
+  check('deploy-to-host.sh: stop, the backup on the target, the checkout, the same command again - and stop is a verb of the script',
+    /^deploy\/deploy-to-host\.sh (\S+) stop\nssh \1 'podman unshare tar -C ~\/\.config\/jacarium\/server -czpf \S+ data'\ngit pull.*\ndeploy\/deploy-to-host\.sh \1( +#.*)?\n$/.test(bash(checkout)[0] || '') && /deploy\|status\|logs\|stop\|start/.test(read('deploy/deploy-to-host.sh')), (bash(checkout)[0] || '').replace(/\n/g, ' / '));
+  check("the data paths it names are the script's (the default instance and a named one)", remoteHost.includes('CONSOLE_DATA="$BASE/server/data"') && remoteHost.includes('CONSOLE_DATA="$BASE/instances/$INSTANCE/console-data"') && checkout.includes('~/.config/jacarium/instances/<name>/console-data'));
+  check('a unit, a pod file, a compose file: the new image in the file, restarted with its own tool, or adopt --external', /systemctl --user daemon-reload && systemctl --user restart\s+jacarium\.service/.test(checkout) && /podman kube play --replace jacarium\.yaml/.test(checkout) && /docker\s+compose up -d/.test(checkout) && /adopt --container <name> --external/.test(checkout));
+
+  // behind a reverse proxy: the two settings the server reads its own names from
+  const proxy = part('Behind a reverse proxy of your own');
+  const extensions = read('backend/extensions.py');
+  check('behind a proxy: JACARIUM_PUBLIC_URL or the name in TLS_SAN - the two the server accepts live connections from', /os\.environ\.get\('TLS_SAN'\)/.test(extensions) && /os\.environ\.get\('JACARIUM_PUBLIC_URL'\)/.test(extensions)
+    && /-e JACARIUM_PUBLIC_URL=https:\/\/jacarium\.example\.com\b/.test(proxy) && /-e TLS_SAN="IP:192\.168\.1\.20,DNS:jacarium\.example\.com"/.test(proxy) && /Live connection blocked/.test(proxy) && /Safari/.test(proxy));
+  check('a name added to TLS_SAN does not regenerate a certificate that exists (the entrypoint reads it only when it generates one)', /if \[ ! -s "\$CERT_FILE" \][\s\S]{0,500}\$\{TLS_SAN\}/.test(read('deploy/entrypoint.sh')) && /does not change a certificate that exists/.test(proxy));
+
+  // what is new is off; nothing in the section is a secret, somebody's path or a real address
+  check('what is new is opt-in: --public-url too, the runner is said not to be a sandbox, and Files is off unless JACARIUM_FILES_RUN says on',
+    isNew.includes('`--public-url https://jacarium.example.com`') && isNew.includes('not a sandbox') && /os\.environ\.get\('JACARIUM_FILES_RUN'\) or ''\)\.strip\(\)\.lower\(\) in \('on'/.test(read('backend/server_files.py')) && !/JACARIUM_FILES_RUN/.test(containerfile));
+  check("example addresses and names only, no secret, nobody's home directory", noSecret(bash(section).join('\n')) && !/\/Users\/|\/home\/[a-z]|\/var\/folders/.test(section)
+    && [...section.matchAll(/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/g)].every((m) => ['192.168.1.20', '192.168.0.50', '127.0.0.1'].includes(m[0])) && [...section.matchAll(/https:\/\/([a-z0-9.-]+)/g)].every((m) => ['jacarium.example.com', 'github.com', 'localhost'].includes(m[1])));
 }
 
 // ---------------------------------------------------------------------------

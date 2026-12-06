@@ -319,7 +319,7 @@
  {% for key, value in data.cmdline.items() %}
  {% if key not in special_params %}
  <tr>
- <td class="align-top">{{ key }}:</td>
+ <td class="align-top ui-nowrap">{{ key }}:</td>
  <td>{{ value or"N/A" }}</td>
  </tr>
  {% endif %}
@@ -555,9 +555,8 @@
  <option value="-1">All</option>
  </select>{{ ui.icon('chevron') }}</span></label>{% endcall %}{% endcall %}
 
- <div class="overflow-x-auto">
-
- <table id="ovs-interface-table" class="ui-table">
+ <div class="ui-table-wrap">
+ <table id="ovs-interface-table" class="ui-table" data-hide-empty>
  <thead>
  <tr class="text-left">
  <th class="cursor-pointer" onclick="sortOvsTable(0)">Name <i id="ovs-sort-0" class="fas text-sm ml-1"></i></th>
@@ -588,7 +587,8 @@
  <td>{{ iface.get('mac_in_use', '—') }}</td>
  <td>{{ iface.get('admin_state', 'N/A') }}</td>
  <td>{{ iface.get('link_state', 'N/A') }}</td>
- <td>{{ iface.get('status', {}).get('numa', '—') }}</td>
+ {# Open vSwitch names the node numa_id in the interface's status (numa: the older spelling this page read) #}
+ <td>{{ iface.get('status', {}).get('numa_id', iface.get('status', {}).get('numa', '—')) }}</td>
  <td>{{ iface.get('statistics', {}).get('rx_packets', '0') }}</td>
  <td>{{ iface.get('statistics', {}).get('tx_packets', '0') }}</td>
  <td>{{ iface.get('statistics', {}).get('rx_dropped', '0') }}</td>
@@ -606,8 +606,8 @@
  {% endif %}
  </tbody>
  </table>
- <nav id="ovsPaginationControls" class="ui-pager" aria-label="Pages" hidden></nav>
  </div>
+ <nav id="ovsPaginationControls" class="ui-pager" aria-label="Pages" hidden></nav>
  </div>
 
  <div class="panel rounded-lg shadow-sm">
@@ -617,8 +617,8 @@
 
  <input id="pmd-search" type="text" placeholder="Search PMD statistics..." class="ui-input mb-3 w-full" onkeyup="window.diagBusy ? window.diagBusy.filter(this, function () { filterPmdTable(); }) : filterPmdTable()" />
 
- <div class="overflow-x-auto">
- <table id="pmd-stats-table" class="ui-table">
+ <div class="ui-table-wrap">
+ <table id="pmd-stats-table" class="ui-table" data-hide-empty>
  <thead>
  <tr class="text-left">
  <th>NUMA ID</th>
@@ -725,23 +725,24 @@
 
  <input id="pmd-perf-search" type="text" placeholder="Search PMD performance..." class="ui-input mb-3 w-full" onkeyup="window.diagBusy ? window.diagBusy.filter(this, function () { filterPmdPerfTable(); }) : filterPmdPerfTable()" />
 
- <div class="overflow-x-auto">
- <table id="pmd-perf-table" class="ui-table">
+ {# every counter is a figure with its note ("123 (2345 Kpps)"): one line each (data-w="num"), never broken mid-number; the table scrolls in its box #}
+ <div class="ui-table-wrap">
+ <table id="pmd-perf-table" class="ui-table" data-hide-empty>
  <thead>
  <tr class="text-left">
  <th>NUMA ID</th>
  <th>Core ID</th>
- <th>Iterations</th>
- <th>Used TSC Cycles</th>
- <th>Idle Iterations</th>
- <th>Busy Iterations</th>
- <th>Rx Packets</th>
- <th>Tx Packets</th>
- <th>Tx Batches</th>
- <th>EMC Hits</th>
- <th>Megaflow Hits</th>
- <th>Upcalls</th>
- <th>Lost Upcalls</th>
+ <th data-w="num">Iterations</th>
+ <th data-w="num">Used TSC Cycles</th>
+ <th data-w="num">Idle Iterations</th>
+ <th data-w="num">Busy Iterations</th>
+ <th data-w="num">Rx Packets</th>
+ <th data-w="num">Tx Packets</th>
+ <th data-w="num">Tx Batches</th>
+ <th data-w="num">EMC Hits</th>
+ <th data-w="num">Megaflow Hits</th>
+ <th data-w="num">Upcalls</th>
+ <th data-w="num">Lost Upcalls</th>
  </tr>
  </thead>
  <tbody>
@@ -774,38 +775,44 @@
  </div>
  </div>
 
+ {# a host without libvirt domains has no Instances card (an empty table says nothing) #}
+ {% if data.instances %}
  <div class="panel rounded-lg shadow-sm">
  <h3 class="text-base font-medium mb-4">
  <i class="fas fa-microchip mr-2"></i> Instances
  </h3>
 
- <input id="instance-search" type="text" placeholder="Search instances..." class="ui-input mb-3 w-full" onkeyup="window.diagBusy ? window.diagBusy.filter(this, function () { filterInstanceTable(); }) : filterInstanceTable()" />
+ {% call ui.filter_bar() %}{% call ui.field('search') %}<input id="instance-search" type="search" class="ui-input" autocomplete="off" placeholder="Search instances..." aria-label="Search instances" onkeyup="window.diagBusy ? window.diagBusy.filter(this, function () { filterInstanceTable(); }) : filterInstanceTable()" />{% endcall %}{% call ui.end() %}{{ ui.xrow_all('#instance-table') }}{% endcall %}{% endcall %}
 
- <div class="overflow-x-auto">
- <table id="instance-table" class="ui-table">
+ {# One line per instance: the figures a reader compares (flavor, memory, pinning) in the row, the long values (every
+    vCPU pin, the port and image ids, the interfaces, the disks) in the row's details. A column no instance has a
+    value for is taken out (data-hide-empty) and named under the table; the memory sizes are the shared size cell
+    (ui.size_cell: the largest binary unit, the exact value in the tooltip, sorted by the real value). #}
+ <div class="ui-table-wrap">
+ <table id="instance-table" class="ui-table" data-hide-empty>
  <thead>
- <tr class="text-left">
- <th>Name</th>
- <th>Flavor</th>
- <th>vCPUs</th>
- <th>RAM (MiB)</th>
- <th>Disk (GB)</th>
- <th>Created</th>
- <th>User</th>
- <th>Project</th>
- <th>Root Image</th>
- <th>Ports</th>
- <th>IPs</th>
- <th>Memory Total</th>
- <th>Memory Current</th>
- <th>Hugepages</th>
- <th>vCPU Pinning</th>
- <th>Interfaces</th>
- <th>Disks</th>
+ <tr>
+ {{ ui.xrow_th() }}
+ <th data-w="flex" data-key="name">Name</th>
+ <th data-w="narrow" data-key="flavor">Flavor</th>
+ <th data-w="num" data-key="vcpus">vCPUs</th>
+ <th data-w="num" data-key="ram" data-p="2">RAM</th>
+ <th data-w="num" data-key="disk" data-p="3">Disk (GB)</th>
+ <th data-w="narrow" data-key="created" data-p="3">Created</th>
+ <th data-w="narrow" data-key="user" data-p="3">User</th>
+ <th data-w="narrow" data-key="project" data-p="2">Project</th>
+ <th data-w="narrow" data-key="root" data-p="3">Root Image</th>
+ <th data-w="num" data-key="ports" data-p="3">Ports</th>
+ <th data-w="text" data-key="ips" data-p="2">IPs</th>
+ <th data-w="num" data-key="memory">Memory Total</th>
+ <th data-w="num" data-key="current" data-p="3">Memory Current</th>
+ <th data-w="narrow" data-key="hugepages" data-p="2">Hugepages</th>
+ <th data-w="narrow" data-key="pinning">vCPU Pinning</th>
+ <th data-w="num" data-key="interfaces" data-p="2">Interfaces</th>
+ <th data-w="num" data-key="disks" data-p="3">Disks</th>
  </tr>
  </thead>
  <tbody>
- {% if data.instances %}
  {% for filename, instance in data.instances.items() %}
  {% set metadata = instance.get('metadata', {}) %}
  {% set flavor = metadata.get('flavor', {}) %}
@@ -813,77 +820,89 @@
  {% set user = owner.get('user', {}) %}
  {% set project = owner.get('project', {}) %}
  {% set root = metadata.get('root', {}) %}
- <tr>
+ {% set ports = metadata.get('ports', []) %}
+ {% set memory = instance.get('memory', {}) %}
+ {% set hugepages = memory.get('hugepages', []) %}
+ {% set pins = instance.get('vcpupins', {}) %}
+ {% set pinning = instance.get('pinning', {}) %}
+ {% set interfaces = instance.get('interfaces', []) %}
+ {% set disks = instance.get('disks', []) %}
+ {% set ips = [] %}
+ {% for port in ports %}{% for ip in port.get('ips', []) %}{% if ip.get('address') %}{% set _ = ips.append(ip.get('address')) %}{% endif %}{% endfor %}{% endfor %}
+ <tr class="ui-xrow">
+ {{ ui.xrow_cell() }}
  <td>{{ metadata.get('name') or filename }}</td>
- <td>{{ flavor.get('name', 'N/A') }}</td>
- <td>{{ flavor.get('vcpus', '—') }}</td>
- <td>{{ flavor.get('memory', '—') }}</td>
- <td>{{ flavor.get('disk', '—') }}</td>
- <td>{{ metadata.get('creation_time', '—') }}</td>
- <td>{{ user.get('name', '—') }}</td>
- <td>{{ project.get('name', '—') }}</td>
- <td>
- {{ root.get('type', '—') }}<br>
- <span class="font-mono text-xs">{{ root.get('uuid', '') }}</span>
+ <td>{{ flavor.get('name') or '—' }}</td>
+ <td class="ui-num">{{ flavor.get('vcpus') or '—' }}</td>
+ {{ ui.size_cell(flavor.get('memory_kib'), (flavor.get('memory') ~ ' MiB') if flavor.get('memory') else None) }}
+ <td class="ui-num">{{ flavor.get('disk') or '—' }}</td>
+ <td>{{ metadata.get('creation_time') or '—' }}</td>
+ <td>{{ user.get('name') or '—' }}</td>
+ <td>{{ project.get('name') or '—' }}</td>
+ <td>{{ root.get('type') or '—' }}</td>
+ <td class="ui-num">{{ ports | length or '—' }}</td>
+ <td>{{ ips | join(', ') or '—' }}</td>
+ {{ ui.size_cell(memory.get('total_kib')) }}
+ {{ ui.size_cell(memory.get('current_kib')) }}
+ <td data-sort="{{ hugepages[0].get('size_kib', '') if hugepages else '' }}">
+ {%- for page in hugepages %}<div>{{ ui.size(page.get('size_kib')) }}{% if page.get('nodeset') is not none %} / node {{ page.get('nodeset') }}{% endif %}</div>{% else %}—{% endfor -%}
  </td>
- <td>
- {% for port in metadata.get('ports', []) %}
- <div class="font-mono text-xs">{{ port.get('uuid', '—') }}</div>
- {% endfor %}
- </td>
- <td>
- {% for port in metadata.get('ports', []) %}
- {% for ip in port.get('ips', []) %}
- <div>[{{ ip.get('type', '') }}] {{ ip.get('address', '') }}</div>
- {% endfor %}
- {% endfor %}
- </td>
- <td>{{ instance.get('memory', {}).get('total_kib', '—') }} KiB</td>
- <td>{{ instance.get('memory', {}).get('current_kib', '—') }} KiB</td>
- <td>
- {% for page in instance.get('memory', {}).get('hugepages', []) %}
- <div>{{ page.get('size_kib', '?') }} KiB / Node {{ page.get('nodeset', '?') }}</div>
- {% endfor %}
- </td>
- <td>
- <div class="flex flex-wrap gap-1">
- {% for vcpu, cpu in instance.get('vcpupins', {}).items() %}
+ <td data-sort="{{ pinning.get('count') or '' }}">{% if pinning.get('text') %}<span class="ui-cell-sum" title="{{ pinning.get('title') }}">{{ pinning.get('text') }}</span>{% else %}—{% endif %}</td>
+ <td class="ui-num">{{ interfaces | length or '—' }}</td>
+ <td class="ui-num">{{ disks | length or '—' }}</td>
+ </tr>
+ {% call ui.xrow_panel(18) %}
+ {# what the row has no column for (a column hidden at this width adds its value above this grid: diagTables) #}
+ {{ ui.kv([('Libvirt name', instance.get('name'), 'mono'), ('Definition', filename, 'mono'), ('User ID', user.get('uuid'), 'mono'), ('Project ID', project.get('uuid'), 'mono'),
+           ('Image ID', root.get('uuid'), 'mono'), ('Swap (MiB)', flavor.get('swap')), ('Ephemeral (GB)', flavor.get('ephemeral'))]) }}
+ {% if pins %}
+ {{ ui.kv_title('vCPU pinning: ' ~ pinning.get('text', '') ~ (' (host CPUs ' ~ pinning.get('cpus') ~ ')' if pinning.get('cpus') else '') ~ ', vCPU→host CPU') }}
+ <div class="flex flex-wrap gap-1" data-pins>
+ {% for vcpu, cpu in pins.items() %}
  {% set topo = data.cpu_topology.get(cpu, {}) %}
- <span class="cpu-badge font-mono text-xs px-2 py-0.5 rounded-sm transition-all duration-300"
+ <span class="cpu-badge {{ cpu_to_numa_color[cpu|string] or '' }} font-mono text-xs px-2 py-0.5 rounded-sm transition-all duration-300"
  data-cpu-id="{{ cpu }}"
  data-siblings="{{ topo.get('siblings', [])|join(',') }}">
  {{ vcpu }}→{{ cpu }}
  </span>
  {% endfor %}
  </div>
- </td>
-
- <td>
- {% for iface in instance.get('interfaces', []) %}
- <div>{{ iface.get('name', '—') }} <span class="font-mono text-xs">({{ iface.get('mac', '—') }})</span>
- queues:{{ iface.get('queues', '—') }}
- rxq:{{ iface.get('rx_queue_size', '—') }}
- txq:{{ iface.get('tx_queue_size', '—') }}
- </div>
- {% endfor %}
- </td>
- <td>
- {% for disk in instance.get('disks', []) %}
- <div><strong>{{ disk.get('target', '—') }}</strong>: <span class="font-mono text-xs">{{ disk.get('source', '—') }}</span></div>
- {% endfor %}
- </td>
- </tr>
- {% endfor %}
- {% else %}
- <tr>
- <td colspan="17">
- </td>
- </tr>
  {% endif %}
+ {# two-part values (a port and its addresses, a disk and its source) are the key/value grid, not a two-column table #}
+ {% if ports %}
+ {{ ui.kv_title('Ports') }}
+ {% set port_items = [] %}
+ {% for port in ports %}
+ {% set addresses = [] %}
+ {% for ip in port.get('ips', []) %}{% set _ = addresses.append((('[' ~ ip.get('type') ~ '] ') if ip.get('type') else '') ~ ip.get('address', '')) %}{% endfor %}
+ {% set _ = port_items.append(('Port ' ~ loop.index, (port.get('uuid') or '—') ~ (': ' ~ addresses | join(', ') if addresses else ''), 'mono')) %}
+ {% endfor %}
+ <div data-ports>{{ ui.kv(port_items) }}</div>
+ {% endif %}
+ {% if interfaces %}
+ {{ ui.kv_title('Interfaces') }}
+ <div class="ui-table-wrap"><table class="ui-table">
+ <thead><tr><th data-w="flex">Name</th><th data-w="wide">MAC</th><th data-w="num">Queues</th><th data-w="num">RX queue size</th><th data-w="num">TX queue size</th></tr></thead>
+ <tbody>
+ {% for iface in interfaces %}
+ <tr><td class="ui-mono">{{ iface.get('name') or '—' }}</td><td class="ui-mono">{{ iface.get('mac') or '—' }}</td><td class="ui-num">{{ iface.get('queues') or '—' }}</td><td class="ui-num">{{ iface.get('rx_queue_size') or '—' }}</td><td class="ui-num">{{ iface.get('tx_queue_size') or '—' }}</td></tr>
+ {% endfor %}
+ </tbody>
+ </table></div>
+ {% endif %}
+ {% if disks %}
+ {{ ui.kv_title('Disks') }}
+ {% set disk_items = [] %}
+ {% for disk in disks %}{% set _ = disk_items.append((disk.get('target') or '—', disk.get('source') or '—', 'mono')) %}{% endfor %}
+ <div data-disks>{{ ui.kv(disk_items) }}</div>
+ {% endif %}
+ {% endcall %}
+ {% endfor %}
  </tbody>
  </table>
  </div>
  </div>
+ {% endif %}
  </div>
 {% endif %}
 </div>
@@ -892,14 +911,26 @@
  // Define functions in global scope
  window.filterInstanceTable = function() {
  const input = document.getElementById("instance-search");
+ if (!input) return;
  const filter = input.value.toLowerCase();
- const rows = document.querySelectorAll("#instance-table tbody tr");
-
- rows.forEach(row => {
- const text = row.textContent.toLowerCase();
- row.style.display = text.includes(filter) ?"" :"none";
+ // an instance matches on its row or its details; a row filtered away closes its details with it
+ document.querySelectorAll("#instance-table > tbody > tr.ui-xrow").forEach(row => {
+ const panel = row.nextElementSibling && row.nextElementSibling.classList.contains("ui-xrow-panel") ? row.nextElementSibling : null;
+ const text = (row.textContent + " " + (panel ? panel.textContent : "")).toLowerCase();
+ const show = text.includes(filter);
+ if (!show && panel && !panel.hidden && window.diagTables) window.diagTables.open(row, false);
+ row.style.display = show ? "" : "none";
  });
  }
+ // the column sort of the shared table (a click on a header; the sizes compare by their real value: data-sort)
+ // and the first order: by name, through the same sort, so the marker on the header is the order on screen
+ ;(function () {
+ const table = document.getElementById("instance-table");
+ if (!table || !window.diagTables) return;
+ window.diagTables.sortable(table);
+ const name = table.querySelector('thead th[data-key="name"]');
+ if (name) name.click();
+ })();
 
  window.filterPmdTable = function() {
  const input = document.getElementById("pmd-search");

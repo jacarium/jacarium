@@ -33,6 +33,7 @@ import { readFrontMatter } from './frontMatter.js';
 import { fileKindOfPath, isViewerKind } from '../utils/fileKinds.js';
 import { hostFsLibrary, hostKind } from '../transport/hostBridge.js';
 import { filesUnavailable } from '../utils/filesAvailability.js';
+import { getFilesHidden, isPathListed } from '../utils/filesHidden.js';
 
 export const FS_PREFIX = 'fs:';
 export const isFsId = (id) => typeof id === 'string' && id.startsWith(FS_PREFIX);
@@ -189,8 +190,11 @@ export async function listFsFolder(folder = '') {
   const documents = [];
   const folders = [];
   let cursor = null;
+  // "Show hidden files" (src/utils/filesHidden.js): the names the library leaves out by default - .git,
+  // node_modules, .DS_Store and the like - are asked for too. Off (the default), the call is what it always was.
+  const options = getFilesHidden().show ? { includeHidden: true } : undefined;
   do {
-    const part = await call('list', folder || '', cursor);
+    const part = await (options ? call('list', folder || '', cursor, options) : call('list', folder || '', cursor));
     for (const f of part.folders) folders.push(f.path);
     for (const f of part.files) documents.push(toDocument(f));
     cursor = part.next || null;
@@ -213,7 +217,10 @@ export async function listFsLibrary(expanded = []) {
   const known = new Set(folders);
   const loadedFolders = [''];
   // level by level: a folder is listed only when the listing of its parent shows it
-  const wanted = Array.from(new Set((expanded || []).filter((f) => typeof f === 'string' && f))).sort((x, y) => x.split('/').length - y.split('/').length);
+  // (a folder that is not listed - a hidden one that was open when "Show hidden files" went off - is not read:
+  // .git may be large, and nothing of it would be shown)
+  const hidden = getFilesHidden();
+  const wanted = Array.from(new Set((expanded || []).filter((f) => typeof f === 'string' && f && isPathListed(f, hidden)))).sort((x, y) => x.split('/').length - y.split('/').length);
   let depth = 1;
   let rest = wanted;
   while (rest.length) {
@@ -234,6 +241,17 @@ export async function listFsLibrary(expanded = []) {
 export async function listFsFolders() { return (await call('folders')).folders; }
 /** What the given paths hold, recursively: { files, folders, inside, capped } (a delete confirmation's counts). */
 export async function countFsPaths(paths) { return (await call('count', paths.map((p) => (isFsId(p) ? fsPathOf(p) : p)))).count; }
+
+/**
+ * On a server: what the user's own folder takes and what the Files storage has left -
+ * { used, total, free, measuredAt, capped } in bytes - or null where there is nothing to say (the desktop app:
+ * the folder is the user's own disk, or the runner did not answer). Never throws.
+ */
+export async function fsUsage() {
+  const api = bridge();
+  if (!api || typeof api.usage !== 'function') return null;
+  try { return (await call('usage')).usage || null; } catch { return null; }
+}
 
 /** The kind of a file's id or path: 'markdown' | 'text' | 'image' | 'binary' (src/utils/fileKinds.js). */
 export const fsKindOf = (idOrPath) => fileKindOfPath(isFsId(idOrPath) ? fsPathOf(idOrPath) : idOrPath);
@@ -384,6 +402,34 @@ export async function renameFsFolder(folder, newName, documents = []) { return c
 export async function moveFsFolder(folder, into, documents = []) { return carryVersions(movedIds((await call('move', folder, into || '')).moved, documents)); }
 /** The folder and what is in it to the OS trash. */
 export async function deleteFsFolder(folder) { await call('trash', folder); }
+
+// --- the trash of the folder (a self-hosted server: Delete moves into the folder's own .trash; the desktop app uses
+// the system trash, and its bridge has none of these) ---------------------------------------------------------
+// An item is named by the ID the library gave it, never by a path:
+//   { id, name, path (where it was: relative to the folder; null when that is not known), deletedAt (ms),
+//     folder, size (bytes, measured when it was deleted), files, capped }
+const TRASH_METHODS = ['trashTotals', 'trashList', 'trashRestore', 'trashDelete', 'trashEmpty'];
+/** Does Files have a trash of its own here (to list, restore from and empty)? */
+export const hasFsTrash = () => { const api = bridge(); return !!api && TRASH_METHODS.every((m) => typeof api[m] === 'function'); };
+/** { count, size, capped }: how much is in the trash (kept by the library until its trash changes: cheap to ask). */
+export async function getFsTrashTotals() { const a = await call('trashTotals'); return { count: a.count, size: a.size, capped: a.capped === true }; }
+/** { items, count, size, capped }: what is in the trash, newest first. */
+export async function listFsTrash() { const a = await call('trashList'); return { items: Array.isArray(a.items) ? a.items : [], count: a.count, size: a.size, capped: a.capped === true }; }
+/**
+ * Put one item back where it was (or into the folder `to`; '' = the top level): { id, path, folder, renamed }.
+ * When something is there now it throws FsLibraryError('exists'), unless `keepBoth`: then it comes back under
+ * a free name.
+ */
+export async function restoreFsTrash(id, { to, keepBoth = false } = {}) {
+  const options = {}; if (typeof to === 'string') options.to = to; if (keepBoth) options.keepBoth = true;
+  const answer = await call('trashRestore', id, options);
+  noteOwnChange(answer.restored?.path);
+  return answer.restored;
+}
+/** Delete the named items for good: { deleted, size, failed: [{ id, code, message }] }. */
+export async function deleteFsTrash(ids) { const a = await call('trashDelete', ids); return { deleted: a.deleted || 0, size: a.size || 0, failed: Array.isArray(a.failed) ? a.failed : [] }; }
+/** Delete everything in the trash for good: { deleted, size }. */
+export async function emptyFsTrash() { const a = await call('trashEmpty'); return { deleted: a.deleted || 0, size: a.size || 0 }; }
 
 /** Every file with its text (Find in Files): documents shaped like the Local DB's, plus { skipped, truncated }. */
 export async function getFsDocumentsWithContent() {

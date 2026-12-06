@@ -33,6 +33,7 @@ _log_timing("import flask_socketio", _t)
 
 import os
 import secrets
+from urllib.parse import urlsplit as _urlsplit
 
 _t = _time.time()
 from dotenv import load_dotenv
@@ -88,10 +89,75 @@ ALLOWED_ORIGINS = [
 
 CORS(app, resources={r"/*": {"origins": ALLOWED_ORIGINS}}, supports_credentials=True)
 Compress(app)
-# Behind the proxy the browser's own origin is the only legitimate one:
-# engineio's default (None) accepts exactly the request's scheme://host,
-# honouring X-Forwarded-Proto, which is what the proxy sends.
-socketio = SocketIO(app, cors_allowed_origins=None if PROXIED_SAME_ORIGIN else ALLOWED_ORIGINS, async_mode='threading')
+
+
+# Behind the proxy the browser's own origin is the only legitimate one. That
+# is the request's scheme://host (what engineio's default accepts, honouring
+# X-Forwarded-Proto / -Host, which is what the container's Caddy sends) - and
+# the names this server was DEPLOYED under, because a second reverse proxy in
+# front of the container may not pass the browser's Host on (seen with Caddy
+# 2.11 and an HTTPS upstream: the upstream's address arrives as Host), and
+# the container's Caddy does not believe a stranger's X-Forwarded-Host. The backend then sees
+# "127.0.0.1:8443" for a page at https://console.example, and every live
+# connection (Socket.IO: the Run panel's output, terminals, SSH sessions) was
+# refused with "not an accepted origin" while plain requests went on working.
+#   TLS_SAN               the names in the server's certificate, as the
+#                         deployment set them ("IP:192.0.2.10,DNS:console.example"):
+#                         https://<name>, on any port
+#   JACARIUM_PUBLIC_URL   the server's public URL: exactly its origin
+# Both are the administrator's own statement of where this server lives; no
+# request can add to them.
+def _own_origins():
+    hosts, exact = set(), set()
+    for entry in (os.environ.get('TLS_SAN') or '').split(','):
+        kind, _, name = entry.strip().partition(':')
+        if kind.strip().upper() in ('DNS', 'IP') and name.strip():
+            hosts.add(name.strip().lower().strip('[]'))
+    try:
+        public = _urlsplit((os.environ.get('JACARIUM_PUBLIC_URL') or '').strip())
+        if public.scheme in ('http', 'https') and public.hostname:
+            # (as a browser writes an origin: no user part, and no port when it is the scheme's own)
+            host = public.hostname.lower()
+            host = f'[{host}]' if ':' in host else host
+            default_port = 443 if public.scheme == 'https' else 80
+            exact.add(f'{public.scheme}://{host}' + (f':{public.port}' if public.port and public.port != default_port else ''))
+    except ValueError:
+        pass   # (not a URL: it adds nothing)
+    return hosts, exact
+
+
+def origin_is_own(origin):
+    """Is `origin` (an Origin header) one of the names this server was deployed under? See above."""
+    if not origin or not isinstance(origin, str):
+        return False
+    hosts, exact = _own_origins()
+    if origin.lower().rstrip('/') in exact:
+        return True
+    try:
+        parts = _urlsplit(origin)
+        return parts.scheme == 'https' and (parts.hostname or '').lower() in hosts
+    except ValueError:
+        return False
+
+
+def _socket_origin_allowed(origin, environ=None):
+    """engineio's default rule (the request's own scheme://host), or one of this server's own names."""
+    if not origin:
+        return True
+    environ = environ or {}
+    host = environ.get('HTTP_HOST')
+    if host:
+        scheme = environ.get('wsgi.url_scheme', 'http')
+        allowed = {f'{scheme}://{host}'}
+        forwarded_scheme = environ.get('HTTP_X_FORWARDED_PROTO', scheme).split(',')[0].strip()
+        forwarded_host = environ.get('HTTP_X_FORWARDED_HOST', host).split(',')[0].strip()
+        allowed.add(f'{forwarded_scheme}://{forwarded_host}')
+        if origin in allowed:
+            return True
+    return origin_is_own(origin)
+
+
+socketio = SocketIO(app, cors_allowed_origins=_socket_origin_allowed if PROXIED_SAME_ORIGIN else ALLOWED_ORIGINS, async_mode='threading')
 _log_timing("create Flask app", _t)
 
 app.secret_key = secrets.token_hex(32)

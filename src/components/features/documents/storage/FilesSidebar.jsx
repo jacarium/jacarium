@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FileText, Folder, FolderX } from 'lucide-react';
 import { useLocalStorage } from '../../../../hooks/useLocalStorage';
 import { useTreeSelection } from '../../../../hooks/useTreeSelection';
@@ -17,15 +17,19 @@ import CategorySubmenu from '../../../common/menus/CategorySubmenu';
 import { MENU_ICONS } from '../../../common/menus/menuIcons';
 import ConfirmationModal from '../../../common/ConfirmationModal';
 import { Button, EmptyState, Note } from '../../../ui';
-import { fsIdOf, fsPathOf, folderOf, nameOf } from '../../../../storage/fsLibrary';
+import { fsIdOf, fsPathOf, folderOf, hasFsTrash, nameOf } from '../../../../storage/fsLibrary';
+import { refreshFilesTrashTotals, trashMenuLabel, useFilesTrashTotals } from '../../../../utils/filesTrash';
+import FilesTrashDialog from './FilesTrashDialog';
 import { RunFileMenuItem } from '../../run/RunControls';
 import PathText from '../../../common/PathText';
+import FilesUsage from './FilesUsage';
 import { middleEllipsis } from '../../../../utils/middleEllipsis';
 import { FILE_TYPE_ICONS, FILE_TYPE_NAMES, fileKind } from '../../../../utils/fileTypeIcons';
 import NameDialog from '../../../common/modals/NameDialog';
 import ViewMenu from './ViewMenu';
 import { plural, revealLabel } from './storageText';
 import { FILES_DRAG_TYPE, NOTES_DRAG_TYPE } from './dragTypes';
+import { filterListing, isHiddenPath, isPathListed, revealHiddenPath, setShowHiddenFiles, useFilesHidden } from '../../../../utils/filesHidden';
 
 /** Rows rendered beyond the ones in view, each way (the tree renders only what is in view: see windowedRows.js). */
 const ROW_BUFFER = 12;
@@ -50,7 +54,7 @@ const pendingNew = { current: null };
  * a collapsible header, inline rename, a drop target), ItemList / ListRow (a file: selection, hover,
  * the active-row marker, drag, inline rename), the shared menus - so a folder behaves like a category and a file
  * like a document row. The vocabulary is the folder's: New File, New Folder, Move to Folder, Rename (the file on
- * disk), Delete (to the system trash), Reveal.
+ * disk), Delete (to the system trash; on a server to the folder's own Trash, which the menu opens), Reveal.
  *
  * ONE row is selected at a time - a folder, a file, or the root (the strip under the last row) - and the selection says where
  * new things go: New File and New Folder (the +, the section's menu) create inside the selected folder, beside
@@ -61,6 +65,12 @@ const pendingNew = { current: null };
  * Keyboard (the tree takes the focus): Up / Down move the selection over the visible rows, Right opens a folder
  * (then steps into it), Left closes it (then steps out to its folder), Enter opens a file or toggles a folder,
  * F2 renames.
+ *
+ * Hidden files - a name that starts with a dot, and all that is inside such a folder - are left out of the tree
+ * and of the Move to Folder targets unless the menu's "Show hidden files" is checked (per device, off by default:
+ * src/utils/filesHidden.js). It is a filter of this view only. Shown, their names are in the muted colour. A
+ * file or a folder that is given a dot name HERE stays in the tree (it is revealed) instead of vanishing; a
+ * folder that holds hidden entries only says so, and offers to show them.
  *
  * Folders are collapsed until opened, and a folder's children are listed (by the main process) only when it is
  * opened. The open part of the tree is ONE flat list of rows of which only those in view are rendered
@@ -74,8 +84,8 @@ const pendingNew = { current: null };
 export default function FilesSidebar({
   storage,
   view = null,             // which sections the sidebar shows (the View submenu)
-  documents = [],          // the folder's files (metadata), any order
-  folders = [],            // every folder's relative path
+  documents: everyDocument = [],   // the folder's files (metadata), any order - the hidden ones too (filtered here)
+  folders: everyFolder = [],       // every folder's relative path - the hidden ones too
   onExpandedChange,        // (expanded folders): the page lists the tree as far as it is open
   error = null,            // the listing failed
   currentDocument,
@@ -107,10 +117,22 @@ export default function FilesSidebar({
   onBulkDelete,            // (items) => Promise
 }) {
   const { fs } = storage;
-  // Delete: the system trash on the desktop; on a server (no system trash there) the .trash folder inside the user's own folder
-  const trashName = fs.remote ? 'the trash of your folder on the server' : 'the system trash';
-  const trashRestore = (what) => (fs.remote ? `It is not deleted: you can move ${what} back from the .trash folder with a terminal.` : `You can restore ${what} from there.`);
+  // Delete: the system trash on the desktop (restored there: Put Back, Restore). On a server there is none: the
+  // folder has a trash of its own, and the section's menu has it - "Trash", with how much is in it - to restore
+  // from, delete for good, or empty (FilesTrashDialog).
+  const ownTrash = hasFsTrash();
+  const trashTotals = useFilesTrashTotals();
+  const [trashOpen, setTrashOpen] = useState(false);
+  useEffect(() => { if (ownTrash) refreshFilesTrashTotals(); }, [ownTrash, fs.root]);
+  const trashName = ownTrash ? 'the Trash' : fs.remote ? 'the trash of your folder on the server' : 'the system trash';
+  const trashRestore = (what) => (ownTrash ? `It is not deleted yet: you can restore ${what} from Trash, in this section's menu (☰).`
+    : fs.remote ? `It is not deleted: you can move ${what} back from the .trash folder with a terminal.` : `You can restore ${what} from there.`);
   const [expanded, setExpanded] = useLocalStorage('expandedFileFolders', []);
+  // hidden files (dot names): out of the tree unless "Show hidden files" is on, or the entry was named so here
+  const hidden = useFilesHidden();
+  const { documents, folders } = useMemo(() => filterListing({ documents: everyDocument, folders: everyFolder }, hidden), [everyDocument, everyFolder, hidden]);
+  /** The muted name of a hidden entry (the secondary colour on a selected row's tint: muted is too faint there). */
+  const hiddenTone = (path, selected) => (isHiddenPath(path) ? (selected ? 'text-os-text-secondary' : 'text-os-text-muted') : null);
   const [scroll, setScroll] = useState({ top: 0, height: 800 }); // the tree's scroll position and height: which rows are rendered
   const [rowHeight, setRowHeight] = useState({ folder: 36, file: 44 });   // measured from the rows (they follow the interface size)
   const [allFolders, setAllFolders] = useState(null);           // every folder of the library, asked for when a Move to Folder menu opens
@@ -236,7 +258,7 @@ export default function FilesSidebar({
   const bulkFiles = bulkItems.filter((i) => i.kind === 'file');
   const bulkParents = new Set(bulkItems.map((i) => folderOf(i.path)));
   // a folder to move them to: not a selected folder nor one inside it, and not where they all are already
-  const knownFolders = allFolders || tree.all;
+  const knownFolders = allFolders ? allFolders.filter((f) => isPathListed(f, hidden)) : tree.all;
   const bulkTargets = [TOP_LABEL, ...knownFolders].filter((f) => {
     const target = f === TOP_LABEL ? TOP : f;
     if (bulkFolders.some((x) => target === x.path || target.startsWith(`${x.path}/`))) return false;
@@ -324,6 +346,8 @@ export default function FilesSidebar({
                 if (created) created.named = true;
                 // (a file just created is given its name: "script.py" stays "script.py", a bare "Plan" is "Plan.md")
                 const newId = await onRenameDocument?.(doc.id, name, created ? { newFile: true } : undefined);
+                // (named with a dot while hidden files are not shown: it stays in the tree instead of vanishing)
+                if (newId) revealHiddenPath(fsPathOf(newId));
                 if (isSelected('file', doc.path) && newId) select('file', fsPathOf(newId));
                 if (created) { pendingNew.current = null; openNamed(newId || doc.id); }
               }}
@@ -343,12 +367,12 @@ export default function FilesSidebar({
         );
       }
       return (
-        <div className="flex items-center justify-between" data-testid="files-file" data-file-type={kind} data-file-path={doc.path} data-key={`file:${doc.path}`} data-selected={String(isSelected('file', doc.path))}>
+        <div className="flex items-center justify-between" data-testid="files-file" data-file-type={kind} data-file-path={doc.path} data-key={`file:${doc.path}`} data-selected={String(isSelected('file', doc.path))} data-hidden={isHiddenPath(doc.path) ? 'true' : undefined}>
           <div className="flex items-center gap-2 flex-1 min-w-0">
             <span className="shrink-0 flex" title={FILE_TYPE_NAMES[kind]} data-testid="files-file-icon">
               <TypeIcon size={14} className={tone || 'text-os-text-muted'} aria-hidden="true" />
             </span>
-            <span title={doc.path} className={`text-sm truncate ${tone || 'text-os-text-primary'}`}>{doc.title}</span>
+            <span title={doc.path} className={`text-sm truncate ${tone || hiddenTone(doc.path, isSelected('file', doc.path) || isChecked(`file:${doc.path}`)) || 'text-os-text-primary'}`}>{doc.title}</span>
           </div>
           {/* ONE marker: "M" = this file changed - it has unsaved edits here, or it was changed outside Jacarium, or
               both (then its Keep mine / Reload theirs notice is up, and the "M" is in the danger colour). The tooltip
@@ -403,6 +427,7 @@ export default function FilesSidebar({
         label={nameOf(folder)}
         depth={depth}
         folder
+        muted={isHiddenPath(folder)}
         // (no file count on a folder row: the icon and the name, as an IDE's explorer)
         showCount={false}
         items={[]}
@@ -415,6 +440,7 @@ export default function FilesSidebar({
         onToggle={(e) => { if (selectionClick(e, 'folder', folder)) return; select('folder', folder); toggle(folder); }}
         onRename={async (name) => {
           const now = await onRenameFolder?.(folder, name);
+          if (now) revealHiddenPath(now);   // (a dot name: the folder stays in the tree)
           if (now && isSelected('folder', folder)) select('folder', now);
         }}
         onContextMenu={(name, e) => { if (selectionMenu(e, 'folder', name)) return; select('folder', name); openContextMenu(e, 'folder', name); }}
@@ -449,6 +475,8 @@ export default function FilesSidebar({
   const moveTargets = (doc) => [TOP_LABEL, ...knownFolders].filter((f) => (f === TOP_LABEL ? TOP : f) !== (doc.category || TOP));
   const menuTarget = contextMenu.target;
   const empty = !error && documents.length === 0 && tree.all.length === 0;
+  // (nothing to list, but the folder is not empty: all it has is hidden)
+  const onlyHidden = empty && (everyDocument.length > 0 || everyFolder.length > 0);
   const rootSelected = isSelected('root', TOP);
 
   return (
@@ -461,7 +489,7 @@ export default function FilesSidebar({
         onToggleCollapsed={onToggleCollapsed}
         addTitle={`New file${targetLabel || ' in Files'}`}
         onAddClick={fs.missing ? undefined : () => createFileIn(targetFolder)}
-        onMenuClick={(e) => { menuTrigger.current = e.currentTarget; openMenu(e, { align: 'right' }); }}
+        onMenuClick={(e) => { menuTrigger.current = e.currentTarget; if (ownTrash) refreshFilesTrashTotals(); openMenu(e, { align: 'right' }); }}
       />
 
       {!collapsed && (
@@ -503,6 +531,13 @@ export default function FilesSidebar({
               />
             ) : error ? (
               <Note tone="warning" className="m-2" testId="files-error">{error.message || 'The folder could not be read.'}</Note>
+            ) : onlyHidden ? (
+              <EmptyState
+                compact icon={Folder} testId="files-only-hidden"
+                title="Only hidden files"
+                description="To see them, choose Show hidden files in this section's menu (☰)."
+                action={<Button size="sm" variant="primary" onClick={() => createFileIn(TOP)}>New File</Button>}
+              />
             ) : empty ? (
               <EmptyState
                 compact icon={Folder} testId="files-empty"
@@ -623,15 +658,20 @@ export default function FilesSidebar({
         <HamburgerMenuItem icon={MENU_ICONS.selectMultiple} label={selectionMode ? 'Cancel selection' : 'Select multiple'} disabled={fs.missing} onClick={() => { onToggleSelectionMode?.(); closeMenu(); }} />
         <HamburgerMenuItem icon={MENU_ICONS.findInFiles} label="Find in Files" onClick={() => { onFindInFiles?.(null); closeMenu(); }} />
         <ViewMenu view={view} onDone={closeMenu} />
+        {/* (a checked row, as the View submenu's: names that start with a dot, off by default, kept per device) */}
+        <ContextMenuItem checked={hidden.show} label="Show hidden files" title="Files and folders whose name starts with a dot" onClick={() => { setShowHiddenFiles(!hidden.show); closeMenu(); }} testId="files-show-hidden" />
         <HamburgerMenuDivider />
         {/* the folder: this section's own actions */}
         {/* (on a server the folder is the one the server gives the user: nothing to choose, no file manager to show it in) */}
         {!fs.remote && <HamburgerMenuItem icon={MENU_ICONS.chooseFolder} label="Change folder…" onClick={() => { storage.chooseFolder(); closeMenu(); }} />}
         {!fs.remote && <HamburgerMenuItem icon={MENU_ICONS.revealInFolder} label={revealLabel()} disabled={fs.missing} onClick={() => { storage.reveal('fs'); closeMenu(); }} />}
         <HamburgerMenuItem icon={MENU_ICONS.closeFolder} label="Close folder" onClick={() => { storage.toggleFiles(); closeMenu(); }} />
+        {/* (a server: what Delete moved away - the row says how much that is: "Trash · 12 items, 340 MB") */}
+        {ownTrash && <ContextMenuItem action="delete" label={trashMenuLabel(trashTotals)} disabled={fs.missing} onClick={() => { closeMenu(); setTrashOpen(true); }} testId="files-open-trash" />}
         <HamburgerMenuDivider />
         <div className="px-4 py-2 max-w-64 text-xs text-os-text-muted" data-testid="files-menu-folder-line">
           <PathText path={fs.root} prefix="Folder: " max={20} testId="files-menu-folder" />
+          {fs.remote && <FilesUsage load={storage.usage} />}
         </div>
       </HamburgerMenu>
 
@@ -646,10 +686,13 @@ export default function FilesSidebar({
         onClose={() => { setNewFolderIn(null); setMoveAfterCreate(null); }}
         onConfirm={async (name) => {
           const created = await onCreateFolder?.(newFolderIn || TOP, name);
+          if (created) revealHiddenPath(created);
           if (newFolderIn) expand(newFolderIn);
           if (moveAfterCreate && created) await onMoveDocument?.(moveAfterCreate, created);
         }}
       />
+
+      {ownTrash && trashOpen && <FilesTrashDialog isOpen={true} onClose={() => setTrashOpen(false)} onChanged={() => storage.refresh?.()} />}
 
       {bulkDeleting && (
         <ConfirmationModal
@@ -660,6 +703,7 @@ export default function FilesSidebar({
             setBulkDeleting(null);
             await onBulkDelete?.(items);
             onExitSelection?.();
+            if (ownTrash) refreshFilesTrashTotals();
           }}
           title="Delete Selected"
           message={`Move ${bulkDeleting.summary || 'the selection'} to ${trashName}?\n\n${trashRestore('them')}`}
@@ -672,9 +716,11 @@ export default function FilesSidebar({
         <ConfirmationModal
           isOpen={true}
           onClose={() => setDeleting(null)}
-          onConfirm={() => {
-            if (deleting.kind === 'file') onDeleteDocument?.(deleting.doc.id); else onDeleteFolder?.(deleting.folder);
+          onConfirm={async () => {
+            const target = deleting;
             setDeleting(null);
+            if (target.kind === 'file') await onDeleteDocument?.(target.doc.id); else await onDeleteFolder?.(target.folder);
+            if (ownTrash) refreshFilesTrashTotals();
           }}
           title={deleting.kind === 'file' ? 'Delete File' : 'Delete Folder'}
           message={deleting.kind === 'file'

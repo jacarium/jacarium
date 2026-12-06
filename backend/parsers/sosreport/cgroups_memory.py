@@ -3,7 +3,7 @@ from collections import defaultdict
 
 from parsers.findings import finding, human_bytes, sort_findings
 
-from ._common import parse_free, parse_ps_file, report_root  # noqa: F401 - shared with Processes and System
+from ._common import parse_free, parse_hugepages, parse_ps_file, report_root  # noqa: F401 - shared with Processes and System
 
 def read_cgroup_file(path):
     try:
@@ -147,6 +147,11 @@ def parse(directory):
         return result
 
     result['free_memory'] = parse_free(os.path.join(directory, 'sos_commands', 'memory', 'free_-m'))
+    # the hugepage pools ride with `free` (the chart draws them beside Used, which contains them): the key is only
+    # there when the report has hugepages, so a host without them gets no empty bars
+    hugepages = parse_hugepages(directory)
+    if hugepages:
+        result['free_memory']['hugepages'] = hugepages
     memory_data = calculate_memory_usage_stats(memory_data)
     # the page reads the result as {dataset: {...}, free_memory}: the strip is served by findings() (the loader asks)
     _FINDINGS[directory] = findings_for(memory_data, result['free_memory'])

@@ -8,6 +8,7 @@ import { closeTerminal, focusTerminal, newTerminal, renameTerminal, showTerminal
 import OutputView from './OutputView';
 import TerminalView from './TerminalView';
 import RunnerStatus from './RunnerStatus';
+import LiveConnectionNotice from './LiveConnectionNotice';
 
 /** The panel's tabs: Output (what Run printed) and Terminal (shells, and the runs sent to a terminal). */
 const PANEL_TABS = [
@@ -109,6 +110,8 @@ export default function RunPanel({ folder = '' }) {
         <RunnerStatus />
         <IconButton icon={X} label={`Close panel${hint}`} onClick={() => setRunPanelOpen(false)} data-testid="run-panel-close" />
       </div>
+      {/* a server whose live connection cannot be made: said here, not left as a terminal with a cursor and nothing else */}
+      <LiveConnectionNotice />
       {/* said politely: a run started / how it ended (the output itself is not announced) */}
       <span role="status" aria-live="polite" className="sr-only" data-testid="run-announcement">{announcement}</span>
       <ErrorBoundary scope="popup" label="The Run panel">

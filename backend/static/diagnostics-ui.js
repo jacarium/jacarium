@@ -240,6 +240,12 @@
   /* Only when even the compact widths do not fit does the table keep  */
   /* its width and scroll sideways (class ui-wide: a sticky first       */
   /* column, the box's own scrollbar) - the last resort.                */
+  /*                                                                    */
+  /* <table data-hide-empty>: a column without a value in any row (every */
+  /* cell blank, a dash or N/A) is taken out, in every layout, and a     */
+  /* line under the table counts and names them with a Show button      */
+  /* (emptyColumns / noteEmpty). Opt-in: a table without the attribute  */
+  /* keeps all its columns.                                             */
   /* ------------------------------------------------------------------ */
   var FIT_SAMPLE = 80, FIT_PAD = 20, FIT_FLEX_MIN = 240, FIT_FLOOR = 64;
   var fitCtx = null;
@@ -303,15 +309,63 @@
       return { kind: kind, max: max, widest: widest, head: head, hard: hard, p: Number(th.getAttribute('data-p') || 1) || 1 };
     });
   }
+  // the columns of a <table data-hide-empty> with no value in any row: [true, false, ...] per header cell (all false
+  // without the attribute, while the reader asked to see them, or for a table without rows); never the first column
+  // or the chevron's. A cell is empty when it holds no text but a dash or N/A and no control, chip, meter or picture.
+  var EMPTY_CELL = /^(?:[-\u2013\u2014]|n\/a|none)?$/i;
+  function emptyColumns(table) {
+    var ths = Array.prototype.slice.call(table.tHead ? table.tHead.querySelectorAll('th') : []);
+    var none = ths.map(function () { return false; });
+    if (!table.hasAttribute('data-hide-empty') || table.$showEmpty || !table.tBodies[0]) return none;
+    var rows = Array.prototype.filter.call(table.tBodies[0].rows, function (r) { return !r.classList.contains('ui-xrow-panel') && !(r.cells[0] && r.cells[0].colSpan > 1); });
+    if (!rows.length) return none;
+    return ths.map(function (th, i) {
+      if (i === 0 || th.classList.contains('ui-xrow-th') || th.hasAttribute('data-keep')) return false;
+      return rows.every(function (r) {
+        var td = r.cells[i]; if (!td) return true;
+        if (td.classList.contains('ui-xrow-cell') || td.querySelector('.ui-chip, .ui-badge, .ui-meter, .ui-flag, .ui-bar, input, select, button, svg, img')) return false;
+        return EMPTY_CELL.test(td.textContent.replace(/\s+/g, ' ').trim());
+      });
+    });
+  }
+  // marks the empty columns' cells (.ui-col-empty: the frame stylesheet takes them out of the row layout and the
+  // stacked one) and writes the line under the table; no write when nothing changed (the mutation observer)
+  function markEmpty(table, wrap, empty) {
+    var sig = empty.join() + ':' + (table.tBodies[0] ? table.tBodies[0].rows.length : 0) + ':' + (table.$showEmpty ? 1 : 0);
+    var stale = empty.some(function (e) { return e; }) && Array.prototype.some.call(table.tBodies[0].rows, function (r) { return !r.classList.contains('ui-xrow-panel') && r.cells[0] && r.cells[0].colSpan === 1 && empty.some(function (e, i) { return e && r.cells[i] && !r.cells[i].classList.contains('ui-col-empty'); }); });
+    if (table.$emptySig === sig && !stale) return;
+    table.$emptySig = sig;
+    Array.prototype.forEach.call(table.rows, function (r) {
+      if (r.classList.contains('ui-xrow-panel')) return;
+      Array.prototype.forEach.call(r.cells, function (cell, i) { if (i < empty.length && cell.colSpan === 1) cell.classList.toggle('ui-col-empty', empty[i]); });
+    });
+    noteEmpty(table, wrap, empty);
+  }
+  // "3 empty columns hidden: vCPUs, RAM, Disk" with a Show button; "Hide empty columns" once they are shown
+  function noteEmpty(table, wrap, empty) {
+    var after = wrap.nextElementSibling && wrap.nextElementSibling.classList.contains('ui-table-note') ? wrap.nextElementSibling : wrap;
+    var note = after.nextElementSibling && after.nextElementSibling.classList.contains('ui-table-empty-note') ? after.nextElementSibling : null;
+    var ths = table.tHead.querySelectorAll('th');
+    var names = []; empty.forEach(function (e, i) { if (e) names.push(ths[i].textContent.replace(/\s+/g, ' ').trim()); });
+    if (!names.length && !table.$showEmpty) { if (note) note.remove(); return; }
+    if (!note) { note = el('div', 'ui-table-empty-note'); note.setAttribute('aria-live', 'polite'); after.parentNode.insertBefore(note, after.nextSibling); }
+    note.textContent = '';
+    var b = el('button', 'ui-link', table.$showEmpty ? 'Hide empty columns' : 'Show'); b.type = 'button';
+    b.addEventListener('click', function () { table.$showEmpty = !table.$showEmpty; table.$fitSig = null; table.$emptySig = null; fitTable(table); });
+    if (!table.$showEmpty) note.appendChild(doc.createTextNode(names.length + ' empty column' + (names.length === 1 ? '' : 's') + ' hidden (no value in any row): ' + names.join(', ') + ' '));
+    note.appendChild(b);
+  }
   function fitTable(table) {
     var wrap = table.parentElement && table.parentElement.classList.contains('ui-table-wrap') ? table.parentElement : null;
     if (!wrap || !table.tHead || table.classList.contains('lc-table') || table.closest('.au-diff') || table.hasAttribute('data-nofit')) return;
+    var empty = emptyColumns(table);
+    if (table.hasAttribute('data-hide-empty')) markEmpty(table, wrap, empty);
     if (doc.documentElement.clientWidth <= 640) { table.classList.remove('ui-fit', 'ui-wide'); wrap.classList.remove('ui-wide'); table.style.width = ''; if (table.$autoXrows) autoXrows(table, false); return; }   // the stacked layout shows every column
     var avail = wrap.clientWidth - 2;
     if (avail < 120 || !table.tBodies[0] || !table.tBodies[0].rows.length) return;
     var cols = fitColumns(table);
     if (!cols.length) return;
-    var sig = avail + ':' + table.tBodies[0].rows.length + ':' + cols.map(function (c) { return c.kind + Math.round(c.widest) + '/' + Math.round(c.head); }).join(',');
+    var sig = avail + ':' + table.tBodies[0].rows.length + ':' + cols.map(function (c, i) { return c.kind + Math.round(c.widest) + '/' + Math.round(c.head) + (empty[i] ? 'e' : ''); }).join(',');
     var stale = Array.prototype.some.call(table.tBodies[0].rows, function (r) { return !r.classList.contains('ui-xrow-panel') && r.cells[0] && r.cells[0].colSpan === 1 && !/\bui-col-/.test(r.cells[0].className); });
     if (table.$fitSig === sig && !stale) { titleTruncated(table); return; }   // nothing changed: no writes (the mutation observer would re-run on them)
     table.$fitSig = sig;
@@ -329,11 +383,11 @@
     var nested = !!table.closest('.ui-xrow-body, .ui-xrow-panel, .ui-detail-section-body');
     var CH40 = Math.round(40 * (parseFloat(getComputedStyle(table).fontSize) || 12.5) * 0.6);
     var flex = -1;
-    cols.forEach(function (c, i) { if (flex < 0 && (c.kind === 'flex' || c.kind === 'wrap' || c.kind === 'clamp')) flex = i; });
-    if (flex < 0) { cols.forEach(function (c, i) { if ((c.kind === 'text' || c.kind === 'wide') && (flex < 0 || c.widest > cols[flex].widest)) flex = i; }); }
+    cols.forEach(function (c, i) { if (flex < 0 && !empty[i] && (c.kind === 'flex' || c.kind === 'wrap' || c.kind === 'clamp')) flex = i; });
+    if (flex < 0) { cols.forEach(function (c, i) { if (!empty[i] && (c.kind === 'text' || c.kind === 'wide') && (flex < 0 || c.widest > cols[flex].widest)) flex = i; }); }
     if (flex >= 0) want[flex] = 0;
     if (nested && flex >= 0) { want[flex] = Math.ceil(Math.min(Math.max(cols[flex].widest, 60), CH40) + FIT_PAD); flex = -1; }   // compact: no column stretches
-    var hidden = cols.map(function () { return false; });
+    var hidden = cols.map(function (c, i) { return empty[i]; });   // an empty column (data-hide-empty) takes no room
     var flexMin = Math.max(FIT_FLEX_MIN, Math.round(avail * 0.25));   // the primary column keeps a quarter of the box at least
     var need = function () { var s = 0; want.forEach(function (w, i) { if (!hidden[i]) s += w; }); return s + (flex >= 0 ? flexMin : 0); };
     // too wide for the box, in this order: the long text columns cut to 180 px (an ellipsis, the title); the
@@ -362,7 +416,8 @@
       want = want.map(function (w) { return Math.floor(w * scale); });
       table.classList.add('ui-compact'); table.style.width = '';
     } else table.classList.remove('ui-compact');
-    var anyHidden = hidden.some(function (h) { return h; });
+    var narrowed = hidden.map(function (h, i) { return h && !empty[i]; });   // hidden for the width: their values move into the row details
+    var anyHidden = narrowed.some(function (h) { return h; });
     if (anyHidden && !table.querySelector('tr.ui-xrow')) autoXrows(table, true);   // the chevron inside the first cell: the columns stay
     if (!anyHidden && table.$autoXrows) autoXrows(table, false);
     table.$fitDebug = { avail: avail, want: want.slice(), hidden: hidden.slice(), flex: flex, wide: wide, widest: cols.map(function (c) { return Math.round(c.widest); }), kinds: cols.map(function (c) { return c.kind; }) };   // what the fit decided (the tests read it)
@@ -384,7 +439,7 @@
         if (i >= cols.length || cell.colSpan > 1) return;
         KINDS.forEach(function (k) { cell.classList.remove(k); });
         cell.classList.add(i === flex ? (cols[i].kind === 'wrap' ? 'ui-col-wrap' : cols[i].kind === 'clamp' ? 'ui-col-clamp' : 'ui-col-flex') : 'ui-col-' + cols[i].kind);
-        cell.classList.toggle('ui-col-hidden', hidden[i]);
+        cell.classList.toggle('ui-col-hidden', narrowed[i]);
         if (cell.tagName === 'TD' && (cols[i].kind === 'text' || cols[i].kind === 'flex' || cols[i].kind === 'wide' || cols[i].kind === 'wrap' || cols[i].kind === 'narrow' || cols[i].kind === 'clamp')) breakable(cell);
         if (cell.tagName === 'TD' && (cols[i].kind === 'clamp' || cell.classList.contains('ui-cmd'))) clampCell(cell);
       });
@@ -393,7 +448,7 @@
     table.classList.toggle('ui-wide', wide);
     wrap.classList.toggle('ui-wide', wide);
     if (!(nested && !wide)) table.style.width = wide ? (need() - flexMin + (flex >= 0 ? Math.max(flexMin, cols[flex].widest + FIT_PAD) : 0)) + 'px' : '';
-    noteHidden(table, wrap, cols, hidden);
+    noteHidden(table, wrap, cols, narrowed);
     titleTruncated(table);
   }
   // the hidden columns, named under the table (their values are in the row details)
@@ -537,9 +592,24 @@
     // a panel left behind by the page's own re-render (its row sorted away): gone
     Array.prototype.slice.call(body.querySelectorAll('tr.ui-xrow-panel')).forEach(function (p) { var prev = p.previousElementSibling; if (!prev || !prev.classList.contains('ui-xrow')) p.remove(); });
   }
+  // the size cells of the shared include (ui.size / ui.size_cell: [data-kib], the value in KiB): the text in the largest
+  // binary unit through the frame's one byte formatter (diagChart.fmt.bytes - the Processes table's RSS / VSZ cells);
+  // the template's title keeps the exact value. Once per cell.
+  function sizeCells(root) {
+    var fmt = window.diagChart && window.diagChart.fmt;
+    if (!fmt) return;   // the formatter is defined further down this file: the load-time pass runs after it
+    Array.prototype.forEach.call((root || doc).querySelectorAll('[data-kib]:not([data-size-done])'), function (node) {
+      var kib = parseFloat(node.getAttribute('data-kib'));
+      node.setAttribute('data-size-done', '');
+      if (isNaN(kib)) return;
+      if (!node.hasAttribute('title')) node.setAttribute('title', node.getAttribute('data-kib') + ' KiB');
+      node.textContent = fmt.bytes(kib * 1024);
+    });
+  }
   function setupTables(root) {
     stackPage();
     setupCodeBlocks(root);
+    sizeCells(root);
     var tables = Array.prototype.slice.call((root || doc).querySelectorAll('table'));
     tables.forEach(function (t) { if (t.closest('.au-diff, .lc-table-wrap') || t.classList.contains('lc-table') || t.classList.contains('au-diff')) return; if (!t.classList.contains('ui-table')) t.classList.add('ui-table'); wrapTable(t); labelCells(t); });
     setupXrows(root); defaultSort(root);
@@ -705,7 +775,7 @@
     e.preventDefault();
     setOpen(t);
   });
-  window.diagTables = { setup: setupTables, label: labelCells, wrap: wrapTable, markSort: markSort, sortable: sortable, defaultSort: defaultSort, xrows: setupXrows, open: setOpen, xrowCell: xrowCell, xrowPanel: xrowPanel, fit: fitTable, fitAll: fitAll, breakable: breakable, codeBlock: codeBlock, copyButton: copyButton };
+  window.diagTables = { setup: setupTables, label: labelCells, wrap: wrapTable, markSort: markSort, sortable: sortable, defaultSort: defaultSort, sizes: sizeCells, xrows: setupXrows, open: setOpen, xrowCell: xrowCell, xrowPanel: xrowPanel, fit: fitTable, fitAll: fitAll, breakable: breakable, codeBlock: codeBlock, copyButton: copyButton };
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', function () { setupTables(); watchTables(); watchFit(); });
   else { setupTables(); watchTables(); watchFit(); }
 
@@ -1290,6 +1360,7 @@
     return chart;
   }
   window.diagChart = { barSizing: barSizing, make: make, timeSeries: timeSeries, timeTicks: timeTicks, categoryBars: categoryBars, retheme: retheme, axis: axis, palette: palette, roleColor: roleColor, fmt: fmt, norm: norm, rgba: rgba, token: token, theme: themeColor, accent: accent, text: text, muted: muted, grid: grid, BREAK_PX: BREAK_PX, charts: function () { return registry.slice(); }, truncate: truncate, CHART_MIN: CHART_MIN, CHART_MAX: CHART_MAX, ROW_PX: ROW_PX };
+  try { window.diagTables.sizes(); } catch { /* no tables */ }   // the size cells wait for the formatter above when the frame's document was already parsed
 })();
 
 /*

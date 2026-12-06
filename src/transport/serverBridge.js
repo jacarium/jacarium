@@ -14,6 +14,13 @@
  *   websocket /ws/server-files    run:event, terminal:event, run:state-changed, session:changed in;
  *                                 terminal:send and terminal:ack out (keys typed must not wait for a request)
  *
+ * THE LIVE CONNECTION is Socket.IO's: a WebSocket first and, when the browser or a proxy refuses that one,
+ * long-polling over the same HTTPS requests the rest of the page uses (liveSocketOptions: tryAllTransports).
+ * Without the second step a browser that does not trust the server's certificate for WebSockets - Safari keeps
+ * the exception a user makes for the page away from them - never connects at all: a terminal opens, its shell
+ * runs on the server, and the page shows a cursor and nothing else. When no transport connects (twice in a
+ * row) the session is told `live-blocked` and the Run panel says so (LiveConnectionNotice); `connected` ends it.
+ *
  * What a browser adds to the desktop's shapes:
  *   - the folder's question (`trust-required`): asked in the page (src/utils/runFolderTrust.js), then the call
  *     is sent again with the answer; "Cancel" is the desktop's `not-trusted`;
@@ -31,6 +38,16 @@
 import { askFolderTrust } from '../utils/runFolderTrust.js';
 
 const OFFLINE = { ok: false, code: 'offline', message: 'The server did not answer.' };
+/** How many attempts in a row must fail before the page says that the live connection is blocked. */
+const LIVE_BLOCKED_AFTER = 2;
+
+/**
+ * Socket.IO's options for a live connection of this app to its own server: a WebSocket when it works, and
+ * long-polling when it does not. `tryAllTransports` is what makes the second one happen: without it Engine.IO
+ * gives up when the first transport of the list fails to open, and every later attempt fails the same way.
+ * (A new object each time: the client keeps and changes what it is given.)
+ */
+export const liveSocketOptions = (extra = {}) => ({ transports: ['websocket', 'polling'], tryAllTransports: true, withCredentials: true, ...extra });
 
 /**
  * @param {object} options
@@ -69,6 +86,7 @@ export function createServerBridge({ backendUrl = '', fetch: apiFetch, connect }
   const listeners = { 'run:event': new Set(), 'run:state-changed': new Set(), 'terminal:event': new Set(), 'session:changed': new Set(), 'fs:changed': new Set(), 'fs:state-changed': new Set() };
   const emit = (name, payload) => { for (const fn of listeners[name]) { try { fn(payload); } catch (error) { console.error('[Server files] listener failed:', error); } } };
   let socket = null;
+  let live = 'connecting';   // 'connecting' | 'connected' | 'blocked' (see "the live connection" above)
   let changedTimer = null;
   /** The user's files may have changed (their own program did something): the Files sidebar looks again. */
   const filesMayHaveChanged = (delay = 400) => {
@@ -132,7 +150,7 @@ export function createServerBridge({ backendUrl = '', fetch: apiFetch, connect }
   }
   function wire() {
     if (socket || typeof connect !== 'function') return;
-    socket = connect(`${backendUrl}/ws/server-files`, { transports: ['websocket', 'polling'], withCredentials: true });
+    socket = connect(`${backendUrl}/ws/server-files`, liveSocketOptions());
     socket.on('run:event', (payload) => { noteRun(payload); emit('run:event', payload); if (payload && payload.type === 'exit') filesMayHaveChanged(); });
     socket.on('run:state-changed', (payload) => emit('run:state-changed', payload));
     socket.on('terminal:event', (payload) => { noteTerminal(payload); emit('terminal:event', payload); if (payload && (payload.type === 'data' || payload.type === 'exit')) filesMayHaveChanged(1500); });
@@ -143,12 +161,22 @@ export function createServerBridge({ backendUrl = '', fetch: apiFetch, connect }
     });
     // (connected, or connected again after the server or the network was away: what the page shows may be stale)
     let connectedBefore = false;
+    let failures = 0;
     socket.on('connect', () => {
+      failures = 0;
+      live = 'connected';
       emit('session:changed', { state: 'connected' });
       if (connectedBefore) catchUp().catch(() => {});
       connectedBefore = true;
     });
-    socket.on('disconnect', () => emit('session:changed', { state: 'disconnected' }));
+    socket.on('disconnect', () => { if (live === 'connected') live = 'connecting'; emit('session:changed', { state: 'disconnected' }); });
+    // (no transport opened - neither the WebSocket nor long-polling: said once, after the second attempt in a row)
+    socket.on('connect_error', () => {
+      failures += 1;
+      if (failures < LIVE_BLOCKED_AFTER || live === 'blocked') return;
+      live = 'blocked';
+      emit('session:changed', { state: 'live-blocked' });
+    });
     if (typeof window !== 'undefined') window.addEventListener('focus', () => filesMayHaveChanged(100));
   }
   const on = (name) => (callback) => { wire(); listeners[name].add(callback); return () => listeners[name].delete(callback); };
@@ -171,9 +199,11 @@ export function createServerBridge({ backendUrl = '', fetch: apiFetch, connect }
     close: () => call('fs.close').then(stateChanged),
     setWatch: (enabled) => call('fs.setWatch', enabled),
     reveal: (rel) => call('fs.reveal', rel),
-    list: (folder, cursor) => call('fs.list', folder, cursor),
+    // (options: { includeHidden } - "Show hidden files"; without it the call is what it always was)
+    list: (folder, cursor, options) => (options ? call('fs.list', folder, cursor, options) : call('fs.list', folder, cursor)),
     folders: () => call('fs.folders'),
     count: (paths) => call('fs.count', paths),
+    usage: () => call('fs.usage'),
     read: (rel) => call('fs.read', rel),
     readImage: (rel) => media(rel, 'image', 'image'),
     readMedia: (rel) => media(rel, 'media', 'media'),
@@ -186,6 +216,12 @@ export function createServerBridge({ backendUrl = '', fetch: apiFetch, connect }
     move: (rel, folder) => call('fs.move', rel, folder),
     duplicate: (rel) => call('fs.duplicate', rel),
     trash: (rel) => call('fs.trash', rel),
+    // the trash of the folder (a server has no system trash): its totals, its items, put back, deleted for good
+    trashTotals: () => call('fs.trashTotals'),
+    trashList: () => call('fs.trashList'),
+    trashRestore: (id, options) => call('fs.trashRestore', id, options),
+    trashDelete: (ids) => call('fs.trashDelete', ids),
+    trashEmpty: () => call('fs.trashEmpty'),
     readAll: () => call('fs.readAll'),
     onChanged: on('fs:changed'),
     onStateChanged: on('fs:state-changed'),
@@ -242,6 +278,8 @@ export function createServerBridge({ backendUrl = '', fetch: apiFetch, connect }
         return OFFLINE;
       }
     },
+    /** 'connecting' | 'connected' | 'blocked': the websocket of this page (what is printed arrives over it). */
+    live: () => live,
     onChanged: on('session:changed'),
   };
 

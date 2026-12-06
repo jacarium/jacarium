@@ -22,6 +22,8 @@
  *   - off removes the runner, its definition and the socket's volume and keeps the users' files; uninstall
  *     keeps them, uninstall --purge removes them.
  *   USERNS-REMAP and ROOTLESS Docker: the same container, no warning, uids from 20000 whatever the host has.
+ *   BEHIND A PROXY (--public-url): the console gets JACARIUM_PUBLIC_URL - and only then; an update of the stored
+ *   deployment keeps it; a different URL in sso.env is said; --no-public-url takes it away.
  *   PODMAN is not asked about Docker: the unit gets Network=none / the uid base only when they are set.
  *   The local script no longer refuses Docker, and has the two options.
  *   Never: an image removed by force, an engine-wide prune, a container this instance did not make.
@@ -130,6 +132,34 @@ try {
   const all = pi.fake.state().log;
   check('nothing was removed by force but this instance\'s own containers; no engine-wide prune', !all.some((l) => FORCED.test(l) || WIDE.test(l) || (/^image p/.test(l) && !/--filter label=com\.jacarium\.image=/.test(l)) || ALL.test(l))
     && all.filter((l) => /^rm /.test(l)).every((l) => /^rm -f jacarium-dk(-runner)?$/.test(l) || /^rm -f jacarium-central-dk$/.test(l)), all.filter((l) => /^(rm|rmi|.*prune)/.test(l)).join(' ; '));
+
+  // ---- behind the administrator's own proxy: the public URL goes to the console ----------------------------------------------
+  // (a proxy may replace the Host header: the backend accepts a live connection from the origin of JACARIUM_PUBLIC_URL,
+  // tests/socket_origin.test.py - so the deployment has to hand it over, also for a domain that is in no certificate name)
+  const DOMAIN = 'https://jacarium.their-domain.example';
+  const envOf = (h) => valuesOf(h.consoleC().args, '-e');
+  const dataOf = (h) => path.join(h.dir, 'home', '.config', 'jacarium', 'instances', 'dk', 'console-data');
+  const lan = host('no-proxy');
+  r = lan.apply({ FILES_RUN: 'off' });
+  check('without a public URL the console gets no JACARIUM_PUBLIC_URL (and no proxy switch), on the LAN address', r.status === 0 && !envOf(lan).some((e) => /^JACARIUM_(PUBLIC_URL|BEHIND_PROXY)=/.test(e)) && valuesOf(lan.consoleC().args, '-p').join() === '192.0.2.10:18443:8443', envOf(lan).join(' '));
+  r = lan.apply({ FILES_RUN: 'off', PUBLIC_URL: DOMAIN });
+  check('--public-url: the console is told the URL as JACARIUM_PUBLIC_URL - a domain that is in none of its certificate\'s names - on loopback, restarted for it',
+    r.status === 0 && envOf(lan).includes(`JACARIUM_PUBLIC_URL=${DOMAIN}`) && envOf(lan).includes('JACARIUM_BEHIND_PROXY=1') && !envOf(lan).some((e) => /^TLS_SAN=.*their-domain/.test(e))
+    && valuesOf(lan.consoleC().args, '-p').join() === '127.0.0.1:18443:8443' && runsOf(lan.fake.state(), 'jacarium-dk') === 2, `${envOf(lan).join(' ')} ${r.out.slice(-300)}`);
+  check('...it is in the persisted definition too, once', (fs.readFileSync(path.join(lan.dir, 'home', '.config', 'jacarium', 'deploy', 'spec', 'jacarium-dk.docker'), 'utf8').match(/-e JACARIUM_PUBLIC_URL=https:\/\/jacarium\.their-domain\.example /g) || []).length === 1);
+  r = lan.run(['apply', 'dk']);
+  check('a run with no option (an update of the stored deployment) keeps it, from the stored PUBLIC_URL, without another restart', r.status === 0 && envOf(lan).includes(`JACARIUM_PUBLIC_URL=${DOMAIN}`) && runsOf(lan.fake.state(), 'jacarium-dk') === 2 && new RegExp(`^PUBLIC_URL=${DOMAIN}$`, 'm').test(lan.conf()), r.out.slice(-300));
+  check('status shows the URL and has nothing to warn about', (() => { const o = lan.run(['status', 'dk']).out; return o.includes(`url:       ${DOMAIN}`) && !/was not told its public URL/.test(o); })());
+  fs.mkdirSync(dataOf(lan), { recursive: true });
+  fs.writeFileSync(path.join(dataOf(lan), 'sso.env'), 'JACARIUM_PUBLIC_URL=https://other.their-domain.example\nJACARIUM_OIDC_ISSUER=https://id.their-domain.example\n');
+  r = lan.run(['apply', 'dk']);
+  check('single sign-on set up in sso.env with ANOTHER public URL: said, with the redirect URI that now applies', r.status === 0 && /sso\.env names JACARIUM_PUBLIC_URL=https:\/\/other\.their-domain\.example/.test(r.out) && r.out.includes(`${DOMAIN}/api/auth/sso/callback`), r.out.slice(-600));
+  fs.writeFileSync(path.join(dataOf(lan), 'sso.env'), `JACARIUM_PUBLIC_URL=${DOMAIN}/\n`);
+  check('...the same URL there is nothing to say', !/sso\.env/.test(lan.run(['apply', 'dk']).out));
+  r = lan.apply({ FILES_RUN: 'off', PUBLIC_URL: 'https://jacarium.their-domain.example/%n' });
+  check('a URL that is more than a plain URL never reaches the container\'s definition, and that is said', r.status === 0 && !envOf(lan).some((e) => /^JACARIUM_PUBLIC_URL=/.test(e)) && /is not a plain http\(s\) URL/.test(r.out), `${envOf(lan).join(' ')} ${r.out.slice(-300)}`);
+  r = lan.apply({ FILES_RUN: 'off', PUBLIC_URL: '' });
+  check('--no-public-url: the variable goes with it, and the console is back on the LAN address', r.status === 0 && !envOf(lan).some((e) => /^JACARIUM_(PUBLIC_URL|BEHIND_PROXY)=/.test(e)) && valuesOf(lan.consoleC().args, '-p').join() === '192.0.2.10:18443:8443', envOf(lan).join(' '));
 
   // ---- the host's own accounts ---------------------------------------------------------------------------------------------
   const busy = host('account-in-range', { passwd: `svc:x:20500:20500::${homeOf('svc')}:/bin/sh\n` });

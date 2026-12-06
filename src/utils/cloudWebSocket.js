@@ -535,6 +535,9 @@ async function connectWebSocketNow() {
     socket = io(target.url, {
       path: target.path,
       transports: ['websocket', 'polling'],
+      // ...and long-polling when the WebSocket cannot be opened (a browser that does not trust the server's
+      // certificate for WebSockets, a proxy that refuses them): without this the first failure is final
+      tryAllTransports: true,
       reconnection: true,
       reconnectionDelay: 1000,
       reconnectionDelayMax: 5000,

@@ -248,7 +248,7 @@ code execution for everyone with an account, by design, and not a sandbox:
 a program reaches the user's own folder and the runner's network, and not
 other users' folders or the app's data. The interpreters are the runner's
 (bash, sh, Python, Node.js); the Run panel shows whether your session in
-the runner is running, with Start, Stop and Restart. If the runner is not
+the runner is running; click that state for Start, Terminate or Restart. If the runner is not
 there, nothing runs anywhere else. Setting it up, and what exactly users
 can reach: [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md#files-and-running-code).
 
@@ -349,7 +349,7 @@ devices in sync. Three steps, on the server (Linux, with podman or Docker):
 
 ```bash
 # 1. get the server command of the release and check it against the release's checksums
-V=4.7.0
+V=4.8.0
 curl -fsSLO https://github.com/jacarium/jacarium/releases/download/v$V/jacarium-server
 curl -fsSLO https://github.com/jacarium/jacarium/releases/download/v$V/SHA256SUMS.txt
 sha256sum --check --ignore-missing SHA256SUMS.txt      # must say:  jacarium-server: OK
@@ -366,6 +366,12 @@ after it from then on. Already running Jacarium in a container?
 `jacarium-server adopt` takes it over with its data, address and certificate;
 it also keeps working as it is. All of it:
 [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md#quick-start-jacarium-server).
+
+**Upgrading** a server from a version before 4.8.0: nothing has to be
+changed. Make a backup, then update it the way you installed it - or hand
+it to `jacarium-server` once. The steps for each way of installing, and how
+to go back:
+[docs/SELF_HOSTING.md](docs/SELF_HOSTING.md#updating-from-a-version-before-480).
 
 By hand instead, in two lines (the image is published on Quay for amd64 and
 arm64):

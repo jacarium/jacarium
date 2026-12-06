@@ -51,6 +51,12 @@ export function useSelectionStatus(scope, count) {
  * @param {function} options.onEnd  Esc
  * @param {function} options.onSelectAll  Cmd / Ctrl+A
  */
+// Cmd / Ctrl+A alone (no other modifier: the Shift chords belong to the shortcut registry, src/shortcuts)
+const isSelectAllKey = (e) => {
+  const onlyCommand = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
+  return onlyCommand && (e.key === 'a' || e.key === 'A');
+};
+
 export function useSelectionKeys({ scope, count = 0, onEnd, onSelectAll }) {
   useSelectionStatus(scope, count);
   const handlers = useRef({ onEnd, onSelectAll });
@@ -67,9 +73,7 @@ export function useSelectionKeys({ scope, count = 0, onEnd, onSelectAll }) {
       // (Esc ends selecting from the editor too; the other keys are the editor's own there)
       if (e.key === 'Escape') { e.preventDefault(); handlers.current.onEnd?.(); return; }
       if (typing) return;
-      // Cmd / Ctrl+A alone (no other modifier: the Shift chords belong to the shortcut registry, src/shortcuts)
-      const onlyCommand = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
-      if (onlyCommand && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); handlers.current.onSelectAll?.(); return; }
+      if (isSelectAllKey(e)) { e.preventDefault(); handlers.current.onSelectAll?.(); return; }
       if (menuKey) {
         const list = document.querySelector(`[data-select-scope="${scope}"]`);
         const rows = list ? Array.from(list.querySelectorAll('[data-multi-selected="true"]')) : [];
@@ -94,8 +98,10 @@ export function useSelectionKeys({ scope, count = 0, onEnd, onSelectAll }) {
  * @param {(ids: Array) => void} options.onChange  the selection is now `ids` (selecting starts if it had not)
  * @param {() => void} options.onEnd  selecting ends
  * @param {() => Array} [options.allIds]  every id of the list, for Cmd / Ctrl+A
- * @param {boolean} [options.keys=true]  false: the owner listens to the keys and tells the status bar itself
- *   (useSelectionKeys)
+ * @param {boolean|'own'} [options.keys=true]  false: the owner listens to the keys and tells the status bar itself
+ *   (useSelectionKeys); 'own': a list inside a dialog, where the app's selection keys stand down - Cmd / Ctrl+A is
+ *   the list's own key then (scopeProps.onKeyDown, while the focus is in the list), Esc is the dialog's, and the
+ *   status bar says nothing
  * @param {boolean} [options.enabled=true]  false: no selecting here (a read-only list): every gesture is a plain one
  * @returns {{
  *   click: (event, id) => boolean,           true: the click was a selection click (the row does nothing else)
@@ -111,7 +117,7 @@ export function useMultiSelect({ scope, selecting, selected, onChange, onEnd, al
   const live = useRef({ onEnd, active });
   useEffect(() => { live.current = { onEnd, active }; });
 
-  useSelectionKeys({ scope: keys && active ? scope : null, count: selected.length, onEnd, onSelectAll: () => { if (allIds) onChange?.(allIds()); } });
+  useSelectionKeys({ scope: keys === true && active ? scope : null, count: selected.length, onEnd, onSelectAll: () => { if (allIds) onChange?.(allIds()); } });
 
   // one list selects at a time
   useEffect(() => {
@@ -159,6 +165,7 @@ export function useMultiSelect({ scope, selecting, selected, onChange, onEnd, al
     'data-select-scope': scope,
     // (while selecting, a plain click on the empty area ends it)
     onClick: (e) => { if (active && e.target === e.currentTarget) onEnd?.(); },
+    ...(keys === 'own' && enabled ? { onKeyDown: (e) => { if (isSelectAllKey(e) && allIds) { e.preventDefault(); onChange?.(allIds()); } } } : {}),
   };
 
   return { click, menuFor, longPress, toggle, scopeProps };

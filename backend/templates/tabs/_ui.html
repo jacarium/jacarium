@@ -140,6 +140,19 @@
 <span class="ui-meter" data-role="{{ role or 'ok' }}" role="meter" aria-valuenow="{{ value or 0 }}" aria-valuemin="0" aria-valuemax="{{ max }}"{% if title %} title="{{ title }}"{% endif %}><span class="ui-meter-track"><span class="ui-meter-fill" style="width: {{ pct | round(1) }}%"></span></span><span class="ui-meter-value">{{ text if text is not none else (pct | round | int ~ '%') }}</span></span>
 {%- endmacro %}
 
+{# A memory or file size (diagnostics-ui.js: diagTables.sizes): the largest binary unit that fits ("62.5 GiB", the one
+   formatter of the frame: diagChart.fmt.bytes, as the Processes table's RSS / VSZ), the exact value in the tooltip,
+   right-aligned, sorted by the real value (data-sort; the shared sort compares it as a number).
+     {{ ui.size_cell(instance.memory.total_kib) }}            a table cell; kib = the value in KiB, none = a dash
+     {{ ui.size_cell(flavor_kib, '65536 MiB') }}              exact = the tooltip when the source is not KiB
+     {{ ui.size(page.size_kib) }}                             the same value inline (a span) #}
+{% macro size(kib, exact=None) -%}
+{% if kib is not none and kib != '' %}<span data-kib="{{ kib }}" title="{{ exact or (kib ~ ' KiB') }}">{{ kib }} KiB</span>{% else %}—{% endif %}
+{%- endmacro %}
+{% macro size_cell(kib, exact=None) -%}
+{% if kib is not none and kib != '' %}<td class="ui-num" data-kib="{{ kib }}" data-sort="{{ kib }}" title="{{ exact or (kib ~ ' KiB') }}">{{ kib }} KiB</td>{% else %}<td class="ui-num" data-sort="">—</td>{% endif %}
+{%- endmacro %}
+
 {# Expandable rows (diagnostics-ui.js: diagTables): the row carries class ui-xrow (the chevron cell is added by the
    script when the template leaves it out) and is followed by its panel row:
      <tr class="ui-xrow{% if bad %} ui-row-bad{% endif %}">{{ ui.xrow_cell() }}<td>...</td></tr>

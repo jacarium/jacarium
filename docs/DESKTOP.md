@@ -374,17 +374,36 @@ build shows it disabled in the menu).
   a file's tab shows the folder it is in.
 - **Folders, not categories.** The Files tree is the folder tree, at any
   depth: New File, New Folder, Move to Folder, Rename (the file or folder on
-  disk), Duplicate and Delete, which moves to the system trash. A file's name
-  is its name. Symbolic links are neither shown nor followed.
+  disk), Duplicate and Delete, which moves to the system trash (restore from
+  there: Put Back in the Finder, Restore in the Recycle Bin). On a self-hosted
+  server there is no system trash: Delete moves into the folder's own Trash,
+  and the section's menu has **Trash** - with how much is in it, such as
+  "Trash · 12 items, 340 MB" - which lists what was deleted (name, where it
+  was, when, size) and offers Restore, Delete permanently and Empty Trash;
+  what is in the Trash still uses space until it is deleted permanently. A
+  file's name is its name. Symbolic links are neither shown nor followed.
 - **Large folders.** There is no limit on how many files the tree shows. A
   folder's contents are read when you open it (folders first, then names in
   natural order), and only the rows in view are drawn, so a folder with tens
   of thousands of files opens and scrolls at once.
 - **Every file is listed; text, images, PDFs and audio open.** Like an IDE's
   explorer, the tree lists all the files of the folder, each with an icon for
-  its type, dotfiles such as `.gitignore` included. What an explorer hides is
-  skipped: `.git`, `.hg`, `.svn`, `node_modules`, `.DS_Store`, `Thumbs.db`,
-  `.obsidian` and `.trash`. What a click opens:
+  its type.
+  **Hidden files** - a name that starts with a dot, such as `.gitignore`,
+  `.venv` or `.git`, plus `node_modules` and `Thumbs.db`, and everything
+  inside such a folder - are left out until you check **Show hidden files**
+  in the section's menu (off by default, remembered on this device; the same
+  in the desktop app and on a server). Shown, their names are muted, and
+  they are files like any other: open, rename, move, delete. An open tab
+  stays open when you turn it off again, and a file or folder you name with
+  a dot stays in the tree until the app is closed.
+  Even when shown, `.git`, `.hg`, `.svn`, `node_modules`, `.obsidian`,
+  `.DS_Store` and `Thumbs.db` are listed one folder at a time only: Find in
+  Files does not search them, Move to Folder does not offer them, changes
+  inside them are not watched, and no new file or folder can take one of
+  those names. Never shown: the app's own temporary files of a save and, on
+  a server, the folder's trash (`.trash`) and your keys (`.ssh`,
+  `.git-credentials`). What a click opens:
   - `.md` / `.markdown`: the Markdown editor, with its preview;
   - **any other text file**: the same editor in its **code mode** (below);
   - **images** (png, jpg, jpeg, gif, webp, svg, bmp, ico, avif): the image

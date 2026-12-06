@@ -34,9 +34,14 @@
 //
 //   - not a string, empty where a name is needed, longer than MAX_REL_LENGTH,
 //     a NUL, a backslash, a drive letter, a leading '/' (absolute);
-//   - a '.', '..' or empty segment; an excluded name (EXCLUDED_NAMES: .git and
-//     the other version-control folders, node_modules, .DS_Store, Thumbs.db,
-//     .obsidian, .trash) or one of this module's own temp files. Other
+//   - a '.', '..' or empty segment, or one of this module's own temp files
+//     (isInternalName: never listed, never reachable). The names an explorer
+//     hides (EXCLUDED_NAMES: .git and the other version-control folders,
+//     node_modules, .DS_Store, Thumbs.db, .obsidian, .trash) ARE paths of the
+//     library - they are listed only when a listing asks for them (list's
+//     `includeHidden`: the Files menu's "Show hidden files"), never walked
+//     (Find in Files, Move to Folder's targets, counts), never watched, and
+//     no new file or folder can be given one of them as its name. Other
 //     dotfiles (.gitignore, .env.example) are ordinary files;
 //   - for reading and writing text: a file of an image or binary kind (by
 //     its extension: 'not-text'). A NEW file is named as typed: .md is added
@@ -117,11 +122,15 @@ const EXTENSIONLESS_NAMES = Object.freeze([
 ]);
 const EXTENSIONLESS_SET = new Set(EXTENSIONLESS_NAMES);
 const SNIFF_BYTES = 64 * 1024;                // the first chunk looked at to tell text from binary
-// Never listed, never reachable: what an IDE's explorer hides by default. Version-control stores (.git, .hg,
+// Not listed unless asked for: what an IDE's explorer hides by default. Version-control stores (.git, .hg,
 // .svn: thousands of objects, and nothing a note-taker should rename by accident), dependency trees
 // (node_modules), the file manager's own droppings (.DS_Store, Thumbs.db), and the settings / trash folders of
-// the note app that may share the folder (.obsidian, .trash). Everything else is listed, dotfiles included
-// (.gitignore, .env.example). A constant for now (to be made configurable).
+// the note app that may share the folder (.obsidian, .trash - not this app's: Delete goes to the system trash).
+// Everything else is listed, dotfiles included (.gitignore, .env.example) - the renderer leaves those out
+// itself while "Show hidden files" is off (src/utils/filesHidden.js).
+// A listing that asks (list's `includeHidden`) gets these names too, and what is inside them when THAT folder
+// is listed: one folder at a time, as ever. The walks of the whole tree (Find in Files, Move to Folder's
+// targets, a count) and the watcher never enter them, asked or not: .git alone can hold more than the rest.
 const EXCLUDED_NAMES = new Set(['.git', '.hg', '.svn', 'node_modules', '.DS_Store', 'Thumbs.db', '.obsidian', '.trash']);
 const SKIPPED_DIRECTORIES = EXCLUDED_NAMES;   // (the name the first version used)
 const TEMP_SUFFIX = '.jacarium-tmp';          // the atomic write's temp files
@@ -153,8 +162,10 @@ class FsLibraryError extends Error {
 const fail = (code, message) => { throw new FsLibraryError(code, message); };
 
 const isHiddenName = (name) => name.startsWith('.');
-/** A name the library never lists or touches: an excluded one, or one of its own temp files. */
-const isExcludedName = (name) => EXCLUDED_NAMES.has(name) || name.endsWith(TEMP_SUFFIX);
+/** The library's own bookkeeping - the atomic write's temp files: never listed, never reachable, whatever is asked. */
+const isInternalName = (name) => name.endsWith(TEMP_SUFFIX);
+/** A name that is not listed by default, not walked, not watched and not given to a new entry: an excluded one, or an internal one. */
+const isExcludedName = (name) => EXCLUDED_NAMES.has(name) || isInternalName(name);
 const isMarkdownName = (name) => MARKDOWN_EXTENSIONS.includes(path.extname(name).toLowerCase());
 /** 'markdown' | 'image' | 'pdf' | 'audio' | 'binary' | 'text' by the NAME alone ('text': to be proven on the bytes when it is read). */
 function fileKindOf(name) {
@@ -201,7 +212,7 @@ function parseRelative(rel) {
   for (const segment of segments) {
     if (segment === '' || segment === '.' || segment === '..') fail('invalid-path', 'Only paths inside the folder are allowed.');
     if (segment.length > MAX_NAME_LENGTH) fail('invalid-path', 'A name in the path is too long.');
-    if (isExcludedName(segment)) fail('invalid-path', 'That folder or file is not part of the library.');
+    if (isInternalName(segment)) fail('invalid-path', 'That folder or file is not part of the library.');
   }
   return segments;
 }
@@ -412,12 +423,16 @@ function createFsLibrary({ root, trash, limits: limitOverrides = {}, log = () =>
 
   // folders first, then names in natural order ("file2" before "file10"), case ignored
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-  /** The entries of ONE directory that the tree shows: [{ name, folder }] - excluded names and links left out, sorted. */
-  async function children(segments) {
+  /**
+   * The entries of ONE directory that the tree shows: [{ name, folder }] - excluded names and links left out, sorted.
+   * `includeHidden`: the excluded names too (.git, node_modules ...); the library's own temp files never.
+   */
+  async function children(segments, { includeHidden = false } = {}) {
     const entries = await fsp.readdir(abs(segments), { withFileTypes: true });
     const out = [];
+    const left = includeHidden ? isInternalName : isExcludedName;
     for (const entry of entries) {
-      if (isExcludedName(entry.name) || entry.isSymbolicLink()) continue;
+      if (left(entry.name) || entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) out.push({ name: entry.name, folder: true });
       else if (entry.isFile()) out.push({ name: entry.name, folder: false });
     }
@@ -437,8 +452,10 @@ function createFsLibrary({ root, trash, limits: limitOverrides = {}, log = () =>
    * back as `cursor` for the following chunk (the sorted entries are kept until the last chunk is read), so
    * neither the main process nor one IPC message carries the whole folder at once. Folders come first, then files,
    * each in natural name order.
+   * `includeHidden` (the Files menu's "Show hidden files"): the names that are otherwise left out are listed too
+   * (.git, node_modules, .DS_Store ...) - of THIS folder only, as everything else here.
    */
-  async function list(folder = '', cursor = null) {
+  async function list(folder = '', cursor = null, { includeHidden = false } = {}) {
     forgetStaleListings();
     let listing = cursor && typeof cursor === 'object' && openListings.get(cursor.token);
     // (a chunk asked for after its listing was dropped is read again, from where the caller is)
@@ -446,7 +463,7 @@ function createFsLibrary({ root, trash, limits: limitOverrides = {}, log = () =>
     if (!listing) {
       const rel = typeof folder === 'string' ? folder : '';
       const segments = rel ? (await resolveInside(rel, { kind: 'folder' })).segments : [];
-      listing = { entries: await children(segments), prefix: segments.length ? `${segments.join('/')}/` : '', rel: segments.join('/'), at: Date.now() };
+      listing = { entries: await children(segments, { includeHidden: includeHidden === true }), prefix: segments.length ? `${segments.join('/')}/` : '', rel: segments.join('/'), at: Date.now() };
     }
     const slice = listing.entries.slice(offset, offset + limits.listChunk);
     const end = offset + slice.length;
@@ -933,5 +950,5 @@ module.exports = {
   MARKDOWN_EXTENSIONS, IMAGE_TYPES, PDF_TYPES, AUDIO_TYPES, BINARY_EXTENSIONS, SNIFF_BYTES, EXCLUDED_NAMES, SKIPPED_DIRECTORIES, LIMITS, FsLibraryError,
   EXTENSIONLESS_NAMES, newFileName, webmHasVideo,
   parseRelative, validName, displayPath, sniffText, decodeFile, encodeFile, encodeKeepingEndings, checkRoot, createFsLibrary, previewFolder,
-  isMarkdownName, isImageName, isTextName, fileKindOf, isHiddenName, isExcludedName,
+  isMarkdownName, isImageName, isTextName, fileKindOf, isHiddenName, isExcludedName, isInternalName,
 };

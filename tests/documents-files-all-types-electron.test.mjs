@@ -5,7 +5,7 @@
  *
  *   - listing: Markdown, text, image, PDF, JSON, archive, code and dotfiles
  *     are all rows, each with the icon of its type (data-file-type + an svg);
- *     what an explorer hides - .git, node_modules, .DS_Store - is not there;
+ *     what an explorer hides - .git, node_modules, .DS_Store - is there only while "Show hidden files" is on;
  *     the folder counts count all files;
  *   - a file that is not Markdown is a row like any other (not greyed out);
  *     a click on a BINARY file (an archive) says "Opening .xyz files
@@ -108,18 +108,31 @@ try {
   await tid('storage-folder-preview').waitFor({ timeout: 5000 });
   await tid('storage-folder-open').click();
   await tid('files-section').waitFor({ timeout: 8000 });
+  // (this run is about the dotfiles too: hidden files are off by default - the Files menu's "Show hidden files" turns them on)
+  await page.locator('[data-testid="files-header"] button[aria-label="Menu"]').click();
+  await tid('files-show-hidden').click();
   await waitFor(async () => (await rows()).length >= 10);
 
   // --- the listing: every file, with its type's icon -------------------------------------------------------
   let listed = await rows();
   const typeOf = Object.fromEntries(listed.map((r) => [r.path, r.type]));
-  const WANT = { '.env.example': 'data', '.gitignore': 'data', 'archive.tar': 'archive', 'Makefile': 'code', 'README.md': 'markdown', 'bundle.zip': 'archive', 'data.json': 'data', 'logo.png': 'image', 'manual.pdf': 'pdf', 'notes.txt': 'text', 'script.py': 'code' };
-  check('the top level lists every file of any type, dotfiles too, each with its kind', JSON.stringify(Object.keys(typeOf).sort()) === JSON.stringify(Object.keys(WANT).sort()) && Object.entries(WANT).every(([p, t]) => typeOf[p] === t), JSON.stringify(typeOf));
+  const WANT = { '.DS_Store': 'data', '.env.example': 'data', '.gitignore': 'data', 'archive.tar': 'archive', 'Makefile': 'code', 'README.md': 'markdown', 'bundle.zip': 'archive', 'data.json': 'data', 'logo.png': 'image', 'manual.pdf': 'pdf', 'notes.txt': 'text', 'script.py': 'code' };
+  check('the top level lists every file of any type, dotfiles too (hidden files are shown: .DS_Store with them), each with its kind', JSON.stringify(Object.keys(typeOf).sort()) === JSON.stringify(Object.keys(WANT).sort()) && Object.entries(WANT).every(([p, t]) => typeOf[p] === t), JSON.stringify(typeOf));
   check('every row has a file-type icon (an svg of the shared icon set) that names its type', listed.every((r) => r.icon && !!r.iconTitle) && listed.find((r) => r.path === 'manual.pdf').iconTitle === 'PDF document' && listed.find((r) => r.path === 'logo.png').iconTitle === 'Image', JSON.stringify(listed));
   const icons = await page.evaluate(() => Object.fromEntries(Array.from(document.querySelectorAll('[data-testid="files-file"]')).map((r) => [r.dataset.fileType, r.querySelector('[data-testid="files-file-icon"] svg').innerHTML])));
   check('the kinds have different icons (markdown, text, code, data, image, pdf, archive)', new Set(Object.values(icons)).size === Object.keys(icons).length && Object.keys(icons).length === 7, Object.keys(icons).join(','));
   const folderRows = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="files-folder"]')).map((f) => f.textContent.trim()));
-  check('what an explorer hides is not listed: no .git, no node_modules, no .DS_Store; the folder row is its name alone (no file count)', JSON.stringify(folderRows) === JSON.stringify(['Docs']) && !listed.some((r) => /\.DS_Store|node_modules|\.git\//.test(r.path)), JSON.stringify(folderRows));
+  // ("Show hidden files" is on in this run: what an explorer hides is listed too, marked hidden - closed, nothing inside it read)
+  const hiddenRows = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="files-tree"] [data-hidden="true"]')).map((el) => el.getAttribute('data-key')).sort());
+  check('with hidden files shown, what an explorer hides is listed too - .git, node_modules, .DS_Store - marked hidden; a folder row is its name alone (no file count)', JSON.stringify(folderRows) === JSON.stringify(['.git', 'Docs', 'node_modules'])
+    && JSON.stringify(hiddenRows) === JSON.stringify(['file:.DS_Store', 'file:.env.example', 'file:.gitignore', 'folder:.git', 'folder:node_modules']) && !listed.some((r) => /node_modules\/|\.git\//.test(r.path)), `${JSON.stringify(folderRows)} ${JSON.stringify(hiddenRows)}`);
+  // ...and not without it: the menu's row is switched off and on again
+  const toggleHidden = async () => { await page.locator('[data-testid="files-header"] button[aria-label="Menu"]').click(); await tid('files-show-hidden').click(); };
+  await toggleHidden();
+  const plainRows = await waitFor(async () => { const now = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="files-tree"] [data-key]')).map((el) => el.getAttribute('data-key'))); return now.some((k) => /^(file|folder):\./.test(k)) || now.includes('folder:node_modules') ? null : now; });
+  check('hidden files off: no dot name, no node_modules in the tree', Array.isArray(plainRows) && plainRows.includes('folder:Docs') && plainRows.includes('file:README.md'), JSON.stringify(plainRows));
+  await toggleHidden();
+  check('...on again: they are back', (await waitFor(async () => (await page.evaluate(() => !!document.querySelector('[data-key="folder:.git"]') && !!document.querySelector('[data-key="file:.DS_Store"]'))))) === true);
   await folder('Docs').click();
   listed = await rows();
   check('a folder lists its files of every type', listed.some((r) => r.path === 'Docs/guide.md' && r.type === 'markdown') && listed.some((r) => r.path === 'Docs/diagram.png' && r.type === 'image'), JSON.stringify(listed.map((r) => r.path)));

@@ -21,6 +21,8 @@ import BaseModal from './BaseModal';
  * @param {string} size - Modal size: 'sm', 'md', 'lg', 'xl' (default: 'md')
  * @param {boolean} closeOnBackdropClick - Close on backdrop click (default: true)
  * @param {string} footerHint - Text hint in footer (e.g., "Press Ctrl+Enter to save")
+ * @param {function} onEscape - What Escape does instead of onClose (BaseModal's: a modal with layers of its own)
+ * @param {string} testId - data-testid of the dialog
  */
 export default function FormModal({
   isOpen,
@@ -32,6 +34,8 @@ export default function FormModal({
   size = 'md',
   closeOnBackdropClick = true,
   footerHint = null,
+  onEscape,
+  testId,
 }) {
   const sizeClasses = {
     sm: 'max-w-md',
@@ -60,6 +64,9 @@ export default function FormModal({
       isOpen={isOpen}
       onClose={onClose}
       closeOnBackdropClick={closeOnBackdropClick}
+      onEscape={onEscape}
+      testId={testId}
+      ariaLabel={typeof title === 'string' ? title : undefined}
       className={`${sizeClasses[size]} w-full max-h-[90vh] flex flex-col`}
     >
       {/* Sticky Header */}

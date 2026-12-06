@@ -48,6 +48,7 @@ export default function useSSHSession({ sshConfig, onComplete, onOutput }) {
         // Create Socket.IO connection to namespace
         const socket = io(`${backendUrl}/ws/ssh-interactive`, {
           transports: ['websocket', 'polling'],
+          tryAllTransports: true,   // (long-polling when the WebSocket cannot be opened: see liveSocketOptions in src/transport/serverBridge.js)
           withCredentials: true,
           auth: appToken ? { token: appToken } : {}
         });

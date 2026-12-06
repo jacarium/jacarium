@@ -89,8 +89,12 @@ async function open(theme) {
   }, { md: MD, theme });
   await page.reload({ waitUntil: 'load' });
   await page.waitForTimeout(2000);
+  // (on a busy machine the document is not on screen after a fixed wait: the editor or the preview is waited for,
+  // and one that never comes ends the run as a failure)
+  await page.waitForSelector('.sc-editor-cm .cm-content, .markdown-preview', { state: 'attached', timeout: 60000 });
   for (let i = 0; i < 6; i++) { const b = page.getByRole('button', { name: /^Got it!$/ }); if (await b.count()) { await b.first().click().catch(() => {}); break; } await sleep(300); }
   if (await page.locator('.markdown-preview').count()) { await page.locator('[data-testid="editor-mode-toggle"]').click(); await page.waitForTimeout(800); }
+  await page.waitForSelector('.sc-editor-cm .cm-line.cm-code-block', { state: 'attached', timeout: 60000 });
   await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' });
   await page.waitForTimeout(500);
   return { context, page, errors };

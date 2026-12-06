@@ -16,6 +16,8 @@
  *   - the websocket coming back: the programs and terminals the page knew are shown again from what the server
  *     kept (a program from its beginning, with its end when it ended meanwhile; a terminal redrawn; one that is
  *     gone, closed); the first connection asks nothing;
+ *   - the live connection: a WebSocket first and long-polling when that fails; when no attempt connects, twice in a
+ *     row, the session is told `live-blocked` (the Run panel's notice) and a connection ends that;
  *   - keys typed in a terminal go over the socket when it is connected, over HTTP otherwise;
  *   - the Run panel's shortcuts exist in a browser only once the server's Run panel does.
  *
@@ -117,6 +119,7 @@ bridge.run.onEvent((e) => runEvents.push(e));
 bridge.terminal.onEvent((e) => terminalEvents.push(e));
 const offSession = bridge.session.onChanged((e) => sessionEvents.push(e));
 check('one socket, to the server\'s namespace, with the session\'s cookie', connected.length === 1 && connected[0][0] === 'http://server.test/ws/server-files' && connected[0][1].withCredentials === true, JSON.stringify(connected));
+check('...a WebSocket first, and long-polling when that one cannot be opened (tryAllTransports: without it a refused WebSocket is final)', JSON.stringify(connected[0][1].transports) === '["websocket","polling"]' && connected[0][1].tryAllTransports === true, JSON.stringify(connected[0][1]));
 socket.handlers['run:event']({ type: 'started', key: 'a.sh', id: 'r1', run: { key: 'a.sh', id: 'r1', running: true } });
 socket.handlers['run:event']({ type: 'started', key: 'b.sh', id: 'r2', run: { key: 'b.sh', id: 'r2', running: true } });
 socket.handlers['run:event']({ type: 'exit', key: 'b.sh', id: 'r2', run: { key: 'b.sh', id: 'r2', running: false } });
@@ -175,6 +178,24 @@ socket.connected = true;
 await bridge.terminal.send('t1', 'ls\r');
 await bridge.terminal.ack('t1', 100);
 check('...and over the socket once it is', sent.length === 1 && JSON.stringify(socket.emitted) === JSON.stringify([['terminal:send', { id: 't1', data: 'ls\r' }], ['terminal:ack', { id: 't1', count: 100 }]]), JSON.stringify(socket.emitted));
+
+// --- the live connection --------------------------------------------------------------------------------------------------
+const socket2 = { connected: false, handlers: {}, emitted: [], on(name, fn) { this.handlers[name] = fn; }, emit() {} };
+const blocked = createServerBridge({ backendUrl: 'http://server.test', fetch: fakeFetch, connect: () => socket2 });
+const liveEvents = [];
+blocked.session.onChanged((e) => liveEvents.push(e));
+// the live connection cannot be made: said once, after the second attempt in a row; a connection ends it
+check('the live connection is "connecting" until the socket says more', blocked.session.live() === 'connecting');
+socket2.handlers.connect_error(new Error('websocket error'));
+check('one failed attempt says nothing yet', blocked.session.live() === 'connecting' && !liveEvents.some((e) => e.state === 'live-blocked'));
+socket2.handlers.connect_error(new Error('xhr poll error'));
+socket2.handlers.connect_error(new Error('xhr poll error'));
+check('the second in a row: the session is told `live-blocked`, once', blocked.session.live() === 'blocked' && liveEvents.filter((e) => e.state === 'live-blocked').length === 1, JSON.stringify(liveEvents));
+socket2.handlers.connect();
+check('connected: the blocked state ends', blocked.session.live() === 'connected' && liveEvents.at(-1).state === 'connected');
+socket2.handlers.disconnect();
+socket2.handlers.connect_error(new Error('websocket error'));
+check('...and the count starts again after a connection', blocked.session.live() === 'connecting');
 
 console.log(failed ? `${failed} check(s) FAILED` : 'All checks passed');
 process.exit(failed ? 1 : 0);

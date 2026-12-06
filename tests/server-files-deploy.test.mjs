@@ -90,7 +90,8 @@ const [beforeElse, asService] = renderer.split(/^    else$/m);
 const asQuadlet = (beforeElse || '').split("printf '%s' \"")[1] || '';   // (the unit's text)
 const filled = (asQuadlet || '').replace(/\$\{limits:\+PodmanArgs=\$limits\n\}/, 'PodmanArgs=--pids-limit 512 --memory 1g --cpus 2\n')
   .replace(/\$RUNNER_CAPS/g, shVar('RUNNER_CAPS')).replace(/\$RUNNER_PATH/g, shVar('RUNNER_PATH')).replace(/\$RUNNER_HEALTH/g, shVar('RUNNER_HEALTH'))
-  .replace(/\$\(runner_extra_quadlet\)/g, '').replace(/\$RUNNER_NAME/g, 'jacarium-runner').replace(/\$FILES_VOLUME/g, 'jacarium-files').replace(/\$SOCKET_VOLUME/g, 'jacarium-runner-socket');
+  .replace(/\$\(runner_extra_quadlet\)/g, '').replace(/\$RUNNER_NAME/g, 'jacarium-runner')// (the files: the volume, unless `files storage` gave them a directory of their own - files_source)
+  .replace(/\$\(files_source\)/g, remoteHost.includes('files_source() { if [ -n "${FILES_DIR:-}" ]; then echo "$FILES_DIR"; else echo "$FILES_VOLUME"; fi; }') ? 'jacarium-files' : '').replace(/\$SOCKET_VOLUME/g, 'jacarium-runner-socket');
 const unitLines = live(unit).split('\n').map((l) => l.trim()).filter((l) => l && !/^Image=/.test(l));
 const absent = unitLines.filter((l) => !filled.split('\n').includes(l));
 check('the script writes the runner\'s unit as deploy/jacarium-runner.container has it, line for line (but the image: the deployed one, never pulled)', unitLines.length > 25 && absent.length === 0 && /^Image=\$image$/m.test(filled) && /^Pull=never$/m.test(filled), absent.join(' | '));
@@ -98,11 +99,20 @@ const extra = filled.split('\n').map((l) => l.trim()).filter((l) => /^[A-Za-z]+=
 check('...and adds nothing to it (no capability, no mount, no user namespace, no port)', extra.length === 0, extra.join(' | '));
 check('...but, when the instance says so, Network=none and a uid base that is not the default', /\$\(runner_extra_quadlet\)HealthCmd=/.test(asQuadlet) && /runner_extra_quadlet\(\) \{\n\s+\[ "\$FILES_RUN_NETWORK" = off \] && printf 'Network=none\\n'\n\s+\[ -n "\$RUNNER_UID_BASE" \] && \[ "\$RUNNER_UID_BASE" != 20000 \] && printf 'Environment=JACARIUM_RUNNER_UID_BASE=%s\\n' "\$RUNNER_UID_BASE"\n\s+return 0\n\}/.test(remoteHost));
 check('...the limits it leaves out are only those this account has no cgroup controller for, and it says so', ['pids) out="$out --pids-limit 512"', 'memory "*) out="$out --memory 1g"', 'cpu "*) out="$out --cpus 2"'].every((part) => limitsFn.includes(part.replace('pids) ', 'pids "*) '))) && (limitsFn.match(/warn "runner: no /g) || []).length === 3, limitsFn);
-check('...without Quadlet the same container as a podman run service', ['--cap-drop=all$caps', '--security-opt no-new-privileges', '--read-only', '--tmpfs /tmp', '--image-volume ignore', '--pull=never', '--user 0:0', '-v $FILES_VOLUME:/files:Z', '-v $SOCKET_VOLUME:/run/jacarium-runner:z', 'Restart=always']
+check('...without Quadlet the same container as a podman run service', ['--cap-drop=all$caps', '--security-opt no-new-privileges', '--read-only', '--tmpfs /tmp', '--image-volume ignore', '--pull=never', '--user 0:0', '-v $(files_source):/files:Z', '-v $SOCKET_VOLUME:/run/jacarium-runner:z', 'Restart=always']
   .every((part) => (asService || '').includes(part)) && !/--privileged|--userns|--pid[= ]host|--network[= ]host|-p /.test(asService || '') && /for c in \$RUNNER_CAPS; do caps="\$caps --cap-add=\$c"; done/.test(asService || ''));
 check('...the console\'s side is the doc\'s drop-in (the switch, the socket\'s volume) - written and removed by the script',
   /Environment=JACARIUM_FILES_RUN=on\nVolume=\$SOCKET_VOLUME:\/run\/jacarium-runner:z"/.test(remoteHost) && /rm -f "\$FILES_RUN_DROPIN"/.test(remoteHost) && !/FILES_VOLUME:[^\n]*\n?[^\n]*CONSOLE_NAME" "Jacarium/.test(remoteHost)
   && !/Volume=\$FILES_VOLUME[^\n]*\n(?![\s\S]*render_runner)/.test(remoteHost.slice(remoteHost.indexOf('FILES_RUN_DROPIN='))));
+// (behind a proxy the console is told its public URL - backend/extensions.py accepts live connections from it; the fake-engine
+// runs are in tests/deploy-docker-runner.test.mjs and tests/jacarium-server-cli.test.mjs, a real target in tests/deploy-to-host.test.mjs)
+const consoleSpec = (/define_container "\$CONSOLE_NAME" "Jacarium \(browser deployment with the central server\)"[^\n]*<<EOF\n([\s\S]*?)\nEOF\n/.exec(remoteHost) || [])[1] || '';
+check('the console\'s definition carries JACARIUM_PUBLIC_URL when the deployment has a public URL, and no line for it otherwise', consoleSpec.split('\n').includes('${PUBLIC_URL_ENV:+Env=JACARIUM_PUBLIC_URL=$PUBLIC_URL_ENV}')
+  && consoleSpec.split('\n').includes('${PUBLIC_URL:+Env=JACARIUM_BEHIND_PROXY=1}') && /PUBLIC_URL_ENV=""\n\s+if public_url_usable; then\n\s+PUBLIC_URL_ENV="\$PUBLIC_URL"/.test(remoteHost), consoleSpec);
+check('...one definition for every engine: a Quadlet Environment=, a podman-run unit\'s -e, docker run\'s -e', /Env=\*\)\s+body="\$body\nEnvironment=\$\{line#Env=\}"/.test(remoteHost) && /Env=\*\)\s+args="\$args -e \$\{line#Env=\}"/.test(remoteHost)
+  && /Env=\*\)\s+printf -- '-e\\n%s\\n' "\$\{line#Env=\}"/.test(remoteHost));
+check('...only a plain URL goes there (nothing a shell or a unit file reads as more), and status and doctor say when a console was not told', /public_url_usable\(\) \{\n\s+case "\$\{PUBLIC_URL:-\}" in https:\/\/\?\*\|http:\/\/\?\*\) ;; \*\) return 1 ;; esac\n\s+case "\$PUBLIC_URL" in \*\[!A-Za-z0-9\.:\/_~\\\[\\\]-\]\*\) return 1 ;; esac/.test(remoteHost)
+  && (remoteHost.match(/gap="\$\(public_url_gap\)"/g) || []).length === 3);
 check('...only with sign-in (podman or Docker); the users\' files are removed by `uninstall --purge` alone', !/\[ "\$ENGINE" = podman \] \|\| die "Files and running code/.test(remoteHost) && /\[ "\$AUTH_MODE" = accounts \] \|\| die "Files and running code/.test(remoteHost)
   && (remoteHost.match(/volume rm "\$FILES_VOLUME"/g) || []).length === 2 && /if \[ "\$PURGE" = "--purge" \]; then\n\s+"\$E" volume rm "\$FILES_VOLUME"/.test(remoteHost)
   // (the second one is an adopted installation's `uninstall --purge`)

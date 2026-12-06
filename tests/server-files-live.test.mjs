@@ -10,9 +10,14 @@
  *     in the page (the words say where it runs and never "sandbox" or "safe"), Cancel runs nothing, Run runs it
  *     and its output shows in the Run panel; the status bar's interpreter is the runner's; Settings >
  *     Interpreters lists the runner's interpreters only and has no "Your interpreters"; a terminal opens.
- *   THE RUNNER'S INDICATOR in the Run panel: Running with the count of the user's programs and terminals, Stop
- *     -> Stopped (the terminal is gone from the panel), Start -> Running, Restart -> Running and fresh; it is a
- *     labelled status with a polite live region.
+ *   THE TRASH: Delete says the file goes to the Trash (not "with a terminal"); the Files menu's row says how much
+ *     is in it; Trash lists the file with where it was, when and its size; Restore puts it back; Empty Trash
+ *     asks with the count and the size, then it is gone from the server's disk.
+ *   THE RUNNER'S INDICATOR in the Run panel: Running with the count of the user's programs and terminals; the
+ *     state is the control - a click opens its menu (Terminate and Restart while Running, Start while Stopped):
+ *     Terminate asks first, then -> Stopped (the terminal is gone from the panel), Start -> Running, Restart
+ *     asks first, then -> Running and fresh; it is a labelled status with a polite live region. (The menu's keyboard and each
+ *     state's items, without a server: tests/runner-status-menu.test.mjs.)
  *   LEAVING AND COMING BACK: the page is gone for longer than the grace time - the server tells the runner and
  *     stops nothing; back again, the terminal is still running with what it showed, the program's output is
  *     there, and the Run panel shows the session Running with its terminal.
@@ -30,7 +35,7 @@
  * Needs a backend Python (backend/venv, or JACARIUM_TEST_PYTHON) and Chrome; skips cleanly otherwise.
  */
 import { spawnReaped } from './helpers/reap.mjs';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -178,6 +183,7 @@ try {
   mkdirSync(mine, { mode: 0o700 });
   writeFileSync(path.join(mine, 'hello.sh'), 'echo "hello $((6*7)) from the runner"\n');
   writeFileSync(path.join(mine, 'notes.md'), '# Notes\n\nSynthetic.\n');
+  writeFileSync(path.join(mine, 'old-draft.md'), `# Old draft\n\n${'Synthetic. '.repeat(200)}\n`);
   check('the Documents page opens again', await goDocuments());
   check('on: the status bar offers the Run panel', await app.waitFor(`!!${q('[data-testid="status-bar-run-panel"]')}`, 15000));
   await openView();
@@ -193,6 +199,65 @@ try {
   const folderLine = await app.evaluate(`(() => { const el = ${q('[data-testid="files-menu-folder"]')}; return el ? [el.getAttribute('title'), el.getAttribute('aria-label'), el.textContent].join(' | ') : ''; })()`);
   check('on: its menu has no "Change folder" and no "Reveal" (the folder is the server\'s), and names the folder', !/Change folder|Reveal in|Show in (Explorer|Files)/.test(menu) && /Your folder on this server/.test(folderLine), `${menu} || ${folderLine}`);
   await escape();
+
+  // --- THE TRASH: Delete moves a file into the folder's own trash; the menu's Trash lists it, restores it, empties it ---
+  {
+    const row = '[data-testid="files-file"][data-file-path="old-draft.md"]';
+    const inTrash = () => (existsSync(path.join(mine, '.trash')) ? readdirSync(path.join(mine, '.trash')).filter((n) => n !== '.info') : []);
+    const deleteIt = async () => {
+      const at = await rectOf(row);
+      await mouse('mouseMoved', at);
+      await mouse('mousePressed', at, { button: 'right', clickCount: 1 });
+      await mouse('mouseReleased', at, { button: 'right', clickCount: 1 });
+      await app.waitFor(`!!${q('[data-testid="files-delete"]')}`, 5000);
+      await click('[data-testid="files-delete"]');
+      await app.waitFor(`!!${q('[data-testid="confirmation-modal"]')}`, 5000);
+      const asked = await text('[data-testid="confirmation-modal"]');
+      await app.evaluate(`${q('[data-testid="confirmation-modal"] .btn-danger-solid')}.click()`);
+      await app.waitFor(`!${q(row)}`, 10000);
+      return asked;
+    };
+    // (the menu's usage line is answered after the menu opens, and the menu is placed again then: its rows are
+    // clicked once that line has its answer and the menu has settled - a line that never answers fails here)
+    const openMenu = async () => {
+      await escape();
+      await click('[data-testid="files-header"] button[aria-label="Menu"]');
+      const there = await app.waitFor(`!!${q('[data-testid="files-open-trash"]')}`, 5000);
+      const settled = await app.waitFor(`(${q('[data-testid="files-usage"]')} || { dataset: {} }).dataset.state !== 'loading'`, 15000);
+      await sleep(250);
+      return there && settled;
+    };
+    check('the Files menu has Trash, empty to begin with', (await openMenu()) && (await text('[data-testid="files-open-trash"]')) === 'Trash (empty)', await text('[data-testid="files-open-trash"]'));
+    await escape();
+    const asked = await deleteIt();
+    check('Delete says the file goes to the Trash and can be restored from the menu - not "with a terminal"', /to the Trash\?/.test(asked) && /restore it from Trash/.test(asked) && !/terminal/.test(asked), asked);
+    check('...and the file is in the folder\'s trash on the server, with its note', !existsSync(path.join(mine, 'old-draft.md')) && inTrash().length === 1 && existsSync(path.join(mine, '.trash', '.info')) && readdirSync(path.join(mine, '.trash', '.info')).length === 1, inTrash().join());
+    await openMenu();
+    check('the menu\'s row says how much is in the Trash', await app.waitFor(`/^Trash · 1 item, \\d+ KB$/.test(${q('[data-testid="files-open-trash"]')}.textContent)`, 8000), await text('[data-testid="files-open-trash"]'));
+    await click('[data-testid="files-open-trash"]');
+    check('Trash opens: the file, where it was, when, its size - and the totals in the header', await app.waitFor(`!!${q('[data-testid="files-trash-item"][data-trash-name="old-draft.md"]')}`, 10000)
+      && /From the top level/.test(await text('[data-testid="files-trash-item-place"]')) && /^Deleted .*\d/.test(await text('[data-testid="files-trash-item-when"]')) && /KB$/.test(await text('[data-testid="files-trash-item-size"]'))
+      && /^1 item · \d+ KB$/.test(await text('[data-testid="files-trash-totals"]')), await text('[data-testid="files-trash"]'));
+    await click('[data-testid="files-trash-item-restore"]');
+    check('Restore: the file is back in the folder and in the tree, the Trash is empty', await app.waitFor(`!!${q('[data-testid="files-trash-none"]')} && !!${q(row)}`, 10000)
+      && existsSync(path.join(mine, 'old-draft.md')) && inTrash().length === 0 && (await text('[data-testid="files-trash-totals"]')) === 'Empty', `${await text('[data-testid="files-trash"]')} | ${inTrash().join()}`);
+    await click('[data-testid="files-trash-close"]');
+    await app.waitFor(`!${q('[data-testid="files-trash-dialog"]')}`, 5000);
+    await deleteIt();
+    await openMenu();
+    await click('[data-testid="files-open-trash"]');
+    await app.waitFor(`!!${q('[data-testid="files-trash-item"]')}`, 10000);
+    await click('[data-testid="files-trash-empty"]');
+    check('Empty Trash asks first, with the count and the size', await app.waitFor(`!!${q('[data-testid="confirm-ok"]')}`, 5000) && /1 item, \d+ KB/.test(await text('[data-testid="confirmation-modal"]')) && inTrash().length === 1, await text('[data-testid="confirmation-modal"]'));
+    await click('[data-testid="confirm-ok"]');
+    check('...then the file is gone for good: nothing in the trash on the server, nothing came back', await app.waitFor(`!!${q('[data-testid="files-trash-none"]')}`, 10000) && inTrash().length === 0
+      && !existsSync(path.join(mine, '.trash', '.info')) && !existsSync(path.join(mine, 'old-draft.md')) && existsSync(path.join(mine, 'hello.sh')), `${inTrash().join()} | ${await text('[data-testid="files-trash"]')}`);
+    await click('[data-testid="files-trash-close"]');
+    await app.waitFor(`!${q('[data-testid="files-trash-dialog"]')}`, 5000);
+    await openMenu();
+    check('the menu\'s row says the Trash is empty again', await app.waitFor(`${q('[data-testid="files-open-trash"]')}.textContent === 'Trash (empty)'`, 8000), await text('[data-testid="files-open-trash"]'));
+    await escape();
+  }
 
   await click('[data-testid="files-file"][data-file-path="hello.sh"]');
   check('a file of the folder opens, with Run in its toolbar', await app.waitFor(`!!${q('[data-testid="tb-run"]')}`, 15000));
@@ -222,7 +287,12 @@ try {
   await click('[data-testid="terminal-new"]');
   check('a terminal opens (the folder was already allowed), and the indicator counts it', await app.waitFor(`(${q('[data-testid="runner-status"]')}.getAttribute('data-runner-count') || '0') === '1' && !!${q('[data-testid="terminal-title"]')}`, 30000),
     `${await attr('[data-testid="runner-status"]', 'data-runner-count')} ${await text('[data-testid="run-panel-header"]')}`);
-  check('Running offers Restart and Stop, not Start', (await has('[data-testid="runner-restart"]')) && (await has('[data-testid="runner-stop"]')) && !(await has('[data-testid="runner-start"]')));
+  // (the state itself is the control: a click on it opens the menu of what the session offers)
+  const runnerMenu = async () => { await click('[data-testid="runner-status-label"]'); return app.waitFor(`!!${q('[data-testid="runner-menu"]')}`, 5000); };
+  await runnerMenu();
+  check('Running: a click on the state offers Terminate and Restart, not Start', (await has('[data-testid="runner-menu-terminate"]')) && (await has('[data-testid="runner-menu-restart"]')) && !(await has('[data-testid="runner-menu-start"]')));
+  await click('[data-testid="runner-status-label"]');
+  check('...and a second click closes the menu', await app.waitFor(`!${q('[data-testid="runner-menu"]')}`, 5000));
   // ---- closing the page ends nothing that is running ----------------------------------------------------------------------
   const serverCall = (channel, ...args) => app.evaluate(`fetch('/api/server-files/call', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Jacarium' }, body: JSON.stringify({ channel: ${JSON.stringify(channel)}, args: ${JSON.stringify(args)} }) }).then((r) => r.json())`);
   const terminalId = ((await serverCall('terminal.all')).terminals || [{}])[0].id;
@@ -247,15 +317,23 @@ try {
   check('...the Run panel shows the session Running with its terminal again', await app.waitFor(`!!${q('[data-testid="runner-status"]')} && ${q('[data-testid="runner-status"]')}.getAttribute('data-runner-status') === 'running' && (${q('[data-testid="runner-status"]')}.getAttribute('data-runner-count') || '0') !== '0'`, 20000), await indicator());
   await click('[data-testid="run-tab-terminal"]');
   check('...and the terminal is in the panel again', await app.waitFor(`!!${q('[data-testid="terminal-title"]')}`, 15000), (await text('[data-testid="run-panel"]')).slice(-300));
-  await click('[data-testid="runner-stop"]');
-  check('Stop: the indicator says Stopped, and offers Start', await app.waitFor(`${q('[data-testid="runner-status"]')}.getAttribute('data-runner-status') === 'stopped' && !!${q('[data-testid="runner-start"]')}`, 15000), await indicator());
+  await runnerMenu();
+  await click('[data-testid="runner-menu-terminate"]');
+  check('Terminate asks first: a terminal of the user\'s runs', await app.waitFor(`!!${q('[data-testid="confirmation-modal"]')}`, 5000) && (await indicator()) === 'running');
+  await click('[data-testid="confirm-ok"]');
+  check('Terminate: the indicator says Stopped', await app.waitFor(`${q('[data-testid="runner-status"]')}.getAttribute('data-runner-status') === 'stopped'`, 15000), await indicator());
   check('...the terminal is gone from the panel (it ended with the session)', await app.waitFor(`!${q('[data-testid="terminal-title"]')}`, 8000));
   check('...and the change was announced', /Runner: Stopped/.test(await text('[data-testid="runner-status-announcement"]')), await text('[data-testid="runner-status-announcement"]'));
-  await click('[data-testid="runner-start"]');
+  await runnerMenu();
+  check('Stopped: a click on the state offers Start alone', (await has('[data-testid="runner-menu-start"]')) && !(await has('[data-testid="runner-menu-terminate"]')) && !(await has('[data-testid="runner-menu-restart"]')));
+  await click('[data-testid="runner-menu-start"]');
   check('Start: Running again, with nothing in it', await app.waitFor(`${q('[data-testid="runner-status"]')}.getAttribute('data-runner-status') === 'running'`, 15000) && (await attr('[data-testid="runner-status"]', 'data-runner-count')) === '0');
   await click('[data-testid="terminal-new"]');
   await app.waitFor(`${q('[data-testid="runner-status"]')}.getAttribute('data-runner-count') === '1'`, 30000);
-  await click('[data-testid="runner-restart"]');
+  await runnerMenu();
+  await click('[data-testid="runner-menu-restart"]');
+  check('Restart asks first too: a terminal of the user\'s runs', await app.waitFor(`!!${q('[data-testid="confirmation-modal"]')} && /Restart your session/.test(${q('[data-testid="confirmation-modal"]')}.textContent)`, 5000) && (await attr('[data-testid="runner-status"]', 'data-runner-count')) === '1');
+  await click('[data-testid="confirm-ok"]');
   check('Restart: Running, and fresh (the terminal it had is gone)', await app.waitFor(`${q('[data-testid="runner-status"]')}.getAttribute('data-runner-status') === 'running' && ${q('[data-testid="runner-status"]')}.getAttribute('data-runner-count') === '0' && !${q('[data-testid="terminal-title"]')}`, 20000),
     `${await indicator()} ${await attr('[data-testid="runner-status"]', 'data-runner-count')}`);
 
@@ -279,7 +357,7 @@ try {
   check('the runner stopped: the indicator says Unavailable without a click', await app.waitFor(`${q('[data-testid="runner-status"]')}.getAttribute('data-runner-status') === 'unavailable'`, 30000), await indicator());
   const gone = await attr('[data-testid="runner-status-label"]', 'title');
   check('...its tooltip says why, that nothing is run anywhere else, and the command an administrator finds out more with', /not reachable/.test(gone) && /Nothing is run anywhere else/.test(gone) && gone.endsWith('The runner is not running. An administrator can find out why, and how to start it, with "jacarium-server doctor" on the server.'), gone);
-  check('...and it offers no button', !(await has('[data-testid="runner-start"]')) && !(await has('[data-testid="runner-stop"]')) && !(await has('[data-testid="runner-restart"]')));
+  check('...and it offers nothing: the state is not a button there', (await app.evaluate(`${q('[data-testid="runner-status-label"]')}.tagName`)) === 'SPAN' && !(await has('[data-testid="runner-menu"]')));
   await click('[data-testid="run-tab-output"]');
   await click('[data-testid="tb-run"]');
   check('Run without a runner: the panel says it is not reachable and that nothing is run in the app', await app.waitFor(`/not reachable/.test(${q('[data-testid="run-panel"]')}.textContent) && /nothing is run in the app itself/.test(${q('[data-testid="run-panel"]')}.textContent)`, 15000), await text('[data-testid="run-panel"]'));

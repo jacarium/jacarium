@@ -154,6 +154,9 @@ try {
   await tid('storage-folder-preview').waitFor({ timeout: 5000 });
   await tid('storage-folder-open').click();
   await tid('files-section').waitFor({ timeout: 8000 });
+  // (this run is about the dotfiles too: hidden files are off by default - the Files menu's "Show hidden files" turns them on)
+  await page.locator('[data-testid="files-header"] button[aria-label="Menu"]').click();
+  await tid('files-show-hidden').click();
   await waitFor(async () => (await page.locator('[data-testid="files-file"]').count()) >= 12);
 
   // === text files ================================================================================================
