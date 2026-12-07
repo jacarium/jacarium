@@ -12,7 +12,7 @@ werkzeug==3.1.9
 python-dotenv==1.2.4
 openai==1.109.1
 anthropic[vertex]==1.17.0
-google-genai==2.34.0
+google-genai==3.6.1
 boto3==1.44.12
 requests==2.34.2
 PyYaml==6.0.4
