@@ -15,14 +15,177 @@
                     first, with the breakdown by type; a click on a
                     process shows its files in the other view.
 
+    File watchers   inotify (parsers/sosreport/inotify.py): first the
+    (inotify)       status cards, each with its badge (the watches in use,
+                    an estimate for the whole system from proc/slabinfo
+                    against max_user_watches, its hint the command that
+                    counts them per process on the live system: a
+                    sosreport does not have that; the user with the most
+                    instances against max_user_instances; the limit
+                    messages in the logs; max_user_watches), then the
+                    charts, the limits of `sysctl -a`, the inotify
+                    instances per user and per process, called WATCHERS
+                    on the page (an inotify descriptor is one line of the
+                    listing; a watcher can hold many watches, and the page
+                    says so above the tables),
+                    the log messages of a limit that was hit. Its tables sort by the
+                    shared sorter (diagTables.sortable); a click on a
+                    process shows its files in the first view. A report
+                    without a listing shows this view alone when it has
+                    the limits or such log messages.
+
   Every column sorts, numbers as numbers. Every control, table, chart and
   badge is the shared design; the script never builds HTML from report
   content (textContent only).
 #}
 {% import "tabs/_ui.html" as ui %}
 {{ ui.findings(findings) }}
+{% set has_files = data.source and data.counts.rows %}
+{% set ino = data.inotify %}
+{% set show_watchers = ino and (has_files or ino.has_data) %}
 
-{% if data.source and data.counts.rows %}
+{% macro watchers(ino, hidden) %}
+<div id="of-inotify-view" class="ui-stack"{% if hidden %} hidden{% endif %}>
+  {% set lead = ino.users[0] if ino.users else none %}
+  {% set badge_text = {'ok': 'GOOD', 'warn': 'WARN', 'bad': 'BAD', 'muted': 'NO DATA', 'info': 'INFO'} %}
+  {% set badge_kind = {'ok': 'good', 'warn': 'warn', 'bad': 'bad', 'muted': 'muted', 'info': 'info'} %}
+  {% set value_class = {'warn': ' ui-warn', 'bad': ' ui-bad'} %}
+  {# the status cards (the Kernel page's: a card title with its badge, the figure, a secondary line); a card's role is
+     its Finding's severity (parsers/sosreport/inotify.py) #}
+  <div class="panel rounded-lg shadow-sm" id="of-inotify-summary">
+    <div class="ui-grid ui-grid-4">
+      {% set role = ino.marks.role if ino.marks and ino.marks.role else 'muted' %}
+      <div class="ui-card" data-card="watches">
+        {% call ui.card_title('Watches in use') %}<span class="ui-card-sub" title="Per process: run on the live system: {{ ino.live_command }}">whole system, estimated</span> {{ ui.badge(badge_kind[role], badge_text[role]) }}{% endcall %}
+        {% if ino.marks %}
+        <div class="ui-stat-value{{ value_class.get(role, '') }}">{{ '{:,}'.format(ino.marks.active) }}{% if ino.max_user_watches %} of {{ '{:,}'.format(ino.max_user_watches) }} ({{ '%g' | format(ino.marks.pct) }}%){% endif %}</div>
+        <div class="ui-muted">All users together, estimated from the kernel (proc/slabinfo). {% if ino.max_user_watches %}Limit: max_user_watches per user.{% else %}The limit is not in the report.{% endif %}</div>
+        {% else %}
+        <div class="ui-stat-value">not in this report</div>
+        <div class="ui-muted">proc/slabinfo has no inotify_inode_mark line.</div>
+        {% endif %}
+      </div>
+      {% set role = lead.role if lead else 'muted' %}
+      <div class="ui-card" data-card="instances">
+        {% call ui.card_title('Watchers') %}<span class="ui-card-sub">{% if lead %}most by one user{% else %}from the lsof listing{% endif %}</span> {{ ui.badge(badge_kind[role], badge_text[role]) }}{% endcall %}
+        {% if lead %}
+        <div class="ui-stat-value{{ value_class.get(role, '') }}">{{ lead.user }} {{ '{:,}'.format(lead.instances) }}{% if ino.max_user_instances %} of {{ '{:,}'.format(ino.max_user_instances) }} ({{ '%g' | format(lead.pct) }}%){% endif %}</div>
+        <div class="ui-muted">{% if ino.max_user_instances %}Against max_user_instances{% else %}The limit is not in the report{% endif %}; most in {{ lead.top }} (pid {{ lead.top_pid }}). {{ '{:,}'.format(ino.instances) }} in {{ ino.process_count }} process{{ 'es' if ino.process_count != 1 else '' }} in all.</div>
+        {% else %}
+        <div class="ui-stat-value">{{ 'none' if ino.has_lsof else 'not in this report' }}</div>
+        <div class="ui-muted">{% if ino.has_lsof %}No process holds an inotify descriptor in the lsof listing.{% else %}No lsof listing to count them from.{% endif %}</div>
+        {% endif %}
+      </div>
+      <div class="ui-card" data-card="log">
+        {% call ui.card_title('Limit messages in the logs') %}{{ ui.badge(badge_kind[ino.log_role], badge_text[ino.log_role]) }}{% endcall %}
+        <div class="ui-stat-value{{ value_class.get(ino.log_role, '') }}">{% if ino.log.sources %}{{ '{:,}'.format(ino.log.total) }}{% else %}not in this report{% endif %}</div>
+        <div class="ui-muted">{% if ino.log.total %}{{ ino.log.watches }} of the watch limit (ENOSPC), {{ ino.log.instances }} of the watcher limit (EMFILE).{% elif ino.log.sources %}None in {{ ino.log.sources | length }} log source{{ 's' if ino.log.sources | length != 1 else '' }} (the journal, var/log/messages).{% else %}No journal capture and no var/log/messages.{% endif %}</div>
+      </div>
+      <div class="ui-card" data-card="max_user_watches">
+        {% call ui.card_title('max_user_watches') %}{{ ui.badge(badge_kind[ino.watches_role], badge_text[ino.watches_role]) }}{% endcall %}
+        <div class="ui-stat-value{{ value_class.get(ino.watches_role, '') }}">{% if ino.max_user_watches is not none %}{{ '{:,}'.format(ino.max_user_watches) }}{% else %}not in this report{% endif %}</div>
+        <div class="ui-muted">{% if ino.max_user_watches is none %}No sysctl -a capture.{% else %}Watches one user may hold (sysctl).{% endif %}</div>
+      </div>
+    </div>
+  </div>
+  {% if ino.instances %}
+  <div class="ui-grid-charts">
+    <div class="panel rounded-lg shadow-sm" data-chart-card>
+      {% call ui.card_title('Watchers by user') %}<span class="ui-card-sub" title="fs.inotify.max_user_instances counts per user">{% if ino.max_user_instances %}limit {{ ino.max_user_instances }} per user{% else %}limit not in the report{% endif %}</span>{% endcall %}
+      <canvas id="inUserChart" aria-label="Watchers (inotify instances) by user"></canvas>
+    </div>
+    <div class="panel rounded-lg shadow-sm" data-chart-card>
+      {{ ui.card_title('Top ' ~ (ino.top | length) ~ ' processes by watchers') }}
+      <canvas id="inTopChart" aria-label="Processes with the most watchers (inotify instances)"></canvas>
+    </div>
+    <div class="panel rounded-lg shadow-sm" data-chart-card>
+      {{ ui.card_title('Watchers by program') }}
+      <canvas id="inProgramChart" aria-label="Watchers (inotify instances) by program"></canvas>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="panel rounded-lg shadow-sm">
+    {% call ui.filter_bar() %}{{ ui.card_title('Limits') }}{% endcall %}
+    <div class="ui-table-wrap">
+      <table id="inotifyLimits" class="ui-table">
+        <thead><tr><th data-key="name" data-sorted="ascending" data-w="text">Setting</th><th data-key="value" class="ui-num" data-w="num">Value</th><th data-key="what" data-w="flex">Limits</th><th data-key="default" data-w="text" data-p="3">Kernel default</th><th data-key="source" data-w="text" data-p="2">Read from</th></tr></thead>
+        <tbody>
+        {% for l in ino.limits %}
+          <tr><td class="ui-mono">{{ l.name }}</td>{% if l.value is not none %}<td class="ui-num" data-sort="{{ l.value }}">{{ '{:,}'.format(l.value) }}</td>{% else %}<td class="ui-num" data-sort="">-</td>{% endif %}<td>{{ l.what }}</td><td>{{ l.default }}</td><td class="ui-mono">{{ l.source or '-' }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if not ino.has_limits %}<div class="ui-muted">The limits are not in this report: no sos_commands/kernel/sysctl_-a (sos ran without the kernel plugin).</div>{% endif %}
+    {% if ino.configured %}<div class="ui-muted">Configured in {% for c in ino.configured %}<span class="ui-mono">{{ c.file }}</span> ({{ c.key }} = {{ c.value }}){{ ', ' if not loop.last else '' }}{% endfor %}.</div>{% endif %}
+  </div>
+
+  {% if ino.users %}
+  <div class="panel rounded-lg shadow-sm">
+    <div class="ui-muted" id="of-inotify-instances-line">A watcher can hold many watches; only watchers are counted per process.</div>
+    {% call ui.filter_bar() %}{{ ui.card_title('Watchers by user', ino.users | length) }}{% endcall %}
+    <div class="ui-table-wrap">
+      <table id="inotifyUsers" class="ui-table">
+        <thead><tr><th data-key="user" data-w="text">User</th><th data-key="processes" class="ui-num" data-w="num">Processes</th><th data-key="instances" class="ui-num" data-w="num" data-sorted="descending">Watchers</th><th data-key="pct" data-w="status" title="the user's watchers (inotify instances) against fs.inotify.max_user_instances; a descriptor inherited across fork counts once in the kernel and once per process here">Of the limit{% if ino.max_user_instances %} ({{ ino.max_user_instances }}){% endif %}</th><th data-key="top" data-w="flex" data-p="2">Most in</th></tr></thead>
+        <tbody>
+        {% for u in ino.users %}
+          <tr class="{% if u.role == 'bad' %}ui-row-bad{% elif u.role == 'warn' %}ui-row-warn{% endif %}">
+            <td{% if u.uid != u.user %} title="uid {{ u.uid }}"{% endif %}>{{ u.user }}</td><td class="ui-num">{{ u.processes }}</td><td class="ui-num" data-sort="{{ u.instances }}">{{ '{:,}'.format(u.instances) }}</td>
+            <td data-sort="{{ u.pct if u.pct is not none else '' }}">{% if u.pct is not none %}{{ ui.meter(u.pct, u.role, (u.pct ~ '%'), title=u.instances ~ ' of ' ~ ino.max_user_instances ~ ' watchers') }}{% else %}<span class="ui-muted">-</span>{% endif %}</td>
+            <td>{{ u.top }} (pid {{ u.top_pid }})</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="panel rounded-lg shadow-sm">
+    {% call ui.filter_bar(id='of-inotify-toolbar') %}
+      {{ ui.card_title('Watchers by process', ino.process_count) }}
+      {% call ui.field('search') %}<input type="search" id="inSearch" class="ui-input" placeholder="Search processes and users" aria-label="Search processes and users" autocomplete="off">{% endcall %}
+      {% call ui.end() %}<span class="ui-status" id="inCount" aria-live="polite"></span>{% endcall %}
+    {% endcall %}
+    <div class="ui-table-wrap">
+      <table id="inotifyProcesses" class="ui-table">
+        <thead><tr><th data-key="command" data-w="flex">Command</th><th data-key="pid" class="ui-num" data-w="num">PID</th><th data-key="user" data-w="text">User</th><th data-key="instances" class="ui-num" data-w="num" data-sorted="descending">Watchers</th><th data-key="user_pct" class="ui-num" data-w="num" data-p="2" title="this process's watchers (inotify instances) against fs.inotify.max_user_instances (the limit counts the user's processes together)">Of the user's limit{% if ino.max_user_instances %} ({{ ino.max_user_instances }}){% endif %}</th></tr></thead>
+        <tbody>
+        {% for p in ino.processes %}
+          <tr data-pid="{{ p.pid }}"><td>{% if has_files %}<button type="button" class="ui-link" data-of-pid="{{ p.pid }}" title="Show the open files of {{ p.command }} (pid {{ p.pid }})">{{ p.command }}</button>{% else %}{{ p.command }}{% endif %}</td><td class="ui-num">{{ p.pid }}</td><td{% if p.uid != p.user %} title="uid {{ p.uid }}"{% endif %}>{{ p.user }}</td><td class="ui-num" data-sort="{{ p.instances }}">{{ '{:,}'.format(p.instances) }}</td>{% if p.user_pct is not none %}<td class="ui-num" data-sort="{{ p.user_pct }}">{{ p.user_pct }}%</td>{% else %}<td class="ui-num" data-sort="">-</td>{% endif %}</tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if ino.processes_cut %}<div class="ui-muted">The {{ ino.processes | length }} processes with the most watchers are listed; {{ ino.processes_cut }} more hold fewer.</div>{% endif %}
+  </div>
+  {% elif ino.has_lsof %}
+  {{ ui.note('No process holds an inotify descriptor in the lsof listing.') }}
+  {% else %}
+  {{ ui.note('No lsof listing in this report: the watchers (inotify instances) per process and user cannot be counted.') }}
+  {% endif %}
+
+  {% if ino.log.total %}
+  <div class="panel rounded-lg shadow-sm">
+    {% call ui.filter_bar() %}{{ ui.card_title('Log messages of a limit that was hit', ino.log.total) }}{% endcall %}
+    <div class="ui-table-wrap">
+      <table id="inotifyLog" class="ui-table">
+        <thead><tr><th data-key="time" data-w="text" data-sorted="ascending">Time</th><th data-key="program" data-w="text">Program</th><th data-key="kind" data-w="status">Limit</th><th data-key="message" data-w="flex">Message</th><th data-key="source" data-w="text" data-p="3">Source</th></tr></thead>
+        <tbody>
+        {% for e in ino.log.events %}
+          <tr><td data-sort="{{ '%06d' | format(loop.index) }}">{{ e.time or '-' }}</td><td>{{ e.program or '-' }}</td><td>{{ ui.badge('warn', e.kind_text) }}</td><td class="ui-cmd" title="{{ e.message }}">{{ e.message }}</td><td class="ui-mono">{{ e.source }}:{{ e.line }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if ino.log.total > (ino.log.events | length) %}<div class="ui-muted">The first {{ ino.log.events | length }} of {{ ino.log.total }} messages are listed.</div>{% endif %}
+  </div>
+  {% elif ino.log.sources %}
+  {{ ui.note('No log message of an inotify limit in ' ~ (ino.log.sources | length) ~ ' log source' ~ ('s' if ino.log.sources | length != 1 else '') ~ ' (the journal captures and var/log/messages): looked for inotify_add_watch failing with "No space left on device" (ENOSPC), "System limit for number of file watchers reached", "inotify watch limit reached", and inotify_init failing with "Too many open files" (EMFILE).') }}
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% if has_files %}
 <div class="ui-grid-charts">
   <div class="panel rounded-lg shadow-sm" data-chart-card>
     {% call ui.card_title('Open files by type') %}<span class="ui-card-sub" title="A deleted file that is still open is counted as deleted, whatever its type">deleted apart</span>{% endcall %}
@@ -42,6 +205,7 @@
   {# the shared chip (ui.chip's markup; its attrs argument is escaped, so the view's attributes are written here) #}
   <button type="button" class="ui-chip ui-on" data-view="files" aria-pressed="true">Open files <span class="ui-chip-count">{{ data.counts.kept }}</span></button>
   <button type="button" class="ui-chip" data-view="processes" aria-pressed="false">Top processes <span class="ui-chip-count">{{ data.processes | length }}</span></button>
+  {% if show_watchers %}<button type="button" class="ui-chip" data-view="inotify" aria-pressed="false">File watchers (inotify) <span class="ui-chip-count">{{ ino.instances }}</span></button>{% endif %}
 </div>
 
 <div class="panel rounded-lg shadow-sm" id="of-files-panel">
@@ -75,6 +239,7 @@
   </div>
   {% call ui.pagebar('of-processes-status', 'of-processes-pager') %}<select id="ofProcPageSize" class="ui-select" aria-label="Rows per page"><option value="50">50</option><option value="100" selected>100</option><option value="250">250</option><option value="500">500</option><option value="-1">All</option></select>{% endcall %}
 </div>
+{% if show_watchers %}{{ watchers(ino, true) }}{% endif %}
 
 <script>
 (function () {
@@ -121,8 +286,10 @@
   // ---- the views ----
   var views = document.getElementById('of-views');
   var panels = { files: document.getElementById('of-files-panel'), processes: document.getElementById('of-processes-panel') };
+  if (document.getElementById('of-inotify-view')) panels.inotify = document.getElementById('of-inotify-view');
   function show(view) {
     Object.keys(panels).forEach(function (k) { panels[k].hidden = k !== view; });
+    if (view === 'inotify' && window.ofInotifyShown) window.ofInotifyShown();   // its charts draw when they have a size
     Array.prototype.forEach.call(views.querySelectorAll('[data-view]'), function (chip) { var on = chip.getAttribute('data-view') === view; chip.classList.toggle('ui-on', on); chip.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     if (window.diagTables && window.diagTables.fitAll) window.diagTables.fitAll();
   }
@@ -297,6 +464,56 @@
   procs.filtered = procs.rows.slice(); sortProcs(); renderProcs();
   drawCharts();
   window.openFilesOfPid = filterToPid;
+})();
+</script>
+{% elif show_watchers %}
+{{ watchers(ino, false) }}
+{% endif %}
+{% if show_watchers %}
+<script>
+(function () {
+  // File watchers (inotify): the tables are the template's, sorted by the shared sorter; the charts are drawn the
+  // first time the view shows (a hidden canvas has no size)
+  var ino = {{ data.inotify | tojson }};
+  var view = document.getElementById('of-inotify-view');
+  if (!view) return;
+  var fmt = window.diagChart ? window.diagChart.fmt : { num: String, pct: String };
+  ['inotifyLimits', 'inotifyUsers', 'inotifyProcesses', 'inotifyLog'].forEach(function (id) { var t = document.getElementById(id); if (t && window.diagTables && window.diagTables.sortable) window.diagTables.sortable(t); });
+  // a process's open files: the first view, filtered to its PID
+  view.addEventListener('click', function (e) { var b = e.target.closest ? e.target.closest('[data-of-pid]') : null; if (b && window.openFilesOfPid) window.openFilesOfPid(b.getAttribute('data-of-pid')); });
+  var search = document.getElementById('inSearch'), count = document.getElementById('inCount'), table = document.getElementById('inotifyProcesses');
+  function filter() {
+    var q = search.value.trim().toLowerCase(), shown = 0, rows = table.tBodies[0].rows;
+    Array.prototype.forEach.call(rows, function (r) { var ok = !q || r.textContent.toLowerCase().indexOf(q) >= 0; r.hidden = !ok; if (ok) shown += 1; });
+    count.textContent = 'Showing ' + shown + ' of ' + rows.length + ' processes';
+  }
+  if (search && table) { search.addEventListener('input', function () { if (window.diagBusy) window.diagBusy.filter(search, filter); else filter(); }); filter(); }
+  var drawn = false;
+  function draw() {
+    if (drawn || !window.diagChart || !document.getElementById('inUserChart')) return;
+    drawn = true;
+    var limit = ino.max_user_instances || 0, total = ino.instances || 1;
+    var users = (ino.users || []).slice(0, 12).map(function (u) { return { name: u.user, title: 'user ' + u.user + (u.uid !== u.user ? ' (uid ' + u.uid + ')' : ''), count: u.instances, role: u.role === 'bad' ? 'error' : (u.role === 'warn' ? 'warn' : undefined), pct: u.pct, processes: u.processes }; });
+    window.diagChart.categoryBars('inUserChart', users, {
+      label: 'watchers', format: function (v) { return fmt.num(v); }, capacity: function () { return limit || null; },
+      tooltip: function (r) { return [fmt.num(r.processes) + (r.processes === 1 ? ' process' : ' processes')].concat(r.pct !== null && r.pct !== undefined ? [fmt.pct(r.pct) + ' of max_user_instances'] : []); },
+    });
+    var top = (ino.top || []).map(function (t) { return { name: t.label, key: String(t.pid), title: t.name + ' (pid ' + t.pid + ', ' + t.user + ')', count: t.count, pid: t.pid }; });
+    window.diagChart.categoryBars('inTopChart', top, {
+      label: 'watchers', format: function (v) { return fmt.num(v); },
+      tooltip: function (r) { return [fmt.pct(100 * r.count / total) + ' of the watchers']; },
+      onRow: ino.has_lsof && window.openFilesOfPid ? function (r) { window.openFilesOfPid(r.pid); } : undefined,
+    });
+    var programs = ino.by_program || [];
+    var PROGRAM_ROLES = ['cat1', 'cat2', 'cat3', 'cat5', 'cat6', 'cat7', 'cat8'];   // not cat4: the warning's amber in both themes
+    window.diagChart.make('inProgramChart', {
+      type: 'doughnut',
+      data: { labels: programs.map(function (p) { return p.name; }), datasets: [{ data: programs.map(function (p) { return p.count; }), roles: programs.map(function (p, i) { return p.other ? 'other' : PROGRAM_ROLES[i % PROGRAM_ROLES.length]; }) }] },
+      options: { plugins: { tooltip: { callbacks: { label: function (it) { return ' ' + fmt.num(it.raw) + ' watchers (' + fmt.pct(100 * it.raw / total) + ')'; } } } } },
+    });
+  }
+  window.ofInotifyShown = draw;
+  if (!view.hidden) draw();
 })();
 </script>
 {% endif %}

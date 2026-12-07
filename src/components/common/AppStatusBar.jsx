@@ -6,6 +6,7 @@ import ConnectionIndicator from './ConnectionIndicator';
 import HomeServerVersionNotice, { useHomeServerVersionNotice } from './HomeServerVersionNotice';
 import ZenBadge from './ZenBadge';
 import SelectionStatusItem from './SelectionStatusItem';
+import FilesWatchNoticeItem from './FilesWatchNotice';
 import { useZenMode } from './ReadingAidsSurface';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { setStatusBarItemsSlot, useStatusBarLibrary, useStatusBarPlace } from './statusBarSlot';
@@ -25,7 +26,10 @@ import { setStatusBarItemsSlot, useStatusBarLibrary, useStatusBarPlace } from '.
  *          moves the bar's edges with the content. Two panes (a split, a side
  *          preview) are one content column: the bar spans under both. It is
  *          in the page's flow - it never lies over anything.
- *   right  the app's indicators, the same on every page: the home-server
+ *   right  the app's indicators, the same on every page: the Files watch
+ *          warning (only while the folder cannot be watched because a limit
+ *          of the system is used up; a click opens a small panel with the
+ *          numbers and the fix - FilesWatchNotice.jsx), the home-server
  *          version item (only while the app and its home server differ; a
  *          click opens the notice above the bar - open by itself while
  *          synchronisation is paused), the debug line (FPS / CPU / memory,
@@ -148,6 +152,8 @@ export default function AppStatusBar() {
           <div ref={itemsRef} className="contents" data-testid="status-bar-page-items" />
         </div>
         <div className="sc-status-bar-indicators flex items-center gap-1 shrink-0" data-testid="status-bar-indicators">
+          {/* only while a limit of the system keeps the Files folder from being watched (FilesWatchNotice.jsx) */}
+          <FilesWatchNoticeItem />
           <VersionNoticeItem />
           <DebugStatusBar />
           <ZenBadge />

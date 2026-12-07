@@ -342,6 +342,9 @@ SLICES = {
 UIDS = {"root": 0, "apache": 48, "chrony": 994, "svcuser": 990, "user": 1000}
 
 
+INOTIFY_INSTANCES = {"systemd": 5, "NetworkManager": 2, "crond": 1, "tuned": 2, "example-cgi": 105}
+
+
 def lsof_text(rows, tid=True, taskcmd=True, size_header="SIZE/OFF", header=True):
     """An lsof listing the way lsof prints it: every column as wide as its widest value, PID / TID / USER / TYPE /
     DEVICE / SIZE/OFF / NODE right-aligned under their headers, the FD's mode after its number, the NAME last.
@@ -402,6 +405,10 @@ def open_file_rows(rnd, quiet=False):
                 add(pid, cmd, user, f"{fd}u", "unix", f"0xffff9a{pid:04x}{k:04x}0c00", "0t0", f"/run/{cmd}/socket-{k} type=STREAM"); fd += 1
             add(pid, cmd, user, f"{fd}u", "a_inode", "0,14", 0, "[eventpoll]", n=10538); fd += 1
             add(pid, cmd, user, f"{fd}u", "netlink", "", "0t0", "KOBJECT_UEVENT"); fd += 1
+        # File watchers: an inotify instance is one a_inode line named "inotify". The services' own few; planted
+        # unless quiet: example-cgi (pid 5123, apache) leaks them, 105 of fs.inotify.max_user_instances = 128
+        for k in range(INOTIFY_INSTANCES.get(cmd, 0) if cmd != "example-cgi" or not quiet else 3):
+            add(pid, cmd, user, f"{fd}r", "a_inode", "0,14", 0, "inotify", n=10538); fd += 1
         if cmd == "systemd-journald":
             for k in range(4):
                 add(pid, cmd, user, f"{fd}u", "REG", "253,3", 8388608 * (k + 1), f"/var/log/journal/0123456789abcdef0123456789abcdef/system@{k:04d}.journal"); fd += 1
@@ -444,6 +451,21 @@ def write_open_files(t, rnd):
         t.write(f"proc/{pid}/limits", "Limit                     Soft Limit           Hard Limit           Units     \n"
                 f"Max cpu time              unlimited            unlimited            seconds   \n"
                 f"Max open files            {soft:<20} {262144:<20} files     \n")
+
+
+def write_inotify(t):
+    """File watchers: the fs.inotify limits of `sysctl -a` (max_user_watches 8192 unless quiet),
+    where they are configured, and the kernel's watch objects in proc/slabinfo (7 702 of them: 94% of the limit)."""
+    watches = 524288 if QUIET else 8192
+    t.write("sos_commands/kernel/sysctl_-a", "fs.inode-state = 98312\t412\t0\t0\t0\t0\t0\n"
+            f"fs.inotify.max_queued_events = 16384\nfs.inotify.max_user_instances = 128\nfs.inotify.max_user_watches = {watches}\n"
+            "fs.lease-break-time = 45\nvm.swappiness = 60\n")
+    t.write("etc/sysctl.d/90-example.conf", f"# Example platform defaults\nfs.inotify.max_user_watches = {watches}\n")
+    marks = 412 if QUIET else 7702
+    t.write("proc/slabinfo", "slabinfo - version: 2.1\n"
+            "# name            <active_objs> <num_objs> <objsize> <objperslab> <pagesperslab> : tunables <limit> <batchcount> <sharedfactor> : slabdata <active_slabs> <num_slabs> <sharedavail>\n"
+            f"inotify_inode_mark  {marks:>6} {marks + 28:>6}     88   46    1 : tunables    0    0    0 : slabdata    {(marks + 28) // 46:>4}    {(marks + 28) // 46:>4}      0\n"
+            "dentry             182304 186480    192   21    1 : tunables    0    0    0 : slabdata   8880   8880      0\n")
 
 
 def write_processes(t, rnd):
@@ -1173,6 +1195,12 @@ def write_journal(t, rnd, n_lines, var_log_lines):
         f"{syslog_ts(datetime(2026, 10, 12, 11, 2, 17))} {HOST} kernel: example-cgi[5123]: segfault at 0 ip 00007f1c2a3b4c5d sp 00007ffd1e2f3a40 error 4 in libc.so.6[7f1c2a2a0000+175000]",
         f"{syslog_ts(datetime(2026, 10, 12, 11, 2, 17))} {HOST} kernel: Code: 48 89 c7 e8 3c 9f 00 00 48 8b 44 24 08 64 48 2b 04 25 28 00 00 00",
         f"{syslog_ts(datetime(2026, 10, 12, 11, 2, 18))} {HOST} systemd-coredump[31999]: Process 5123 (example-cgi) of user 48 dumped core."])
+    # File watchers: the watch limit hit twice (ENOSPC), the instance limit once (EMFILE); each at its own moment, so
+    # the journal stays in time order
+    for when, tag, msg in ((datetime(2026, 10, 12, 13, 5, 0), "example-cgi[5123]", "inotify_add_watch(/srv/example/spool/in) failed: No space left on device"),
+                           (datetime(2026, 10, 12, 13, 5, 2), "example-worker[4312]", "Error: ENOSPC: System limit for number of file watchers reached, watch '/srv/example/queue/shard-03'"),
+                           (datetime(2026, 10, 12, 13, 6, 40), "systemd[1]", "Failed to allocate directory watch: Too many open files")):
+        put(when, [f"{syslog_ts(when)} {HOST} {tag}: {msg}"])
     put(datetime(2026, 10, 12, 14, 28, 10), [f"{syslog_ts(datetime(2026, 10, 12, 14, 28, 10))} {HOST} sos[7812]: sos report --batch started by user (uid=1000)"])
 
     events.sort(key=lambda e: e[0])
@@ -1290,6 +1318,7 @@ def _build(base, rnd_seed, journal_lines, var_log_lines):
     write_services(t)
     write_processes(t, rnd)
     write_open_files(t, random.Random(rnd_seed + 7))   # its own generator: the other captures' values stay as they were
+    write_inotify(t)
     write_sched_debug(t, rnd)
     write_cstates(t, rnd)
     write_hardware(t)

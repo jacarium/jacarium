@@ -35,6 +35,12 @@ USER is a numeric id (`-l`); the report's etc/passwd gives the name.
 proc/<pid>/limits, when sos copied it, gives each process's `Max open
 files` for the near-the-limit finding.
 
+File watchers (inotify), the page's third view: an inotify descriptor is
+one line of the listing (TYPE a_inode, NAME inotify), so the read also
+counts each process's inotify instances; inotify.py adds the fs.inotify
+limits, the log messages of a limit that was hit and its Findings (and
+says what a sosreport lacks: the watches per process).
+
 Report content is untrusted text: it is split and compared, never
 interpreted; the search term reaches SQL as a bound parameter only.
 """
@@ -47,6 +53,7 @@ from collections import OrderedDict
 
 from parsers.findings import finding, human_bytes, human_count, level, no_data, sort_findings
 
+from . import inotify
 from ._common import read_text, report_root
 
 CAPTURES = (
@@ -363,7 +370,7 @@ def _store_for(directory):
 
 
 def _new_process(command, pid, uid, user):
-    p = {'command': command, 'pid': pid, 'uid': uid, 'user': user, 'total': 0, 'fds': 0, 'deleted': 0, 'deleted_bytes': 0, 'tasks': 0}
+    p = {'command': command, 'pid': pid, 'uid': uid, 'user': user, 'total': 0, 'fds': 0, 'deleted': 0, 'deleted_bytes': 0, 'tasks': 0, 'inotify': 0}
     for c in CLASSES:
         p[c] = 0
     return p
@@ -431,6 +438,8 @@ def _read(root, path, signature):
                 if fd_num is not None:
                     p['fds'] += 1
                     counts['fds'] += 1
+                    if name in inotify.LSOF_NAMES:
+                        p['inotify'] += 1                # one inotify instance (File watchers)
                 counts['rows'] += 1
                 by_user[p['user']] = by_user.get(p['user'], 0) + 1
                 if is_deleted:
@@ -497,6 +506,8 @@ def _summarise(root, path, has_header, procs, by_class, by_user, deleted, counts
         'processes_cut': max(0, len(ranked) - MAX_PROCESSES),
         'deleted_files': files[:DELETED_SHOWN],
         'handles': system_handles(root) if path else None,
+        # the processes with an inotify descriptor, every one of them (not only the listed MAX_PROCESSES)
+        'inotify_holders': [{'command': p['command'], 'pid': p['pid'], 'user': p['user'], 'uid': p['uid'], 'instances': p['inotify']} for p in ranked if p['inotify']],
     }
 
 
@@ -578,6 +589,8 @@ def rows(directory, query=None):
 def parse(directory):
     store = _store_for(directory)
     result = dict(store.summary)
+    # File watchers: the limits and the log messages are read here (cached by their own files), not with the listing
+    result['inotify'] = inotify.summarise(report_root(directory), [dict(h) for h in result.pop('inotify_holders')], bool(result['source'] and result['counts']['rows']))
     result['page_sizes'] = list(PAGE_SIZES)
     result['first_page'] = _query(store, {}) if result['source'] else {'rows': [], 'total': 0, 'all': 0, 'page': 1, 'page_size': INLINE_ROWS, 'sort': 'size', 'dir': 'desc'}
     result['findings'] = findings_for(result)
@@ -587,6 +600,8 @@ def parse(directory):
 def ai_context(data):
     """What of the tab is AI context: the sums and the findings, the top of each list, never the page of rows."""
     out = {k: v for k, v in data.items() if k not in ('first_page', 'processes', 'deleted_files', 'page_sizes')}
+    if data.get('inotify'):
+        out['inotify'] = inotify.ai_context(data['inotify'])
     out['processes'] = (data.get('processes') or [])[:50]
     out['deleted_files'] = (data.get('deleted_files') or [])[:50]
     return out
@@ -599,14 +614,16 @@ def _plural(n, word, plural=None):
 def findings_for(data):
     """The Findings strip: no capture (info); the deleted files still open with the disk space they hold (the
     "disk full but no file to blame" case; linked to Disk Usage), the processes near their descriptor limit when
-    the report has proc/<pid>/limits, the top processes, the totals, what was left out."""
+    the report has proc/<pid>/limits, the top processes, the totals, what was left out; then the File watchers
+    lines (inotify.findings: also for a report without a listing, from its limits and its logs)."""
+    watchers = inotify.findings(data.get('inotify'))
     looked = list(CAPTURES) + [CAPTURE_GLOB, ROOT_LINK]
     if not data.get('source'):
-        return [no_data('No lsof listing in this report', looked, 'sos ran without the process plugin, or lsof was not installed on the host')]
+        return sort_findings([no_data('No lsof listing in this report', looked, 'sos ran without the process plugin, or lsof was not installed on the host')] + watchers)
     c = data['counts']
     if not c['rows']:
         reason = 'the capture is empty (lsof timed out or printed nothing)' if not c['lines'] else f"none of its {human_count(c['lines'])} lines is an lsof row"
-        return [no_data('No open file in the lsof listing', [data['source']], reason)]
+        return sort_findings([no_data('No open file in the lsof listing', [data['source']], reason)] + watchers)
     out = []
     held, files = c['deleted_bytes'], data.get('deleted_files') or []
     on_disk = [d for d in files if not d['virtual']]
@@ -646,4 +663,4 @@ def findings_for(data):
         out.append(finding('info', 'Left out of the listing', '; '.join(left)))
     if c['limits'] and not near:
         out.append(finding('good', f"No process near its open-files limit among the {human_count(c['limits'])} with a captured limit"))
-    return sort_findings(out)
+    return sort_findings(out + watchers)

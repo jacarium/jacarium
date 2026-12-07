@@ -363,13 +363,13 @@ def main():
     check("/get_tabs offers Open Files under System", "open_files" in subs, subs)
     res = client.post("/load_tab", json=payload)
     html = (res.get_json() or {}).get("html", "")
-    check("/load_tab renders the tab: the strip, three chart canvases, the two view chips, both tables, the first page inline",
+    check("/load_tab renders the tab: the strip, three chart canvases, the three view chips (File watchers the third), both tables, the first page inline",
           res.status_code == 200 and 'class="ui-findings"' in html and all(f'id="{i}"' in html for i in ("ofTypeChart", "ofTopChart", "ofUserChart", "openFilesTable", "openFilesProcesses", "ofSearch", "ofPid", "ofType", "ofDeleted", "of-files-pager"))
-          and html.count('data-view="') == 2 and '"first_page"' in html and "near the open-files limit" in html and "still open, holding 6.7 GiB on disk" in html, res.status_code)
+          and html.count('data-view="') == 3 and 'data-view="inotify"' in html and '"first_page"' in html and "near the open-files limit" in html and "still open, holding 6.7 GiB on disk" in html, res.status_code)
     check("... also asked for by its own id, like a deep link does", client.post("/load_tab", json=dict(payload, tab="open_files", sub_tab=None)).status_code == 200)
     mock_data = of.parse(mock)
-    check("the mock's planted findings: example-worker (pid 4311) at 96% of its limit (bad), two deleted logs holding 6.7 GiB (warn)",
-          [(f["severity"], f["title"]) for f in mock_data["findings"]][:2] == [("bad", "1 process near the open-files limit"), ("warn", "2 deleted files still open, holding 6.7 GiB on disk")] and mock_data["top"][0]["pid"] == 4311, [(f["severity"], f["title"]) for f in mock_data["findings"]])
+    check("the mock's planted findings: example-worker (pid 4311) at 96% of its limit (bad, the first line), two deleted logs holding 6.7 GiB (the first warning; the File watchers lines sort among them)",
+          [(f["severity"], f["title"]) for f in mock_data["findings"]][0] == ("bad", "1 process near the open-files limit") and [(f["severity"], f["title"]) for f in mock_data["findings"] if f["severity"] == "warn"][0] == ("warn", "2 deleted files still open, holding 6.7 GiB on disk") and mock_data["top"][0]["pid"] == 4311, [(f["severity"], f["title"]) for f in mock_data["findings"]])
     check("the page ships one page of rows, not the listing", html.count('"size_off"') == 100 and mock_data["counts"]["kept"] > 1000, html.count('"size_off"'))
     check("the template: no innerHTML, no marked-safe output, no Font Awesome, no inline colour", not re.search(r"innerHTML|insertAdjacentHTML|document\.write|\|\s*safe|class=\"fas|#[0-9a-fA-F]{6}\b|rgb\(", open(os.path.join(BACKEND, "templates", "tabs", "sosreport_open_files.html"), encoding="utf-8").read()))
     res = client.post("/sosreport_open_files", json={"directory": mock, "pid": 4311, "sort": "size", "dir": "desc", "page_size": 50})

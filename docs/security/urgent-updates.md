@@ -2238,3 +2238,23 @@ ignore for 6.44.0 - 6.44.2 stays as it is. Node, Electron and the base image are
   answered 404 again on 2026-12-05 while the registry record names an attestation (4.6.1's answers 200), and
   with 4.6.2 installed `npm audit signatures` fails. Nothing ignores it in dependabot.yml; the pull request
   stays open until the attestation can be fetched.
+
+## 2026-12-07 - lucide-react 1.83.0 (half of #66); Node.js 26.14.0 is hours short of the seven days and waits; chart.js still waits
+
+- **lucide-react 1.82.0 -> 1.83.0** (#66). An ordinary update, no advisory. Published 2026-11-28 06:13 UTC,
+  nine days old. SLSA provenance for `https://github.com/lucide-icons/lucide` at refs/heads/main (commit
+  `4bf621064bed45d114ba31435b85760513830d1c`, `.github/workflows/ci.yml`, a GitHub-hosted runner), the subject
+  digest equal to the lock's integrity; `npm audit signatures` passes (167 packages with verified
+  attestations). All 254 names the app imports are exported; the 253 icons render markup byte-identical to
+  1.82.0's (the 254th is `createLucideIcon`), and `lucide-react/icons/play` and `/square`, which
+  src/utils/runBlockButton.js reads, are unchanged. 1.84.0 (2026-11-29) is past the seven days too; it was not
+  what the pull request proposed.
+- **chart.js 4.6.2** (the other half of #66): still held at 4.6.1, for the reason given on 2026-12-05.
+- **Node.js 26.14.0**: not taken yet. The release was published on 2026-11-30 at 23:07 UTC (the GitHub
+  release; nodejs.org's SHASUMS256.txt is of 23:00 UTC), so its seven days end on 2026-12-07 at 23:07 UTC, and
+  the official image `docker.io/library/node:26.14.0-bookworm-slim` was pushed on 2026-12-01 at 02:42 UTC, so
+  its seven days end on 2026-12-08 at 02:42 UTC. Checked on 2026-12-07 at 00:34 UTC: six days and one hour,
+  and five days and twenty-two hours. It is not a security release, so nothing puts it in the security lane.
+  `.nvmrc` and deploy/Containerfile stay at 26.13.1. For the bump: the manifest-list digest on that day is
+  `sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c` (amd64 `sha256:6e51a111…`, arm64
+  `sha256:c082ec65…`); it is to be read again then, since the tag of 26.13.1 was pushed again on 2026-11-24.

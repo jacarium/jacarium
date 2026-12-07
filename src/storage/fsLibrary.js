@@ -402,6 +402,10 @@ export async function renameFsFolder(folder, newName, documents = []) { return c
 export async function moveFsFolder(folder, into, documents = []) { return carryVersions(movedIds((await call('move', folder, into || '')).moved, documents)); }
 /** The folder and what is in it to the OS trash. */
 export async function deleteFsFolder(folder) { await call('trash', folder); }
+/** Can the system's Trash be opened from here? (The desktop app: its Delete goes there. A server has a trash of its own, below.) */
+export const hasSystemTrash = () => { const api = bridge(); return !!api && typeof api.openTrash === 'function'; };
+/** The system's Trash (the Recycle Bin) in the file manager. Nothing is passed: the main process knows where it is. */
+export async function openSystemTrash() { await call('openTrash'); }
 
 // --- the trash of the folder (a self-hosted server: Delete moves into the folder's own .trash; the desktop app uses
 // the system trash, and its bridge has none of these) ---------------------------------------------------------

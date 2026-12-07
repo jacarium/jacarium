@@ -82,6 +82,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { watchTree, watchingState } = require('./fs-tree-watch.cjs');
 
 const MARKDOWN_EXTENSIONS = ['.md', '.markdown'];
 // The images the viewer shows (what Chromium renders), with the type their bytes are handed over as. The type
@@ -879,13 +880,20 @@ function createFsLibrary({ root, trash, limits: limitOverrides = {}, log = () =>
    * the relative paths touched (hidden names and the atomic write's temp files left out; a rename arrives as
    * both names). The listener decides what a change means (the renderer re-reads the tree and compares the
    * open files' versions, so the app's own saves are recognised by their content, not by timing).
-   * Returns stop(). fs.watch with `recursive` (macOS, Windows, and Linux since Node 20): no dependency.
+   * Returns stop() (stop.tree: the per-folder watcher, when that is the strategy). No dependency.
+   *
+   * strategy 'recursive' (macOS, Windows): fs.watch with `recursive`, one handle for the whole tree.
+   * strategy 'tree' (Linux): one watch per shown folder, see electron/fs-tree-watch.cjs. Node's recursive
+   * watch there takes an inotify watch for every file and folder, the excluded ones included, and goes quiet
+   * about whatever is left when the system's limit is reached - or, with the limit already used up by another
+   * program, throws ENOSPC at the start and is not there at all. `poll`, `pollMs`, `maxFolders` and `procRoot`
+   * are that watcher's options, `retryMs` how often it tries the watches again after a limit, and
+   * `onMode(watching)` is told how the folder is followed ({ mode: 'events' | 'polling', reason, ... }: see there).
    */
-  function watch(onChange, { debounceMs = limits.watchDebounceMs, watchImpl = fs.watch } = {}) {
+  function watch(onChange, { debounceMs = limits.watchDebounceMs, watchImpl = fs.watch, strategy = process.platform === 'linux' ? 'tree' : 'recursive', poll, pollMs, maxFolders, procRoot, retryMs, onMode = null } = {}) {
     let timer = null;
     let pending = new Set();
     let stopped = false;
-    let watcher = null;
     const flush = () => {
       timer = null;
       if (stopped || pending.size === 0) return;
@@ -893,31 +901,44 @@ function createFsLibrary({ root, trash, limits: limitOverrides = {}, log = () =>
       pending = new Set();
       try { onChange({ paths }); } catch (error) { log(`[FsLibrary] watch listener failed: ${error.message}`); }
     };
+    // ('': something changed, the listener re-reads everything)
+    const note = (rel) => {
+      if (stopped) return;
+      // (an excluded folder's churn - .git above all - and this module's temp files are nobody's news; every
+      // other file is in the tree, so its coming and going is)
+      if (rel && rel.split('/').some((segment) => isExcludedName(segment))) return;
+      pending.add(rel);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(flush, debounceMs);
+    };
+    let close = () => {};
+    let tree = null;
     try {
-      watcher = watchImpl(root, { recursive: true, persistent: false }, (eventType, filename) => {
-        if (stopped) return;
-        // no name (some platforms): something changed, the listener re-reads everything
-        const rel = filename ? String(filename).split(path.sep).join('/') : '';
-        if (rel) {
-          const segments = rel.split('/');
-          // (an excluded folder's churn - .git above all - and this module's temp files are nobody's news; every
-          // other file is in the tree, so its coming and going is)
-          if (segments.some((segment) => isExcludedName(segment))) return;
-        }
-        pending.add(rel);
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(flush, debounceMs);
-      });
-      watcher.on('error', (error) => log(`[FsLibrary] watcher error: ${error.message}`));
+      if (strategy === 'tree') {
+        tree = watchTree({
+          root, isExcluded: isExcludedName, onPath: note, log, watchDir: watchImpl, poll,
+          ...(pollMs ? { pollMs } : {}), ...(maxFolders ? { maxFolders } : {}), ...(procRoot ? { procRoot } : {}), ...(retryMs ? { retryMs } : {}),
+          onMode,
+        });
+        close = tree.stop;
+      } else {
+        // no name (some platforms): something changed
+        const watcher = watchImpl(root, { recursive: true, persistent: false }, (eventType, filename) => note(filename ? String(filename).split(path.sep).join('/') : ''));
+        watcher.on('error', (error) => log(`[FsLibrary] watcher error: ${error.message}`));
+        close = () => watcher.close();
+        if (typeof onMode === 'function') { try { onMode(watchingState('events')); } catch { /* the listener's own */ } }
+      }
     } catch (error) {
       log(`[FsLibrary] the folder cannot be watched: ${error.message}`);
       return () => {};
     }
-    return () => {
+    const stop = () => {
       stopped = true;
       if (timer) clearTimeout(timer);
-      try { watcher.close(); } catch { /* closed */ }
+      try { close(); } catch { /* closed */ }
     };
+    stop.tree = tree;
+    return stop;
   }
 
   return { root, limits, list, folders, count, walk, read, readImage, readMedia, mediaKind, version, write, createFile, createFolder, rename, move, duplicate, remove, readAll, watch, resolveInside };

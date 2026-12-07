@@ -111,8 +111,15 @@ def verify_sosreport(client, directory):
     of = d["open_files"] or {}
     check(f"Open Files: {of.get('counts', {}).get('rows')} open files of {of.get('counts', {}).get('processes')} processes from lsof, the tasks' lines left out",
           of.get("counts", {}).get("rows", 0) >= 1300 and of.get("counts", {}).get("processes") == 22 and of.get("counts", {}).get("task_lines") == 120, str(of.get("counts")))
+    watchers = of.get("inotify") or {}
+    check(f"Open Files > File watchers: {watchers.get('instances')} inotify instances of {watchers.get('process_count')} processes from lsof, the limits of sysctl -a",
+          watchers.get("instances") == 115 and watchers.get("process_count") == 5 and watchers.get("max_user_instances") == 128 and watchers.get("max_user_watches") == 8192, str({k: watchers.get(k) for k in ("instances", "process_count", "max_user_instances", "max_user_watches")}))
+    check("Open Files > File watchers: apache at 105 of 128 instances (example-cgi pid 5123), three log messages of a limit that was hit, about 7 702 watches in the kernel (planted)",
+          [f["title"].replace("\u202f", " ") for f in of.get("findings", []) if f["severity"] == "warn"][1:] == ["1 user near the inotify watcher limit", "About 7 702 inotify watches in the kernel, 94% of one user's limit"]
+          and [f["title"] for f in of.get("findings", []) if f["severity"] == "bad"][1:] == ["1 log message: the inotify watcher limit was reached", "2 log messages: the inotify watch limit was reached"],
+          str([(f["severity"], f["title"]) for f in of.get("findings", [])]))
     check("Open Files: example-worker pid 4311 at 983 of 1024 descriptors, two deleted logs holding 6.7 GiB (planted)",
-          [(f["severity"], f["title"]) for f in of.get("findings", [])][:2] == [("bad", "1 process near the open-files limit"), ("warn", "2 deleted files still open, holding 6.7 GiB on disk")],
+          [(f["severity"], f["title"]) for f in of.get("findings", [])][:1] == [("bad", "1 process near the open-files limit")] and [f["title"] for f in of.get("findings", []) if f["severity"] == "warn"][:1] == ["2 deleted files still open, holding 6.7 GiB on disk"],
           str([(f["severity"], f["title"]) for f in of.get("findings", [])]))
     zprocs = (d["processes"] or {}).get("ps_auxZww", {}).get("processes", [])
     check("Processes: ps auxZww carries SELinux labels (httpd_t)", any("httpd_t" in p.get("LABEL", "") for p in zprocs))

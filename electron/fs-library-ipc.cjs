@@ -14,19 +14,23 @@
 //   - 'fs-library:changed' ({ paths }) tells every window that another app
 //     changed files; 'fs-library:state-changed' that the folder or its
 //     visibility changed.
+//   - 'fs-library:open-trash' opens the system's Trash (where Delete puts
+//     things) in the file manager: it takes nothing from the renderer - see
+//     electron/system-trash.cjs.
 //
 // Electron is passed in (ipcMain, dialog, shell, the windows), so
 // tests/fs-library-ipc.test.mjs runs these handlers with stand-ins.
 
 const path = require('path');
 const fsp = require('fs/promises');
+const { openSystemTrash } = require('./system-trash.cjs');
 const { createFsLibrary, checkRoot, previewFolder, displayPath, validName, FsLibraryError, LIMITS, MARKDOWN_EXTENSIONS } = require('./fs-library.cjs');
 
 /** The channels the preload may invoke - tests compare this list with electron/preload.cjs. */
 const CHANNELS = [
   'fs-library:state', 'fs-library:choose-folder', 'fs-library:open', 'fs-library:close', 'fs-library:set-watch',
   'fs-library:reveal', 'fs-library:list', 'fs-library:folders', 'fs-library:count', 'fs-library:read', 'fs-library:read-image', 'fs-library:read-media', 'fs-library:media-kind', 'fs-library:version', 'fs-library:write',
-  'fs-library:create-file', 'fs-library:create-folder', 'fs-library:rename', 'fs-library:move', 'fs-library:duplicate', 'fs-library:trash',
+  'fs-library:create-file', 'fs-library:create-folder', 'fs-library:rename', 'fs-library:move', 'fs-library:duplicate', 'fs-library:trash', 'fs-library:open-trash',
   'fs-library:read-all',
 ];
 const EVENTS = ['fs-library:changed', 'fs-library:state-changed'];
@@ -34,9 +38,11 @@ const NEW_FOLDER_NAME = 'Jacarium';
 
 /**
  * @param {object} electron  { ipcMain, dialog, shell, windows: () => BrowserWindow[], windowOf: (event) => BrowserWindow|null }
- * @param {object} options   { readSettings: () => object, saveSettings: (partial) => void, forbidden: () => string[], home?: string, log?: Function }
+ * @param {object} options   { readSettings: () => object, saveSettings: (partial) => void, forbidden: () => string[], home?: string, log?: Function,
+ *                             openTrash?: () => Promise<{ ok: boolean }> - opens the system's Trash (tests pass a stand-in) }
  */
-function installFsLibraryIpc({ ipcMain, dialog, shell, windows, windowOf = () => null }, { readSettings, saveSettings, forbidden = () => [], home, log = () => {} }) {
+function installFsLibraryIpc({ ipcMain, dialog, shell, windows, windowOf = () => null }, { readSettings, saveSettings, forbidden = () => [], home, log = () => {}, openTrash = () => openSystemTrash({ shell, log, ...(home ? { home } : {}) }), watchOptions = null }) {
+  // (`watchOptions`: tests - a stand-in watcher, a short retry)
   let saved = (() => {
     const s = readSettings() || {};
     const v = s.fsLibrary && typeof s.fsLibrary === 'object' ? s.fsLibrary : {};
@@ -46,6 +52,11 @@ function installFsLibraryIpc({ ipcMain, dialog, shell, windows, windowOf = () =>
   let missing = false;     // a root is remembered but is not there (an unplugged disk, a deleted folder)
   let pending = null;      // the folder picker's answer, until 'open' takes it: { real, empty }
   let stopWatching = null;
+  // How the folder is followed, for the window (the status bar's notice when a limit keeps it from being
+  // watched): { mode: 'off' | 'events' | 'polling', reason, setting, max, inUse, holder } - electron/fs-tree-watch.cjs.
+  const NOT_WATCHING = Object.freeze({ mode: 'off', reason: null, setting: null, max: null, inUse: null, holder: null });
+  let watching = NOT_WATCHING;
+  let watchRound = 0;
 
   const persist = () => saveSettings({ fsLibrary: { root: saved.root, visible: saved.visible, watch: saved.watch } });
   const broadcast = (channel, payload) => {
@@ -57,7 +68,19 @@ function installFsLibraryIpc({ ipcMain, dialog, shell, windows, windowOf = () =>
 
   function startWatching() {
     if (stopWatching) { stopWatching(); stopWatching = null; }
-    if (library && saved.visible && saved.watch) stopWatching = library.watch((change) => broadcast('fs-library:changed', change));
+    const round = ++watchRound;
+    watching = NOT_WATCHING;
+    if (library && saved.visible && saved.watch) {
+      stopWatching = library.watch((change) => broadcast('fs-library:changed', change), {
+        ...(watchOptions || {}),
+        // (told again whenever it changes - a limit reached, its numbers read, the watches back: the windows follow)
+        onMode: (next) => {
+          if (round !== watchRound || !next || JSON.stringify(next) === JSON.stringify(watching)) return;
+          watching = { ...NOT_WATCHING, ...next };
+          broadcast('fs-library:state-changed', state());
+        },
+      });
+    }
   }
 
   /** (Re)build the library over the saved root; `missing` says the root is remembered but not usable now. */
@@ -81,6 +104,7 @@ function installFsLibraryIpc({ ipcMain, dialog, shell, windows, windowOf = () =>
     name: saved.root ? path.basename(saved.root) : null,
     visible: saved.visible && !!saved.root,
     watch: saved.watch,
+    watching,
     missing: !!saved.root && missing,
     extensions: MARKDOWN_EXTENSIONS,
     maxFileBytes: LIMITS.maxFileBytes,
@@ -230,6 +254,13 @@ function installFsLibraryIpc({ ipcMain, dialog, shell, windows, windowOf = () =>
   handle('fs-library:move', async (_event, rel, folder) => ({ moved: await lib().move(rel, folder) }));
   handle('fs-library:duplicate', async (_event, rel) => ({ copy: await lib().duplicate(rel) }));
   handle('fs-library:trash', async (_event, rel) => lib().remove(rel));
+  // The system's Trash in the file manager. No argument is read: what is opened is decided in this process.
+  handle('fs-library:open-trash', async () => {
+    let answer = null;
+    try { answer = await openTrash(); } catch (error) { log(`[FsLibrary] opening the Trash failed: ${error && error.message}`); }
+    if (!answer || answer.ok !== true) throw new FsLibraryError('open-trash-failed', 'The Trash could not be opened.');
+    return {};
+  });
   handle('fs-library:read-all', async () => lib().readAll());
 
   return {

@@ -17,7 +17,7 @@ import CategorySubmenu from '../../../common/menus/CategorySubmenu';
 import { MENU_ICONS } from '../../../common/menus/menuIcons';
 import ConfirmationModal from '../../../common/ConfirmationModal';
 import { Button, EmptyState, Note } from '../../../ui';
-import { fsIdOf, fsPathOf, folderOf, hasFsTrash, nameOf } from '../../../../storage/fsLibrary';
+import { fsIdOf, fsPathOf, folderOf, hasFsTrash, hasSystemTrash, nameOf } from '../../../../storage/fsLibrary';
 import { refreshFilesTrashTotals, trashMenuLabel, useFilesTrashTotals } from '../../../../utils/filesTrash';
 import FilesTrashDialog from './FilesTrashDialog';
 import { RunFileMenuItem } from '../../run/RunControls';
@@ -668,6 +668,8 @@ export default function FilesSidebar({
         <HamburgerMenuItem icon={MENU_ICONS.closeFolder} label="Close folder" onClick={() => { storage.toggleFiles(); closeMenu(); }} />
         {/* (a server: what Delete moved away - the row says how much that is: "Trash · 12 items, 340 MB") */}
         {ownTrash && <ContextMenuItem action="delete" label={trashMenuLabel(trashTotals)} disabled={fs.missing} onClick={() => { closeMenu(); setTrashOpen(true); }} testId="files-open-trash" />}
+        {/* (the desktop app: the same row, without a count - it opens the system's Trash, where Delete put things) */}
+        {!ownTrash && !fs.remote && hasSystemTrash() && <ContextMenuItem action="delete" label="Trash" onClick={() => { closeMenu(); storage.openTrash?.(); }} testId="files-open-system-trash" />}
         <HamburgerMenuDivider />
         <div className="px-4 py-2 max-w-64 text-xs text-os-text-muted" data-testid="files-menu-folder-line">
           <PathText path={fs.root} prefix="Folder: " max={20} testId="files-menu-folder" />

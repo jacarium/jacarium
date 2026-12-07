@@ -51,7 +51,7 @@ import {
 } from '../storage/library';
 import {
   isFsId, fsIdOf, fsPathOf, nameOf, folderOf, isFsLibraryAvailable, isFsLibraryRemote, isFsStateLoaded, refreshFsState, listFsLibrary, closeFsLibrary, openFsLibrary,
-  revealInFileManager, onFsChanged, diskVersionOf, fsDocumentOf, listFsFolders, countFsPaths, fsUsage, knownVersionOf, wasOwnChange, isMarkdownPath,
+  revealInFileManager, openSystemTrash, onFsChanged, diskVersionOf, fsDocumentOf, listFsFolders, countFsPaths, fsUsage, knownVersionOf, wasOwnChange, isMarkdownPath,
   createFsFolder, renameFsFolder, moveFsFolder, deleteFsFolder, deleteFsDocument, duplicateFsFile, FsConflictError, fsKindOf,
 } from '../storage/fsLibrary';
 import { useFsLibrary } from '../hooks/useFsLibrary';
@@ -2978,6 +2978,12 @@ export default function DocumentsPage({
         else await window.electronAPI?.openDataFolder?.();
       } catch (error) {
         addNotification({ type: 'error', title: 'Reveal Failed', message: error.message || 'The location could not be opened.' });
+      }
+    },
+    // (the desktop app: where Delete put things - the system's Trash, in the file manager)
+    openTrash: async () => {
+      try { await openSystemTrash(); } catch (error) {
+        addNotification({ type: 'error', title: 'Trash Not Opened', message: error.message || 'The Trash could not be opened.' });
       }
     },
   };

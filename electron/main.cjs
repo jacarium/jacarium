@@ -650,6 +650,9 @@ const fsLibraryIpc = require('./fs-library-ipc.cjs').installFsLibraryIpc(
     readSettings: () => readUiSettings(uiSettingsPath()),
     saveSettings: (partial) => saveUiSettings(partial),
     forbidden: () => [app.getPath('userData')],
+    // (console.log: a development run's terminal - a packaged build prints nothing, as for every other line.
+    // What the user must know - the folder cannot be watched - is said in the window: the status bar's item,
+    // from the library's state.watching, src/components/common/FilesWatchNotice.jsx)
     log: (line) => console.log(line),
   },
 );

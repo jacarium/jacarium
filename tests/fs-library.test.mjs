@@ -374,12 +374,224 @@ try {
   let emit = null;
   const fakeWatch = (_root, _options, listener) => { emit = listener; return { on() {}, close() {} }; };
   const bursts = [];
-  const stopFake = library.watch((change) => bursts.push(change.paths), { debounceMs: 40, watchImpl: fakeWatch });
+  const stopFake = library.watch((change) => bursts.push(change.paths), { debounceMs: 40, watchImpl: fakeWatch, strategy: 'recursive' });
   emit('change', 'a.md'); emit('change', 'a.md'); emit('rename', path.join('Sub', 'b.md')); emit('change', '.hidden.md'); emit('change', 'x.png');
   emit('change', path.join('.git', 'index')); emit('change', path.join('node_modules', 'pkg', 'index.js')); emit('change', '.a.md.0a1b2c.jacarium-tmp'); emit('change', '.DS_Store');
   await sleep(150);
   check('watch: a burst is one debounced batch of distinct paths', bursts.length === 1 && JSON.stringify(bursts[0].sort()) === JSON.stringify(['.hidden.md', 'Sub/b.md', 'a.md', 'x.png']), JSON.stringify(bursts));
   stopFake();
+
+  // --- watching on Linux: one watch per shown folder (electron/fs-tree-watch.cjs) ---
+  // (Node's recursive watch on Linux takes an inotify watch per file and folder, .git and node_modules
+  // included, and goes quiet when the system's limit is reached. The strategy is run here on any OS: the
+  // folders are real - a temp directory - and the per-folder watch is a stand-in the test fires by hand.)
+  {
+    const TREE = path.join(WORK, 'tree');
+    for (const dir of ['Sub/Deep', '.git/objects', 'node_modules/pkg', '.config']) await fsp.mkdir(path.join(TREE, ...dir.split('/')), { recursive: true });
+    for (const file of ['a.md', 'Sub/b.md', 'Sub/Deep/c.md', '.git/objects/x', 'node_modules/pkg/index.js', '.config/s.txt']) await fsp.writeFile(path.join(TREE, ...file.split('/')), 'x\n');
+    const logs = [];
+    const treeLibrary = createFsLibrary({ root: TREE, trash, log: (line) => logs.push(line) });
+    const live = new Map();     // absolute folder -> its listener
+    const asked = [];           // the options every watch was asked with
+    let room = Infinity;        // how many watches the "system" still gives
+    const dirWatch = (absolute, options, listener) => {
+      asked.push(options);
+      if (live.size >= room) throw Object.assign(new Error('ENOSPC: System limit for number of file watchers reached'), { code: 'ENOSPC' });
+      live.set(absolute, listener);
+      return { on() {}, close() { if (live.get(absolute) === listener) live.delete(absolute); } };
+    };
+    const at = (rel) => live.get(rel ? path.join(TREE, ...rel.split('/')) : TREE);
+    const liveFolders = () => Array.from(live.keys(), (absolute) => path.relative(TREE, absolute).split(path.sep).join('/')).sort();
+    const got = [];
+    const settle = async (wanted) => { for (let waited = 0; waited < 3000 && !wanted.every((p) => got.flat().includes(p)); waited += 20) await sleep(20); await sleep(120); };
+
+    const stopTree = treeLibrary.watch((change) => got.push(change.paths), { debounceMs: 30, strategy: 'tree', watchImpl: dirWatch, poll: false });
+    await stopTree.tree.ready();
+    check('tree watch: one watch per shown folder - none in .git or node_modules, none per file, none recursive',
+      JSON.stringify(liveFolders()) === JSON.stringify(['', '.config', 'Sub', 'Sub/Deep']) && asked.every((o) => !o.recursive && o.persistent === false), JSON.stringify(liveFolders()));
+
+    at('')('change', 'a.md'); at('Sub')('change', 'b.md'); at('Sub/Deep')('change', 'c.md'); at('')('change', '.git'); at('')('rename', 'node_modules'); at('Sub')('change', '.b.md.0a1b2c.jacarium-tmp');
+    await settle(['Sub/Deep/c.md']);
+    check('tree watch: a folder\'s event is reported with its path from the root; excluded names are not', JSON.stringify(got.flat().sort()) === JSON.stringify(['Sub/Deep/c.md', 'Sub/b.md', 'a.md']), JSON.stringify(got));
+
+    // a folder that appears - already filled, as `mkdir -p x/y && echo > x/y/f` leaves it - is watched and what is in it reported
+    got.length = 0;
+    await fsp.mkdir(path.join(TREE, 'New', 'Inner', '.git'), { recursive: true });
+    await fsp.writeFile(path.join(TREE, 'New', 'Inner', 'n.md'), 'n\n');
+    at('')('rename', 'New');
+    await settle(['New/Inner/n.md']);
+    check('tree watch: a new folder gets its watches, and what it already holds is reported', ['New', 'New/Inner', 'New/Inner/n.md'].every((p) => got.flat().includes(p)) && liveFolders().includes('New') && liveFolders().includes('New/Inner') && !liveFolders().some((p) => p.includes('.git')), JSON.stringify([got, liveFolders()]));
+    got.length = 0;
+    at('New/Inner')('change', 'n.md');
+    await settle(['New/Inner/n.md']);
+    check('tree watch: a later change in the new folder is reported', got.flat().includes('New/Inner/n.md'), JSON.stringify(got));
+
+    // a renamed folder: the watches under the old name are closed (they would report the old path), the new name is watched
+    got.length = 0;
+    const oldSub = at('Sub');
+    await fsp.rename(path.join(TREE, 'Sub'), path.join(TREE, 'Moved'));
+    at('')('rename', 'Sub'); at('')('rename', 'Moved');
+    await settle(['Sub', 'Moved/Deep/c.md']);
+    check('tree watch: a renamed folder is followed (old watches closed, new ones set, both names reported)',
+      ['Sub', 'Moved', 'Moved/b.md', 'Moved/Deep/c.md'].every((p) => got.flat().includes(p)) && JSON.stringify(liveFolders()) === JSON.stringify(['', '.config', 'Moved', 'Moved/Deep', 'New', 'New/Inner']), JSON.stringify([got, liveFolders()]));
+    got.length = 0;
+    oldSub('change', 'b.md'); at('Moved')('change', 'b.md');
+    await settle(['Moved/b.md']);
+    check('tree watch: nothing is reported under the old name any more', JSON.stringify(got.flat()) === JSON.stringify(['Moved/b.md']), JSON.stringify(got));
+
+    // a folder that goes (this test's own temp folder: moved away, as the trash does)
+    got.length = 0;
+    await fsp.rename(path.join(TREE, 'New'), path.join(WORK, 'tree-gone'));
+    at('')('rename', 'New');
+    await settle(['New']);
+    check('tree watch: a removed folder loses its watches', got.flat().includes('New') && JSON.stringify(liveFolders()) === JSON.stringify(['', '.config', 'Moved', 'Moved/Deep']), JSON.stringify([got, liveFolders()]));
+
+    stopTree();
+    check('tree watch: stop() closes every watch', live.size === 0, JSON.stringify(liveFolders()));
+    check('tree watch: nothing was logged while every watch could be had', logs.length === 0, JSON.stringify(logs));
+
+    // the system's limit: said once, never thrown, and the folder is compared every few seconds instead
+    room = 2;
+    got.length = 0;
+    const stopFull = treeLibrary.watch((change) => got.push(change.paths), { debounceMs: 30, strategy: 'tree', watchImpl: dirWatch, pollMs: 60 });
+    await stopFull.tree.ready();
+    await sleep(250);   // (the first look is what later ones are compared with)
+    check('tree watch: at the limit the watches that could be had stay, the reason is logged once, comparing starts',
+      live.size === 2 && logs.filter((line) => line.includes('ENOSPC')).length === 1 && logs.length === 1 && stopFull.tree.polling() === true && got.length === 0, JSON.stringify([liveFolders(), logs, got]));
+    const unwatched = ['.config', 'Moved', 'Moved/Deep'].find((rel) => !liveFolders().includes(rel));
+    await fsp.writeFile(path.join(TREE, ...unwatched.split('/'), 'late.md'), 'late\n');
+    await fsp.rename(path.join(TREE, 'a.md'), path.join(TREE, 'a2.md'));
+    await settle([`${unwatched}/late.md`, 'a.md', 'a2.md']);
+    check('tree watch: a change in a folder that got no watch is found by comparing (new, renamed, gone)', [`${unwatched}/late.md`, 'a.md', 'a2.md'].every((p) => got.flat().includes(p)) && !got.flat().some((p) => /(^|\/)(\.git|node_modules)(\/|$)/.test(p)), JSON.stringify(got));
+    stopFull();
+    got.length = 0;
+    await fsp.writeFile(path.join(TREE, 'after-stop.md'), 'x\n');
+    await sleep(300);
+    check('tree watch: nothing is compared or reported after stop()', got.length === 0 && live.size === 0, JSON.stringify(got));
+
+    // No watch at all: the user's inotify INSTANCES are used up (fs.inotify.max_user_instances, 128 by default and
+    // shared by every program of the session), so the very first watch is refused with EMFILE. Before, the
+    // watcher was simply not there - "Watch the folder" on, nothing said in a packaged build, the tree never
+    // following. Now the folder is compared instead, and `touch` - a new EMPTY file, or only a new modification
+    // time on an existing one - is found.
+    room = 0;
+    logs.length = 0;
+    got.length = 0;
+    const refuse = (absolute) => { throw Object.assign(new Error(`EMFILE: too many open files, watch '${absolute}'`), { code: 'EMFILE' }); };
+    const stopNone = treeLibrary.watch((change) => got.push(change.paths), { debounceMs: 30, strategy: 'tree', watchImpl: refuse, pollMs: 60 });
+    await sleep(250);
+    check('tree watch: when not even the folder itself can be watched (EMFILE) nothing throws, the log names the limit once, comparing starts',
+      typeof stopNone === 'function' && stopNone.tree.watched().length === 0 && stopNone.tree.polling() === true && logs.length === 1 && /EMFILE/.test(logs[0]) && /max_user_instances/.test(logs[0]), JSON.stringify(logs));
+    await fsp.writeFile(path.join(TREE, 'touched-new.md'), '');   // `touch touched-new.md`
+    const later = new Date(Date.now() + 5000);
+    await fsp.utimes(path.join(TREE, 'a2.md'), later, later);     // `touch a2.md`
+    await settle(['touched-new.md', 'a2.md']);
+    check('tree watch: without any watch, a new empty file and a touched file are still reported', got.flat().includes('touched-new.md') && got.flat().includes('a2.md'), JSON.stringify(got));
+    stopNone();
+
+    // The watch limit already used up when the app starts (another program - an IDE - holds nearly all of
+    // fs.inotify.max_user_watches): the FIRST watch, the folder's own, is refused with ENOSPC. Said once, with
+    // the limit and who holds it (read from /proc - here a stand-in directory of this test), then compared.
+    {
+      const PROC = path.join(WORK, 'proc');
+      await fsp.mkdir(path.join(PROC, 'sys', 'fs', 'inotify'), { recursive: true });
+      await fsp.writeFile(path.join(PROC, 'sys', 'fs', 'inotify', 'max_user_watches'), '558260\n');
+      const fakeProcess = async (pid, name, watchCounts) => {
+        await fsp.mkdir(path.join(PROC, pid, 'fd'), { recursive: true });
+        await fsp.mkdir(path.join(PROC, pid, 'fdinfo'));
+        await fsp.writeFile(path.join(PROC, pid, 'comm'), `${name}\n`);
+        await fsp.symlink('/dev/null', path.join(PROC, pid, 'fd', '0'));
+        for (const [index, count] of watchCounts.entries()) {
+          const fd = String(7 + index);
+          await fsp.symlink('anon_inode:inotify', path.join(PROC, pid, 'fd', fd));
+          await fsp.writeFile(path.join(PROC, pid, 'fdinfo', fd), `pos:\t0\nflags:\t02004000\nmnt_id:\t16\nino:\t1057\n${'inotify wd:1 ino:2 sdev:3 mask:fc6 ignored_mask:0 fhandle-bytes:8 fhandle-type:1 f_handle:00\n'.repeat(count)}`);
+        }
+      };
+      await fakeProcess('4242', 'editor', [7, 3]);
+      await fakeProcess('4343', 'indexer', [2]);
+      await fsp.mkdir(path.join(PROC, 'self'));   // (not a process: passed by)
+      const { inotifyUsage, limitDetail } = require(path.resolve(here, '..', 'electron', 'fs-tree-watch.cjs'));
+      const usage = await inotifyUsage({ procRoot: PROC });
+      check('inotifyUsage: the watches and instances of the user\'s programs, and who holds most', JSON.stringify(usage) === JSON.stringify({ watches: 12, instances: 3, top: { name: 'editor', watches: 10, instances: 2 }, complete: true }), JSON.stringify(usage));
+      check('inotifyUsage / limitDetail never throw: no /proc gives null, and a line with the setting\'s name only',
+        (await inotifyUsage({ procRoot: path.join(WORK, 'no-proc') })) === null && (await limitDetail('ENOSPC', { procRoot: path.join(WORK, 'no-proc') })) === ' (ENOSPC; fs.inotify.max_user_watches)'
+        && (await limitDetail('ENOSPC', { procRoot: PROC, usage: () => { throw new Error('unreadable'); } })) === ' (ENOSPC; fs.inotify.max_user_watches = 558260)' && (await limitDetail('ENFILE')) === ' (ENFILE)');
+
+      logs.length = 0;
+      got.length = 0;
+      let calls = 0;
+      const full = (absolute) => { calls += 1; throw Object.assign(new Error(`ENOSPC: System limit for number of file watchers reached, watch '${absolute}'`), { code: 'ENOSPC' }); };
+      const stopFullAtStart = treeLibrary.watch((change) => got.push(change.paths), { debounceMs: 30, strategy: 'tree', watchImpl: full, pollMs: 60, procRoot: PROC });
+      await sleep(300);
+      check('tree watch: the limit already used up at the start (ENOSPC on the first watch) - no throw, said once with the limit and its holder, comparing starts',
+        calls === 1 && stopFullAtStart.tree.watched().length === 0 && stopFullAtStart.tree.polling() === true && logs.length === 1
+        && logs[0] === "[FsLibrary] the folder cannot be watched: the system's file watch limit is reached (ENOSPC; fs.inotify.max_user_watches = 558260; 12 in use by your programs, 10 of them by editor); Files checks the folder every few seconds instead", JSON.stringify(logs));
+      await fsp.writeFile(path.join(TREE, 'touched-at-limit.md'), '');
+      await settle(['touched-at-limit.md']);
+      check('tree watch: ...and a new empty file is found by comparing', got.flat().includes('touched-at-limit.md') && logs.length === 1, JSON.stringify([got, logs]));
+      stopFullAtStart();
+
+      // What the window is told (onMode), and the way back: the watches are tried again every retryMs; once
+      // they can be had the folder is watched, the comparing ends and the mode says 'events' again.
+      room = Infinity;
+      logs.length = 0;
+      got.length = 0;
+      const modes = [];
+      let free = false;
+      let refused = 0;
+      const fullUntilFreed = (absolute, options, listener) => {
+        if (!free) { refused += 1; throw Object.assign(new Error(`ENOSPC: System limit for number of file watchers reached, watch '${absolute}'`), { code: 'ENOSPC' }); }
+        return dirWatch(absolute, options, listener);
+      };
+      const stopRecovering = treeLibrary.watch((change) => got.push(change.paths), { debounceMs: 30, strategy: 'tree', watchImpl: fullUntilFreed, pollMs: 60, retryMs: 100, procRoot: PROC, onMode: (watching) => modes.push(watching) });
+      await sleep(450);
+      check('tree watch: onMode says "polling" at once with the reason, then again with the limit, what is in use and who holds most',
+        modes.length === 2 && JSON.stringify(modes[0]) === JSON.stringify({ mode: 'polling', reason: 'limit-watches', setting: null, max: null, inUse: null, holder: null })
+        && JSON.stringify(modes[1]) === JSON.stringify({ mode: 'polling', reason: 'limit-watches', setting: 'fs.inotify.max_user_watches', max: 558260, inUse: 12, holder: { name: 'editor', count: 10 } }), JSON.stringify(modes));
+      check('tree watch: while the limit lasts the watches are tried again, quietly (one log line, the mode unchanged)', refused >= 3 && logs.length === 1 && modes.length === 2 && stopRecovering.tree.polling() === true, JSON.stringify([refused, logs, modes.length]));
+      free = true;
+      for (let waited = 0; waited < 4000 && modes[modes.length - 1].mode !== 'events'; waited += 20) await sleep(20);
+      await sleep(150);
+      check('tree watch: the limit gone - every shown folder gets its watch, the comparing ends, onMode says "events", the log says so once',
+        JSON.stringify(modes[modes.length - 1]) === JSON.stringify({ mode: 'events', reason: null, setting: null, max: null, inUse: null, holder: null }) && modes.length === 3
+        && stopRecovering.tree.polling() === false && JSON.stringify(liveFolders()) === JSON.stringify(['', '.config', 'Moved', 'Moved/Deep'])
+        && logs.length === 2 && logs[1] === '[FsLibrary] the folder is watched again: the limit is no longer reached', JSON.stringify([modes, liveFolders(), logs]));
+      check('tree watch: ...and the listener is told to read everything again (what changed between the last look and the first watch)', got.flat().includes(''), JSON.stringify(got));
+      got.length = 0;
+      at('')('change', 'a2.md');
+      await settle(['a2.md']);
+      await fsp.writeFile(path.join(TREE, 'unseen-without-event.md'), '');
+      await sleep(300);
+      check('tree watch: after that, events are what is reported - nothing is compared any more', got.flat().includes('a2.md') && !got.flat().includes('unseen-without-event.md'), JSON.stringify(got));
+      stopRecovering();
+      check('tree watch: stop() after a recovery closes every watch and ends the retries', live.size === 0);
+      // a folder that could be watched from the start says so, once
+      const calm = [];
+      const stopCalm = treeLibrary.watch(() => {}, { debounceMs: 30, strategy: 'tree', watchImpl: dirWatch, poll: false, onMode: (watching) => calm.push(watching) });
+      await stopCalm.tree.ready();
+      check('tree watch: onMode says "events" once when every watch could be had', calm.length === 1 && calm[0].mode === 'events' && calm[0].reason === null, JSON.stringify(calm));
+      stopCalm();
+    }
+
+    // the strategy by platform, and on Linux the real thing: the kernel's events, no stand-in
+    const stopReal = treeLibrary.watch((change) => got.push(change.paths), { debounceMs: 30 });
+    check('watch: the per-folder strategy is the default on Linux only', (stopReal.tree !== null) === (process.platform === 'linux'));
+    if (process.platform === 'linux') {
+      await stopReal.tree.ready();
+      check('tree watch (Linux, real): only the shown folders are watched', JSON.stringify(stopReal.tree.watched().sort()) === JSON.stringify(['', '.config', 'Moved', 'Moved/Deep']), JSON.stringify(stopReal.tree.watched()));
+      await fsp.mkdir(path.join(TREE, 'Real', 'Inner'), { recursive: true });
+      await fsp.writeFile(path.join(TREE, 'Real', 'Inner', 'r.md'), 'r\n');
+      await fsp.writeFile(path.join(TREE, '.git', 'index'), 'churn\n');
+      await settle(['Real/Inner/r.md']);
+      got.length = 0;
+      await fsp.appendFile(path.join(TREE, 'Real', 'Inner', 'r.md'), 'more\n');
+      await fsp.appendFile(path.join(TREE, 'Moved', 'Deep', 'c.md'), 'more\n');
+      await settle(['Real/Inner/r.md', 'Moved/Deep/c.md']);
+      check('tree watch (Linux, real): edits in a folder created after the start and in a nested folder are reported; .git churn is not',
+        got.flat().includes('Real/Inner/r.md') && got.flat().includes('Moved/Deep/c.md') && !got.flat().some((p) => p.startsWith('.git')), JSON.stringify(got));
+    }
+    stopReal();
+  }
 
   // --- the root check ------------------------------------------------------------
   check('checkRoot: a real folder is accepted (its real path)', await checkRoot(ROOT, { home: WORK }) === ROOT);

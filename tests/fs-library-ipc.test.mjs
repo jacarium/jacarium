@@ -59,6 +59,7 @@ function fakeElectron() {
   const trashed = [];
   const revealed = [];
   const picks = [];
+  const trashOpened = [];   // what 'fs-library:open-trash' was called with by the handler (the real Trash is never opened here)
   const electron = {
     ipcMain: { handle: (channel, fn) => { if (handlers.has(channel)) throw new Error(`duplicate handler ${channel}`); handlers.set(channel, fn); } },
     dialog: { showOpenDialog: async (...args) => { const options = args[args.length - 1]; electron.lastDialogOptions = options; const pick = picks.shift(); return pick ? { canceled: false, filePaths: [pick] } : { canceled: true, filePaths: [] }; } },
@@ -71,13 +72,14 @@ function fakeElectron() {
     windowOf: () => null,
   };
   const invoke = (channel, ...args) => { const fn = handlers.get(channel); if (!fn) throw new Error(`no handler for ${channel}`); return fn({ sender: {} }, ...args); };
-  return { electron, handlers, sent, trashed, revealed, picks, invoke };
+  return { electron, handlers, sent, trashed, revealed, picks, trashOpened, trashAnswer: { ok: true, via: 'stand-in' }, invoke };
 }
 const install = (fake) => installFsLibraryIpc(fake.electron, {
   readSettings: () => readUiSettings(SETTINGS),
   saveSettings: (partial) => persistUiSettings(SETTINGS, partial),
   forbidden: () => [USER_DATA],
   home: HOME,
+  openTrash: async (...args) => { fake.trashOpened.push(args); if (fake.trashAnswer === 'throw') throw new Error('synthetic failure'); return fake.trashAnswer; },
 });
 
 let disposers = [];
@@ -229,6 +231,22 @@ try {
   const everything = await R.getFsDocumentsWithContent();
   check('renderer: Find in Files gets every file with its text', everything.documents.length === 2 && everything.documents.every((d) => typeof d.content === 'string' && d.library === 'fs'));
   check('renderer: a missing file reads as null, a refused one throws FsLibraryError', (await R.getFsDocument('fs:nope.md')) === null && await R.getFsDocument('fs:../outside/secret.md').then(() => false, (e) => e instanceof R.FsLibraryError && e.code === 'invalid-path'));
+  // --- the system's Trash: nothing from the renderer reaches it ---------------------------
+  check('open-trash: the renderer module has it on the desktop bridge', R.hasSystemTrash() === true);
+  await R.openSystemTrash();
+  const hostileTrash = await fake.invoke('fs-library:open-trash', OUTSIDE, { path: OUTSIDE, target: '../outside' }, ['-a', 'Calculator']);
+  check('open-trash: opened by the main process, with NO argument - whatever the renderer sends', fake.trashOpened.length === 2 && fake.trashOpened.every((args) => args.length === 0) && hostileTrash.ok === true && Object.keys(hostileTrash).join() === 'ok', JSON.stringify([fake.trashOpened, hostileTrash]));
+  fake.trashAnswer = { ok: false, tried: [{ via: 'stand-in', error: 'ENOENT' }] };
+  const refusedTrash = await fake.invoke('fs-library:open-trash');
+  const thrownTrash = await R.openSystemTrash().then(() => null, (e) => e);
+  fake.trashAnswer = 'throw';
+  const brokenTrash = await fake.invoke('fs-library:open-trash');
+  fake.trashAnswer = { ok: true, via: 'stand-in' };
+  check('open-trash: a failure is an answer { ok: false, code, message } (a short sentence, no path, no stack), and FsLibraryError in the renderer',
+    refusedTrash.ok === false && refusedTrash.code === 'open-trash-failed' && refusedTrash.message === 'The Trash could not be opened.'
+    && thrownTrash instanceof R.FsLibraryError && thrownTrash.code === 'open-trash-failed' && brokenTrash.ok === false && brokenTrash.code === 'open-trash-failed' && brokenTrash.message === refusedTrash.message, JSON.stringify([refusedTrash, brokenTrash]));
+  check('open-trash: the handler reads no argument and names no program itself (electron/system-trash.cjs decides, with execFile and no shell)',
+    /handle\('fs-library:open-trash', async \(\) => \{/.test(ipcSrc) && !/child_process|execFile|spawn\(/.test(ipcSrc) && /openTrash: \(\) => ipcRenderer\.invoke\('fs-library:open-trash'\),/.test(preloadSrc));
   await R.revealInFileManager();
   await R.revealInFileManager(triage.id);
   check('reveal: the folder is opened, a file is shown in it', JSON.stringify(fake.revealed) === JSON.stringify([['open', NOTES], ['show', path.join(NOTES, 'Runbooks', 'Incident triage.md')]]));
@@ -287,6 +305,47 @@ try {
   const listMissing = await third.invoke('fs-library:list');
   check('a folder that is gone is reported as missing and kept in the settings', missing.missing === true && missing.root === '~/Empty' && missing.visible === true && listMissing.ok === false && listMissing.code === 'folder-missing' && readUiSettings(SETTINGS).fsLibrary.root === EMPTY);
   unsubscribe();
+
+  // --- how the folder is followed: state.watching, for the status bar's notice ---------------
+  // (off while nothing is watched; 'polling' with the limit's numbers when the system's watch limit is used up -
+  // sent to the windows as a state change, twice: at once, and when the numbers are read; 'events' again, by
+  // itself, when the watches can be had. The watcher is a stand-in; /proc a directory of this test.)
+  check('state.watching: off while the folder is not watched (missing, or "Watch the folder" off)', missing.watching?.mode === 'off' && missing.watching.reason === null && restored.watching?.mode === 'off', JSON.stringify([missing.watching, restored.watching]));
+  gone.dispose();
+  await fsp.mkdir(EMPTY);   // (the folder is back)
+  const PROC = path.join(WORK, 'proc');
+  await fsp.mkdir(path.join(PROC, 'sys', 'fs', 'inotify'), { recursive: true });
+  await fsp.writeFile(path.join(PROC, 'sys', 'fs', 'inotify', 'max_user_watches'), '65536\n');
+  let free = false;
+  const watchesClosed = [];
+  const fullUntilFreed = (absolute) => {
+    if (!free) throw Object.assign(new Error(`ENOSPC: System limit for number of file watchers reached, watch '${absolute}'`), { code: 'ENOSPC' });
+    return { on() {}, close() { watchesClosed.push(absolute); } };
+  };
+  const fourth = fakeElectron();
+  const limited = installFsLibraryIpc(fourth.electron, {
+    readSettings: () => readUiSettings(SETTINGS), saveSettings: (partial) => persistUiSettings(SETTINGS, partial), forbidden: () => [USER_DATA], home: HOME,
+    watchOptions: { strategy: 'tree', watchImpl: fullUntilFreed, pollMs: 60, retryMs: 100, procRoot: PROC },
+  });
+  disposers.push(limited.dispose);
+  await limited.ready;
+  const stateChanges = () => fourth.sent.filter(([channel]) => channel === 'fs-library:state-changed').map(([, payload]) => payload.watching);
+  const turnedOn = (await fourth.invoke('fs-library:set-watch', true)).state;
+  check('state.watching: the limit used up when the watching starts - the answer already says "polling", with the reason', turnedOn.watch === true && turnedOn.watching.mode === 'polling' && turnedOn.watching.reason === 'limit-watches', JSON.stringify(turnedOn.watching));
+  for (let waited = 0; waited < 3000 && !stateChanges().some((w) => w.max === 65536); waited += 20) await sleep(20);
+  const withNumbers = (await fourth.invoke('fs-library:state')).state.watching;
+  check('state.watching: the limit\'s numbers follow as a state change to the windows',
+    stateChanges().some((w) => w.mode === 'polling' && w.reason === 'limit-watches' && w.setting === 'fs.inotify.max_user_watches' && w.max === 65536 && w.inUse === null && w.holder === null) && withNumbers.max === 65536, JSON.stringify(stateChanges()));
+  await fsp.writeFile(path.join(EMPTY, 'newfile.md'), '');   // `touch newfile.md`, by "another program"
+  for (let waited = 0; waited < 3000 && !fourth.sent.some(([channel, payload]) => channel === 'fs-library:changed' && payload.paths.includes('newfile.md')); waited += 20) await sleep(20);
+  check('...and meanwhile a new empty file still reaches the windows (the folder is compared)', fourth.sent.some(([channel, payload]) => channel === 'fs-library:changed' && payload.paths.includes('newfile.md')), JSON.stringify(fourth.sent.map(([channel]) => channel)));
+  free = true;
+  for (let waited = 0; waited < 4000 && stateChanges().at(-1)?.mode !== 'events'; waited += 20) await sleep(20);
+  const recovered = (await fourth.invoke('fs-library:state')).state.watching;
+  check('state.watching: the watches can be had again - the windows are told "events", nothing left of the limit', stateChanges().at(-1)?.mode === 'events' && JSON.stringify(recovered) === JSON.stringify({ mode: 'events', reason: null, setting: null, max: null, inUse: null, holder: null }), JSON.stringify([stateChanges().at(-1), recovered]));
+  const turnedOff = (await fourth.invoke('fs-library:set-watch', false)).state;
+  check('state.watching: off again with "Watch the folder" off (the watch is closed)', turnedOff.watching.mode === 'off' && watchesClosed.length === 1, JSON.stringify([turnedOff.watching, watchesClosed.length]));
+  await fsp.unlink(path.join(EMPTY, 'newfile.md'));   // the test's own file
 } catch (error) {
   failures += 1;
   console.log(`FAIL: the test threw - ${error && error.stack}`);

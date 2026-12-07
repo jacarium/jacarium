@@ -4,6 +4,7 @@ import { Button, Checkbox, Field, ModalFooter, ModalHeader, Note, Radio, TextInp
 import { chooseFsFolder, openFsLibrary } from '../../../../storage/fsLibrary';
 import PathText from '../../../common/PathText';
 import { middleEllipsis } from '../../../../utils/middleEllipsis';
+import { filesWatchHint } from '../../../../utils/filesWatchNotice';
 
 /**
  * "Show Files from a folder": the first time (and whenever the folder is changed) the user picks the folder the
@@ -115,7 +116,7 @@ function FolderDialogBody({ isOpen, onClose, current = null, onOpened, returnFoc
           </div>
         )}
 
-        <Checkbox checked={watch} onChange={setWatch} testId="storage-folder-watch" label="Watch the folder for edits made in other apps" hint="An open file reloads when it changes on disk; if you have unsaved edits you are asked which version to keep." />
+        <Checkbox checked={watch} onChange={setWatch} testId="storage-folder-watch" label="Watch the folder for edits made in other apps" hint={`An open file reloads when it changes on disk; if you have unsaved edits you are asked which version to keep.${!choice && filesWatchHint(current) ? ` ${filesWatchHint(current)}` : ''}`} />
 
         {error && <Note tone="danger" testId="storage-folder-error">{error}</Note>}
       </div>

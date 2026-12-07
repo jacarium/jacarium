@@ -386,7 +386,13 @@
     cols.forEach(function (c, i) { if (flex < 0 && !empty[i] && (c.kind === 'flex' || c.kind === 'wrap' || c.kind === 'clamp')) flex = i; });
     if (flex < 0) { cols.forEach(function (c, i) { if (!empty[i] && (c.kind === 'text' || c.kind === 'wide') && (flex < 0 || c.widest > cols[flex].widest)) flex = i; }); }
     if (flex >= 0) want[flex] = 0;
-    if (nested && flex >= 0) { want[flex] = Math.ceil(Math.min(Math.max(cols[flex].widest, 60), CH40) + FIT_PAD); flex = -1; }   // compact: no column stretches
+    // one column is the flexible one. Another wrapping column (a second data-w="wrap": Name and How of a detail's
+    // Used by) is sized by its content like a text column - left at no width, its text broke at every character
+    // behind the next column and the row grew by a line for each
+    cols.forEach(function (c, i) { if (i !== flex && !empty[i] && (c.kind === 'flex' || c.kind === 'wrap' || c.kind === 'clamp')) want[i] = Math.ceil(Math.min(Math.max(c.widest, 80), 280) + FIT_PAD); });
+    // compact: no column stretches; every wrapping column at its content, capped at 40ch
+    if (nested) cols.forEach(function (c, i) { if (!empty[i] && (i === flex || c.kind === 'flex' || c.kind === 'wrap' || c.kind === 'clamp')) want[i] = Math.ceil(Math.min(Math.max(c.widest, 60), CH40) + FIT_PAD); });
+    if (nested) flex = -1;
     var hidden = cols.map(function (c, i) { return empty[i]; });   // an empty column (data-hide-empty) takes no room
     var flexMin = Math.max(FIT_FLEX_MIN, Math.round(avail * 0.25));   // the primary column keeps a quarter of the box at least
     var need = function () { var s = 0; want.forEach(function (w, i) { if (!hidden[i]) s += w; }); return s + (flex >= 0 ? flexMin : 0); };

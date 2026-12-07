@@ -570,7 +570,26 @@ build shows it disabled in the menu).
   reloads when it changes on disk and the status bar says so. If you have
   unsaved edits, nothing is overwritten on either side: a notice asks
   **Keep mine** or **Reload theirs**. A file that changed outside is marked
-  **M** in the tree (and on its tab) until you open it.
+  **M** in the tree (and on its tab) until you open it. On Linux the app
+  watches each folder the tree shows (not `.git`, `node_modules` and the
+  other hidden-by-default folders, and no file on its own), so a large
+  repository does not use up the system's file watches
+  (`fs.inotify.max_user_watches`). If the limit is reached, or the
+  folder is on a network or FUSE mount (NFS, SMB, sshfs), which reports no
+  changes made elsewhere, the folder is compared every few seconds
+  instead: changes still arrive, a little later. The same happens when
+  Linux refuses the watch altogether because the session has used up its
+  inotify instances (`fs.inotify.max_user_instances`, 128 by default and
+  shared by every program you run; `sudo sysctl
+  fs.inotify.max_user_instances=1024` raises it), or because another
+  program - an IDE, typically - already holds nearly all of
+  `fs.inotify.max_user_watches`. The app says so in its window: while
+  a limit keeps the folder from being watched, the status bar shows
+  **File watch limit reached**. A click opens a small panel: the limit,
+  how much of it is in use, which program holds most, and the fix -
+  close that program, or raise the limit with the command shown. Files
+  goes back to watching by itself, within a minute, once the limit is no
+  longer reached, and the item disappears.
 - **Not synced by Jacarium.** Home-server sync, sharing, live collaboration,
   locks, exports, the Media Library, tasks created from a document and
   `[[...]]` document links belong to Documents (the local database). To sync a folder, use the tool

@@ -143,6 +143,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     move: (rel, folder) => ipcRenderer.invoke('fs-library:move', rel, folder),
     duplicate: (rel) => ipcRenderer.invoke('fs-library:duplicate', rel),
     trash: (rel) => ipcRenderer.invoke('fs-library:trash', rel),
+    openTrash: () => ipcRenderer.invoke('fs-library:open-trash'),
     readAll: () => ipcRenderer.invoke('fs-library:read-all'),
     onChanged: (callback) => {
       const listener = (event, change) => callback(change);

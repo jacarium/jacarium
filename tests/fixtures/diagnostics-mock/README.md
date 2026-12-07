@@ -73,7 +73,7 @@ account's own `~/reports` is also browsable). Archives must be extracted there:
 ## Verify against the real parsers (no app needed)
 
 ```sh
-backend/venv/bin/python tests/fixtures/diagnostics-mock/verify.py           # 170 checks
+backend/venv/bin/python tests/fixtures/diagnostics-mock/verify.py           # 172 checks
 backend/venv/bin/python tests/fixtures/diagnostics-mock/verify.py --large   # + walks the large sosreport, times the journal stream
 ```
 
@@ -107,7 +107,8 @@ rhsm/rhsm.log, example-app/app.log, messages, secure, httpd/error_log}`,
 | --- | --- |
 | System | load average **18.42 / 15.07 / 9.88** on 8 CPUs; 32 000 MB total, only ~2.4 GB available, swap nearly full; kernel 5.14.0-427.13.1.el9_4, VM (kvm) on "Example Systems ExampleServer X1" |
 | System > Processes | `example-worker` pid **4311** at **88.6 % CPU / 61.2 % MEM**, state `Dl`, 20 GB RSS, with 6 threads (ps -m rows); pid 4312 at 42 %; `ps auxZww` tab with SELinux labels (`httpd_t`, `init_t`, `unconfined_t`) |
-| System > Open Files | `lsof` of the 22 processes (1 362 open files; 120 task lines of pid 4311's threads left out): `example-worker` pid **4311** holds **983 of its 1024 descriptors** (BAD, `proc/4311/limits`), two **deleted logs still open** (`worker payments.log.1` 6.0 GiB, `worker-trace.log` 700 MiB: 6.7 GiB held on disk, WARN) and a deleted memfd (256 MiB, memory); users named through `etc/passwd`. Try: search `access_log` (the four httpd), `Deleted only`, a click on a bar or on a process in Top processes |
+| System > Open Files | `lsof` of the 22 processes (1 477 open files; 120 task lines of pid 4311's threads left out): `example-worker` pid **4311** holds **983 of its 1024 descriptors** (BAD, `proc/4311/limits`), two **deleted logs still open** (`worker payments.log.1` 6.0 GiB, `worker-trace.log` 700 MiB: 6.7 GiB held on disk, WARN) and a deleted memfd (256 MiB, memory); users named through `etc/passwd`. Try: search `access_log` (the four httpd), `Deleted only`, a click on a bar or on a process in Top processes |
+| System > Open Files > File watchers (inotify) | the third view: **115 watchers (inotify instances)** in 5 processes; `apache` at **105 of 128** (`fs.inotify.max_user_instances`, WARN: `example-cgi` pid 5123); the limits from `sos_commands/kernel/sysctl_-a` (`max_user_watches` **8192**, configured in `etc/sysctl.d/90-example.conf`); about **7 702 watches** in the kernel (`proc/slabinfo`, 94% of the limit, WARN); three journal messages of a limit that was hit (two ENOSPC, one EMFILE; the backup's full disk is not one). The view opens with four status cards in a row, each with its badge (watches in use, whole system, estimated: 7,702 of 8,192; watchers: apache 105 of 128; limit messages in the logs: 3; max_user_watches: 8,192, WARN as the watches in use, by the use of the report's own value and not by the kernel's default); the hint on the first card's label is the command that counts the watches per process on the live system |
 | System > PCI Devices | 11 virtio/example devices grouped by class and vendor `1ab8` |
 | System > System Information (dmidecode) | PSU2 `Status: Present, Non-Critical`, `Plugged: No` (WARN); chassis "Power Supply State: Warning"; 2 of 4 DIMM slots populated (2x16 GB DDR4); boot status OK |
 | System > Scheduler Debug | 8 CPUs; `example-worker` is the running task (`>R`) on **cpu#3** and **cpu#5** with wait time 0.5-9 s (high-wait list), `nr_uninterruptible 1` on cpu#3 |

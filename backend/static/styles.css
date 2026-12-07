@@ -194,6 +194,7 @@
 #diagnostics-content .ui-card-title .ui-count-text { color: var(--os-text-primary); font-weight: 600; text-transform: none; letter-spacing: 0; font-size: 13px; }
 #diagnostics-content .ui-card-title .ui-actions, #diagnostics-content .ui-section-title .ui-actions { margin-left: auto; display: flex; gap: 6px; }
 #diagnostics-content .ui-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; min-width: 0; }
+#diagnostics-content .ui-grid.ui-grid-4 { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }   /* a row of four status cards (a figure and a line each), wrapping on a narrow pane */
 #diagnostics-content .ui-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; }
 #diagnostics-content .ui-head h2, #diagnostics-content .ui-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
 #diagnostics-content .ui-head .ui-sub { color: var(--os-text-secondary); font-size: 12px; overflow-wrap: anywhere; }
