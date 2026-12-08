@@ -1,0 +1,239 @@
+{# The page of a must-gather kind whose parser describes it (parsers/mustgather/_kinds.py): the Findings strip, the
+   list on the shared filter bar, table and pager, and the detail on the shared detail page (k8sDetail.page: Summary,
+   the parser's tables, then Pod template / Conditions / Events / Field ownership / the JSON viewer). Everything
+   shown comes from the parser's records: `_page` (the kind, the columns, the words), and per object `_row` (the
+   cells), `_sort`, `_state` (the status badge) and `_detail` (`summary`, `tables`, `actions`). A template of such a
+   kind is these two lines:
+
+       {% import "tabs/_kinds.html" as kinds %}
+       {{ kinds.page(data, findings) }}
+
+   No styling lives here: the classes are the shared ones (ui-*), the nodes are diagDetail's. #}
+{% import "tabs/_ui.html" as ui %}
+{% import "tabs/_detail.html" as detail %}
+{% macro page(data, findings) -%}
+{% set pg = data['_page'] %}
+{{ ui.findings(findings) }}
+{# no object at all: the Findings strip alone #}
+{% set namespaces = data | reject('equalto', '_unreadable') | reject('equalto', '_page') | list %}
+<div id="kindListPanel" class="grid grid-cols-1 gap-4"{% if not namespaces %} hidden{% endif %}>
+ <div class="panel rounded-lg shadow-sm w-full">
+
+ {% call ui.filter_bar() %}
+    <label class="ui-field">{{ ui.icon('search') }}<input autocomplete="off" data-ui-search aria-label="Search {{ pg.plural }}" id="kindSearchInput" type="search" placeholder="Search {{ pg.plural }}..." class="ui-input"></label>
+    {% if pg.namespaced %}<label class="ui-rows">Namespaces<span class="ui-select-wrap"><select aria-label="Namespaces" id="kindNamespaceFilter" class="ui-select">
+ <option value="">All</option>
+ </select>{{ ui.icon('chevron') }}</span></label>{% endif %}
+    <label class="ui-check-label" for="kind-only-problematic"><input type="checkbox" id="kind-only-problematic" class="ui-check">{{ pg.only }}</label>
+    {% call ui.end() %}<span class="ui-status" id="filteredKindCount" aria-live="polite">Showing all {{ pg.plural }}</span><label class="ui-rows">Rows per page<span class="ui-select-wrap ui-narrow"><select aria-label="Rows per page" id="kindPageSizeSelect" onchange="window.diagBusy ? window.diagBusy.filter(this, function () { window.changeKindPageSize(); }) : window.changeKindPageSize()" class="ui-select">
+ <option value="50">50</option>
+ <option value="100" selected>100</option>
+ <option value="250">250</option>
+ <option value="-1">All</option>
+ </select>{{ ui.icon('chevron') }}</span></label>{% endcall %}
+  {% endcall %}
+ <table class="ui-table">
+ <thead>
+ <tr>
+ {% if pg.namespaced %}<th class="cursor-pointer" data-w="narrow" data-p="2" onclick="window.sortKindBy('namespace')">Namespace <i id="kind-indicator-namespace" class="ml-1 fas text-sm"></i></th>{% endif %}
+ <th class="cursor-pointer" data-w="flex" onclick="window.sortKindBy('name')">Name <i id="kind-indicator-name" class="ml-1 fas text-sm"></i></th>
+ {% for c in pg.columns %}<th class="cursor-pointer{% if c.num %} ui-num{% endif %}" data-w="{{ c.w }}"{% if c.p > 1 %} data-p="{{ c.p }}"{% endif %} onclick="window.sortKindBy('{{ c.key }}')">{{ c.label }} <i id="kind-indicator-{{ c.key }}" class="ml-1 fas text-sm"></i></th>
+ {% endfor %}<th class="cursor-pointer" data-w="status" onclick="window.sortKindBy('state')">{{ pg.state }} <i id="kind-indicator-state" class="ml-1 fas text-sm"></i></th>
+ </tr>
+ </thead>
+ <tbody id="kind-table-body">
+ </tbody>
+ </table>
+ <nav id="kindPaginationControls" class="ui-pager" aria-label="Pages" hidden></nav>
+ </div>
+</div>
+
+{{ ui.detail_page('kindDetail') }}
+
+{{ detail.k8s_detail_script() }}
+<script>
+
+ var kindData = {{ data | tojson }};
+ var kindPage = kindData._page;
+ delete kindData._page;
+ delete kindData._unreadable;   // the files that could not be read: the Findings strip names them
+ var kindSort = { key: 'state', direction: 1 };   // worst first on load (bad, warn, the rest)
+ var kindCurrentPage = 1;
+ var kindPageSize = 100;
+ var SORT_KEYS = (kindPage.namespaced ? ['namespace'] : []).concat(['name'], kindPage.columns.map(function (c) { return c.key; }), ['state']);
+
+ var kindTableBody = document.getElementById("kind-table-body");
+ var kindNamespaceFilter = document.getElementById("kindNamespaceFilter");   // a namespaced kind only
+ var kindSearchInput = document.getElementById("kindSearchInput");
+ var kindOnlyProblematic = document.getElementById("kind-only-problematic");
+ var kindListPanel = document.getElementById("kindListPanel");
+
+ // the parser's verdict (_state: parsers/mustgather/_kinds.py judge): the same rule the Findings strip uses
+ var KIND_RANK = { bad: 0, warn: 1, info: 2, muted: 3, ok: 4 };
+
+ // every object once, with the cells its row shows
+ var allKinds = [];
+ Object.keys(kindData).sort().forEach(function (namespace) {
+ var items = kindData[namespace];
+ if (!items || typeof items !== 'object') return;
+ Object.keys(items).sort().forEach(function (name) {
+ var raw = items[name];
+ if (!raw || !raw.metadata) return;
+ allKinds.push({ namespace: namespace, name: name, key: kindPage.namespaced ? namespace + '/' + name : name, raw: raw, row: raw._row || {}, sort: raw._sort || {},
+ state: raw._state || { kind: 'muted', text: 'Unknown', why: '' } });
+ });
+ });
+ var kindByKey = {};
+ allKinds.forEach(function (it) { kindByKey[it.key] = it; });
+
+ function populateNamespaceFilter() {
+ if (!kindNamespaceFilter) return;
+ var seen = {};
+ allKinds.forEach(function (it) { seen[it.namespace] = true; });
+ Object.keys(seen).sort().forEach(function (ns) {
+ var option = document.createElement("option");
+ option.value = ns;
+ option.textContent = ns;
+ kindNamespaceFilter.appendChild(option);
+ });
+ }
+
+ function isProblem(it) { return it.state.kind === 'bad' || it.state.kind === 'warn'; }
+
+ function getFilteredKinds() {
+ var selectedNamespace = kindNamespaceFilter ? kindNamespaceFilter.value : '';
+ var searchTerm = kindSearchInput.value.trim().toLowerCase();
+ return allKinds.filter(function (it) {
+ if (selectedNamespace && it.namespace !== selectedNamespace) return false;
+ if (kindOnlyProblematic.checked && !isProblem(it)) return false;
+ if (searchTerm && [it.namespace, it.name, it.state.text].concat(kindPage.columns.map(function (c) { return it.row[c.key]; })).join(' ').toLowerCase().indexOf(searchTerm) === -1) return false;
+ return true;
+ });
+ }
+
+ function sortValue(it, key) {
+ if (key === 'state') return KIND_RANK[it.state.kind];
+ if (key === 'namespace' || key === 'name') return it[key].toLowerCase();
+ if (typeof it.sort[key] === 'number') return it.sort[key];
+ return String(it.row[key] || '').toLowerCase();
+ }
+
+ function renderKindTable() {
+ var filtered = getFilteredKinds();
+ filtered.sort(function (a, b) {
+ var x = sortValue(a, kindSort.key), y = sortValue(b, kindSort.key);
+ if (x < y) return -1 * kindSort.direction;
+ if (x > y) return 1 * kindSort.direction;
+ return a.key.localeCompare(b.key);   // a tie: by namespace and name
+ });
+
+ var total = filtered.length;
+ var startIndex = kindPageSize === -1 ? 0 : (kindCurrentPage - 1) * kindPageSize;
+ var endIndex = kindPageSize === -1 ? total : Math.min(startIndex + kindPageSize, total);
+
+ kindTableBody.replaceChildren();
+ filtered.slice(startIndex, endIndex).forEach(function (it) { kindTableBody.appendChild(createKindRow(it)); });
+
+ updateFilteredCount(total, startIndex, endIndex);
+ window.diagPager.render(document.getElementById('kindPaginationControls'), { total: total, page: kindCurrentPage, pageSize: kindPageSize, go: function (p) { kindCurrentPage = p; renderKindTable(); } });   // the shared pager: one page -> nothing drawn
+ updateSortIndicators();
+ }
+
+ function createKindRow(it) {
+ var row = document.createElement("tr");
+ row.className = "cursor-pointer border-b hover:bg-gray-50 dark:hover:bg-gray-800";
+ if (it.state.kind === 'bad') row.classList.add('ui-row-bad');
+ function cell(text, cls, title) { var td = document.createElement('td'); if (cls) td.className = cls; td.textContent = text; if (title) td.title = title; return td; }
+ if (kindPage.namespaced) row.appendChild(cell(it.namespace, 'ui-cmd', it.namespace));
+ row.appendChild(cell(it.name, 'ui-cmd', it.name));
+ kindPage.columns.forEach(function (c) { var v = it.row[c.key]; v = v === undefined || v === null || v === '' ? '-' : String(v); row.appendChild(cell(v, c.num ? 'ui-num' : '', v.length > 24 ? v : '')); });
+ var sc = document.createElement('td'); var badge = document.createElement('span'); badge.className = 'ui-badge ui-badge-' + it.state.kind; badge.textContent = it.state.text; if (it.state.why) badge.title = it.state.why; sc.appendChild(badge); row.appendChild(sc);
+ row.setAttribute('data-detail', it.key);
+ row.tabIndex = 0;
+ return row;
+ }
+
+ function updateFilteredCount(total, start, end) {
+ var all = allKinds.length;
+ var filters = [];
+ if (kindOnlyProblematic.checked) filters.push(kindPage.only.charAt(0).toLowerCase() + kindPage.only.slice(1));
+ if (kindNamespaceFilter && kindNamespaceFilter.value) filters.push('namespace ' + kindNamespaceFilter.value);
+ if (kindSearchInput.value.trim()) filters.push('search "' + kindSearchInput.value.trim() + '"');
+ var text = total === all ? (all + ' of ' + all + ' ' + kindPage.plural) : (total + ' of ' + all + ' shown');
+ if (kindPageSize !== -1 && total > kindPageSize) text = 'Showing ' + (start + 1) + '–' + end + ' of ' + total + (total !== all ? ' (of ' + all + ')' : '') + ' ' + kindPage.plural;
+ if (filters.length) text += ' · filter: ' + filters.join(', ');
+ document.getElementById("filteredKindCount").textContent = text;
+ }
+
+ window.changeKindPageSize = function () {
+ kindPageSize = parseInt(document.getElementById("kindPageSizeSelect").value);
+ kindCurrentPage = 1;
+ renderKindTable();
+ };
+
+ window.sortKindBy = function (key) {
+ if (kindSort.key === key) kindSort.direction *= -1;
+ else { kindSort.key = key; kindSort.direction = 1; }
+ kindCurrentPage = 1;
+ renderKindTable();
+ };
+
+ function updateSortIndicators() {
+ SORT_KEYS.forEach(function (key) {
+ var indicator = document.getElementById("kind-indicator-" + key);
+ if (!indicator) return;
+ if (kindSort.key === key) {
+ window.diagTables.markSort(indicator, kindSort.direction > 0);
+ indicator.className = "ml-1 fas " + (kindSort.direction === 1 ? "fa-sort-up" : "fa-sort-down");
+ } else {
+ indicator.className = "ml-1 fas";
+ }
+ });
+ }
+
+ [kindNamespaceFilter, kindOnlyProblematic].forEach(function (f) { if (f) f.addEventListener("change", function () { kindCurrentPage = 1; renderKindTable(); }); });
+ kindSearchInput.addEventListener("input", function () { kindCurrentPage = 1; renderKindTable(); });
+
+ populateNamespaceFilter();
+ renderKindTable();
+
+ const D = window.diagDetail, K = window.k8sDetail;
+ // a value the parser named (_kinds.py link / badge / chips / lines) as the shared detail's node; text as text
+ function valueNode(v) {
+ if (v === undefined || v === null || v === '') return '';
+ if (typeof v !== 'object') return String(v);
+ if (v.link) return D.link(v.link.text, v.link.tab, v.link.sub_tab, v.link.query, v.link.title);
+ if (v.badge) return D.badge(v.badge, v.text);
+ if (v.labels) return K.labels(v.labels);
+ if (v.list) return D.list(v.list.map(valueNode));
+ return '';
+ }
+ function tableSection(t) {
+ if (!t.rows.length && !t.empty) return null;
+ var content;
+ if (!t.rows.length) content = D.el('p', 'ui-muted', t.empty);
+ else {
+ content = D.el('div', 'ui-detail-stack');
+ content.appendChild(D.table(t.head, t.rows.map(function (r) { var cells = (r.cells || r).map(valueNode); return r.cells ? { cells: cells, cls: r.cls || '' } : cells; })));
+ if (t.total > t.rows.length) content.appendChild(D.el('p', 'ui-muted', (t.total - t.rows.length) + ' more not listed (in the JSON below).'));
+ }
+ return { title: t.title, content: content, count: t.total, open: t.open };
+ }
+ function renderKindDetail(key, view) {
+ const it = kindByKey[key];
+ if (!it || !it.raw) return false;
+ const raw = it.raw, d = Object.assign({}, raw._detail || {}), meta = raw.metadata || {};
+ if (!d.conditions || !d.conditions.length) d.conditions = null;   // a kind without conditions: no empty section
+ const summary = (kindPage.namespaced ? [['Namespace', it.namespace]] : []).concat((d.summary || []).map((s) => [s[0], valueNode(s[1])]), [
+ ['Created', D.when(meta.creationTimestamp) + (d.age ? ' (' + d.age + ' before the gather)' : '')], ['Owner', K.ownerLink(d.owner)],
+ ['Labels', K.labels(meta.labels)], ['Annotations', meta.annotations ? Object.keys(meta.annotations).length + ' (in the JSON below)' : ''],
+ ]);
+ return K.page(view, {
+ name: it.name, kind: kindPage.kind, raw: raw, d: d, crumbs: [kindPage.plural].concat(kindPage.namespaced ? [it.namespace] : [], [it.name]), badge: { kind: it.state.kind, text: it.state.text },
+ actions: (d.actions || []).map((a) => ({ label: a.label, tab: a.tab, subTab: a.sub_tab, query: a.query, title: a.title })),
+ summary: summary, sections: (d.tables || []).map(tableSection),
+ });
+ }
+ D.register(kindListPanel, document.getElementById('kindDetail'), { rows: 'tbody tr[data-detail]', render: renderKindDetail });
+</script>
+{%- endmacro %}

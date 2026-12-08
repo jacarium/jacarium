@@ -60,7 +60,7 @@ set -uo pipefail
 
 # The release this file belongs to (scripts/release.cjs keeps it at package.json's version): what `install` and
 # `update` run unless --version says otherwise.
-JACARIUM_SERVER_VERSION="4.9.0"
+JACARIUM_SERVER_VERSION="4.10.0"
 IMAGE_REPO="${JACARIUM_IMAGE_REPO:-quay.io/zerodayz/jacarium}"
 SELF="${BASH_SOURCE[0]}"
 declare -A OPT=()

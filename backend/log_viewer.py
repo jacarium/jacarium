@@ -297,6 +297,70 @@ PARSERS = {
                     'icon': 'fas fa-key',
                     'label': 'Secret'
                 },
+                # the Operator Lifecycle Manager's objects (operators.coreos.com), per namespace: what is installed
+                # (a ClusterServiceVersion) and what keeps it up to date (a Subscription); labelled by their kind
+                'clusterserviceversion': {
+                    'module': 'parsers.mustgather.clusterserviceversion',
+                    'icon': 'fas fa-puzzle-piece',
+                    'label': 'ClusterServiceVersion'
+                },
+                'subscription': {
+                    'module': 'parsers.mustgather.subscription',
+                    'icon': 'fas fa-rss',
+                    'label': 'Subscription'
+                },
+                # the rest of what OLM keeps per namespace: the plan a Subscription installs by, the catalogs it reads,
+                # the group that scopes the operators of a namespace
+                'installplan': {
+                    'module': 'parsers.mustgather.installplan',
+                    'icon': 'fas fa-clipboard-list',
+                    'label': 'InstallPlan'
+                },
+                'catalogsource': {
+                    'module': 'parsers.mustgather.catalogsource',
+                    'icon': 'fas fa-book',
+                    'label': 'CatalogSource'
+                },
+                'operatorgroup': {
+                    'module': 'parsers.mustgather.operatorgroup',
+                    'icon': 'fas fa-object-group',
+                    'label': 'OperatorGroup'
+                },
+                # a namespace's batch work and its volume claims (the console: Workloads > Jobs / CronJobs; the claims
+                # sit with the workloads that mount them, the cluster's volumes and classes under Storage)
+                'job': {
+                    'module': 'parsers.mustgather.job',
+                    'icon': 'fas fa-list-check',
+                    'label': 'Job'
+                },
+                'cronjob': {
+                    'module': 'parsers.mustgather.cronjob',
+                    'icon': 'fas fa-clock',
+                    'label': 'CronJob'
+                },
+                'persistentvolumeclaim': {
+                    'module': 'parsers.mustgather.persistentvolumeclaim',
+                    'icon': 'fas fa-hard-drive',
+                    'label': 'PersistentVolumeClaim'
+                },
+            }
+        },
+        # The cluster-scoped storage kinds (a namespace's claims are under Workloads)
+        'storage': {
+            'module': 'parsers.mustgather.storage',
+            'icon': 'fas fa-database',
+            'label': 'Storage',
+            'sub_tabs': {
+                'persistentvolume': {
+                    'module': 'parsers.mustgather.persistentvolume',
+                    'icon': 'fas fa-hard-drive',
+                    'label': 'PersistentVolume'
+                },
+                'storageclass': {
+                    'module': 'parsers.mustgather.storageclass',
+                    'icon': 'fas fa-layer-group',
+                    'label': 'StorageClass'
+                },
             }
         },
         'security': {
@@ -316,12 +380,29 @@ PARSERS = {
                 },
             }
         },
-        # The node network: the kubernetes-nmstate objects (policies, enactments, node states)
+        # How workloads are reached (Service, Route, Ingress) and the node network: the kubernetes-nmstate objects
+        # (policies, enactments, node states)
         'network': {
             'module': 'parsers.mustgather.network',
             'icon': 'fas fa-network-wired',
             'label': 'Network',
             'sub_tabs': {
+                # how a workload is reached, as in the console's Networking: Services (with their endpoints), Routes, Ingresses
+                'service': {
+                    'module': 'parsers.mustgather.service',
+                    'icon': 'fas fa-diagram-project',
+                    'label': 'Service'
+                },
+                'route': {
+                    'module': 'parsers.mustgather.route',
+                    'icon': 'fas fa-route',
+                    'label': 'Route'
+                },
+                'ingress': {
+                    'module': 'parsers.mustgather.ingress',
+                    'icon': 'fas fa-right-to-bracket',
+                    'label': 'Ingress'
+                },
                 'nmstate': {
                     'module': 'parsers.mustgather.nmstate',
                     'icon': 'fas fa-ethernet',

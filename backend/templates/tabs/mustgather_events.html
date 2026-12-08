@@ -345,7 +345,7 @@
  attributeFilter: ['class']
  });
  const D = window.diagDetail, K = window.k8sDetail;
- const OBJECT_TABS = { Pod: ['workloads', 'pod'], Deployment: ['workloads', 'deployment'], ReplicaSet: ['workloads', 'replicaset'], StatefulSet: ['workloads', 'statefulset'], DaemonSet: ['workloads', 'daemonset'], Node: ['compute', 'nodes'] };
+ const OBJECT_TABS = { Pod: ['workloads', 'pod'], Deployment: ['workloads', 'deployment'], ReplicaSet: ['workloads', 'replicaset'], StatefulSet: ['workloads', 'statefulset'], DaemonSet: ['workloads', 'daemonset'], ClusterServiceVersion: ['workloads', 'clusterserviceversion'], Subscription: ['workloads', 'subscription'], InstallPlan: ['workloads', 'installplan'], CatalogSource: ['workloads', 'catalogsource'], OperatorGroup: ['workloads', 'operatorgroup'], Job: ['workloads', 'job'], CronJob: ['workloads', 'cronjob'], PersistentVolumeClaim: ['workloads', 'persistentvolumeclaim'], Service: ['network', 'service'], Route: ['network', 'route'], Ingress: ['network', 'ingress'], Node: ['compute', 'nodes'] };
  function renderEventDetail(key, view) {
  const ev = byKey[key];
  if (!ev || !ev.raw) return false;

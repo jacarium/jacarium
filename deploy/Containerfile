@@ -27,11 +27,11 @@
 # .npmrc applies to npm packages).
 
 # ---------------------------------------------------------------------------
-# UI build (Vite) - node 26.13.1, the security release of the LTS "Lithium" line (2026-11-10; the official image
-# pushed 2026-11-11, pinned by its manifest-list digest 2026-11-22, past the seven-day rule -
+# UI build (Vite) - node 26.14.0 of the LTS "Lithium" line (2026-11-30; the official image
+# pushed 2026-12-01, pinned by its manifest-list digest 2026-12-08, past the seven-day rule -
 # docs/security/urgent-updates.md). Its node binary is also what the runtime stage copies for the central server.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS ui
+FROM docker.io/library/node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS ui
 WORKDIR /src
 # bash: scripts/build-ui.sh; git: optional for the What's New page
 RUN apt-get update \
@@ -193,9 +193,10 @@ RUN printf '%s\n' 'package main' '' 'import (' '	caddycmd "github.com/caddyserve
 # base-image bump (no blanket update in the build: the image stays
 # reproducible from the pinned digest); a package raised past the base by the
 # security lane is pinned by name and exact build in SECURITY_LANE_EVRS below
-# (empty since 2026-12-03: the base carries every build the lane had
-# verified - glibc 2.34-290.el9_9, util-linux 2.37.4-28.el9_9.1, krb5-libs,
-# rpm, curl, sqlite-libs and json-glib - docs/security/urgent-updates.md).
+# (libzstd 1.5.5-1.el9_9.1 since 2026-12-08; the base carries every other
+# build the lane had verified - glibc 2.34-290.el9_9, util-linux
+# 2.37.4-28.el9_9.1, krb5-libs, rpm, curl, sqlite-libs and json-glib -
+# docs/security/urgent-updates.md).
 # ---------------------------------------------------------------------------
 FROM registry.access.redhat.com/ubi9-minimal:9.9-1796160797@sha256:8f9823218c47955ba8bb32eb9840a3c0ee5c95a026f301cc96d041afa9fec411
 LABEL org.opencontainers.image.title="Jacarium" \
@@ -231,7 +232,7 @@ LABEL org.opencontainers.image.title="Jacarium" \
 # whatever the repositories' newest is, and when the repositories stop serving it the build fails here, in one
 # place, with the name of the missing build - never silently with a newer, unvetted one (UBI's move from RHEL
 # 9.8 to 9.9 on 2026-11-11 dropped glibc 2.34-284.el9_8.4 and failed the 4.4.0 build that way). The
-# list is empty with the 9.9-1796160797 base (2026-12-03), as it was with 9.9-1795198179: it carries the builds the lane had raised past
+# list was empty with the 9.9-1796160797 base from 2026-12-03 to 2026-12-08 (libzstd, below), as it was with 9.9-1795198179: it carries the builds the lane had raised past
 # 9.9-1794467051 on 2026-11-22 - krb5-libs 1.21.1-10.el9_9.2 (RHSA-2026:99715), rpm / rpm-libs
 # 4.16.1.3-43.el9_9 (RHSA-2026:99593), curl-minimal / libcurl-minimal 7.76.1-44.el9_9.1 (RHSA-2026:100686) -
 # as it carries glibc 2.34-290.el9_9 and the util-linux libraries 2.37.4-28.el9_9.1; LANE_BASE_EVRS asserts
@@ -244,8 +245,17 @@ LABEL org.opencontainers.image.title="Jacarium" \
 # json_path_query() for a JSONPath slice with a negative step) was in the list from 2026-12-02 to 2026-12-03,
 # raised past the 9.9-1796072640 base under the maintainer's explicit exception to the lane's two-day floor;
 # the 9.9-1796160797 base carries it, with libmodulemd 2.13.0-3.el9_9 (RHSA-2026:106120, Moderate,
-# CVE-2026-92822 / 92823 / 92824), so both are asserted below and nothing is upgraded.
-ARG SECURITY_LANE_EVRS=""
+# CVE-2026-92822 / 92823 / 92824), so both are asserted below.
+#
+# libzstd 1.5.5-1.el9_9.1 (RHSA-2026:109348, Important, CVE-2026-124851 - streaming decompression of crafted
+# input copies an internal buffer, uninitialized memory included, into its output) is in the list since
+# 2026-12-08, raised past the 9.9-1796160797 base under the maintainer's explicit exception of 2026-12-08 to the
+# lane's two-day floor: the erratum was released 2026-12-07 22:38:33 UTC (two days old on 2026-12-09 22:38:33
+# UTC), and the flaw has a path in the running backend - Python 3.14's compression.zstd links this library and
+# urllib3 decodes a zstd response with it, for requests to addresses an account names. The build is Red Hat's,
+# signed, served for both architectures (docs/security/urgent-updates.md, 2026-12-08). To come out of the list,
+# into LANE_BASE_EVRS, with the base image that carries it.
+ARG SECURITY_LANE_EVRS="libzstd-1.5.5-1.el9_9.1"
 # The lane's builds that the base now carries: asserted, never installed (rpm -q fails the build by name when the
 # base in use does not have exactly these).
 ARG LANE_BASE_EVRS="krb5-libs-1.21.1-10.el9_9.2 rpm-4.16.1.3-43.el9_9 rpm-libs-4.16.1.3-43.el9_9 curl-minimal-7.76.1-44.el9_9.1 libcurl-minimal-7.76.1-44.el9_9.1 sqlite-libs-3.34.1-12.el9_9 json-glib-1.6.6-1.el9_9.1 libmodulemd-2.13.0-3.el9_9"

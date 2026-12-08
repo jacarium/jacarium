@@ -440,6 +440,37 @@ def verify_mustgather(client, directory):
     check("Secrets: 12 in 2 namespaces; payments-api-secrets has 4 keys, 3 with values (planted placeholders, every one masked on the page) and 1 not collected; the token secret names its service account; no value in the rows",
           len(secs) == 12 and psec.get("keys") == 4 and psec.get("collected") == 3 and psec.get("not_collected") == 1 and secs.get("payments-demo/payments-builder-token-x7k2p", {}).get("service_account") == "payments-builder"
           and "PLACEHOLDER" not in json.dumps(d["secret"]) and "UExBQ0VIT0xERVI" not in json.dumps(d["secret"]), str(sorted(secs)))
+    csvs = d["clusterserviceversion"] or {}
+    check("ClusterServiceVersions: 4 in 2 namespaces (a list file and per-object files); example-audit-operator.v2.0.0 Failed (planted); the ledger operator's copy in demo-app is named as one",
+          sum(len(v) for v in csvs.values()) == 4 and sorted(csvs) == ["demo-app", "payments-demo"] and csvs["demo-app"]["example-audit-operator.v2.0.0"]["_state"]["kind"] == "bad"
+          and csvs["demo-app"]["example-ledger-operator.v1.4.2"]["_copy_of"] == "payments-demo" and csvs["payments-demo"]["example-ledger-operator.v1.4.2"]["status"]["phase"] == "Succeeded", str({k: list(v) for k, v in csvs.items()}))
+    olm_subs = d["subscription"] or {}
+    check("Subscriptions: 5 in 2 namespaces; example-cache-operator UpgradePending on a Manual approval, example-mesh-operator's resolution failed, example-backup-operator's catalog and install plan are missing (planted), the other two at their latest known CSV",
+          sum(len(v) for v in olm_subs.values()) == 5 and olm_subs["payments-demo"]["example-backup-operator"]["_detail"]["catalog_found"] is False and olm_subs["payments-demo"]["example-backup-operator"]["_detail"]["install_plan_found"] is False and olm_subs["demo-app"]["example-cache-operator"]["_state"]["kind"] == "warn" and olm_subs["demo-app"]["example-cache-operator"]["spec"]["installPlanApproval"] == "Manual"
+          and olm_subs["payments-demo"]["example-mesh-operator"]["_state"]["kind"] == "bad" and [olm_subs[ns][n]["_state"]["kind"] for ns, n in (("demo-app", "example-audit-operator"), ("payments-demo", "example-ledger-operator"))] == ["ok", "ok"],
+          str({k: {n: o["_state"] for n, o in v.items()} for k, v in olm_subs.items()}))
+
+    def states(key):
+        return {(f"{ns}/{n}" if ns else n): o["_state"]["text"] for ns, v in (d[key] or {}).items() if not ns.startswith("_") for n, o in v.items() if o["_state"]["kind"] in ("bad", "warn")}
+    check("Services: 7 in 2 namespaces; demo-batch selects no pod, payments-worker has no ready endpoint (planted)",
+          sum(len(v) for k, v in d["service"].items() if not k.startswith("_")) == 7 and states("service") == {"demo-app/demo-batch": "No pods", "payments-demo/payments-worker": "No ready endpoints"}, str(states("service")))
+    check("Routes: 4; demo-legacy's Service is missing and its certificate expired, demo-web's certificate expires in 19 days, payments-admin is not admitted (planted); no private key on the page",
+          states("route") == {"demo-app/demo-legacy": "Service missing", "demo-app/demo-web": "Certificate expires soon", "payments-demo/payments-admin": "Not admitted"}
+          and d["route"]["demo-app"]["demo-legacy"]["_detail"]["certificate"]["status"] == "Expired" and "not-a-key" not in json.dumps(d["route"]), str(states("route")))
+    check("Ingresses: 1; a path of demo-web names a Service that is missing (planted)", states("ingress") == {"demo-app/demo-web": "Service missing"}, str(states("ingress")))
+    check("PersistentVolumeClaims: 4; payments-archive Pending with a StorageClass that is missing, payments-old Lost (planted)",
+          states("persistentvolumeclaim") == {"payments-demo/payments-archive": "Pending", "payments-demo/payments-old": "Lost"}
+          and any(f["title"] == "StorageClass missing" for f in d["persistentvolumeclaim"]["payments-demo"]["payments-archive"]["_detail"]["findings"]), str(states("persistentvolumeclaim")))
+    check("PersistentVolumes: 5 (cluster-scoped); pv-demo-0003 Released, pv-demo-0004 Failed (planted)", len(d["persistentvolume"][""]) == 5 and states("persistentvolume") == {"pv-demo-0003": "Released", "pv-demo-0004": "Failed"}, str(states("persistentvolume")))
+    check("StorageClasses: 3 (cluster-scoped); two marked default (planted)", len(d["storageclass"][""]) == 3 and states("storageclass") == {"example-fast": "Default (1 of 2)", "example-standard": "Default (1 of 2)"}, str(states("storageclass")))
+    check("Jobs: 5; demo-migrate-schema Failed, payments-settle-28811520 retrying, demo-report-28811880 active (planted)",
+          states("job") == {"demo-app/demo-migrate-schema": "Failed", "payments-demo/payments-settle-28811520": "Retrying"} and d["job"]["demo-app"]["demo-report-28811880"]["_state"]["text"] == "Active", str(states("job")))
+    check("CronJobs: 4; demo-cleanup suspended, demo-backup's hourly schedule missed for nine hours (planted); the weekday schedule is not judged",
+          states("cronjob") == {"demo-app/demo-cleanup": "Suspended", "demo-app/demo-backup": "Schedule missed"}, str(states("cronjob")))
+    check("InstallPlans: 3; install-x4k9q waits for a Manual approval, install-f3h8n Failed (planted); no embedded manifest on the page",
+          states("installplan") == {"demo-app/install-x4k9q": "RequiresApproval", "payments-demo/install-f3h8n": "Failed"} and "made-up manifest text" not in json.dumps(d["installplan"]), str(states("installplan")))
+    check("CatalogSources: 2; example-partner-catalog TRANSIENT_FAILURE (planted)", states("catalogsource") == {"payments-demo/example-partner-catalog": "TRANSIENT_FAILURE"}, str(states("catalogsource")))
+    check("OperatorGroups: 3; two in demo-app (planted)", states("operatorgroup") == {"demo-app/demo-app-extra": "Multiple OperatorGroups", "demo-app/demo-app-operators": "Multiple OperatorGroups"}, str(states("operatorgroup")))
 
     csrs = d["csr"] or []
     pending = [c for c in csrs if c["status"] == "Pending"]

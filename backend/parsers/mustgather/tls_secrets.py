@@ -7,6 +7,21 @@ from parsers.findings import finding, recall, remember, sort_findings, no_data
 from parsers.mustgather._common import resolve_data_dir, safe_load, safe_load_all, list_items, unreadable, unreadable_finding
 from parsers.mustgather import detail
 
+SOON_DAYS = 30       # a certificate that ends within this many days is a warning
+WINDOW_DAYS = 60     # ... within this many it is "Expiring Soon" (a note)
+
+
+def expiry_status(expiry_time, current_time):
+    """(status, days left, the words) of a certificate's end against the gather's time: 'Expired', 'Expiring Soon'
+    (within WINDOW_DAYS) or 'Valid'. The one verdict of every page that shows a certificate (TLS Secrets, Route)."""
+    days_left = (expiry_time - current_time).total_seconds() / 86400
+    if days_left < 0:
+        return "Expired", days_left, f"{abs(int(days_left))} days ago"
+    if days_left <= WINDOW_DAYS:
+        return "Expiring Soon", days_left, f"{int(days_left)} days left"
+    return "Valid", days_left, f"{int(days_left)} days left"
+
+
 def parse(directory):
     result = []
 
@@ -89,21 +104,7 @@ def parse(directory):
                     # Parse ISO 8601 format: 2026-06-10T20:19:26Z
                     expiry_time = datetime.fromisoformat(expiry_str.replace('Z', '+00:00'))
 
-                    # Calculate time difference
-                    time_diff = expiry_time - current_time
-                    days_left = time_diff.total_seconds() / 86400
-
-                    # Determine status
-                    if days_left < 0:
-                        status = "Expired"
-                        days_ago = abs(int(days_left))
-                        days_display = f"{days_ago} days ago"
-                    elif days_left <= 60:
-                        status = "Expiring Soon"
-                        days_display = f"{int(days_left)} days left"
-                    else:
-                        status = "Valid"
-                        days_display = f"{int(days_left)} days left"
+                    status, days_left, days_display = expiry_status(expiry_time, current_time)
 
                     result.append({
                         "namespace": metadata.get("namespace", ""),

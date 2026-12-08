@@ -1,9 +1,9 @@
 """The Network group page of a must-gather: its Findings are the sum of its sub-tabs' (worst first, each one
 named after the tab it came from and linked to it), so the group reads as one overview."""
 from parsers.findings import finding, sort_findings
-from parsers.mustgather import nmstate
+from parsers.mustgather import ingress, nmstate, route, service  # noqa: F401 - looked up by name
 
-SUBS = ('nmstate',)
+SUBS = ('service', 'route', 'ingress', 'nmstate')
 
 
 def parse(directory):

@@ -35,9 +35,10 @@ def inside(root, path):
     return real == root or real.startswith(root + os.sep)
 
 
-def looked(plural):
-    """Where the scan looks, for the Findings of a gather that holds none."""
-    return [f'namespaces/*/core/{plural}.yaml', f'namespaces/*/core/{plural}/*.yaml', f'namespaces/*/{plural}/*.yaml']
+def looked(plural, group='core'):
+    """Where the scan looks, for the Findings of a gather that holds none. group: the API group's directory (`core`,
+    `operators.coreos.com`)."""
+    return [f'namespaces/*/{group}/{plural}.yaml', f'namespaces/*/{group}/{plural}/*.yaml', f'namespaces/*/{plural}/*.yaml']
 
 
 def text(value):
@@ -54,8 +55,9 @@ def cut(value, limit):
     return (value[:limit], True) if len(value) > limit else (value, False)
 
 
-def candidates(root, plural):
-    """(namespace directory name, file) of every file that may hold the objects, the list form first."""
+def candidates(root, plural, group='core'):
+    """(namespace directory name, file) of every file that may hold the objects, the list form first. group: the API
+    group's directory under the namespace (`core` for ConfigMaps and Secrets, `operators.coreos.com` for the OLM kinds)."""
     ns_root = os.path.join(root, 'namespaces')
     try:
         namespaces = sorted(os.listdir(ns_root))
@@ -65,8 +67,8 @@ def candidates(root, plural):
         base = os.path.join(ns_root, ns)
         if not os.path.isdir(base):
             continue
-        files = [os.path.join(base, 'core', plural + '.yaml')]
-        files += sorted(glob.glob(os.path.join(glob.escape(base), 'core', plural, '*.yaml')))
+        files = [os.path.join(base, group, plural + '.yaml')]
+        files += sorted(glob.glob(os.path.join(glob.escape(base), group, plural, '*.yaml')))
         files += sorted(glob.glob(os.path.join(glob.escape(base), plural, '*.yaml')))
         for path in files:
             if os.path.isfile(path):

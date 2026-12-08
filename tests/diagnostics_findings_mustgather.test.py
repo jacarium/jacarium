@@ -128,7 +128,9 @@ def main():
     # 9. the loader and the pages ------------------------------------------------------------
     check("the shared YAML loader is libyaml's CSafeLoader when PyYAML has it", _common._LOADER is getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     c = client()
-    for tab, sub in (("system", None), ("system", "events"), ("system", "alerts"), ("compute", "nodes"), ("compute", "mcp"), ("workloads", "pod"), ("workloads", "deployment"), ("workloads", "replicaset"), ("workloads", "daemonset"), ("workloads", "statefulset"), ("workloads", "pdb"), ("security", "csr"), ("security", "tls_secrets")):
+    for tab, sub in (("system", None), ("system", "events"), ("system", "alerts"), ("compute", "nodes"), ("compute", "mcp"), ("workloads", "pod"), ("workloads", "deployment"), ("workloads", "replicaset"), ("workloads", "daemonset"), ("workloads", "statefulset"), ("workloads", "pdb"), ("workloads", "clusterserviceversion"), ("workloads", "subscription"), ("workloads", "installplan"), ("workloads", "catalogsource"), ("workloads", "operatorgroup"), ("workloads", "job"), ("workloads", "cronjob"),
+                     ("workloads", "persistentvolumeclaim"), ("storage", None), ("storage", "persistentvolume"), ("storage", "storageclass"), ("network", None), ("network", "service"), ("network", "route"), ("network", "ingress"),
+                     ("security", "csr"), ("security", "tls_secrets")):
         body = {"directory": mg, "report_type": "mustgather", "tab": tab}
         if sub:
             body["sub_tab"] = sub

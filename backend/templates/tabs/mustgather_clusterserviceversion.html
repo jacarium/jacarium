@@ -1,0 +1,237 @@
+{% import "tabs/_ui.html" as ui %}
+{% import "tabs/_detail.html" as detail %}
+{{ ui.findings(findings) }}
+{# no ClusterServiceVersion at all: the Findings strip alone #}
+{% set namespaces = data | reject('equalto', '_unreadable') | list %}
+<div id="csvListPanel" class="grid grid-cols-1 gap-4"{% if not namespaces %} hidden{% endif %}>
+ <div class="panel rounded-lg shadow-sm w-full">
+
+ {% call ui.filter_bar() %}
+    <label class="ui-field">{{ ui.icon('search') }}<input autocomplete="off" data-ui-search aria-label="Search ClusterServiceVersions" id="csvSearchInput" type="search" placeholder="Search ClusterServiceVersions..." class="ui-input"></label>
+    <label class="ui-rows">Namespaces<span class="ui-select-wrap"><select aria-label="Namespaces" id="csvNamespaceFilter" class="ui-select">
+ <option value="">All</option>
+ </select>{{ ui.icon('chevron') }}</span></label>
+    <label class="ui-check-label" for="csv-only-problematic"><input type="checkbox" id="csv-only-problematic" class="ui-check">Only not Succeeded</label>
+    <label class="ui-check-label" for="csv-hide-copies"><input type="checkbox" id="csv-hide-copies" class="ui-check">Hide copies</label>
+    {% call ui.end() %}<span class="ui-status" id="filteredCsvCount" aria-live="polite">Showing all ClusterServiceVersions</span><label class="ui-rows">Rows per page<span class="ui-select-wrap ui-narrow"><select aria-label="Rows per page" id="csvPageSizeSelect" onchange="window.diagBusy ? window.diagBusy.filter(this, function () { window.changeCsvPageSize(); }) : window.changeCsvPageSize()" class="ui-select">
+ <option value="50">50</option>
+ <option value="100" selected>100</option>
+ <option value="250">250</option>
+ <option value="-1">All</option>
+ </select>{{ ui.icon('chevron') }}</span></label>{% endcall %}
+  {% endcall %}
+ <table class="ui-table">
+ <thead>
+ <tr>
+ <th class="cursor-pointer" data-w="narrow" data-p="2" onclick="window.sortCsvBy('namespace')">Namespace <i id="csv-indicator-namespace" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="flex" onclick="window.sortCsvBy('name')">Name <i id="csv-indicator-name" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="text" onclick="window.sortCsvBy('displayName')">Display name <i id="csv-indicator-displayName" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="narrow" onclick="window.sortCsvBy('version')">Version <i id="csv-indicator-version" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="status" onclick="window.sortCsvBy('phase')">Phase <i id="csv-indicator-phase" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="text" data-p="3" onclick="window.sortCsvBy('replaces')">Replaces <i id="csv-indicator-replaces" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer ui-num" data-w="num" data-p="2" onclick="window.sortCsvBy('age')">Age <i id="csv-indicator-age" class="ml-1 fas text-sm"></i></th>
+ </tr>
+ </thead>
+ <tbody id="csv-table-body">
+ </tbody>
+ </table>
+ <nav id="csvPaginationControls" class="ui-pager" aria-label="Pages" hidden></nav>
+ </div>
+</div>
+
+{{ ui.detail_page('csvDetail') }}
+
+{{ detail.k8s_detail_script() }}
+<script>
+
+ var csvData = {{ data | tojson }};
+ delete csvData._unreadable;   // the files that could not be read: the Findings strip names them
+ var csvSort = { key: 'phase', direction: 1 };   // worst first on load (Failed, not Succeeded yet, unknown, Succeeded)
+ var csvCurrentPage = 1;
+ var csvPageSize = 100;
+ var SORT_KEYS = ['namespace', 'name', 'displayName', 'version', 'phase', 'replaces', 'age'];
+
+ var csvTableBody = document.getElementById("csv-table-body");
+ var csvNamespaceFilter = document.getElementById("csvNamespaceFilter");
+ var csvSearchInput = document.getElementById("csvSearchInput");
+ var csvOnlyProblematic = document.getElementById("csv-only-problematic");
+ var csvHideCopies = document.getElementById("csv-hide-copies");
+ var csvListPanel = document.getElementById("csvListPanel");
+
+ // the parser's verdict (parsers/mustgather/clusterserviceversion.py csv_state): the same rule the Findings strip uses
+ var KIND_RANK = { bad: 0, warn: 1, muted: 2, ok: 3 };
+ function csvState(raw) { return raw._state || { kind: 'muted', text: (raw.status || {}).phase || 'Unknown', why: '' }; }
+
+ // every ClusterServiceVersion once, with the values its row shows
+ var allCsvs = [];
+ Object.keys(csvData).sort().forEach(function (namespace) {
+ var items = csvData[namespace];
+ if (!items || typeof items !== 'object') return;
+ Object.keys(items).sort().forEach(function (name) {
+ var raw = items[name];
+ if (!raw || !raw.metadata) return;
+ var spec = raw.spec || {}, state = csvState(raw);
+ allCsvs.push({ namespace: namespace, name: name, raw: raw, state: state, copy: raw._copy_of || '',
+ displayName: spec.displayName || '', version: spec.version === undefined || spec.version === null ? '' : String(spec.version), replaces: spec.replaces || '',
+ age: (raw._detail || {}).age || '', ageSeconds: raw._age_seconds || 0, created: (raw.metadata || {}).creationTimestamp || '' });
+ });
+ });
+ var csvByKey = {};
+ allCsvs.forEach(function (it) { csvByKey[it.namespace + '/' + it.name] = it; });
+
+ function populateNamespaceFilter() {
+ var seen = {};
+ allCsvs.forEach(function (it) { seen[it.namespace] = true; });
+ Object.keys(seen).sort().forEach(function (ns) {
+ var option = document.createElement("option");
+ option.value = ns;
+ option.textContent = ns;
+ csvNamespaceFilter.appendChild(option);
+ });
+ }
+
+ function getFilteredCsvs() {
+ var selectedNamespace = csvNamespaceFilter.value;
+ var searchTerm = csvSearchInput.value.trim().toLowerCase();
+ return allCsvs.filter(function (it) {
+ if (selectedNamespace && it.namespace !== selectedNamespace) return false;
+ if (csvOnlyProblematic.checked && it.state.kind === 'ok') return false;
+ if (csvHideCopies.checked && it.copy) return false;
+ if (searchTerm && [it.namespace, it.name, it.displayName, it.version, it.state.text, it.replaces].join(' ').toLowerCase().indexOf(searchTerm) === -1) return false;
+ return true;
+ });
+ }
+
+ function sortValue(it, key) {
+ if (key === 'phase') return KIND_RANK[it.state.kind];
+ if (key === 'age') return it.ageSeconds;
+ return String(it[key] || '').toLowerCase();
+ }
+
+ function renderCsvTable() {
+ var filtered = getFilteredCsvs();
+ filtered.sort(function (a, b) {
+ var x = sortValue(a, csvSort.key), y = sortValue(b, csvSort.key);
+ if (x < y) return -1 * csvSort.direction;
+ if (x > y) return 1 * csvSort.direction;
+ return (a.namespace + '/' + a.name).localeCompare(b.namespace + '/' + b.name);   // a tie: by namespace and name
+ });
+
+ var total = filtered.length;
+ var startIndex = csvPageSize === -1 ? 0 : (csvCurrentPage - 1) * csvPageSize;
+ var endIndex = csvPageSize === -1 ? total : Math.min(startIndex + csvPageSize, total);
+
+ csvTableBody.replaceChildren();
+ filtered.slice(startIndex, endIndex).forEach(function (it) { csvTableBody.appendChild(createCsvRow(it)); });
+
+ updateFilteredCount(total, startIndex, endIndex);
+ window.diagPager.render(document.getElementById('csvPaginationControls'), { total: total, page: csvCurrentPage, pageSize: csvPageSize, go: function (p) { csvCurrentPage = p; renderCsvTable(); } });   // the shared pager: one page -> nothing drawn
+ updateSortIndicators();
+ }
+
+ function createCsvRow(it) {
+ var row = document.createElement("tr");
+ row.className = "cursor-pointer border-b hover:bg-gray-50 dark:hover:bg-gray-800";
+ if (it.state.kind === 'bad') row.classList.add('ui-row-bad');
+ function cell(text, cls, title) { var td = document.createElement('td'); if (cls) td.className = cls; td.textContent = text; if (title) td.title = title; return td; }
+ row.appendChild(cell(it.namespace, 'ui-cmd', it.namespace));
+ row.appendChild(cell(it.name, 'ui-cmd', it.name));
+ row.appendChild(cell(it.displayName || '-', '', it.copy ? 'A copy' + (it.copy !== '?' ? ' of ' + it.copy + '/' + it.name : '') : ''));
+ row.appendChild(cell(it.version || '-'));
+ var sc = document.createElement('td'); var badge = document.createElement('span'); badge.className = 'ui-badge ui-badge-' + it.state.kind; badge.textContent = it.state.text; if (it.state.why) badge.title = it.state.why; sc.appendChild(badge); row.appendChild(sc);
+ row.appendChild(cell(it.replaces || '-', 'ui-cmd', it.replaces));
+ row.appendChild(cell(it.age || '-', 'ui-num', it.created ? 'Created ' + window.diagDetail.when(it.created) : ''));
+ row.setAttribute('data-detail', it.namespace + '/' + it.name);
+ row.tabIndex = 0;
+ return row;
+ }
+
+ function updateFilteredCount(total, start, end) {
+ var all = allCsvs.length;
+ var filters = [];
+ if (csvOnlyProblematic.checked) filters.push('only not Succeeded');
+ if (csvHideCopies.checked) filters.push('copies hidden');
+ if (csvNamespaceFilter.value) filters.push('namespace ' + csvNamespaceFilter.value);
+ if (csvSearchInput.value.trim()) filters.push('search "' + csvSearchInput.value.trim() + '"');
+ var text = total === all ? (all + ' of ' + all + ' ClusterServiceVersions') : (total + ' of ' + all + ' shown');
+ if (csvPageSize !== -1 && total > csvPageSize) text = 'Showing ' + (start + 1) + '–' + end + ' of ' + total + (total !== all ? ' (of ' + all + ')' : '') + ' ClusterServiceVersions';
+ if (filters.length) text += ' · filter: ' + filters.join(', ');
+ document.getElementById("filteredCsvCount").textContent = text;
+ }
+
+ window.changeCsvPageSize = function () {
+ csvPageSize = parseInt(document.getElementById("csvPageSizeSelect").value);
+ csvCurrentPage = 1;
+ renderCsvTable();
+ };
+
+ window.sortCsvBy = function (key) {
+ if (csvSort.key === key) csvSort.direction *= -1;
+ else { csvSort.key = key; csvSort.direction = 1; }
+ csvCurrentPage = 1;
+ renderCsvTable();
+ };
+
+ function updateSortIndicators() {
+ SORT_KEYS.forEach(function (key) {
+ var indicator = document.getElementById("csv-indicator-" + key);
+ if (csvSort.key === key) {
+ window.diagTables.markSort(indicator, csvSort.direction > 0);
+ indicator.className = "ml-1 fas " + (csvSort.direction === 1 ? "fa-sort-up" : "fa-sort-down");
+ } else {
+ indicator.className = "ml-1 fas";
+ }
+ });
+ }
+
+ [csvNamespaceFilter, csvOnlyProblematic, csvHideCopies].forEach(function (f) { f.addEventListener("change", function () { csvCurrentPage = 1; renderCsvTable(); }); });
+ csvSearchInput.addEventListener("input", function () { csvCurrentPage = 1; renderCsvTable(); });
+
+ populateNamespaceFilter();
+ renderCsvTable();
+
+ const D = window.diagDetail, K = window.k8sDetail;
+ const csvLink = (name, ns) => D.link(name, 'workloads', 'clusterserviceversion', 'detail=' + ns + '/' + name, 'Open the ClusterServiceVersion');
+ function renderCsvDetail(key, view) {
+ const it = csvByKey[key];
+ if (!it || !it.raw) return false;
+ const raw = it.raw, ns = it.namespace, name = it.name, d = raw._detail || {}, spec = raw.spec || {}, st = raw.status || {}, meta = raw.metadata || {};
+ // the phase transitions the status keeps (a CSV's conditions have a phase, not a type and a status)
+ const history = d.history || [];
+ const conditions = history.length
+ ? D.table([{ text: 'Phase', w: 'status' }, { text: 'Reason', w: 'narrow' }, { text: 'Message', w: 'wrap' }, { text: 'Since', w: 'num' }],
+ history.map((c) => [D.badge(c.kind, c.phase || 'Unknown'), c.reason, c.message, D.when(c.since)]), { id: 'csv-conditions' })
+ : D.el('p', 'ui-muted', 'No conditions recorded on the object.');
+ const reqs = d.requirements || [];
+ const requirements = D.el('div', 'ui-detail-stack');
+ requirements.appendChild(D.table([{ text: 'Kind', w: 'narrow' }, { text: 'Name', w: 'wrap' }, { text: 'Version', w: 'narrow' }, { text: 'Status', w: 'status' }, { text: 'Message', w: 'wrap' }],
+ reqs.map((r) => ({ cells: [r.kind, r.name, [r.group, r.version].filter(Boolean).join('/'), D.badge(r.met ? 'ok' : 'warn', r.status || 'Unknown'), r.message], cls: r.met ? '' : 'ui-row-warn' })), { id: 'csv-requirements' }));
+ if (d.requirements_total > reqs.length) requirements.appendChild(D.el('p', 'ui-muted', (d.requirements_total - reqs.length) + ' more not listed (in the JSON below).'));
+ const crds = d.owned_crds || [];
+ const deployments = (d.deployments || []).map((n) => D.link(n, 'workloads', 'deployment', 'detail=' + ns + '/' + n, 'Open the Deployment'));
+ const originKey = it.copy && it.copy !== '?' ? it.copy + '/' + name : '';
+ const original = originKey && csvByKey[originKey] ? D.link(originKey, 'workloads', 'clusterserviceversion', 'detail=' + originKey, 'Open the original') : (originKey || (it.copy ? 'another namespace' : ''));
+ return K.page(view, {
+ name: name, kind: 'ClusterServiceVersion', raw: raw, d: d, crumbs: ['ClusterServiceVersions', ns, name], badge: { kind: it.state.kind, text: it.state.text },
+ actions: [{ label: 'Open subscriptions', tab: 'workloads', subTab: 'subscription', query: name, title: 'The Subscription page, searched for this ClusterServiceVersion' },
+ { label: 'Open pods', tab: 'workloads', subTab: 'pod', query: ns, title: 'The Pods page, searched for the namespace' }],
+ summary: [
+ ['Namespace', ns], ['Display name', spec.displayName], ['Version', it.version], ['Phase', it.state.text + (st.reason ? ' (' + st.reason + ')' : '')], ['Message', st.message],
+ ['Copy of', original],
+ ['Replaces', spec.replaces ? (csvByKey[ns + '/' + spec.replaces] ? csvLink(spec.replaces, ns) : spec.replaces) : ''], ['Skips', (spec.skips || []).join(', ')],
+ ['Provider', (spec.provider || {}).name], ['Maturity', spec.maturity], ['Min Kubernetes', spec.minKubeVersion], ['Install modes', (d.install_modes || []).join(', ')],
+ ['Deployments', deployments.length ? D.list(deployments) : ''],
+ ['Spec', d.spec_in_original ? 'in the original (this copy keeps its metadata and status)' : ''], ['Icon', d.icons_stripped ? 'its image data is not shown (the size is in the JSON below)' : ''],
+ ['Created', D.when(meta.creationTimestamp) + (d.age ? ' (' + d.age + ' before the gather)' : '')],
+ ['Labels', K.labels(meta.labels)], ['Annotations', meta.annotations ? Object.keys(meta.annotations).length + ' (in the JSON below)' : ''],
+ ],
+ sections: [
+ { title: 'Conditions', content: conditions, count: history.length },
+ reqs.length ? { title: 'Requirements', content: requirements, count: d.requirements_total, open: d.requirements_unmet > 0 } : null,
+ crds.length ? { title: 'Owned custom resource definitions', count: crds.length, open: false,
+ content: D.table([{ text: 'Kind', w: 'narrow' }, { text: 'Name', w: 'wrap' }, { text: 'Version', w: 'narrow' }, { text: 'Display name', w: 'wrap' }], crds.map((c) => [c.kind, c.name, c.version, c.display]), { id: 'csv-owned-crds' }) } : null,
+ ],
+ });
+ }
+ D.register(csvListPanel, document.getElementById('csvDetail'), { rows: 'tbody tr[data-detail]', render: renderCsvDetail });
+</script>

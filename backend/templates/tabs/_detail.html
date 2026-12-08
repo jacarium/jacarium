@@ -7,7 +7,7 @@
 <script>
 (function () {
   var D = window.diagDetail;
-  var OWNER_TABS = { ReplicaSet: ['workloads', 'replicaset'], StatefulSet: ['workloads', 'statefulset'], DaemonSet: ['workloads', 'daemonset'], Deployment: ['workloads', 'deployment'], Node: ['compute', 'nodes'], MachineConfigPool: ['compute', 'mcp'] };
+  var OWNER_TABS = { ReplicaSet: ['workloads', 'replicaset'], StatefulSet: ['workloads', 'statefulset'], DaemonSet: ['workloads', 'daemonset'], Deployment: ['workloads', 'deployment'], ClusterServiceVersion: ['workloads', 'clusterserviceversion'], Subscription: ['workloads', 'subscription'], InstallPlan: ['workloads', 'installplan'], CatalogSource: ['workloads', 'catalogsource'], OperatorGroup: ['workloads', 'operatorgroup'], Job: ['workloads', 'job'], CronJob: ['workloads', 'cronjob'], PersistentVolumeClaim: ['workloads', 'persistentvolumeclaim'], Service: ['network', 'service'], Route: ['network', 'route'], Ingress: ['network', 'ingress'], Node: ['compute', 'nodes'], MachineConfigPool: ['compute', 'mcp'] };
   var KIND_BADGE = { human: 'warn', controller: 'muted', status: 'info' };
   function text(v) { return v === undefined || v === null ? '' : String(v); }
   // Kind name -> a cross-link to its page when there is one, else the text
@@ -50,8 +50,11 @@
   }
   function statusBadge(status, type) {
     var ok = status === 'True';
-    var badKinds = { Degraded: true, ReplicaFailure: true, MemoryPressure: true, DiskPressure: true, PIDPressure: true, NetworkUnavailable: true, Failed: true };
-    var kind = badKinds[type] ? (ok ? 'bad' : 'ok') : (ok ? 'ok' : (status === 'False' ? 'warn' : 'muted'));
+    var badKinds = { Degraded: true, ReplicaFailure: true, MemoryPressure: true, DiskPressure: true, PIDPressure: true, NetworkUnavailable: true, Failed: true,
+      // a Subscription's (OLM): True is the problem
+      CatalogSourcesUnhealthy: true, ResolutionFailed: true, InstallPlanFailed: true, InstallPlanMissing: true, BundleUnpackFailed: true };
+    var busyKinds = { InstallPlanPending: true, BundleUnpacking: true };   // True: under way, not done
+    var kind = badKinds[type] ? (ok ? 'bad' : 'ok') : busyKinds[type] ? (ok ? 'warn' : 'ok') : (ok ? 'ok' : (status === 'False' ? 'warn' : 'muted'));
     return D.badge(kind, status || 'Unknown');
   }
   // status.conditions: type, status, reason, message, since

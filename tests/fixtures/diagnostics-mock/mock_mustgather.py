@@ -26,6 +26,7 @@ import os
 import random
 
 import mock_audit_logs
+import mock_kinds
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -560,6 +561,8 @@ def write_workload_namespaces(t, rnd):
     pods[0]["spec"]["containers"][0]["envFrom"] = [{"secretRef": {"name": "payments-api-secrets"}}]
     pods[0]["spec"]["volumes"].append({"name": "tls", "secret": {"secretName": "payments-api-tls", "defaultMode": 420}})
     pods[0]["spec"]["imagePullSecrets"] = [{"name": "payments-pull-secret"}]
+    # the database pod mounts its claim (the PersistentVolumeClaim detail's "Mounted by")
+    pods[-1]["spec"]["volumes"].append({"name": "data", "persistentVolumeClaim": {"claimName": "data-postgres-demo-0"}})
     for p in pods:
         name = p["metadata"]["name"]
         t.yaml(f"namespaces/{ns}/pods/{name}/{name}.yaml", p)
@@ -952,6 +955,114 @@ def write_logs(t, rnd):
     t.write("network_logs/ovnkube-trace_demo-app", "ovn-trace: demo-app/demo-web -> demo-app/demo-cache: reachable (2 hops)\n")
 
 
+# --------------------------------------------------------------------------
+# Operator Lifecycle Manager: ClusterServiceVersions and Subscriptions (namespaces/<ns>/operators.coreos.com)
+# --------------------------------------------------------------------------
+
+OLM_API = "operators.coreos.com/v1alpha1"
+PLACEHOLDER_ICON = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABh6FO1AAAAABJRU5ErkJggg=="   # a 1x1 PNG
+
+
+def csv(ns, name, display, version, seed, replaces=None, phase="Succeeded", reason="InstallSucceeded", message="install strategy completed with no errors",
+        history=None, requirements=None, copied_from=None, created=None, crd_kind=None):
+    """A ClusterServiceVersion of the made-up operator <name without its version>. history: (phase, reason, message,
+    minutes before the gather) tuples, the oldest first; the status is the last of them."""
+    operator = name.split(".v")[0]
+    when = created or ago(days=12)
+    history = history or [("Pending", "RequirementsUnknown", "requirements not yet checked", 12 * 24 * 60), ("InstallReady", "AllRequirementsMet", "all requirements found, attempting install", 12 * 24 * 60 - 1),
+                          ("Installing", "InstallSucceeded", "waiting for install components to report healthy", 12 * 24 * 60 - 1), (phase, reason, message, 12 * 24 * 60 - 3)]
+    last = ago(minutes=history[-1][3])
+    labels = {"operators.coreos.com/" + operator + "." + (copied_from or ns): ""}
+    if copied_from:
+        labels["olm.copiedFrom"] = copied_from
+    crd = (crd_kind or "Demo").lower() + "s.example.com"
+    spec = {"displayName": display, "version": version, "maturity": "stable", "minKubeVersion": "1.27.0", "provider": {"name": "Example Org"},
+            "description": f"{display} is a made-up operator of the synthetic must-gather.",
+            "icon": [{"base64data": PLACEHOLDER_ICON, "mediatype": "image/png"}],
+            "installModes": [{"type": "OwnNamespace", "supported": True}, {"type": "SingleNamespace", "supported": True}, {"type": "MultiNamespace", "supported": False}, {"type": "AllNamespaces", "supported": True}],
+            "customresourcedefinitions": {"owned": [{"name": crd, "kind": crd_kind or "Demo", "version": "v1", "displayName": (crd_kind or "Demo") + " instance", "description": "A made-up custom resource."}]},
+            "install": {"strategy": "deployment", "spec": {"deployments": [{"name": operator, "spec": {"replicas": 1, "selector": {"matchLabels": {"name": operator}},
+                        "template": {"metadata": {"labels": {"name": operator}}, "spec": {"serviceAccountName": operator, "containers": [{"name": "manager", "image": "quay.io/example-org/" + operator + "@sha256:" + "77" * 32}]}}}}]}}}
+    if replaces:
+        spec["replaces"] = replaces
+    status = {"phase": phase, "reason": "Copied" if copied_from else reason, "message": "The operator is running in " + copied_from + " but is managing this namespace" if copied_from else message,
+              "lastTransitionTime": last, "lastUpdateTime": last,
+              "conditions": [{"phase": ph, "reason": rs, "message": msg, "lastTransitionTime": ago(minutes=m), "lastUpdateTime": ago(minutes=m)} for ph, rs, msg, m in history],
+              "requirementStatus": requirements or [
+                  {"group": "apiextensions.k8s.io", "kind": "CustomResourceDefinition", "version": "v1", "name": crd, "status": "Present", "message": "CRD is present and Established condition is true", "uuid": f"{seed + 1:08x}-aaaa-4bbb-8ccc-{seed + 1:012x}"},
+                  {"group": "", "kind": "ServiceAccount", "version": "v1", "name": operator, "status": "Present", "message": ""},
+                  {"group": "operators.coreos.com", "kind": "ClusterServiceVersion", "version": "v1alpha1", "name": name, "status": "Present", "message": "CSV minKubeVersion (1.27.0) less than server version (v1.29.8)", "uuid": f"{seed:08x}-aaaa-4bbb-8ccc-{seed:012x}"}]}
+    return {"apiVersion": OLM_API, "kind": "ClusterServiceVersion", "metadata": meta(name, ns, labels=labels, created=when, uid_seed=seed, annotations={"olm.operatorNamespace": copied_from or ns, "olm.targetNamespaces": ""},
+            extra={"managedFields": managed([("catalog", "Update", "", when, {"f:spec": {"f:displayName": {}, "f:install": {}, "f:version": {}}}), ("olm", "Update", "status", last, {"f:status": {"f:conditions": {}, "f:phase": {}, "f:reason": {}}})])}),
+            "spec": spec, "status": status}
+
+
+def subscription(ns, name, channel, source, seed, approval="Automatic", installed=None, current=None, state="AtLatestKnown", conditions=None, plan=None, healthy=True, starting=None, source_ns="demo-app"):
+    spec = {"channel": channel, "installPlanApproval": approval, "name": name, "source": source, "sourceNamespace": source_ns}
+    if starting:
+        spec["startingCSV"] = starting
+    status = {"catalogHealth": [{"catalogSourceRef": {"apiVersion": OLM_API, "kind": "CatalogSource", "name": source, "namespace": source_ns, "resourceVersion": "100777", "uid": "0000030b-aaaa-4bbb-8ccc-00000000030b"},
+                                 "healthy": healthy, "lastUpdated": ago(minutes=30)}],
+              "conditions": conditions if conditions is not None else [cond("CatalogSourcesUnhealthy", "False", "AllCatalogSourcesHealthy", "all available catalogsources are healthy", when=ago(days=12))],
+              "lastUpdated": ago(minutes=30)}
+    if state:
+        status["state"] = state
+    if installed:
+        status["installedCSV"] = installed
+    if current:
+        status["currentCSV"] = current
+    if plan:
+        status["installPlanGeneration"] = 2
+        status["installPlanRef"] = {"apiVersion": OLM_API, "kind": "InstallPlan", "name": plan, "namespace": ns, "resourceVersion": "100778", "uid": "0000030c-aaaa-4bbb-8ccc-00000000030c"}
+        status["installplan"] = {"apiVersion": OLM_API, "kind": "InstallPlan", "name": plan, "uuid": "0000030c-aaaa-4bbb-8ccc-00000000030c"}
+    return {"apiVersion": OLM_API, "kind": "Subscription", "metadata": meta(name, ns, labels={f"operators.coreos.com/{name}.{ns}": ""}, created=ago(days=12), uid_seed=seed,
+            extra={"managedFields": managed([("kubectl-client-side-apply", "Update", "", ago(days=12), {"f:spec": {"f:channel": {}, "f:installPlanApproval": {}, "f:name": {}, "f:source": {}, "f:sourceNamespace": {}}}),
+                                             ("catalog", "Update", "status", ago(minutes=30), {"f:status": {"f:catalogHealth": {}, "f:conditions": {}, "f:currentCSV": {}, "f:installedCSV": {}, "f:state": {}}})])}),
+            "spec": spec, "status": status}
+
+
+def write_olm(t):
+    """The made-up operators of the two demo namespaces, in both shapes a gather holds them: one object per file
+    (demo-app, what must-gather writes) and one list per namespace (payments-demo). Planted (unless quiet): a CSV
+    that Failed, a subscription whose upgrade waits for a Manual approval, a subscription whose catalog is unhealthy
+    and cannot be resolved. demo-app also holds the copy OLM makes of an operator that watches all namespaces."""
+    group = "operators.coreos.com"
+    # ---- payments-demo: the ledger operator (healthy; it watches all namespaces) and the mesh operator's subscription
+    ns = "payments-demo"
+    ledger = "example-ledger-operator.v1.4.2"
+    t.yaml(f"namespaces/{ns}/{group}/clusterserviceversions.yaml", {"apiVersion": OLM_API, "kind": "ClusterServiceVersionList", "metadata": {"resourceVersion": ""}, "items": [
+        csv(ns, ledger, "Example Ledger Operator", "1.4.2", 401, replaces="example-ledger-operator.v1.4.1", crd_kind="Ledger")]})
+    unresolved = [cond("CatalogSourcesUnhealthy", "True", "UnhealthyCatalogSourceFound", "targeted catalogsource payments-demo/example-partner-catalog unhealthy", when=ago(hours=5)),
+                  cond("ResolutionFailed", "True", "ErrorPreventedResolution", "failed to populate resolver cache from source example-partner-catalog/payments-demo: failed to list bundles: rpc error: code = Unavailable desc = connection error", when=ago(hours=5))]
+    t.yaml(f"namespaces/{ns}/{group}/subscriptions.yaml", {"apiVersion": OLM_API, "kind": "SubscriptionList", "metadata": {"resourceVersion": ""}, "items": [
+        # its install plan is long gone (OLM removes the plans of finished installs): a note, not a problem
+        subscription(ns, "example-ledger-operator", "stable", "example-catalog", 402, installed=ledger, current=ledger, starting=ledger, plan="install-k2j7d"),
+        subscription(ns, "example-mesh-operator", "fast", "example-partner-catalog", 403, installed="example-mesh-operator.v0.3.0", current="example-mesh-operator.v0.3.0", source_ns=ns) if QUIET else
+        subscription(ns, "example-mesh-operator", "fast", "example-partner-catalog", 403, state="", conditions=unresolved, healthy=False, source_ns=ns, plan="install-f3h8n"),   # planted: the catalog is unhealthy, nothing resolves
+        # planted: the catalog it names is not in its namespace, and neither is the install plan its status names
+        *([] if QUIET else [subscription(ns, "example-backup-operator", "stable", "example-retired-catalog", 409, state="UpgradePending", current="example-backup-operator.v3.1.0", source_ns=ns, plan="install-q8w3z",
+                                         conditions=[cond("InstallPlanMissing", "True", "ReferencedInstallPlanNotFound", when=ago(hours=7))])])]})
+    # ---- demo-app: the cache operator (an upgrade waits for approval), the audit operator (its install failed), the ledger's copy
+    ns = "demo-app"
+    cache_old, cache_new, audit = "example-cache-operator.v0.9.0", "example-cache-operator.v0.10.0", "example-audit-operator.v2.0.0"
+    failed = [("Pending", "RequirementsUnknown", "requirements not yet checked", 190), ("InstallReady", "AllRequirementsMet", "all requirements found, attempting install", 189),
+              ("Installing", "InstallSucceeded", "waiting for install components to report healthy", 189),
+              ("Failed", "InstallCheckFailed", "install timeout", 184)]
+    items = [csv(ns, cache_old, "Example Cache Operator", "0.9.0", 404, replaces="example-cache-operator.v0.8.3", crd_kind="Cache"),
+             csv(ns, audit, "Example Audit Operator", "2.0.0", 405, crd_kind="AuditTrail", created=ago(minutes=190)) if QUIET else
+             csv(ns, audit, "Example Audit Operator", "2.0.0", 405, crd_kind="AuditTrail", created=ago(minutes=190), phase="Failed", reason="InstallCheckFailed", message="install timeout", history=failed),   # planted
+             csv(ns, ledger, "Example Ledger Operator", "1.4.2", 406, replaces="example-ledger-operator.v1.4.1", crd_kind="Ledger", copied_from="payments-demo")]
+    for item in items:
+        t.yaml(f"namespaces/{ns}/{group}/clusterserviceversions/{item['metadata']['name']}.yaml", item)
+    waiting = [cond("CatalogSourcesUnhealthy", "False", "AllCatalogSourcesHealthy", "all available catalogsources are healthy", when=ago(days=12)),
+               cond("InstallPlanPending", "True", "RequiresApproval", when=ago(days=2))]
+    subs = [subscription(ns, "example-cache-operator", "stable", "example-catalog", 407, approval="Manual", installed=cache_old, current=cache_old, starting=cache_old) if QUIET else
+            subscription(ns, "example-cache-operator", "stable", "example-catalog", 407, approval="Manual", installed=cache_old, current=cache_new, state="UpgradePending", conditions=waiting, plan="install-x4k9q", starting=cache_old),   # planted
+            subscription(ns, "example-audit-operator", "alpha", "example-catalog", 408, installed=audit, current=audit, plan="install-b7m2t")]
+    for item in subs:
+        t.yaml(f"namespaces/{ns}/{group}/subscriptions/{item['metadata']['name']}.yaml", item)
+
+
 def build(base, rnd_seed=20261013, quiet=False):
     """Write the whole must-gather under `base` (basename must contain 'must-gather'); quiet: nothing planted."""
     global QUIET
@@ -979,6 +1090,8 @@ def _build(base, rnd_seed):
     write_nmstate(inner, rnd)
     write_workload_namespaces(inner, rnd)
     write_platform_namespaces(inner, rnd)
+    write_olm(inner)
+    mock_kinds.write(inner)
     write_monitoring(inner)
     write_etcd_and_top(inner)
     write_logs(inner, rnd)

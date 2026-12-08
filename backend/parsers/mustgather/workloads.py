@@ -1,9 +1,9 @@
 """The workloads group page of a must-gather: its Findings are the sum of its sub-tabs' (worst first, each linked to
 the tab it came from), so the group reads as one overview."""
 from parsers.findings import finding, sort_findings
-from parsers.mustgather import pod, deployment, replicaset, daemonset, statefulset, pdb, configmap, secret  # noqa: F401 - looked up by name
+from parsers.mustgather import pod, deployment, replicaset, daemonset, statefulset, pdb, configmap, secret, clusterserviceversion, subscription, installplan, catalogsource, operatorgroup, job, cronjob, persistentvolumeclaim  # noqa: F401 - looked up by name
 
-SUBS = ('pod', 'deployment', 'replicaset', 'daemonset', 'statefulset', 'pdb', 'configmap', 'secret')
+SUBS = ('pod', 'deployment', 'replicaset', 'daemonset', 'statefulset', 'pdb', 'configmap', 'secret', 'clusterserviceversion', 'subscription', 'installplan', 'catalogsource', 'operatorgroup', 'job', 'cronjob', 'persistentvolumeclaim')
 
 
 def parse(directory):

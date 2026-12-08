@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import ContentShell from './common/ContentShell';
-import { FileText, FolderOpen, FolderTree, SlidersHorizontal, KeyRound, EthernetPort, Loader, AlertCircle, X, ChevronRight, Monitor, ListChecks, Cpu, Server, Gauge, Settings, Cloud, HardDrive, Layers, PieChart, Network, TrendingUp, GitFork, BarChart, ChartColumn, MemoryStick, AlertTriangle, Hourglass, Skull, Bell, Box, Briefcase, Boxes } from 'lucide-react';
+import { FileText, FolderOpen, FolderTree, SlidersHorizontal, KeyRound, EthernetPort, Loader, AlertCircle, X, ChevronRight, Monitor, ListChecks, Cpu, Server, Gauge, Settings, Cloud, HardDrive, Layers, PieChart, Network, TrendingUp, GitFork, BarChart, ChartColumn, MemoryStick, AlertTriangle, Hourglass, Skull, Bell, Box, Briefcase, Boxes, Puzzle, Rss, Route as RouteIcon, LogIn, Database, Clock, ClipboardList, BookOpen, Group } from 'lucide-react';
 // import Breadcrumbs from './Breadcrumbs'; // Commented out - can be restored later
 import ResizableSidebar from './ResizableSidebar';
 import { useMobile } from '../contexts/MobileContext';
@@ -619,6 +619,15 @@ export default function DiagnosticsPage() {
       'fas fa-cube': Box,
       'fas fa-sliders': SlidersHorizontal,
       'fas fa-key': KeyRound,
+      'fas fa-puzzle-piece': Puzzle,
+      'fas fa-rss': Rss,
+      'fas fa-route': RouteIcon,
+      'fas fa-right-to-bracket': LogIn,
+      'fas fa-database': Database,
+      'fas fa-clock': Clock,
+      'fas fa-clipboard-list': ClipboardList,
+      'fas fa-book': BookOpen,
+      'fas fa-object-group': Group,
       'fas fa-ethernet': EthernetPort,
     };
     return iconMap[iconName] || FileText;

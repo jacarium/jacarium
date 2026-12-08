@@ -2258,3 +2258,167 @@ ignore for 6.44.0 - 6.44.2 stays as it is. Node, Electron and the base image are
   `.nvmrc` and deploy/Containerfile stay at 26.13.1. For the bump: the manifest-list digest on that day is
   `sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c` (amd64 `sha256:6e51a111…`, arm64
   `sha256:c082ec65…`); it is to be read again then, since the tag of 26.13.1 was pushed again on 2026-11-24.
+
+## 2026-12-08 - Node.js 26.14.0 (supersedes #60)
+
+- **Node.js 26.13.1 -> 26.14.0** (`.nvmrc`, `deploy/Containerfile`). An ordinary LTS release, no advisory. The
+  release is of 2026-11-30 23:07 UTC and the official image `docker.io/library/node:26.14.0-bookworm-slim` of
+  2026-12-01 02:42 UTC; both are past the seven days when taken (2026-12-08 05:23 UTC). The manifest-list digest
+  `sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c` was read again from the registry on
+  2026-12-08 and equals the one recorded on 2026-12-07. #60 (26.13.1 -> a different pin) is superseded.
+
+
+## 2026-12-08 - tar: two more advisories (GHSA-5qxq-cgm8-6j7r, GHSA-343g-5v7x-x325), decided like the nineteen; nothing to install
+
+Two more of node-tar's advisories of 2026-11-28 reached the reviewed advisory database on 2026-12-07, and
+tests/npm-audit-clean.test.mjs fails on them: tar 7.5.24, dev only, package-lock.json (`npm audit` high for
+both; `--omit=dev` 0), through electron-builder > app-builder-lib and node-gyp.
+
+**No fix to take.** Both are fixed in tar 8.0.0 alone, by one commit (73b352e0, "limit the work that a small
+archive can cause": an entry whose linkpath has more segments than `maxDepth`, or a path or linkpath longer
+than 32768 characters, is refused, and the reservations are deduplicated); no 7.x carries it. 7.5.24 is the
+last 7.x release (the registry lists nothing after it; the newest is 8.1.5), and the newest node-gyp (13.1.0)
+and app-builder-lib (26.18.0) still ask for `^7.5.7` - the reasons of the 2026-12-01 and 2026-12-02 entries
+stand. So these are decisions, under the maintainer's standing decision of 2026-12-02 for dev-only tar
+findings.
+
+Both describe the defect of GHSA-xm6h-2993-3ch9 (decided on 2026-12-02), reported twice more: read in the
+installed tar 7.5.24, `Unpack` puts `entry.linkpath` into the paths it reserves, `PathReservations.reserve()`
+expands each path into every parent prefix (`getDirs`, a `join` per segment), and the depth check in
+`unpack.js` counts the segments of `entry.path` alone.
+
+| id | code path | precondition | reachable? | decision |
+|---|---|---|---|---|
+| GHSA-5qxq-cgm8-6j7r (CVE-2026-140119) | async extract on POSIX (`extract({ file })`, the `Unpack` stream): the path reservations expand a symlink or hardlink entry's linkpath into every parent directory, quadratic in time and memory; `maxDepth` covers the entry's path alone. Not with `sync: true`, not on Windows | a crafted archive with a very deep relative linkpath (26 kB is enough; heap exhaustion, the process aborts) | no: the extract() that runs here reads electron-builder's toolset archives, sha256 pinned and checked before extraction | not_affected, cannot be controlled by adversary |
+| GHSA-343g-5v7x-x325 (CVE-2026-140118) | the same code: the reservation of an async extraction (`tar.x`, `tar.extract`, `new Unpack()`) runs over a linkpath that has no depth or length limit; the event loop is blocked, then the heap is exhausted | a crafted archive with a very deep link target (42 kB in the report) | no, as above | not_affected, cannot be controlled by adversary |
+
+Both sit on the path the build does use - app-builder-lib's `tar.extract({ file, cwd, strip: 1 })`, asynchronous,
+on macOS and Linux - so, as with GHSA-xm6h-2993-3ch9, what keeps them out is only where the archives come
+from; that is what `tarProvenanceGuard` checks on every run, and nothing these two need is outside it: no
+guard change. The mitigation the first advisory names, `sync: true`, is not one to take here: the callers are
+not this project's code, and the synchronous stream is what GHSA-25mm-r35j-6hgm is about.
+
+**The documents.** vex/decisions.yaml: the two decisions (`pkg:npm/tar@7.5.24`, releases from 4.9.0 - the
+version package.json carries - `decided_on: 2026-12-08`). vex/jacarium-4.9.0.openvex.json is regenerated with
+its own timestamp (82 -> 84 statements) so that it equals a fresh generation; the copy attached to the v4.9.0
+release is the one of the release. osv-scanner.toml is regenerated: 24 entries (tar's twenty-two, minimatch's
+one, glob's one).
+
+**Checked.** tests/npm-audit-clean.test.mjs excepts twenty-one high findings for tar now, each printed, the
+guard passing; tests/vex.test.py's drift test holds the file and the decisions together. The pinned
+osv-scanner was not run on this machine.
+
+
+## 2026-12-08 - libzstd (CVE-2026-124851): nothing taken, the erratum is under the lane's two days; the fixed build is served and verified
+
+The 4.10.0 release gate (Grype 0.121.0, the database built 2026-12-08 06:21 UTC) fails on both architectures on
+**libzstd 1.5.5-1.el9** (CVE-2026-124851, High; fixed in 1.5.5-1.el9_9.1). The CVE has been on the watch list
+since the survey of 2026-12-03 ("Affected", no erratum for RHEL 9 then); the erratum came out last night, which
+is what turned the finding from `not-fixed` into a gating one. Checked at 09:50 UTC; deploy/Containerfile is
+unchanged and no VEX decision is written.
+
+**The erratum** (`scripts/verify-rpm-update.sh --cve CVE-2026-124851 libzstd-1.5.5-1.el9_9.1`):
+
+    == CVE-2026-124851: public 2026-11-21T12:00:00Z severity Important
+       Red Hat Enterprise Linux 9: RHSA-2026:109348 2026-12-07T00:00:00Z zstd-0:1.5.5-1.el9_9.1
+    == RHSA-2026:109348: Red Hat Security Advisory: zstd security update
+       released 2026-12-07T22:38:33+00:00 severity Important cves CVE-2026-124851
+       age 0.5 days
+       fixed: libzstd-1.5.5-1.el9_9.1: aarch64, i686, ppc64le, s390x, x86_64
+    == registry.access.redhat.com/ubi9-minimal:9.9-1796160797@sha256:8f9823218c47955ba8bb32eb9840a3c0ee5c95a026f301cc96d041afa9fec411: microdnf upgrade libzstd
+       libzstd-1.5.5-1.el9_9.1.x86_64: signature RSA/SHA256, Fri Dec  4 10:29:04 2026, Key ID 199e2f91fd431d51
+       vendor Red Hat, Inc., built Mon Nov 30 16:27:09 2026, source zstd-1.5.5-1.el9_9.1.src.rpm
+    RED FLAG: RHSA-2026:109348 is 0.5 days old, younger than the lane's 2 days (under that only on the maintainer's explicit decision)
+    1 red flag(s): read them before raising the package in deploy/Containerfile
+
+- **RHSA-2026:109348**, zstd, Important, CVE-2026-124851 alone, released **2026-12-07 22:38:33 UTC - 0.5 days
+  old**; two days old on **2026-12-09 22:38:33 UTC**. The age is the verifier's one red flag. Everything else
+  holds: libzstd-1.5.5-1.el9_9.1 is among the erratum's fixed packages, `microdnf upgrade` in the pinned base
+  (9.9-1796160797) installs exactly that build, signed RSA/SHA256 by Red Hat's release key (199e2f91fd431d51),
+  vendor Red Hat, Inc., built 2026-11-30, source zstd-1.5.5-1.el9_9.1.src.rpm.
+- Unlike krb5 and rpm on 2026-11-16, the UBI repositories do serve it, for both architectures:
+  `microdnf repoquery libzstd` inside the pinned base lists libzstd-1.5.5-1.el9_9.1 for aarch64 (linux/arm64)
+  and for x86_64 (linux/amd64), and `microdnf upgrade libzstd-1.5.5-1.el9_9.1` replaces 1.5.5-1.el9 with it from
+  ubi-9-baseos-rpms in both, that package alone. 9.9-1796160797 is still the newest ubi9-minimal tag (the
+  registry's tag list, 2026-12-08), so no base image carries the build yet.
+- So from the time above the lane can raise it with `SECURITY_LANE_EVRS="libzstd-1.5.5-1.el9_9.1"` and no force;
+  before it, only on the maintainer's explicit exception (as for json-glib on 2026-12-02).
+
+**Is the flaw reachable in the image?** Yes, in principle - which is why no `not_affected` decision is proposed.
+CVE-2026-124851 (CWE-125; zstd 1.5.1 - 1.5.7) is in streaming decompression: after the output buffer wraps, the
+expired frame history is not invalidated, so crafted compressed input with malformed offsets makes the
+decompressor copy the contents of an internal buffer (64 KiB by default: uninitialized memory, or literals of
+earlier decompressions in the same context) into its output. It needs someone who supplies the compressed data
+and sees what comes out. What links the system libzstd in the image (every ELF file under /usr and /opt read
+for `libzstd.so.1`; the arm64 build):
+
+- **Python 3.14's own `compression.zstd`** (`_zstd.cpython-314-*.so`, python3.14-libs; it reports zstd 1.5.5).
+  This is the one that matters: urllib3 2.8.0 (so requests 2.34.2) advertises `Accept-Encoding: zstd` on
+  Python 3.14 and decodes such a response with a streaming `ZstdDecompressor`. The backend makes outbound
+  requests to addresses an account names - `/api/fetch-url` and `/api/workflow/http-request`
+  (backend/url_fetch.py), the Jira proxy, a custom AI endpoint - and hands the decoded body back to that
+  account. A signed-in user who points one of them at a server of their own that answers with a crafted zstd
+  body is the attacker the CVE describes (CVSS PR:L, AC:H): what could come back is uninitialized memory of the
+  gunicorn worker. urllib3 makes a new decompressor per response, so another response's literals are not in
+  the same context; whether the worker's heap gives up anything of another account was not tried. With
+  JACARIUM_AUTH_MODE=none anyone who reaches the port can ask. Flask-Compress 1.26 only compresses with it
+  (its one `zstd.decompress` is a test helper).
+- librpm / librpmio (rpm-libs), libsolvext (libsolv), libarchive: the package tooling, run by microdnf while the
+  image is built, on Red Hat's repositories, and never after (the json-glib entry of 2026-12-02).
+- libsystemd (journal compression; nothing in the container reads a journal) and libgnutls (TLS certificate
+  compression; nothing the application runs uses GnuTLS - Python, Node.js and ssh use OpenSSL, Caddy is Go).
+
+Not the RPM, and not what Grype reports, but seen in the same read and inside the upstream range: Pillow
+13.0.0's wheel carries its own libzstd 1.5.7 (for libtiff; no Jacarium module imports PIL - the entry of
+2026-10-26), pyarrow 26.0.1 and the nodejs.org Node.js 26.14.0 binary have zstd compiled in (Node reports
+1.5.7). None of them changes with the RPM, and none was examined further here; they are to be followed through
+their own releases.
+
+**Tried, not committed** (2026-12-08, the worktree at f0ecd0e2 with the list given on the command line and
+nothing else changed): `podman build --no-cache --platform linux/arm64 --format docker --build-arg
+SECURITY_LANE_EVRS="libzstd-1.5.5-1.el9_9.1" -f deploy/Containerfile`. microdnf replaces libzstd 1.5.5-1.el9
+with 1.5.5-1.el9_9.1 from ubi-9-baseos-rpms and nothing else, the `rpm -q` assert passes, `rpm -q libzstd` in
+the finished image answers libzstd-1.5.5-1.el9_9.1.aarch64, and Python there reports zstd 1.5.5 still (the
+fix is a backport). The release gate on the saved image - `--vex vex/jacarium-4.10.0.openvex.json
+--ignore-states not-fixed,wont-fix --fail-on high`, the 4.10.0 document as prepared - exits 0: "No
+vulnerabilities found". linux/amd64 was not built; the repositories serve the build for it (above).
+
+**The options** (the maintainer's decision; none is taken here):
+
+1. The maintainer's explicit exception to the two days for libzstd 1.5.5-1.el9_9.1 (as for json-glib on
+   2026-12-02): the build is Red Hat's, signed, served on both architectures and tried above; only the
+   erratum's age is short, and the flaw has a path in the running backend. The change is the one line
+   `ARG SECURITY_LANE_EVRS="libzstd-1.5.5-1.el9_9.1"` in deploy/Containerfile with the exception named in the
+   comment above it, and an entry here; tests/container_reproducible.test.py accepts the list as it is.
+2. Wait: the same line through the lane, without an exception, from 2026-12-09 22:38:33 UTC (after a clean
+   verifier run), or a base image that carries the build if one is out by then. 4.10.0 waits until then.
+3. Release 4.10.0 with the finding: not possible as the gate stands, and a `not_affected` statement would not
+   be true to what the backend does.
+
+
+## 2026-12-08 - libzstd 1.5.5-1.el9_9.1 through the lane under the maintainer's explicit exception to the two-day floor (RHSA-2026:109348)
+
+**The exception.** The maintainer's explicit exception to the lane's two-day floor, 2026-12-08, for libzstd
+1.5.5-1.el9_9.1 alone (RHSA-2026:109348, Important, CVE-2026-124851) - option 1 of the entry above - so that
+4.10.0 carries the fix: the flaw has a path in the running backend (Python 3.14's `compression.zstd` behind
+urllib3's response decoding, for requests to addresses an account names), so there is no `not_affected`
+statement to make instead. The erratum was released 2026-12-07 22:38:33 UTC and was 0.5 days old at the change
+(two days on 2026-12-09 22:38:33 UTC).
+
+**The checks** are those of the entry above (`scripts/verify-rpm-update.sh --cve CVE-2026-124851
+libzstd-1.5.5-1.el9_9.1`, 09:50 UTC): one red flag, the age - what the exception is for. Everything else
+holds: the build is in the erratum's fixed list; `microdnf upgrade` in the pinned base (9.9-1796160797) installs
+exactly 1.5.5-1.el9_9.1; signed RSA/SHA256 by Red Hat's release key (199e2f91fd431d51), vendor Red Hat, Inc.,
+built 2026-11-30, source zstd-1.5.5-1.el9_9.1.src.rpm; the repositories serve it for x86_64 and aarch64.
+
+**The change.** deploy/Containerfile: `SECURITY_LANE_EVRS="libzstd-1.5.5-1.el9_9.1"` - the lane's own
+mechanism, so microdnf upgrades to exactly that build and `rpm -q` asserts it; the exception is in the comment
+above the line. Nothing else is raised: the base has libzstd 1.5.5-1.el9, and the upgrade touches that package
+alone. `LANE_BASE_EVRS` and `UTIL_LINUX_MIN` are unchanged. tests/container_reproducible.test.py: the label
+names the build (the check itself already accepted a list). The list is to be emptied again by the base image
+that carries the build (libzstd then moves to `LANE_BASE_EVRS`, like the earlier lane builds).
+
+**Built and scanned.** With this list as a build argument, linux/arm64 (the entry above): libzstd alone is
+replaced, the assert passes, the 4.10.0 gate exits 0. The images of both architectures from this commit are
+built and scanned with the release; not done at the time of this entry. The copies of zstd that are not the RPM
+(Pillow's wheel, pyarrow, the Node.js binary) are as the entry above leaves them.

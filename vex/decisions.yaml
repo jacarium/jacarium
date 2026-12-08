@@ -1519,6 +1519,51 @@ decisions:
     decided_by: maintainer
     decided_on: 2026-12-05
 
+  # ---- node-tar, two more of the project's advisories of 2026-11-28, in the reviewed advisory database since
+  # 2026-12-07 (both fixed only in tar 8.0.0, by one commit, 73b352e0; 7.5.24 is the last 7.x). Two reports of
+  # the defect GHSA-xm6h-2993-3ch9 already describes: the path reservations of an asynchronous extraction on
+  # POSIX expand a link entry's linkpath, which has no depth limit, into every parent prefix (getDirs,
+  # quadratic), and the heap is exhausted. An archive crafted by an attacker - the same precondition, and so
+  # the same reason and the same code guard (tests/helpers/audit-exceptions.mjs, tarCallerGuard and
+  # tarProvenanceGuard), as the nineteen above; under the maintainer's standing decision of 2026-12-02 for
+  # dev-only tar findings. From 4.9.0: the release whose package.json main carries, so that the Scan
+  # workflow's ignore list and osv-scanner.toml hold them. docs/security/urgent-updates.md, 2026-12-08.
+  # REMOVE with the others once app-builder-lib and node-gyp accept tar 8.
+  - id: GHSA-5qxq-cgm8-6j7r
+    aliases: [CVE-2026-140119]
+    status: not_affected
+    justification: vulnerable_code_cannot_be_controlled_by_adversary
+    versions: ['>=4.9.0']
+    products: [image, desktop]
+    components: [pkg:npm/tar@7.5.24]
+    impact: >-
+      An asynchronous extraction on POSIX reserves a symlink or hardlink entry's linkpath and expands it
+      into every parent directory in quadratic time and memory; the depth limit covers the entry's path
+      alone, so a crafted archive with a very deep relative linkpath exhausts the heap and aborts the
+      process. It needs an archive written by an attacker. The only tar code that runs in a build is
+      app-builder-lib's extract() of electron-builder's own toolset archives, each checked against a sha256
+      written in electron-builder's code (pinned by package-lock.json) before it is extracted; node-gyp
+      never runs (nothing packaged has a binding.gyp). tar is build tooling only, not shipped.
+    decided_by: maintainer
+    decided_on: 2026-12-08
+  - id: GHSA-343g-5v7x-x325
+    aliases: [CVE-2026-140118]
+    status: not_affected
+    justification: vulnerable_code_cannot_be_controlled_by_adversary
+    versions: ['>=4.9.0']
+    products: [image, desktop]
+    components: [pkg:npm/tar@7.5.24]
+    impact: >-
+      The path reservation of an asynchronous extraction (tar.x, tar.extract, new Unpack) runs over an
+      entry's linkpath without a depth or length limit, so a crafted archive with a very deep link target
+      blocks the event loop and ends in a heap exhaustion that no handler catches (POSIX alone). It needs
+      an archive written by an attacker. The only tar code that runs in a build is app-builder-lib's
+      extract() of electron-builder's own toolset archives, each checked against a sha256 written in
+      electron-builder's code (pinned by package-lock.json) before it is extracted; node-gyp never runs
+      (nothing packaged has a binding.gyp). tar is build tooling only, not shipped.
+    decided_by: maintainer
+    decided_on: 2026-12-08
+
   # ---- glob 7.2.3 in the installer tooling only (electron-builder > app-builder-lib > @electron/asar, and
   # electron-builder-squirrel-windows > electron-winstaller > temp > rimraf 2.6.3): GHSA-c6wh-w8c3-cv3g
   # (reviewed 2026-12-04, moderate), fixed in glob 14.0.6 alone - nothing for glob 7, and these tools ask for

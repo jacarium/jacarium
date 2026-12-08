@@ -1,0 +1,28 @@
+"""A PEM certificate an object carries inline (a Route's spec.tls.certificate): who it is for and when it ends.
+The verdict on the end date is the TLS Secrets page's (tls_secrets.expiry_status), so a certificate reads the same
+on both pages."""
+from datetime import timezone
+
+BEGIN = '-----BEGIN CERTIFICATE-----'
+MAX_PEM_BYTES = 256 * 1024     # a certificate chain longer than this is not parsed
+
+
+def read_pem(value):
+    """The first certificate of a PEM text (the leaf of a chain): {'subject', 'issuer', 'not_before', 'not_after'
+    (ISO 8601, UTC), 'expires' (a datetime), 'names' (the DNS names)}; None when the text holds no certificate that
+    can be read. Never raises."""
+    if not isinstance(value, str) or BEGIN not in value or len(value) > MAX_PEM_BYTES:
+        return None
+    try:
+        from cryptography import x509
+        cert = x509.load_pem_x509_certificate(value[value.index(BEGIN):].encode('utf-8', 'replace'))
+        after = getattr(cert, 'not_valid_after_utc', None) or cert.not_valid_after.replace(tzinfo=timezone.utc)
+        before = getattr(cert, 'not_valid_before_utc', None) or cert.not_valid_before.replace(tzinfo=timezone.utc)
+        try:
+            names = [str(n) for n in cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)]
+        except Exception:  # noqa: BLE001 - no SAN extension
+            names = []
+        iso = lambda t: t.strftime('%Y-%m-%dT%H:%M:%SZ')  # noqa: E731
+        return {'subject': cert.subject.rfc4514_string(), 'issuer': cert.issuer.rfc4514_string(), 'not_before': iso(before), 'not_after': iso(after), 'expires': after, 'names': names[:20]}
+    except Exception:  # noqa: BLE001 - not a certificate: the caller says so
+        return None

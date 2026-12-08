@@ -1,0 +1,223 @@
+{% import "tabs/_ui.html" as ui %}
+{% import "tabs/_detail.html" as detail %}
+{{ ui.findings(findings) }}
+{# no Subscription at all: the Findings strip alone #}
+{% set namespaces = data | reject('equalto', '_unreadable') | list %}
+<div id="subListPanel" class="grid grid-cols-1 gap-4"{% if not namespaces %} hidden{% endif %}>
+ <div class="panel rounded-lg shadow-sm w-full">
+
+ {% call ui.filter_bar() %}
+    <label class="ui-field">{{ ui.icon('search') }}<input autocomplete="off" data-ui-search aria-label="Search Subscriptions" id="subSearchInput" type="search" placeholder="Search Subscriptions..." class="ui-input"></label>
+    <label class="ui-rows">Namespaces<span class="ui-select-wrap"><select aria-label="Namespaces" id="subNamespaceFilter" class="ui-select">
+ <option value="">All</option>
+ </select>{{ ui.icon('chevron') }}</span></label>
+    <label class="ui-check-label" for="sub-only-problematic"><input type="checkbox" id="sub-only-problematic" class="ui-check">Only not at latest</label>
+    {% call ui.end() %}<span class="ui-status" id="filteredSubCount" aria-live="polite">Showing all Subscriptions</span><label class="ui-rows">Rows per page<span class="ui-select-wrap ui-narrow"><select aria-label="Rows per page" id="subPageSizeSelect" onchange="window.diagBusy ? window.diagBusy.filter(this, function () { window.changeSubPageSize(); }) : window.changeSubPageSize()" class="ui-select">
+ <option value="50">50</option>
+ <option value="100" selected>100</option>
+ <option value="250">250</option>
+ <option value="-1">All</option>
+ </select>{{ ui.icon('chevron') }}</span></label>{% endcall %}
+  {% endcall %}
+ <table class="ui-table">
+ <thead>
+ <tr>
+ <th class="cursor-pointer" data-w="narrow" data-p="2" onclick="window.sortSubBy('namespace')">Namespace <i id="sub-indicator-namespace" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="flex" onclick="window.sortSubBy('name')">Name <i id="sub-indicator-name" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="narrow" data-p="3" onclick="window.sortSubBy('package')">Package <i id="sub-indicator-package" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="narrow" onclick="window.sortSubBy('channel')">Channel <i id="sub-indicator-channel" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="narrow" data-p="3" onclick="window.sortSubBy('source')">Source <i id="sub-indicator-source" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="narrow" data-p="3" title="Install plan approval" onclick="window.sortSubBy('approval')">Approval <i id="sub-indicator-approval" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="text" onclick="window.sortSubBy('installedCsv')">Installed CSV <i id="sub-indicator-installedCsv" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="text" onclick="window.sortSubBy('currentCsv')">Current CSV <i id="sub-indicator-currentCsv" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="status" onclick="window.sortSubBy('state')">State <i id="sub-indicator-state" class="ml-1 fas text-sm"></i></th>
+ </tr>
+ </thead>
+ <tbody id="sub-table-body">
+ </tbody>
+ </table>
+ <nav id="subPaginationControls" class="ui-pager" aria-label="Pages" hidden></nav>
+ </div>
+</div>
+
+{{ ui.detail_page('subDetail') }}
+
+{{ detail.k8s_detail_script() }}
+<script>
+
+ var subData = {{ data | tojson }};
+ delete subData._unreadable;   // the files that could not be read: the Findings strip names them
+ var subSort = { key: 'state', direction: 1 };   // worst first on load (failed, upgrade pending, unknown, at latest)
+ var subCurrentPage = 1;
+ var subPageSize = 100;
+ var SORT_KEYS = ['namespace', 'name', 'package', 'channel', 'source', 'approval', 'installedCsv', 'currentCsv', 'state'];
+
+ var subTableBody = document.getElementById("sub-table-body");
+ var subNamespaceFilter = document.getElementById("subNamespaceFilter");
+ var subSearchInput = document.getElementById("subSearchInput");
+ var subOnlyProblematic = document.getElementById("sub-only-problematic");
+ var subListPanel = document.getElementById("subListPanel");
+
+ // the parser's verdict (parsers/mustgather/subscription.py subscription_state): the same rule the Findings strip uses
+ var KIND_RANK = { bad: 0, warn: 1, muted: 2, ok: 3 };
+ function subState(raw) { return raw._state || { kind: 'muted', text: (raw.status || {}).state || 'Unknown', why: '' }; }
+
+ // every Subscription once, with the values its row shows
+ var allSubs = [];
+ Object.keys(subData).sort().forEach(function (namespace) {
+ var items = subData[namespace];
+ if (!items || typeof items !== 'object') return;
+ Object.keys(items).sort().forEach(function (name) {
+ var raw = items[name];
+ if (!raw || !raw.metadata) return;
+ var spec = raw.spec || {}, st = raw.status || {};
+ allSubs.push({ namespace: namespace, name: name, raw: raw, state: subState(raw),
+ package: spec.name || '', channel: spec.channel || '', source: spec.source || '', sourceNamespace: spec.sourceNamespace || '', approval: spec.installPlanApproval || '',
+ installedCsv: st.installedCSV || '', currentCsv: st.currentCSV || '' });
+ });
+ });
+ var subByKey = {};
+ allSubs.forEach(function (it) { subByKey[it.namespace + '/' + it.name] = it; });
+
+ function populateNamespaceFilter() {
+ var seen = {};
+ allSubs.forEach(function (it) { seen[it.namespace] = true; });
+ Object.keys(seen).sort().forEach(function (ns) {
+ var option = document.createElement("option");
+ option.value = ns;
+ option.textContent = ns;
+ subNamespaceFilter.appendChild(option);
+ });
+ }
+
+ function getFilteredSubs() {
+ var selectedNamespace = subNamespaceFilter.value;
+ var searchTerm = subSearchInput.value.trim().toLowerCase();
+ return allSubs.filter(function (it) {
+ if (selectedNamespace && it.namespace !== selectedNamespace) return false;
+ if (subOnlyProblematic.checked && it.state.kind === 'ok') return false;
+ if (searchTerm && [it.namespace, it.name, it.package, it.channel, it.source, it.approval, it.installedCsv, it.currentCsv, it.state.text].join(' ').toLowerCase().indexOf(searchTerm) === -1) return false;
+ return true;
+ });
+ }
+
+ function sortValue(it, key) {
+ if (key === 'state') return KIND_RANK[it.state.kind];
+ return String(it[key] || '').toLowerCase();
+ }
+
+ function renderSubTable() {
+ var filtered = getFilteredSubs();
+ filtered.sort(function (a, b) {
+ var x = sortValue(a, subSort.key), y = sortValue(b, subSort.key);
+ if (x < y) return -1 * subSort.direction;
+ if (x > y) return 1 * subSort.direction;
+ return (a.namespace + '/' + a.name).localeCompare(b.namespace + '/' + b.name);   // a tie: by namespace and name
+ });
+
+ var total = filtered.length;
+ var startIndex = subPageSize === -1 ? 0 : (subCurrentPage - 1) * subPageSize;
+ var endIndex = subPageSize === -1 ? total : Math.min(startIndex + subPageSize, total);
+
+ subTableBody.replaceChildren();
+ filtered.slice(startIndex, endIndex).forEach(function (it) { subTableBody.appendChild(createSubRow(it)); });
+
+ updateFilteredCount(total, startIndex, endIndex);
+ window.diagPager.render(document.getElementById('subPaginationControls'), { total: total, page: subCurrentPage, pageSize: subPageSize, go: function (p) { subCurrentPage = p; renderSubTable(); } });   // the shared pager: one page -> nothing drawn
+ updateSortIndicators();
+ }
+
+ function createSubRow(it) {
+ var row = document.createElement("tr");
+ row.className = "cursor-pointer border-b hover:bg-gray-50 dark:hover:bg-gray-800";
+ if (it.state.kind === 'bad') row.classList.add('ui-row-bad');
+ function cell(text, cls, title) { var td = document.createElement('td'); if (cls) td.className = cls; td.textContent = text; if (title) td.title = title; return td; }
+ row.appendChild(cell(it.namespace, 'ui-cmd', it.namespace));
+ row.appendChild(cell(it.name, 'ui-cmd', it.name));
+ row.appendChild(cell(it.package || '-'));
+ row.appendChild(cell(it.channel || '-'));
+ row.appendChild(cell(it.source || '-', '', it.sourceNamespace ? it.source + ' in ' + it.sourceNamespace : ''));
+ row.appendChild(cell(it.approval || '-'));
+ row.appendChild(cell(it.installedCsv || '-', 'ui-cmd', it.installedCsv));
+ var cur = cell(it.currentCsv || '-', 'ui-cmd', it.currentCsv);
+ if (it.installedCsv !== it.currentCsv) cur.classList.add('ui-text-warn');
+ row.appendChild(cur);
+ var sc = document.createElement('td'); var badge = document.createElement('span'); badge.className = 'ui-badge ui-badge-' + it.state.kind; badge.textContent = it.state.text; if (it.state.why) badge.title = it.state.why; sc.appendChild(badge); row.appendChild(sc);
+ row.setAttribute('data-detail', it.namespace + '/' + it.name);
+ row.tabIndex = 0;
+ return row;
+ }
+
+ function updateFilteredCount(total, start, end) {
+ var all = allSubs.length;
+ var filters = [];
+ if (subOnlyProblematic.checked) filters.push('only not at latest');
+ if (subNamespaceFilter.value) filters.push('namespace ' + subNamespaceFilter.value);
+ if (subSearchInput.value.trim()) filters.push('search "' + subSearchInput.value.trim() + '"');
+ var text = total === all ? (all + ' of ' + all + ' Subscriptions') : (total + ' of ' + all + ' shown');
+ if (subPageSize !== -1 && total > subPageSize) text = 'Showing ' + (start + 1) + '–' + end + ' of ' + total + (total !== all ? ' (of ' + all + ')' : '') + ' Subscriptions';
+ if (filters.length) text += ' · filter: ' + filters.join(', ');
+ document.getElementById("filteredSubCount").textContent = text;
+ }
+
+ window.changeSubPageSize = function () {
+ subPageSize = parseInt(document.getElementById("subPageSizeSelect").value);
+ subCurrentPage = 1;
+ renderSubTable();
+ };
+
+ window.sortSubBy = function (key) {
+ if (subSort.key === key) subSort.direction *= -1;
+ else { subSort.key = key; subSort.direction = 1; }
+ subCurrentPage = 1;
+ renderSubTable();
+ };
+
+ function updateSortIndicators() {
+ SORT_KEYS.forEach(function (key) {
+ var indicator = document.getElementById("sub-indicator-" + key);
+ if (subSort.key === key) {
+ window.diagTables.markSort(indicator, subSort.direction > 0);
+ indicator.className = "ml-1 fas " + (subSort.direction === 1 ? "fa-sort-up" : "fa-sort-down");
+ } else {
+ indicator.className = "ml-1 fas";
+ }
+ });
+ }
+
+ [subNamespaceFilter, subOnlyProblematic].forEach(function (f) { f.addEventListener("change", function () { subCurrentPage = 1; renderSubTable(); }); });
+ subSearchInput.addEventListener("input", function () { subCurrentPage = 1; renderSubTable(); });
+
+ populateNamespaceFilter();
+ renderSubTable();
+
+ const D = window.diagDetail, K = window.k8sDetail;
+ // a CSV the subscription names -> its detail (Workloads > ClusterServiceVersion; an installed CSV lives in the subscription's namespace)
+ const csvLink = (name, ns) => name ? D.link(name, 'workloads', 'clusterserviceversion', 'detail=' + ns + '/' + name, 'Open the ClusterServiceVersion') : '';
+ function renderSubDetail(key, view) {
+ const it = subByKey[key];
+ if (!it || !it.raw) return false;
+ const raw = it.raw, ns = it.namespace, name = it.name, d = raw._detail || {}, spec = raw.spec || {}, st = raw.status || {}, meta = raw.metadata || {};
+ const health = d.catalog_health || [];
+ return K.page(view, {
+ name: name, kind: 'Subscription', raw: raw, d: d, crumbs: ['Subscriptions', ns, name], badge: { kind: it.state.kind, text: it.state.text },
+ actions: [{ label: 'Open ClusterServiceVersions', tab: 'workloads', subTab: 'clusterserviceversion', query: ns, title: 'The ClusterServiceVersion page, searched for the namespace' },
+ { label: 'Open pods', tab: 'workloads', subTab: 'pod', query: ns, title: 'The Pods page, searched for the namespace' }],
+ summary: [
+ ['Namespace', ns], ['Package', spec.name], ['Channel', spec.channel], ['Source', spec.source ? (d.catalog_found ? D.link(spec.source + ' in ' + (spec.sourceNamespace || ns), 'workloads', 'catalogsource', 'detail=' + (spec.sourceNamespace || ns) + '/' + spec.source, 'Open the CatalogSource') : spec.source + (spec.sourceNamespace ? ' in ' + spec.sourceNamespace : '')) : ''],
+ ['Install plan approval', spec.installPlanApproval], ['Starting CSV', spec.startingCSV],
+ ['Installed CSV', csvLink(st.installedCSV, ns)], ['Current CSV', st.currentCSV && st.currentCSV !== st.installedCSV ? csvLink(st.currentCSV, ns) : st.currentCSV],
+ ['State', it.state.text + (it.state.why ? ' (' + it.state.why + ')' : '')], ['Install plan', d.install_plan && d.install_plan_found ? D.link(d.install_plan, 'workloads', 'installplan', 'detail=' + ns + '/' + d.install_plan, 'Open the InstallPlan') : d.install_plan], ['Last updated', D.when(st.lastUpdated)],
+ ['Config', spec.config ? 'set (in the JSON below)' : ''],
+ ['Created', D.when(meta.creationTimestamp) + (d.age ? ' (' + d.age + ' before the gather)' : '')],
+ ['Labels', K.labels(meta.labels)], ['Annotations', meta.annotations ? Object.keys(meta.annotations).length + ' (in the JSON below)' : ''],
+ ],
+ after: [
+ health.length ? { title: 'Catalog health', count: health.length, open: health.some((h) => !h.healthy),
+ content: D.table([{ text: 'Catalog source', w: 'wrap' }, { text: 'Namespace', w: 'narrow' }, { text: 'Health', w: 'status' }, { text: 'Last updated', w: 'num' }],
+ health.map((h) => ({ cells: [h.name, h.namespace, D.badge(h.healthy ? 'ok' : 'bad', h.healthy ? 'Healthy' : 'Unhealthy'), D.when(h.updated)], cls: h.healthy ? '' : 'ui-row-bad' })), { id: 'sub-catalog-health' }) } : null,
+ ],
+ });
+ }
+ D.register(subListPanel, document.getElementById('subDetail'), { rows: 'tbody tr[data-detail]', render: renderSubDetail });
+</script>
