@@ -231,7 +231,7 @@ try {
     check(`${theme}: Log Collection renders the band, the table and the Open Log Viewer button`, !!frame && await frame.evaluate(() => !!document.getElementById('lc-band') && !!document.getElementById('lc-table') && !!document.getElementById('log-collection-open-viewer')));
     const lc = await probeLogCollection(frame);
     check(`${theme}: Log Collection: one table of every file largest first (bytes), the bars proportional to the bytes, the four section chips filter, the search narrows, Name sorts by name and Size back to largest first`,
-      lc.rows === 17 && lc.initialDesc && lc.barsOk && lc.barPx[0] > lc.barPx[1] && lc.sections.length === 4 && lc.chipOk && lc.searchOk && /of 17 rows/.test(lc.shownText) && lc.nameOk && lc.sizeOk, JSON.stringify(lc));
+      lc.rows === 22 && lc.initialDesc && lc.barsOk && lc.barPx[0] > lc.barPx[1] && lc.sections.length === 4 && lc.chipOk && lc.searchOk && /of 22 rows/.test(lc.shownText) && lc.nameOk && lc.sizeOk, JSON.stringify(lc));
     check(`${theme}: Log Collection: the band shows the split (legend sums to ~100%) and the largest file (the journal)`, Math.abs(lc.stackSum - 100) < 0.5 && lc.legend.length === 4 && /journalctl_--no-pager/.test(lc.largest), JSON.stringify({ sum: lc.stackSum, legend: lc.legend, largest: lc.largest }));
     check(`${theme}: Log Collection: nothing overflows at ${lc.w}px`, lc.over.length === 0 && !lc.pageOver, lc.over.join(', '));
     await sleep(600);

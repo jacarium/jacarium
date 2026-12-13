@@ -1,0 +1,216 @@
+{#
+  Network > Connections (parsers/sosreport/network_connections.py): the Findings strip, four compact chart cards
+  (the sockets by state, the processes with the most, the remote addresses with the most connections, the
+  listening ports with the connections on each - a click on a bar or a segment filters the table), the same numbers
+  as tables for a reader who does not see a chart, then the socket table on the shared filter bar and pager: one
+  line per socket, the state as the shared badge, the details (queues, timer, cgroup, ss's TCP details) in the row
+  that opens on a click. Every control, table, chart and badge is the shared design; the script never builds HTML
+  from report content (textContent only).
+#}
+{% import "tabs/_ui.html" as ui %}
+{{ ui.findings(findings) }}
+{% set s = data.summary %}
+{% if s %}
+<div class="ui-grid-charts" id="connections-charts">
+  <div class="panel rounded-lg shadow-sm" data-chart-card>
+    {% call ui.card_title('Internet sockets by state', s.inet) %}{% endcall %}
+    <canvas id="connStateChart" role="img" aria-label="Internet sockets by state: {% for st in s.states %}{{ st.state }} {{ st.count }}{{ ', ' if not loop.last }}{% endfor %}"></canvas>
+  </div>
+  <div class="panel rounded-lg shadow-sm" data-chart-card>
+    {{ ui.card_title('Top processes by sockets') }}
+    <canvas id="connProcessChart" role="img" aria-label="Processes with the most internet sockets: {% for r in s.processes %}{{ r.name }} {{ r.count }}{{ ', ' if not loop.last }}{% endfor %}"></canvas>
+  </div>
+  <div class="panel rounded-lg shadow-sm" data-chart-card>
+    {% call ui.card_title('Top remote addresses') %}<span class="ui-card-sub">loopback left out</span>{% endcall %}
+    <canvas id="connRemoteChart" role="img" aria-label="Remote addresses with the most connections: {% for r in s.remotes %}{{ r.name }} {{ r.count }}{{ ', ' if not loop.last }}{% endfor %}"></canvas>
+  </div>
+  <div class="panel rounded-lg shadow-sm" data-chart-card>
+    {% call ui.card_title('Listening ports', s.listeners) %}<span class="ui-card-sub">bar: connections on the port</span>{% endcall %}
+    <canvas id="connListenChart" role="img" aria-label="Listening ports: {% for r in s.listening %}{{ r.name }} {{ r.process }}{{ ', ' if not loop.last }}{% endfor %}"></canvas>
+  </div>
+</div>
+
+<div class="panel rounded-lg shadow-sm" id="connections-text">
+  {% call ui.fold('The charts as tables') %}
+  <div>
+    <div class="ui-table-wrap"><table class="ui-table" id="connStateTable"><thead><tr><th data-w="text">State</th><th class="ui-num" data-w="num">Sockets</th></tr></thead><tbody>
+      {% for st in s.states %}<tr><td>{{ st.state }}</td><td class="ui-num">{{ st.count }}</td></tr>{% endfor %}</tbody></table></div>
+    <div class="ui-table-wrap mt-3"><table class="ui-table" id="connProcessTable"><thead><tr><th data-w="text">Process</th><th class="ui-num" data-w="num">Sockets</th></tr></thead><tbody>
+      {% for r in s.processes %}<tr><td class="ui-mono">{{ r.name }}</td><td class="ui-num">{{ r.count }}</td></tr>{% endfor %}</tbody></table></div>
+    <div class="ui-table-wrap mt-3"><table class="ui-table" id="connRemoteTable"><thead><tr><th data-w="text">Remote address</th><th class="ui-num" data-w="num">Connections</th></tr></thead><tbody>
+      {% for r in s.remotes %}<tr><td class="ui-mono">{{ r.name }}</td><td class="ui-num">{{ r.count }}</td></tr>{% endfor %}</tbody></table></div>
+    <div class="ui-table-wrap mt-3"><table class="ui-table" id="connListenTable"><thead><tr><th data-w="narrow">Port</th><th data-w="text">Process</th><th data-w="text">Address</th><th class="ui-num" data-w="num">Connections</th></tr></thead><tbody>
+      {% for r in s.listening %}<tr><td class="ui-mono">{{ r.name }}</td><td class="ui-mono">{{ r.process or '-' }}</td><td class="ui-mono">{{ r.addrs }}{% if r.wildcard %} {{ ui.badge('info', 'ALL INTERFACES') }}{% endif %}</td><td class="ui-num">{{ r.count }}</td></tr>{% endfor %}</tbody></table></div>
+  </div>
+  {% endcall %}
+</div>
+
+<div class="panel rounded-lg shadow-sm" id="connections-panel">
+  {% call ui.filter_bar(id='connections-toolbar') %}
+    {{ ui.search('connSearch', 'Search sockets (a regex works)') }}
+    <label class="ui-rows">State<span class="ui-select-wrap ui-narrow"><select id="connState" class="ui-select" aria-label="State"><option value="">All</option></select>{{ ui.icon('chevron') }}</span></label>
+    <label class="ui-rows">Protocol<span class="ui-select-wrap ui-narrow"><select id="connProto" class="ui-select" aria-label="Protocol"><option value="">All</option>{% if s.inet %}<option value="inet" selected>Internet</option>{% endif %}{% for p in s.protocols %}<option value="{{ p[0] }}">{{ p[0] }} ({{ p[1] }})</option>{% endfor %}</select>{{ ui.icon('chevron') }}</span></label>
+    <label class="ui-rows">Process<span class="ui-select-wrap"><select id="connProcess" class="ui-select" aria-label="Process"><option value="">All</option></select>{{ ui.icon('chevron') }}</span></label>
+    {% call ui.field('filter') %}<input type="search" id="connLocal" class="ui-input" placeholder="Local address or port" aria-label="Local address or port" autocomplete="off">{% endcall %}
+    {% call ui.field('filter') %}<input type="search" id="connRemote" class="ui-input" placeholder="Remote address or port" aria-label="Remote address or port" autocomplete="off">{% endcall %}
+    {% call ui.end() %}{{ ui.xrow_all('#connectionsTable') }}{% endcall %}
+  {% endcall %}
+  <div class="ui-table-wrap">
+    <table id="connectionsTable" class="ui-table">
+      <thead><tr>{{ ui.xrow_th() }}</tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  {% call ui.pagebar('connections-status', 'connections-pager') %}<select id="connPageSize" class="ui-select" aria-label="Rows per page"><option value="50">50</option><option value="100" selected>100</option><option value="250">250</option><option value="500">500</option><option value="1000">1000</option></select>{% endcall %}
+</div>
+
+<script>
+(function () {
+  var rows = {{ data.rows | tojson }};
+  var summary = {{ s | tojson }};
+  var INET = { tcp: 1, udp: 1, sctp: 1, raw: 1, mptcp: 1, dccp: 1, icmp6: 1, udplite: 1 };
+  var COLS = [
+    { key: 'proto', label: 'Protocol', w: 'narrow' }, { key: 'state', label: 'State', w: 'status' }, { key: 'local', label: 'Local address:port', w: 'text' },
+    { key: 'peer', label: 'Peer address:port', w: 'text' }, { key: 'dir', label: 'Direction', w: 'narrow' }, { key: 'process', label: 'Process', w: 'flex' },
+    { key: 'pid', label: 'PID', w: 'num', num: true, p: 2 }, { key: 'user', label: 'User', w: 'narrow', p: 2 },
+  ];
+  // the state's badge: established reads as fine, a listener as a fact, the half-closed and half-open states as a warning
+  var BADGE = { ESTABLISHED: 'ok', LISTEN: 'info', CLOSE_WAIT: 'warn', SYN_RECV: 'warn', SYN_SENT: 'warn' };
+  var STATE_HELP = { ESTABLISHED: 'connected', LISTEN: 'waiting for connections', UNCONN: 'not connected (a UDP or raw socket, bound or not)', TIME_WAIT: 'closed, waiting out late packets', CLOSE_WAIT: 'the peer closed; this side has not yet',
+    SYN_SENT: 'connecting: no answer yet', SYN_RECV: 'a connection request answered, waiting for the last ACK', FIN_WAIT1: 'this side closed, waiting for the peer', FIN_WAIT2: 'this side closed, the peer acknowledged', LAST_ACK: 'both sides closed, waiting for the last ACK', CLOSING: 'both sides closing at once' };
+  var DIR = { 'in': 'incoming', out: 'outgoing' };
+  var fmt = window.diagChart ? window.diagChart.fmt : { num: String };
+  var table = document.getElementById('connectionsTable'), thead = table.querySelector('thead tr'), tbody = table.querySelector('tbody');
+  var statusEl = document.getElementById('connections-status'), pager = document.getElementById('connections-pager');
+  var el = { q: document.getElementById('connSearch'), state: document.getElementById('connState'), proto: document.getElementById('connProto'), process: document.getElementById('connProcess'), local: document.getElementById('connLocal'), remote: document.getElementById('connRemote'), size: document.getElementById('connPageSize') };
+  // the default order: the states that want a look first (half-closed, half-open), then the listeners, the connections, the rest
+  var RANK = { CLOSE_WAIT: 0, SYN_RECV: 1, SYN_SENT: 2, LISTEN: 3, ESTABLISHED: 4 };
+  var state = { filtered: [], page: 1, pageSize: 100, sortKey: 'state', sortDir: 'asc' };
+  function endpoint(addr, port) { if (!port) return addr || '-'; return (addr.indexOf(':') >= 0 ? '[' + addr + ']' : addr) + ':' + port; }
+  rows.forEach(function (r) { r.local = endpoint(r.laddr, r.lport); r.peer = endpoint(r.paddr, r.pport); });
+
+  function option(select, value, text) { var o = document.createElement('option'); o.value = value; o.textContent = text; select.appendChild(o); }
+  (function fillSelects() {
+    var states = {}, procs = {};
+    rows.forEach(function (r) { states[r.state] = (states[r.state] || 0) + 1; if (r.process) procs[r.process] = (procs[r.process] || 0) + 1; });
+    Object.keys(states).sort(function (a, b) { return states[b] - states[a]; }).forEach(function (k) { option(el.state, k, k + ' (' + states[k] + ')'); });
+    Object.keys(procs).sort().forEach(function (k) { option(el.process, k, k + ' (' + procs[k] + ')'); });
+  })();
+
+  // ---- the charts ----
+  function pick(control, value) { control.value = value; if (control.tagName === 'SELECT' && control.value !== value) control.value = ''; state.page = 1; applyFilters(); document.getElementById('connections-panel').scrollIntoView({ block: 'nearest' }); }
+  function drawCharts() {
+    if (!window.diagChart) return;
+    var states = summary.states || [];
+    window.diagChart.make('connStateChart', {
+      type: 'doughnut',
+      onPick: function (p) { pick(el.state, p.key); },
+      data: { labels: states.map(function (s) { return s.state; }), keys: states.map(function (s) { return s.state; }), datasets: [{ data: states.map(function (s) { return s.count; }), roles: states.map(function (s) { return s.role; }) }] },
+      options: { plugins: { tooltip: { callbacks: { label: function (it) { return ' ' + fmt.num(it.raw) + ' sockets'; }, afterBody: function (items) { return [STATE_HELP[items[0].label] || '', 'click: filter to this']; } } } } },
+    });
+    window.diagChart.categoryBars('connProcessChart', summary.processes || [], { label: 'sockets', onRow: function (r) { if (!r.other) pick(el.process, r.name); } });
+    window.diagChart.categoryBars('connRemoteChart', summary.remotes || [], { label: 'connections', onRow: function (r) { if (!r.other) pick(el.remote, r.name); } });
+    window.diagChart.categoryBars('connListenChart', summary.listening || [], { label: 'connections',
+      tooltip: function (r) { return [(r.process || 'no process named') + ' on ' + r.addrs, r.wildcard ? 'answers on every interface' : 'bound to an address']; }, onRow: function (r) { pick(el.local, ':' + r.key); } });
+  }
+
+  // ---- the table ----
+  function buildHead() {
+    COLS.forEach(function (c) {
+      var th = document.createElement('th');
+      th.setAttribute('data-key', c.key); th.setAttribute('data-w', c.w); if (c.p) th.setAttribute('data-p', String(c.p)); if (c.num) th.className = 'ui-num';
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'lc-sort'; b.textContent = c.label; b.addEventListener('click', function () { sortBy(c.key); });
+      th.appendChild(b); thead.appendChild(th);
+    });
+  }
+  function markSort() {
+    Array.prototype.forEach.call(thead.children, function (th) {
+      var b = th.querySelector('.lc-sort');
+      if (state.sortKey && th.getAttribute('data-key') === state.sortKey) { th.setAttribute('aria-sort', state.sortDir === 'asc' ? 'ascending' : 'descending'); if (b) { b.classList.add('lc-sorted'); b.classList.toggle('lc-asc', state.sortDir === 'asc'); } }
+      else { th.removeAttribute('aria-sort'); if (b) b.classList.remove('lc-sorted', 'lc-asc'); }
+    });
+  }
+  function sortBy(key) {
+    if (state.sortKey === key) state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc'; else { state.sortKey = key; state.sortDir = 'asc'; }
+    state.page = 1; applySort(); markSort(); render();
+  }
+  function sortValue(r, key) {
+    if (key === 'pid') return parseInt(r.pid, 10) || 0;
+    if (key === 'state') return [RANK[r.state] === undefined ? 9 : RANK[r.state], r.state];
+    if (key === 'local') return [parseInt(r.lport, 10) || 0, r.laddr];
+    if (key === 'peer') return [r.paddr, parseInt(r.pport, 10) || 0];
+    return String(r[key] || '').toLowerCase();
+  }
+  function compare(a, b) { if (Array.isArray(a)) { for (var i = 0; i < a.length; i++) { var c = compare(a[i], b[i]); if (c) return c; } return 0; } return a < b ? -1 : a > b ? 1 : 0; }
+  function applySort() {
+    if (!state.sortKey) return;
+    var key = state.sortKey, dir = state.sortDir === 'asc' ? 1 : -1;
+    state.filtered.sort(function (a, b) { return compare(sortValue(a, key), sortValue(b, key)) * dir; });
+  }
+  function matcher(q) { if (!q) return null; var re = null; try { re = new RegExp(q, 'i'); } catch (e) { re = null; } var low = q.toLowerCase(); return function (text) { return re ? re.test(text) : text.toLowerCase().indexOf(low) >= 0; }; }
+  function applyFilters() {
+    var q = matcher(el.q.value.trim()), local = el.local.value.trim().toLowerCase(), remote = el.remote.value.trim().toLowerCase();
+    var st = el.state.value, proto = el.proto.value, process = el.process.value;
+    state.filtered = rows.filter(function (r) {
+      if (st && r.state !== st) return false;
+      if (proto === 'inet' ? !INET[r.proto] : (proto && r.proto !== proto)) return false;
+      if (process && r.process !== process) return false;
+      if (local && r.local.toLowerCase().indexOf(local) < 0) return false;
+      if (remote && r.peer.toLowerCase().indexOf(remote) < 0) return false;
+      return !q || q([r.proto, r.state, r.local, r.peer, r.process, r.pid, r.user, DIR[r.dir] || ''].join(' '));
+    });
+    state.page = 1; applySort(); render();
+  }
+  function cell(text, cls, title) { var td = document.createElement('td'); if (cls) td.className = cls; td.textContent = text === undefined || text === null || text === '' ? '-' : text; if (title) td.title = title; return td; }
+  function expandRow(r) {
+    var body = document.createElement('div');
+    var kv = document.createElement('dl'); kv.className = 'ui-kv';
+    [['State', r.state + (STATE_HELP[r.state] ? ' (' + STATE_HELP[r.state] + ')' : '')], ['Local', r.local], ['Peer', r.peer], ['Direction', DIR[r.dir] ? DIR[r.dir] + (r.dir === 'in' ? ': the local port is one this host listens on' : ': the local port is not a listening one') : ''],
+      ['Process', r.process ? r.process + (r.pid ? ' (pid ' + r.pid + ')' : '') : ''], ['Shared by', r.procs > 1 ? r.procs + ' processes hold this socket' : ''], ['User', r.user], ['Receive queue', r.recvq !== '0' ? r.recvq : ''], ['Send queue', r.sendq !== '0' ? r.sendq : ''],
+      ['Timer', r.timer], ['Control group', r.cgroup]].forEach(function (it) {
+      if (!it[1]) return; var d = document.createElement('div'); var dt = document.createElement('dt'); dt.textContent = it[0]; var dd = document.createElement('dd'); dd.className = 'ui-mono'; dd.textContent = it[1]; d.appendChild(dt); d.appendChild(dd); kv.appendChild(d);
+    });
+    body.appendChild(kv);
+    if (r.pid && window.diagDetail) { var p = document.createElement('p'); p.appendChild(window.diagDetail.link('Open the process', 'system', 'processes', '\\b' + r.pid + '\\b', 'System > Processes, searched for pid ' + r.pid)); body.appendChild(p); }
+    if (r.info) body.appendChild(window.diagTables.codeBlock(r.info, 'Copy details'));
+    return window.diagTables.xrowPanel(COLS.length + 1, body);
+  }
+  function render() {
+    var total = state.filtered.length;
+    var start = (state.page - 1) * state.pageSize, end = Math.min(start + state.pageSize, total);
+    var frag = document.createDocumentFragment();
+    state.filtered.slice(start, end).forEach(function (r) {
+      var tr = document.createElement('tr'); tr.className = 'ui-xrow'; tr.setAttribute('tabindex', '0'); tr.setAttribute('aria-expanded', 'false');
+      tr.appendChild(window.diagTables.xrowCell());
+      tr.appendChild(cell(r.proto));
+      var sc = document.createElement('td'); sc.appendChild(window.diagDetail.badge(BADGE[r.state] || 'muted', r.state, STATE_HELP[r.state] || '')); tr.appendChild(sc);
+      tr.appendChild(cell(r.local, 'ui-cmd', r.local)); tr.appendChild(cell(r.peer, 'ui-cmd', r.peer)); tr.appendChild(cell(DIR[r.dir] || ''));
+      tr.appendChild(cell(r.process, 'ui-cmd', r.process)); tr.appendChild(cell(r.pid, 'ui-num')); tr.appendChild(cell(r.user));
+      frag.appendChild(tr); frag.appendChild(expandRow(r));
+    });
+    tbody.textContent = ''; tbody.appendChild(frag);
+    window.diagPager.status(statusEl, { start: total ? start + 1 : 0, end: end, total: total, unit: 'sockets', filteredFrom: rows.length, extra: summary.shown < summary.total ? '(the report lists ' + fmt.num(summary.total) + ')' : '' });
+    window.diagPager.render(pager, { page: state.page, total: total, pageSize: state.pageSize, go: function (p) { state.page = p; render(); } });
+  }
+  var filter = function (control, fn) { if (window.diagBusy) window.diagBusy.filter(control, fn); else fn(); };
+  [el.q, el.local, el.remote].forEach(function (input) { var t = null; input.addEventListener('input', function () { clearTimeout(t); t = setTimeout(function () { filter(input, applyFilters); }, 250); }); });
+  [el.state, el.proto, el.process].forEach(function (select) { select.addEventListener('change', function () { filter(select, applyFilters); }); });
+  el.size.addEventListener('change', function () { state.pageSize = parseInt(el.size.value, 10); state.page = 1; render(); });
+  // the text tables are folded away when the page loads: they are fitted to their columns when the fold opens
+  var fold = document.querySelector('#connections-text details');
+  if (fold) fold.addEventListener('toggle', function () { if (!fold.open || !window.diagTables) return; Array.prototype.forEach.call(fold.querySelectorAll('table.ui-table'), function (t) { t.$fitSig = null; window.diagTables.fit(t); }); });
+  buildHead(); drawCharts(); applyFilters(); markSort();
+  window.filterConnections = applyFilters;
+  // a cross-link from another page (the Security checks): "filters=state=LISTEN&local=:443&remote=...&process=...&proto=...&q=..."
+  // sets this page's own controls (diagLinks hands a "filters=" query to window.diagFilters)
+  window.diagFilters = { applyQuery: function (query) {
+    if (typeof query !== 'string' || query.indexOf('filters=') !== 0) return false;
+    var controls = { state: el.state, proto: el.proto, process: el.process, local: el.local, remote: el.remote, q: el.q };
+    [el.q, el.state, el.process, el.local, el.remote].forEach(function (c) { c.value = ''; });
+    new URLSearchParams(query.slice(8)).forEach(function (value, key) { var c = controls[key]; if (!c) return; c.value = value; if (c.tagName === 'SELECT' && c.value !== value) c.value = ''; });
+    applyFilters();
+    return true;
+  } };
+})();
+</script>
+{% endif %}

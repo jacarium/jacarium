@@ -1111,7 +1111,7 @@ export default function CalendarsPage() {
             setCalendarToDelete(null);
           }}
           title="Remove Calendar"
-          message={`Are you sure you want to remove "${calendarToDelete.summary}" from your calendar list?\n\nThis will stop showing this calendar in your view but will NOT delete the calendar itself.`}
+          message={`Remove "${calendarToDelete.summary}" from your calendar list?\n\nThe calendar is hidden here but not deleted.`}
           confirmText="Remove"
           cancelText="Cancel"
           dangerous={true}

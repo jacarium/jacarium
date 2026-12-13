@@ -165,7 +165,7 @@ export default function ExportProgressModal({ isOpen, onClose, job }) {
     if (status === 'exporting') {
       if (!(await confirm({
         title: 'Export in Progress',
-        message: 'The export is still running and cannot be stopped. Closing this window only hides the progress - the export will finish in the background. Close anyway?',
+        message: 'The export cannot be stopped. Closing this window only hides the progress. The export finishes in the background. Close anyway?',
         type: 'warning',
         confirmLabel: 'Close',
       }))) {

@@ -224,7 +224,7 @@ await seed();
   check('merge off dry run: "add as new documents" wording, 7 would be created', !!stats && /Dry run \(add as new documents\)/.test(stats.textContent) && /7 documents would be created/.test(stats.textContent), stats && stats.textContent.slice(0, 160));
   click(window, box);
   await sleep(10);
-  check('ticking the checkbox clears the stale stats and switches the hint to the merge explanation', !document.querySelector('[data-testid="import-stats"]') && box.checked === true && /locked documents are never changed/.test(option.textContent));
+  check('ticking the checkbox clears the stale stats and switches the hint to the merge explanation', !document.querySelector('[data-testid="import-stats"]') && box.checked === true && /Locked documents are never changed/.test(option.textContent));
   const before = await snapshot();
   click(window, byText(document, /^Dry Run$/));
   stats = await waitFor(() => document.querySelector('[data-testid="import-stats"]'), 5000);

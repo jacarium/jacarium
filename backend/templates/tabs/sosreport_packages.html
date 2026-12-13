@@ -1,0 +1,103 @@
+{#
+  System > Package Changes (parsers/sosreport/packages.py): the Findings strip, the kernel running against the ones
+  installed, the dnf / yum transactions, then ONE table of every package change, newest first, on the shared design:
+  the filter bar (search, action, the count, rows per page), the shared sort and pager.
+#}
+{% import "tabs/_ui.html" as ui %}
+{{ ui.findings(findings) }}
+{% if data.kernel.running or data.kernel.installed %}
+<div class="panel rounded-lg shadow-sm">
+  {{ ui.card_title('Kernel') }}
+  {{ ui.kv([
+    ('Running', data.kernel.running, 'mono'),
+    ('Installed', data.kernel.installed | join(', '), 'mono'),
+    ('Report taken', data.taken),
+  ]) }}
+</div>
+{% endif %}
+{% if data.history %}
+<div class="panel rounded-lg shadow-sm">
+  {% call ui.card_title('Transactions', data.history | length) %}<span class="ui-card-sub">{{ data.history_file }}</span>{% endcall %}
+  <div class="ui-table-wrap">
+    <table id="pkgHistoryTable" class="ui-table">
+      <thead><tr><th class="ui-num" data-w="num">ID</th><th data-w="text" data-sorted="descending">Date</th><th data-w="flex">Command line</th><th data-w="text">Actions</th><th data-w="narrow">Altered</th></tr></thead>
+      <tbody>
+        {% for t in data.history %}
+        <tr{% if t.problem %} class="ui-row-warn"{% endif %}>
+          <td class="ui-num">{{ t.id }}</td>
+          <td data-sort="{{ t.sort }}">{{ t.when }}</td>
+          <td class="ui-mono">{{ t.command or '-' }}</td>
+          <td>{{ t.actions }}</td>
+          <td>{{ t.altered }}{% if t.problem %} {{ ui.badge('warn', t.problem | upper) }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% if data.rows %}
+<div class="panel rounded-lg shadow-sm">
+  {% call ui.filter_bar() %}
+    {{ ui.search('pkgSearch', 'Search packages, dates, files') }}
+    <label class="ui-rows">Action<span class="ui-select-wrap"><select id="pkgAction" class="ui-select" aria-label="Action"><option value="">All</option>{% for a in data.actions %}<option value="{{ a }}">{{ a }}</option>{% endfor %}</select>{{ ui.icon('chevron') }}</span></label>
+    {% call ui.end() %}<span class="ui-status" id="pkgCount" aria-live="polite"></span>{{ ui.rows('pkgPageSize') }}{% endcall %}
+  {% endcall %}
+  <div class="ui-table-wrap">
+    <table id="pkgTable" class="ui-table">
+      <thead><tr><th data-key="when" data-w="text" data-sorted="descending">Date</th><th data-key="action" data-w="narrow">Action</th><th data-key="package" data-w="flex">Package</th><th data-key="source" data-w="text">Read from</th></tr></thead>
+      <tbody id="pkgTableBody">
+        {% for r in data.rows %}
+        <tr data-action="{{ r.action }}">
+          <td data-sort="{{ r.sort }}">{{ r.when or '-' }}</td>
+          <td>{{ r.action }}</td>
+          <td class="ui-mono">{{ r.package }}</td>
+          <td class="ui-mono">{{ r.source }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="ui-pagebar"><span class="ui-status" id="pkgCountBottom" aria-live="polite"></span><div class="ui-pagebar-right"><nav id="pkgPager" class="ui-pager" aria-label="Pages" hidden></nav></div></div>
+</div>
+{% endif %}
+
+<script>
+(function () {
+  var history = document.getElementById('pkgHistoryTable');
+  if (history && window.diagTables && window.diagTables.sortable) window.diagTables.sortable(history);
+  var tbody = document.getElementById('pkgTableBody');
+  if (!tbody) return;
+  var table = document.getElementById('pkgTable');
+  var search = document.getElementById('pkgSearch');
+  var actionSel = document.getElementById('pkgAction');
+  var sizeSel = document.getElementById('pkgPageSize');
+  var page = 1, pageSize = 100;
+  function rowsNow() { return Array.prototype.slice.call(tbody.querySelectorAll('tr')); }   // in the order the shared sort left them
+  function matches(r) {
+    if (actionSel.value && r.getAttribute('data-action') !== actionSel.value) return false;
+    var q = search.value.trim().toLowerCase();
+    return !q || r.textContent.toLowerCase().indexOf(q) >= 0;
+  }
+  function render() {
+    var rows = rowsNow();
+    var shown = rows.filter(matches);
+    var total = shown.length;
+    var start = pageSize === -1 ? 0 : (page - 1) * pageSize;
+    var end = pageSize === -1 ? total : Math.min(start + pageSize, total);
+    var onPage = shown.slice(start, end);
+    rows.forEach(function (r) { r.hidden = onPage.indexOf(r) === -1; });
+    var opts = { start: total ? start + 1 : 0, end: end, total: total, unit: 'changes', filteredFrom: rows.length };
+    window.diagPager.status(document.getElementById('pkgCount'), opts);
+    window.diagPager.status(document.getElementById('pkgCountBottom'), opts);
+    window.diagPager.render(document.getElementById('pkgPager'), { total: total, page: page, pageSize: pageSize, go: function (p) { page = p; render(); } });
+  }
+  if (window.diagTables && window.diagTables.sortable) window.diagTables.sortable(table);
+  table.querySelectorAll('thead th[data-key]').forEach(function (th) { th.addEventListener('click', function () { page = 1; render(); }); });
+  var run = function (el) { if (window.diagBusy) window.diagBusy.filter(el, function () { page = 1; render(); }); else { page = 1; render(); } };
+  search.addEventListener('input', function () { run(search); });
+  actionSel.addEventListener('change', function () { run(actionSel); });
+  sizeSel.addEventListener('change', function () { pageSize = parseInt(sizeSel.value, 10); page = 1; render(); });
+  render();
+})();
+</script>

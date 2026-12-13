@@ -34,7 +34,7 @@ export default function RunFolderTrustConfirm() {
           <div className="flex-1 min-w-0">
             <h3 className="text-lg font-semibold text-os-text-primary mb-2" data-testid="run-folder-trust-title">{title}</h3>
             <div className="ra-reading ra-reading-sm text-sm text-os-text-secondary space-y-2">
-              <p data-testid="run-folder-trust-what">{what} It can read, change and delete everything in your folder on the server, and use the network the runner has. It cannot reach other people&apos;s folders or the app&apos;s own data.</p>
+              <p data-testid="run-folder-trust-what">{what} It can read, change or delete anything in your folder on the server and use the network. It cannot reach other users&apos; folders or the app&apos;s data.</p>
               <p>Only run {block ? 'code' : 'files'} you trust. Jacarium will not ask again for your folder, for running files, code blocks or terminals.</p>
             </div>
           </div>

@@ -101,9 +101,16 @@ async function call(method, ...args) {
   const answer = await api[method](...args);
   if (!answer || answer.ok !== true) throw new FsLibraryError(answer?.code, answer?.message);
   // where the entry is now (a new file, the new name of a renamed or moved one)
-  if (method in OWN_METHODS) { noteOwnChange(answer.file?.path); noteOwnChange(answer.moved?.path); noteOwnChange(answer.copy?.path); noteOwnChange(answer.path); }
+  if (method in OWN_METHODS) {
+    noteOwnChange(answer.file?.path); noteOwnChange(answer.moved?.path); noteOwnChange(answer.copy?.path); noteOwnChange(answer.path);
+    for (const fn of ownChangeListeners) { try { fn(); } catch { /* one listener must not stop the others */ } }
+  }
   return answer;
 }
+// Told after every change this app itself made to the folder (a new file, a rename, a move, a trash ...): what
+// follows the files without the watcher - the [[file:...]] links' "found / not found" (src/utils/fileLinkStore.js).
+const ownChangeListeners = new Set();
+export function onFsOwnChange(fn) { ownChangeListeners.add(fn); return () => { ownChangeListeners.delete(fn); }; }
 
 // --- the library's state (folder, shown or not, watched or not) -------------
 const EMPTY_STATE = Object.freeze({ root: null, name: null, visible: false, watch: true, missing: false });
@@ -236,6 +243,29 @@ export async function listFsLibrary(expanded = []) {
     depth += 1;
   }
   return { documents, folders, loadedFolders, totalBytes: 0 };
+}
+/**
+ * The files whose name or path matches `query`, best first (the "Link to file" picker, src/utils/fileLinks.js):
+ * { files: [{ path }], truncated }. The host walks its own tree (names only, hidden names left out) and answers
+ * at most `limit`; a host without the call (an older desktop build or runner) has no file search.
+ */
+export async function findFsFiles(query = '', { limit = 8 } = {}) {
+  const api = bridge();
+  if (api && typeof api.find !== 'function') throw new FsLibraryError('unavailable', 'This version of Files has no file search.');
+  const answer = await call('find', String(query || ''), { limit });
+  return { files: (Array.isArray(answer.files) ? answer.files : []).filter((f) => f && typeof f.path === 'string'), truncated: answer.truncated === true };
+}
+/**
+ * Which of `paths` are files of the folder now: { [path]: true | false } - a path the host refuses (outside the
+ * folder, a folder, a symbolic link) is false. null where the host cannot say (no such call): nothing is known.
+ */
+export async function fsPathsExist(paths) {
+  const api = bridge();
+  if (!api || typeof api.exists !== 'function') return null;
+  const asked = Array.from(new Set((paths || []).filter((p) => typeof p === 'string' && p)));
+  if (asked.length === 0) return {};
+  const known = (await call('exists', asked)).exists || {};
+  return Object.fromEntries(asked.map((path) => [path, known[path] === true]));
 }
 /** Every folder of the library (paths; no files are read): Move to Folder's targets. */
 export async function listFsFolders() { return (await call('folders')).folders; }
@@ -445,5 +475,5 @@ export async function getFsDocumentsWithContent() {
 /** For tests: forget what this module remembers. */
 export function resetFsLibraryForTests() {
   state = EMPTY_STATE; stateLoaded = false; wired = false;
-  knownVersions.clear(); stateListeners.clear(); changeListeners.clear(); ownChanges.clear();
+  knownVersions.clear(); stateListeners.clear(); changeListeners.clear(); ownChanges.clear(); ownChangeListeners.clear();
 }

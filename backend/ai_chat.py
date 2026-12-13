@@ -138,6 +138,15 @@ class AiReply(str):
     finish_reason = None
 
 
+# The Gemini Developer API (the API-key path) is asked at v1beta, by name.
+# google-genai 2.x used v1beta by default; 3.x defaults to v1, which has
+# neither the "-latest" aliases nor the preview models, so a model a user
+# chose would stop answering. Vertex AI is not affected (its client keeps
+# its own default) and is given no option.
+GEMINI_API_VERSION = 'v1beta'
+GEMINI_HTTP_OPTIONS = {'api_version': GEMINI_API_VERSION}
+
+
 def ai_reply(text, finish_reason=None):
     reply = AiReply('' if text is None else str(text))
     reply.finish_reason = (str(finish_reason) if finish_reason is not None else None)
@@ -209,10 +218,14 @@ def ai_models():
                     if after_id:
                         params['after_id'] = after_id
 
+                    # A request of our own, not the SDK's: the same API version the
+                    # pinned anthropic SDK sends (2.x: 2026-10-21; its migration
+                    # guide lists no change to the Models endpoint, and a
+                    # request without the SDK still sends the key as x-api-key).
                     response = requests.get(
                         url,
                         headers={
-                            'anthropic-version': '2023-06-01',
+                            'anthropic-version': '2026-10-21',
                             'x-api-key': api_key
                         },
                         params=params,
@@ -347,7 +360,7 @@ def ai_models():
         if setting('GEMINI_API_KEY'):
             try:
                 from google import genai
-                client = genai.Client(api_key=setting('GEMINI_API_KEY'))
+                client = genai.Client(api_key=setting('GEMINI_API_KEY'), http_options=GEMINI_HTTP_OPTIONS)
 
                 # List available models (supported_actions carries the API's
                 # supportedGenerationMethods)
@@ -868,7 +881,7 @@ def handle_gemini_chat(messages, model, temperature, max_tokens):
         if not api_key:
             raise ValueError("GEMINI_API_KEY not found in environment variables")
 
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(api_key=api_key, http_options=GEMINI_HTTP_OPTIONS)
 
         # Create the chat (the SDK keeps the history on the Chat object). The
         # system instruction is set on the chat (it applies to the replayed

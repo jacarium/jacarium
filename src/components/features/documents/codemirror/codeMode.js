@@ -258,7 +258,7 @@ export function markdownWordsExtension({ acceptWith = 'tab' } = {}) {
   const words = (context) => {
     const line = context.state.doc.lineAt(context.pos);
     const before = line.text.slice(0, context.pos - line.from);
-    if (/(?:^|\s)\/\w*$/.test(before) || before.includes('[[doc:')) return null;
+    if (/(?:^|\s)\/\w*$/.test(before) || before.includes('[[doc:') || before.includes('[[file:')) return null;
     return completeAnyWord(context);
   };
   return completionExtension({ acceptWith, override: [words] });

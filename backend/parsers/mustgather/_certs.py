@@ -23,6 +23,38 @@ def read_pem(value):
         except Exception:  # noqa: BLE001 - no SAN extension
             names = []
         iso = lambda t: t.strftime('%Y-%m-%dT%H:%M:%SZ')  # noqa: E731
-        return {'subject': cert.subject.rfc4514_string(), 'issuer': cert.issuer.rfc4514_string(), 'not_before': iso(before), 'not_after': iso(after), 'expires': after, 'names': names[:20]}
+        key, signature, weak = strength(cert)
+        return {'subject': cert.subject.rfc4514_string(), 'issuer': cert.issuer.rfc4514_string(), 'not_before': iso(before), 'not_after': iso(after), 'expires': after, 'names': names[:20],
+                'key': key, 'signature': signature, 'weak': weak}
     except Exception:  # noqa: BLE001 - not a certificate: the caller says so
         return None
+
+
+RSA_MIN_BITS = 2048
+
+
+def strength(cert):
+    """(the public key as words, the signature's hash, what is weak about them: [] or ['RSA 1024', 'SHA-1']).
+    Weak: an RSA or DSA key under RSA_MIN_BITS, a SHA-1 or MD5 signature."""
+    key, signature, weak = '', '', []
+    try:
+        from cryptography.hazmat.primitives.asymmetric import dsa, ec, rsa
+        pub = cert.public_key()
+        if isinstance(pub, (rsa.RSAPublicKey, dsa.DSAPublicKey)):
+            key = f"{'RSA' if isinstance(pub, rsa.RSAPublicKey) else 'DSA'} {pub.key_size}"
+            if pub.key_size < RSA_MIN_BITS:
+                weak.append(key)
+        elif isinstance(pub, ec.EllipticCurvePublicKey):
+            key = f"EC {pub.curve.name}"
+        else:
+            key = type(pub).__name__.replace('PublicKey', '').lstrip('_')
+    except Exception:  # noqa: BLE001 - a key type this build does not read
+        key = ''
+    try:
+        algo = cert.signature_hash_algorithm
+        signature = algo.name if algo is not None else ''
+        if signature in ('sha1', 'md5'):
+            weak.append('SHA-1' if signature == 'sha1' else 'MD5')
+    except Exception:  # noqa: BLE001
+        signature = ''
+    return key, signature, weak

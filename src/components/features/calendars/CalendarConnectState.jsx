@@ -44,7 +44,7 @@ export default function CalendarConnectState({ state, onConnect, connecting = fa
           testId="calendar-disconnected"
           icon={Calendar}
           title="Connect Google Calendar"
-          description="Sign in with Google to list your calendars and sync their events here. A browser window opens for the sign-in; nothing is contacted until then."
+          description="Sign in with Google to list your calendars and sync their events here. A browser window opens for the sign-in. Nothing is contacted until then."
           action={<Button variant="primary" size="lg" onClick={onConnect} disabled={connecting} data-testid="calendar-connect">{connecting ? 'Waiting for the sign-in…' : 'Connect Google Calendar'}</Button>}
         />
       );

@@ -406,6 +406,25 @@ try:
         target = os.path.join(FILES, bob['id'], rel)
         shutil.rmtree(target) if os.path.isdir(target) else os.remove(target)
 
+    # --- the [[file:...]] links: the picker's search and a link's "found / not found" (src/utils/fileLinks.js) -------------
+    call(bob, 'fs.createFolder', '', 'Linked')
+    call(bob, 'fs.createFile', 'Linked', 'Sample target [1].md', 'target')
+    found = call(bob, 'fs.find', 'sample target', {'limit': 5})
+    check('fs.find answers the account\'s own files by name, as relative paths', found.get('ok') and [f['path'] for f in found.get('files', [])] == ['Linked/Sample target [1].md'] and FILES not in json.dumps(found), json.dumps(found))
+    check('...an empty query lists files; a query or a limit that is not what it should be is the default', call(bob, 'fs.find', '').get('ok') and len(call(bob, 'fs.find', '').get('files', [])) >= 2
+          and call(bob, 'fs.find', {'q': 1}, 'ten').get('ok') and len(call(bob, 'fs.find', '', {'limit': 1}).get('files', [])) == 1)
+    check('...and never another account\'s: alice finds nothing of bob\'s, by name or by a path', call(alice, 'fs.find', 'sample target').get('files') == []
+          and call(alice, 'fs.find', f"../{bob['id']}").get('files') == [] and call(alice, 'fs.find', bob['id']).get('files') == [], json.dumps(call(alice, 'fs.find', 'sample')))
+    asked = ['Linked/Sample target [1].md', 'Linked/Removed.md', 'Linked', f"../{alice['id']}/secret.md", os.path.join(FILES, alice['id'], 'secret.md'), '..', '/etc/hosts', 'door/secret.md', '.trash', 'a\\b']
+    there = call(bob, 'fs.exists', asked + [7, None])
+    check('fs.exists: the file is there; a missing one, a folder, another account\'s file (by "..", by its absolute path, through a link), the trash: not there - and not an error',
+          there.get('ok') and there.get('exists') == {**{p: False for p in asked}, 'Linked/Sample target [1].md': True}, json.dumps(there))
+    check('...alice asking for bob\'s file by any spelling is told "not there"', call(alice, 'fs.exists', ['Linked/Sample target [1].md', f"../{bob['id']}/Linked/Sample target [1].md"]).get('exists')
+          == {'Linked/Sample target [1].md': False, f"../{bob['id']}/Linked/Sample target [1].md": False})
+    check('...and what is not a list is no question', call(bob, 'fs.exists', 'Linked/Sample target [1].md').get('exists') == {})
+    check('both need what every Files call needs: no session 401', call(None, 'fs.find', 'sample').get('http') == 401 and call(None, 'fs.exists', ['notes.md']).get('http') == 401)
+    call(bob, 'fs.trash', 'Linked')
+
     # --- the websocket ------------------------------------------------------------------------------------------------------
     check('the websocket without a session cookie is refused', not connect().is_connected(NS))
     check('...with a bogus cookie too', not connect(cookie='not-a-session').is_connected(NS))

@@ -50,10 +50,12 @@ import {
   LIBRARY_FS,
 } from '../storage/library';
 import {
-  isFsId, fsIdOf, fsPathOf, nameOf, folderOf, isFsLibraryAvailable, isFsLibraryRemote, isFsStateLoaded, refreshFsState, listFsLibrary, closeFsLibrary, openFsLibrary,
+  isFsId, fsIdOf, fsPathOf, fsPathsExist, nameOf, folderOf, isFsLibraryAvailable, isFsLibraryRemote, isFsStateLoaded, refreshFsState, listFsLibrary, closeFsLibrary, openFsLibrary,
   revealInFileManager, openSystemTrash, onFsChanged, diskVersionOf, fsDocumentOf, listFsFolders, countFsPaths, fsUsage, knownVersionOf, wasOwnChange, isMarkdownPath,
   createFsFolder, renameFsFolder, moveFsFolder, deleteFsFolder, deleteFsDocument, duplicateFsFile, FsConflictError, fsKindOf,
 } from '../storage/fsLibrary';
+import { isSafeFilePath } from '../utils/fileLinks';
+import { fileLinksUnavailableReason, noteFileLinkMissing } from '../utils/fileLinkStore';
 import { useFsLibrary } from '../hooks/useFsLibrary';
 import { useSelectionKeys } from '../hooks/useMultiSelect';
 import { middleEllipsis } from '../utils/middleEllipsis';
@@ -139,9 +141,10 @@ export default function DocumentsPage({
   const [documentTemplates, setDocumentTemplates] = useState([]);
   // the editor's "/" popup: the built-in commands (callouts, Quick Workflow / AI / Task) first, then the templates
   const slashTemplates = useMemo(() => [...BUILTIN_COMMANDS, ...documentTemplates], [documentTemplates]);
-  // in a file of the File System library: without the commands that need the Documents database (a task is linked to
-  // a database document, [[doc:...]] points at one)
-  const fileSlashTemplates = useMemo(() => slashTemplates.filter((t) => t.action !== 'task' && t.id !== 'block-doclink'), [slashTemplates]);
+  // in a file of the File System library: without the command that needs the Documents database (a task is linked to
+  // a database document). A link - to a document, [[doc:...]], or to a file, [[file:...]] - is text like any other
+  // Markdown: /link and /file are offered in a file as they are in a document.
+  const fileSlashTemplates = useMemo(() => slashTemplates.filter((t) => t.action !== 'task'), [slashTemplates]);
   const [templateCategories, setTemplateCategories] = useState([]);
   const [currentDocument, setCurrentDocument] = useState(null);
   const [centralServerStatus, setCentralServerStatus] = useState(null); // null, 'checking', 'online', 'offline'
@@ -627,9 +630,31 @@ export default function DocumentsPage({
   };
   const dismissSyncNotice = () => { if (syncNoticeTimer.current) clearTimeout(syncNoticeTimer.current); setSyncNotice(null); };
   const openDocumentById = async (id) => {
+    if (isFsId(id)) { await openLinkedFile(fsPathOf(id)); return; }
     const doc = await getDocument(id);
     if (doc) { dismissSyncNotice(); await selectDocumentInFront(doc); }
   };
+  // A [[file:...]] link was followed (src/utils/fileLinks.js): the file opens the way a click on its row in the
+  // Files tree opens it - a text file in the editor, an image / PDF / audio file in its viewer, a kind that
+  // cannot be opened says so in the status bar - and the tree shows it (its folders open, its row selected).
+  // A path that is not a plain one below the folder is never asked for; a file that is gone says so and its
+  // links turn to "File not found".
+  const [revealedFile, setRevealedFile] = useState(null);
+  async function openLinkedFile(path) {
+    if (!isSafeFilePath(path)) return;
+    const unavailable = fileLinksUnavailableReason();
+    if (unavailable) { showStatusMessage(unavailable); return; }
+    let there = null;
+    try { there = await fsPathsExist([path]); } catch { there = null; }
+    if (there && there[path] !== true) {
+      noteFileLinkMissing(path);
+      showStatusMessage(`"${middleEllipsis(nameOf(path), 40)}" was not found in Files`);
+      return;
+    }
+    dismissSyncNotice();
+    setRevealedFile((prev) => ({ path, token: (prev?.token || 0) + 1 }));
+    await selectDocumentInFront({ id: fsIdOf(path) });
+  }
   // The editor's live title/content for the sync refresh below (an effect
   // registered once must not read stale state)
   const editorRef = useRef({ title: '', content: '' });
@@ -4194,6 +4219,7 @@ export default function DocumentsPage({
       documents={files.documents}
       folders={files.folders}
       onExpandedChange={(expanded) => refreshFiles(expanded)}
+      reveal={revealedFile}
       error={files.error}
       currentDocument={currentDocument}
       rightPaneDocument={rightPane.currentDocument}

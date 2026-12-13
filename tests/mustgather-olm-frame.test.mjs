@@ -46,7 +46,9 @@ const SUB = { key: 'subscription', label: 'Subscription', panel: 'subListPanel',
 // ---------------------------------------------------------------------------
 {
   const registry = read('backend/log_viewer.py');
-  const workloads = registry.slice(registry.indexOf("'workloads': {"), registry.indexOf("'security': {"));
+  // the must-gather registry's own groups: the sosreport registry before it has a 'security' group too
+  const mustgather = registry.slice(registry.indexOf("'mustgather': {"));
+  const workloads = mustgather.slice(mustgather.indexOf("'workloads': {"), mustgather.indexOf("'security': {"));
   check('the registry lists ClusterServiceVersion and Subscription under Workloads, after the Secret, labelled by their kind',
     /'secret': \{[\s\S]*'clusterserviceversion': \{\s*'module': 'parsers\.mustgather\.clusterserviceversion',\s*'icon': 'fas fa-puzzle-piece',\s*'label': 'ClusterServiceVersion'\s*\},\s*'subscription': \{\s*'module': 'parsers\.mustgather\.subscription',\s*'icon': 'fas fa-rss',\s*'label': 'Subscription'/.test(workloads));
   const diag = read('src/components/DiagnosticsPage.jsx');
@@ -243,18 +245,18 @@ try {
     if (!frame) { await context.close(); continue; }
     await shot(page, `clusterserviceversion-list-1360-${theme}.png`);
     let l = await list(frame, CSV);
-    check(`${theme}: CSV list: Namespace, Name, Display name, Version, Phase, Replaces, Age; the four planted CSVs, the Failed one first, then by namespace and name`,
-      l.cols.join(',') === 'Namespace,Name,Display name,Version,Phase,Replaces,Age' && l.keys.join(',') === [`demo-app/${AUDIT}`, `demo-app/${CACHE}`, `demo-app/${LEDGER}`, `payments-demo/${LEDGER}`].join(',')
-      && l.rows[0].join('|') === `demo-app|${AUDIT}|Example Audit Operator|2.0.0|Failed|-|3 h 10 min` && l.rows[1].join('|') === `demo-app|${CACHE}|Example Cache Operator|0.9.0|Succeeded|example-cache-operator.v0.8.3|12 d` && l.count === '4 of 4 ClusterServiceVersions' && !l.hidden, JSON.stringify(l));
+    check(`${theme}: CSV list: Namespace, Name, Display name, Version, Phase, Replaces, Age; the four planted CSVs and the tracked issue's operator (mock_tracked.py), the Failed one first, then by namespace and name`,
+      l.cols.join(',') === 'Namespace,Name,Display name,Version,Phase,Replaces,Age' && l.keys.join(',') === [`demo-app/${AUDIT}`, `demo-app/${CACHE}`, `demo-app/${LEDGER}`, 'external-secrets-operator/external-secrets-operator.v1.0.0', `payments-demo/${LEDGER}`].join(',')
+      && l.rows[0].join('|') === `demo-app|${AUDIT}|Example Audit Operator|2.0.0|Failed|-|3 h 10 min` && l.rows[1].join('|') === `demo-app|${CACHE}|Example Cache Operator|0.9.0|Succeeded|example-cache-operator.v0.8.3|12 d` && l.count === '5 of 5 ClusterServiceVersions' && !l.hidden, JSON.stringify(l));
     check(`${theme}: CSV list: the phase is the shared status badge - Failed bad (its reason and message as the title), Succeeded ok`, l.badges[0] === 'bad:Failed:InstallCheckFailed: install timeout' && l.badges.slice(1).every((b) => b.startsWith('ok:Succeeded:')), JSON.stringify(l.badges));
-    check(`${theme}: CSV list: the page's Findings strip names the Failed CSV; the namespace select lists the two namespaces`, l.strip.join('|') === `demo-app/${AUDIT}: Failed` && l.namespaces.join(',') === 'All,demo-app,payments-demo', JSON.stringify({ s: l.strip, n: l.namespaces }));
+    check(`${theme}: CSV list: the page's Findings strip names the Failed CSV; the namespace select lists the three namespaces`, l.strip.join('|') === `demo-app/${AUDIT}: Failed` && l.namespaces.join(',') === 'All,demo-app,external-secrets-operator,payments-demo', JSON.stringify({ s: l.strip, n: l.namespaces }));
     await setField(frame, CSV.search, 'LEDGER'); const byName = (await list(frame, CSV)).keys.join(',');
     await setField(frame, 'csv-hide-copies', true); l = await list(frame, CSV); const noCopies = l.keys.join(','); const status = l.count;
     await setField(frame, CSV.search, ''); const allNoCopies = (await list(frame, CSV)).keys.length;
     await setField(frame, 'csv-hide-copies', false);
     await setField(frame, CSV.search, 'no-such-thing'); const none = (await list(frame, CSV)).rows.length; await setField(frame, CSV.search, '');
     check(`${theme}: CSV list: the search finds by name (any case); "Hide copies" leaves the original; the status says the filters; nothing matches nothing`,
-      byName === `demo-app/${LEDGER},payments-demo/${LEDGER}` && noCopies === `payments-demo/${LEDGER}` && status === '1 of 4 shown · filter: copies hidden, search "LEDGER"' && allNoCopies === 3 && none === 0, JSON.stringify({ byName, noCopies, status, allNoCopies, none }));
+      byName === `demo-app/${LEDGER},payments-demo/${LEDGER}` && noCopies === `payments-demo/${LEDGER}` && status === '1 of 5 shown · filter: copies hidden, search "LEDGER"' && allNoCopies === 4 && none === 0, JSON.stringify({ byName, noCopies, status, allNoCopies, none }));
     await setField(frame, CSV.ns, 'payments-demo'); const inNs = (await list(frame, CSV)).keys.join(','); await setField(frame, CSV.ns, '');
     await setField(frame, 'csv-only-problematic', true); const onlyBad = (await list(frame, CSV)).keys.join(','); await setField(frame, 'csv-only-problematic', false);
     check(`${theme}: CSV list: the namespace select and "Only not Succeeded" filter the list`, inNs === `payments-demo/${LEDGER}` && onlyBad === `demo-app/${AUDIT}`, JSON.stringify({ inNs, onlyBad }));
@@ -262,9 +264,9 @@ try {
     await frame.evaluate(() => window.sortCsvBy('version')); const byVersion = (await list(frame, CSV)).rows.map((r) => r[3]).join(',');
     await frame.evaluate(() => window.sortCsvBy('version')); const byVersionDesc = (await list(frame, CSV)).rows.map((r) => r[3]).join(',');
     await frame.evaluate(() => window.sortCsvBy('phase'));
-    check(`${theme}: CSV list: a header click sorts (Age: youngest first; Version, again: reversed)`, byAge === '3 h 10 min,12 d,12 d,12 d' && byVersion === '0.9.0,1.4.2,1.4.2,2.0.0' && byVersionDesc === '2.0.0,1.4.2,1.4.2,0.9.0', JSON.stringify({ byAge, byVersion, byVersionDesc }));
+    check(`${theme}: CSV list: a header click sorts (Age: youngest first; Version, again: reversed)`, byAge === '3 h 10 min,12 d,12 d,12 d,40 d' && byVersion === '0.9.0,1.0.0,1.4.2,1.4.2,2.0.0' && byVersionDesc === '2.0.0,1.4.2,1.4.2,1.0.0,0.9.0', JSON.stringify({ byAge, byVersion, byVersionDesc }));
     await setField(frame, CSV.size, '50');
-    check(`${theme}: CSV list: rows per page keeps the list (4 rows fit one page: no pager drawn)`, (await list(frame, CSV)).rows.length === 4 && (await list(frame, CSV)).pagerHidden);
+    check(`${theme}: CSV list: rows per page keeps the list (5 rows fit one page: no pager drawn)`, (await list(frame, CSV)).rows.length === 5 && (await list(frame, CSV)).pagerHidden);
     await setField(frame, CSV.size, '100');
     for (const fw of [1360, 420]) {
       await frameWidth(page, fw);
@@ -278,7 +280,7 @@ try {
     await titled(frame, AUDIT);
     let d = await detail(frame, CSV);
     check(`${theme}: CSV detail: a click on a row opens the shared detail page - the title, the breadcrumb ClusterServiceVersions / namespace / name, the phase as the badge, the quick actions; the list is hidden`,
-      d.open && d.title === AUDIT && d.crumbs.join('/') === `ClusterServiceVersions/demo-app/${AUDIT}` && d.badge === 'Failed' && d.badgeKind === 'bad' && d.actions.join(',') === 'Copy name,Copy JSON,Open subscriptions,Open pods' && d.pos === '1 of 4' && d.listHidden, JSON.stringify({ t: d.title, c: d.crumbs, b: d.badge, k: d.badgeKind, a: d.actions, p: d.pos }));
+      d.open && d.title === AUDIT && d.crumbs.join('/') === `ClusterServiceVersions/demo-app/${AUDIT}` && d.badge === 'Failed' && d.badgeKind === 'bad' && d.actions.join(',') === 'Copy name,Copy JSON,Open subscriptions,Open pods' && d.pos === '1 of 5' && d.listHidden, JSON.stringify({ t: d.title, c: d.crumbs, b: d.badge, k: d.badgeKind, a: d.actions, p: d.pos }));
     check(`${theme}: CSV detail: the sections, in the order of every Workloads detail: Summary, Conditions, Requirements, Owned CRDs, Events, Field ownership, the JSON`,
       d.open && d.sections.join(' | ') === 'Summary | Conditions 4 | Requirements 3 | Owned custom resource definitions 1 | Events 0 | Field ownership 2 | ClusterServiceVersion JSON', d.open && d.sections.join(' | '));
     check(`${theme}: CSV detail: its own Findings lead with the failed phase`, d.open && d.findings[0] === 'Phase Failed: InstallCheckFailed', d.open && d.findings.join(' | '));
@@ -305,7 +307,7 @@ try {
     await frameWidth(page, 1360);
     await frame.evaluate(() => window.diagDetail.back()); await sleep(500);
     const back = await frame.evaluate((p) => ({ list: !document.getElementById(p.panel).hidden, detail: document.getElementById(p.view).hidden, rows: document.querySelectorAll(`#${p.body} tr`).length, focused: document.activeElement && document.activeElement.getAttribute('data-detail') }), CSV);
-    check(`${theme}: CSV detail: Back returns to the list (four rows), the opened row focused`, back.list && back.detail && back.rows === 4 && back.focused === `demo-app/${AUDIT}`, JSON.stringify(back));
+    check(`${theme}: CSV detail: Back returns to the list (five rows), the opened row focused`, back.list && back.detail && back.rows === 5 && back.focused === `demo-app/${AUDIT}`, JSON.stringify(back));
     // the copy: named as one, its original a link that opens the original's detail in this page
     await frame.evaluate((k) => window.diagLinks.applyQuery('detail=' + k), `demo-app/${LEDGER}`);
     await titled(frame, LEDGER);
@@ -337,26 +339,26 @@ try {
     await setField(subs, SUB.search, ''); await sleep(300);
     await shot(page, `subscription-list-1360-${theme}.png`);
     l = await list(subs, SUB);
-    check(`${theme}: Subscription list: Namespace, Name, Package, Channel, Source, Approval, Installed CSV, Current CSV, State; the five planted ones, the failed first, then the pending upgrade, then the rest`,
-      l.cols.join(',') === 'Namespace,Name,Package,Channel,Source,Approval,Installed CSV,Current CSV,State' && l.keys.join(',') === 'payments-demo/example-backup-operator,payments-demo/example-mesh-operator,demo-app/example-cache-operator,demo-app/example-audit-operator,payments-demo/example-ledger-operator'
+    check(`${theme}: Subscription list: Namespace, Name, Package, Channel, Source, Approval, Installed CSV, Current CSV, State; the five planted ones and the tracked issue's, the failed first, then the pending upgrade, then the rest`,
+      l.cols.join(',') === 'Namespace,Name,Package,Channel,Source,Approval,Installed CSV,Current CSV,State' && l.keys.join(',') === 'payments-demo/example-backup-operator,payments-demo/example-mesh-operator,demo-app/example-cache-operator,demo-app/example-audit-operator,external-secrets-operator/openshift-external-secrets-operator,payments-demo/example-ledger-operator'
       && l.rows[0].join('|') === 'payments-demo|example-backup-operator|example-backup-operator|stable|example-retired-catalog|Automatic|-|example-backup-operator.v3.1.0|UpgradePending'
       && l.rows[1].join('|') === 'payments-demo|example-mesh-operator|example-mesh-operator|fast|example-partner-catalog|Automatic|-|-|ResolutionFailed'
       && l.rows[2].join('|') === `demo-app|example-cache-operator|example-cache-operator|stable|example-catalog|Manual|${CACHE}|example-cache-operator.v0.10.0|UpgradePending`
-      && l.rows[4].join('|') === `payments-demo|example-ledger-operator|example-ledger-operator|stable|example-catalog|Automatic|${LEDGER}|${LEDGER}|AtLatestKnown` && l.count === '5 of 5 Subscriptions' && !l.hidden, JSON.stringify(l));
+      && l.rows[5].join('|') === `payments-demo|example-ledger-operator|example-ledger-operator|stable|example-catalog|Automatic|${LEDGER}|${LEDGER}|AtLatestKnown` && l.count === '6 of 6 Subscriptions' && !l.hidden, JSON.stringify(l));
     check(`${theme}: Subscription list: the state is the shared status badge - a failed condition bad, UpgradePending warn (the install plan that waits as the title), AtLatestKnown ok`,
       l.badges[0].startsWith('bad:UpgradePending:InstallPlanMissing: ReferencedInstallPlanNotFound; CatalogSource example-retired-catalog is not in payments-demo') && l.badges[1].startsWith('bad:ResolutionFailed:ResolutionFailed: ErrorPreventedResolution') && l.badges[2] === 'warn:UpgradePending:install plan install-x4k9q waits for Manual approval' && l.badges[3].startsWith('ok:AtLatestKnown:') && l.badges[4].startsWith('ok:AtLatestKnown:'), JSON.stringify(l.badges));
-    check(`${theme}: Subscription list: the Findings strip names the failed and the pending ones, worst first, then the install plans that are gone`, l.strip.join('|') === 'payments-demo/example-backup-operator: UpgradePending|payments-demo/example-mesh-operator: ResolutionFailed|demo-app/example-cache-operator: UpgradePending|2 install plans not in the must-gather' && l.namespaces.join(',') === 'All,demo-app,payments-demo', JSON.stringify(l.strip));
+    check(`${theme}: Subscription list: the Findings strip names the failed and the pending ones, worst first, then the install plans that are gone`, l.strip.join('|') === 'payments-demo/example-backup-operator: UpgradePending|payments-demo/example-mesh-operator: ResolutionFailed|demo-app/example-cache-operator: UpgradePending|2 install plans not in the must-gather' && l.namespaces.join(',') === 'All,demo-app,external-secrets-operator,payments-demo', JSON.stringify(l.strip));
     await setField(subs, SUB.search, 'manual'); const byApproval = (await list(subs, SUB)).keys.join(',');
     await setField(subs, SUB.search, 'v0.10.0'); l = await list(subs, SUB); const byCsv = l.keys.join(','); const subStatus = l.count; await setField(subs, SUB.search, '');
     await setField(subs, SUB.ns, 'demo-app'); const subInNs = (await list(subs, SUB)).keys.join(','); await setField(subs, SUB.ns, '');
     await setField(subs, 'sub-only-problematic', true); const subOnly = (await list(subs, SUB)).keys.join(','); await setField(subs, 'sub-only-problematic', false);
     check(`${theme}: Subscription list: the search reads the approval and the CSVs; the namespace select and "Only not at latest" filter`,
-      byApproval === 'demo-app/example-cache-operator' && byCsv === 'demo-app/example-cache-operator' && subStatus === '1 of 5 shown · filter: search "v0.10.0"' && subInNs === 'demo-app/example-cache-operator,demo-app/example-audit-operator'
+      byApproval === 'demo-app/example-cache-operator' && byCsv === 'demo-app/example-cache-operator' && subStatus === '1 of 6 shown · filter: search "v0.10.0"' && subInNs === 'demo-app/example-cache-operator,demo-app/example-audit-operator'
       && subOnly === 'payments-demo/example-backup-operator,payments-demo/example-mesh-operator,demo-app/example-cache-operator', JSON.stringify({ byApproval, byCsv, subStatus, subInNs, subOnly }));
     await subs.evaluate(() => window.sortSubBy('channel')); const byChannel = (await list(subs, SUB)).rows.map((r) => r[3]).join(',');
     await subs.evaluate(() => window.sortSubBy('channel')); const byChannelDesc = (await list(subs, SUB)).rows.map((r) => r[3]).join(',');
     await subs.evaluate(() => window.sortSubBy('state'));
-    check(`${theme}: Subscription list: a header click sorts (Channel, again: reversed)`, byChannel === 'alpha,fast,stable,stable,stable' && byChannelDesc === 'stable,stable,stable,fast,alpha', JSON.stringify({ byChannel, byChannelDesc }));
+    check(`${theme}: Subscription list: a header click sorts (Channel, again: reversed)`, byChannel === 'alpha,fast,stable,stable,stable,stable-v1' && byChannelDesc === 'stable-v1,stable,stable,stable,fast,alpha', JSON.stringify({ byChannel, byChannelDesc }));
     for (const fw of [1360, 420]) {
       await frameWidth(page, fw);
       const o = await overflow(subs);
@@ -369,7 +371,7 @@ try {
     await titled(subs, 'example-cache-operator');
     d = await detail(subs, SUB);
     check(`${theme}: Subscription detail: the shared detail page - the title, the breadcrumb Subscriptions / namespace / name, the state as the badge, the quick actions; the list is hidden`,
-      d.open && d.title === 'example-cache-operator' && d.crumbs.join('/') === 'Subscriptions/demo-app/example-cache-operator' && d.badge === 'UpgradePending' && d.badgeKind === 'warn' && d.actions.join(',') === 'Copy name,Copy JSON,Open ClusterServiceVersions,Open pods' && d.pos === '3 of 5' && d.listHidden, JSON.stringify({ t: d.title, c: d.crumbs, b: d.badge, k: d.badgeKind, a: d.actions, p: d.pos }));
+      d.open && d.title === 'example-cache-operator' && d.crumbs.join('/') === 'Subscriptions/demo-app/example-cache-operator' && d.badge === 'UpgradePending' && d.badgeKind === 'warn' && d.actions.join(',') === 'Copy name,Copy JSON,Open ClusterServiceVersions,Open pods' && d.pos === '3 of 6' && d.listHidden, JSON.stringify({ t: d.title, c: d.crumbs, b: d.badge, k: d.badgeKind, a: d.actions, p: d.pos }));
     check(`${theme}: Subscription detail: the sections, in the order of every Workloads detail: Summary, Conditions, Events, Field ownership, Catalog health, the JSON`, d.open && d.sections.join(' | ') === 'Summary | Conditions 2 | Events 0 | Field ownership 2 | Catalog health 1 | Subscription JSON', d.open && d.sections.join(' | '));
     check(`${theme}: Subscription detail: the Summary - package, channel, source, approval, the CSVs (each a link to its detail), the state with its reason, the install plan`,
       d.kv.Namespace === 'demo-app' && d.kv.Package === 'example-cache-operator' && d.kv.Channel === 'stable' && d.kv.Source === 'example-catalog in demo-app' && d.kv['Install plan approval'] === 'Manual' && d.kv['Starting CSV'] === CACHE
@@ -397,7 +399,7 @@ try {
     await titled(subs, 'example-mesh-operator');
     d = await detail(subs, SUB);
     check(`${theme}: Subscription detail: Previous opens the failed one - a bad badge, its conditions bad where True is the problem, its catalog Unhealthy, no CSV installed`,
-      d.open && d.badge === 'ResolutionFailed' && d.badgeKind === 'bad' && d.pos === '2 of 5' && !!d.conditions && d.conditions[0].startsWith('CatalogSourcesUnhealthy|[bad]True|UnhealthyCatalogSourceFound|') && d.conditions[1].startsWith('ResolutionFailed|[bad]True|ErrorPreventedResolution|')
+      d.open && d.badge === 'ResolutionFailed' && d.badgeKind === 'bad' && d.pos === '2 of 6' && !!d.conditions && d.conditions[0].startsWith('CatalogSourcesUnhealthy|[bad]True|UnhealthyCatalogSourceFound|') && d.conditions[1].startsWith('ResolutionFailed|[bad]True|ErrorPreventedResolution|')
       && d.health.join() === 'example-partner-catalog|payments-demo|[bad]Unhealthy|2026-10-12 14:10:12' && !('Installed CSV' in d.kv) && !d.links.some((x) => x.includes('|clusterserviceversion|')), JSON.stringify({ b: d.badge, c: d.conditions, h: d.health, kv: d.kv }));
     // an installed CSV's link opens its detail on the ClusterServiceVersion page
     await subs.evaluate(() => window.diagLinks.applyQuery('detail=demo-app/example-audit-operator'));

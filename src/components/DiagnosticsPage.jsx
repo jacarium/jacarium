@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import ContentShell from './common/ContentShell';
-import { FileText, FolderOpen, FolderTree, SlidersHorizontal, KeyRound, EthernetPort, Loader, AlertCircle, X, ChevronRight, Monitor, ListChecks, Cpu, Server, Gauge, Settings, Cloud, HardDrive, Layers, PieChart, Network, TrendingUp, GitFork, BarChart, ChartColumn, MemoryStick, AlertTriangle, Hourglass, Skull, Bell, Box, Briefcase, Boxes, Puzzle, Rss, Route as RouteIcon, LogIn, Database, Clock, ClipboardList, BookOpen, Group } from 'lucide-react';
+import { FileText, FolderOpen, FolderTree, SlidersHorizontal, KeyRound, EthernetPort, Loader, AlertCircle, X, ChevronRight, Monitor, ListChecks, Cpu, Server, Gauge, Settings, Cloud, HardDrive, Layers, PieChart, Network, TrendingUp, GitFork, BarChart, ChartColumn, MemoryStick, AlertTriangle, Hourglass, Skull, Bell, Box, Briefcase, Boxes, Puzzle, Rss, Route as RouteIcon, LogIn, Database, Clock, ClipboardList, BookOpen, Group, ShieldUser, Globe, UserCheck, Lock, Archive, ShieldHalf, FileKey, BadgeCheck, Users, Wrench, CalendarClock, UserLock, Bug } from 'lucide-react';
 // import Breadcrumbs from './Breadcrumbs'; // Commented out - can be restored later
 import ResizableSidebar from './ResizableSidebar';
 import { useMobile } from '../contexts/MobileContext';
@@ -625,10 +625,23 @@ export default function DiagnosticsPage() {
       'fas fa-right-to-bracket': LogIn,
       'fas fa-database': Database,
       'fas fa-clock': Clock,
+      'fas fa-calendar-days': CalendarClock,
       'fas fa-clipboard-list': ClipboardList,
       'fas fa-book': BookOpen,
       'fas fa-object-group': Group,
       'fas fa-ethernet': EthernetPort,
+      'fas fa-user-shield': ShieldUser,
+      'fas fa-user-lock': UserLock,
+      'fas fa-globe': Globe,
+      'fas fa-user-check': UserCheck,
+      'fas fa-lock': Lock,
+      'fas fa-box-archive': Archive,
+      'fas fa-shield-halved': ShieldHalf,
+      'fas fa-file-shield': FileKey,
+      'fas fa-users': Users,
+      'fas fa-screwdriver-wrench': Wrench,
+      'fas fa-bug': Bug,
+      'fas fa-certificate': BadgeCheck,
     };
     return iconMap[iconName] || FileText;
   };
@@ -1327,7 +1340,7 @@ export default function DiagnosticsPage() {
             {/* Content */}
             <div className="flex-1 overflow-auto" ref={contentScrollRef}>
               <div className="p-6">
-                <h1 className="text-xl font-semibold text-os-text-primary mb-4">
+                <h1 className="text-xl font-semibold text-os-text-primary mb-4" title={(activeSubTab && tabs.find(t => t.tab_name === activeTab)?.sub_tabs.find(st => st.tab_name === activeSubTab)?.title) || undefined}>
                   {activeSubTab
                     ? tabs.find(t => t.tab_name === activeTab)?.sub_tabs.find(st => st.tab_name === activeSubTab)?.label
                     : tabs.find(t => t.tab_name === activeTab)?.label}

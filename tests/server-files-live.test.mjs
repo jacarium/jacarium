@@ -344,9 +344,9 @@ try {
   check('Settings > Interpreters opens', await app.waitFor(`!!${q('[data-testid="interpreters-detected-list"]')}`, 15000));
   const detected = await text('[data-testid="interpreters-detected"]');
   const paths = await app.evaluate(`Array.from(document.querySelectorAll('[data-testid="interpreter-path"]')).map((el) => el.textContent)`);
-  check('it lists the interpreters the runner found, with their paths there - and no others', JSON.stringify(paths) === JSON.stringify([path.join(BIN, 'python3'), path.join(BIN, 'sh')]) && /In the runner/.test(detected) && /Found by this server's runner/.test(detected), JSON.stringify(paths));
+  check('it lists the interpreters the runner found, with their paths there - and no others', JSON.stringify(paths) === JSON.stringify([path.join(BIN, 'python3'), path.join(BIN, 'sh')]) && /In the runner/.test(detected) && /Found in the server's runner/.test(detected), JSON.stringify(paths));
   const settings = await text('[data-testid="interpreters-settings"]');
-  check('there are no interpreters of one\'s own on a server, and the words are the server\'s', !(await has('[data-testid="interpreters-user"]')) && !(await has('[data-testid="block-folder-change"]')) && /with your rights there/.test(settings) && !/sandbox|\bsafe/i.test(settings), settings.slice(0, 300));
+  check('there are no interpreters of one\'s own on a server, and the words are the server\'s', !(await has('[data-testid="interpreters-user"]')) && !(await has('[data-testid="block-folder-change"]')) && /with your rights on the server/.test(settings) && !/sandbox|\bsafe/i.test(settings), settings.slice(0, 300));
   check('an administrator sees the runner itself, read-only, with how to restart it on the server', await app.waitFor(`/Reachable/.test((${q('[data-testid="interpreters-runner"]')} || {}).textContent || '')`, 8000) && /systemctl --user restart jacarium-runner/.test(await text('[data-testid="interpreters-runner"]')) && (await app.evaluate(`${q('[data-testid="interpreters-runner"]')}.querySelectorAll('button').length`)) === 0,
     await text('[data-testid="interpreters-runner"]'));
   await escape();
@@ -376,7 +376,7 @@ try {
   await click('[data-testid="sign-out"]');
   check('Sign out with a terminal running asks first', await app.waitFor(`!!${q('[data-testid="confirm-ok"]')}`, 10000));
   const asked = await text('[data-testid="confirmation-modal"]');
-  check('...and says what is running and that signing out stops it', /1 terminal of yours is running on the server/.test(asked) && /stops your running programs and terminals/.test(asked) && /another browser/.test(asked), asked);
+  check('...and says what is running and that signing out stops it', /1 terminal of yours is running on the server/.test(asked) && /Signing out stops them/.test(asked) && /another browser/.test(asked), asked);
   await click('[data-testid="confirm-cancel"]');
   await sleep(800);
   const stillThere = await serverCall('terminal.all');

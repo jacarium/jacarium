@@ -63,7 +63,7 @@ export default function TerminalView({ folder = '' }) {
   if (!active) {
     return (
       <div className="flex-1 min-h-0 overflow-auto flex flex-col items-center justify-center" data-testid="terminal-empty">
-        <EmptyState compact icon={SquareTerminal} title="No terminal is open" description={hostKind() === 'server' ? 'A terminal is a shell in the server\'s runner, started in your folder there. What you type runs with your rights there.' : 'A terminal is your shell, started in the Files folder. What you type there runs with your rights.'} action={<Button onClick={() => newTerminal(folder)} data-testid="terminal-empty-new">New terminal</Button>} />
+        <EmptyState compact icon={SquareTerminal} title="No terminal is open" description={hostKind() === 'server' ? 'A shell in the server\'s runner, started in your folder. What you type runs with your rights there.' : 'Your shell, started in the Files folder. What you type runs with your rights.'} action={<Button onClick={() => newTerminal(folder)} data-testid="terminal-empty-new">New terminal</Button>} />
         {error && <p className="text-xs text-(--chart-bad) px-3 pb-3" role="alert" data-testid="terminal-error">{error}</p>}
       </div>
     );

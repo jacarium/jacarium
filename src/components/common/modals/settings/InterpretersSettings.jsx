@@ -76,21 +76,21 @@ function RunningSection({ config }) {
     <Section
       title="Running" testId="interpreters-running"
       description={config.remote
-        ? 'A file of the Files section is run with its interpreter when you press Run; its output shows in the Run panel under the editor, which also has terminals. On this server programs run in the server\'s runner, in your own folder there. These settings are kept by the server, for your account.'
-        : 'A file of the Files section is run with its interpreter when you press Run; its output shows in the Run panel under the editor, which also has terminals. Kept on this device only.'}
+        ? 'Press Run to start a file with its interpreter. The output shows in the Run panel under the editor. Programs run in the server\'s runner, in your own folder. Stored on the server for your account.'
+        : 'Press Run to start a file with its interpreter. The output shows in the Run panel under the editor. Stored on this device only.'}
     >
       <Note tone="warning" testId="interpreters-trust-note">
         {config.remote
-          ? 'Running a file starts it as a program in the server\'s runner, with your rights there, and so does every command typed into a terminal: they can read, change and delete everything in your folder on the server and use the network the runner has - not other people\'s folders, and not the app\'s own data. Only run files you trust. Jacarium starts a program only when you press Run or open a terminal, and asks once before the first one.'
-          : 'Running a file starts it as a program with your rights, and so does every command typed into a terminal: they can read, change and delete what you can. Only run files you trust. Jacarium starts a program only when you press Run or open a terminal, and asks once per Files folder before the first one.'}
+          ? 'Files and terminal commands run with your rights on the server. They can read, change or delete anything in your folder and use the network, but not other users\' folders or the app\'s data. Only run files you trust. Jacarium asks once before the first run or terminal.'
+          : 'Files and terminal commands run with your rights on this computer. They can read, change or delete anything you can. Only run files you trust. Jacarium asks once per Files folder before the first run or terminal.'}
       </Note>
       {terminalsAvailable() && (
-        <Field label="Run in" testId="run-in-field" hint="Output: the program's output in the panel's Output tab, with a line for its input. Terminal: the program runs in a terminal of its own in the Terminal tab, where it can ask questions, draw and use colours as in a terminal.">
+        <Field label="Run in" testId="run-in-field" hint="Output shows the program's output in the Output tab, with a line for input. Terminal runs it in its own terminal, for programs that ask questions or use colours.">
           <Segmented testId="run-in" value={config.runIn} onChange={(id) => saveRunSettings({ runIn: id })} options={RUN_IN_OPTIONS} />
         </Field>
       )}
       {terminalsAvailable() && (
-        <Field label="New terminals start in" htmlFor="terminal-cwd" hint={config.remote ? 'A terminal is a shell in the server\'s runner. It opens in your folder there, or in the folder of the file you are in.' : 'A terminal is your login shell. It opens in the Files folder, or in the folder of the file you are in.'} testId="terminal-cwd-field">
+        <Field label="New terminals start in" htmlFor="terminal-cwd" hint={config.remote ? 'A terminal is a shell in the server\'s runner. It opens in your folder there or in the active file\'s folder.' : 'A terminal is your login shell. It opens in the Files folder or in the active file\'s folder.'} testId="terminal-cwd-field">
           <Select id="terminal-cwd" value={config.terminalCwd || 'root'} onChange={(e) => saveRunSettings({ terminalCwd: e.target.value })} data-testid="terminal-cwd">
             {TERMINAL_CWD_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </Select>
@@ -120,8 +120,8 @@ function DetectedSection({ config }) {
     <Section
       title="Detected interpreters" testId="interpreters-detected"
       description={config.remote
-        ? 'Found by this server\'s runner in its own image, on its own PATH, with the paths they have there. Nothing of the app\'s own container or of your computer is listed, and nothing else can be run.'
-        : 'Found on this computer: on your shell\'s PATH and in the usual places, pyenv, nvm and rbenv versions, conda environments, and Python virtual environments (.venv, venv) in the Files folder and the folders above it.'}
+        ? 'Found in the server\'s runner, with their paths there. Only these can be run. Nothing from your computer or the app\'s container is listed.'
+        : 'Found on this computer: on your PATH, in pyenv, nvm, rbenv and conda, and in Python virtual environments in or above the Files folder.'}
       actions={<Button size="sm" onClick={rescan} disabled={config.scanning} data-testid="interpreters-rescan">{config.scanning ? 'Scanning...' : 'Rescan'}</Button>}
     >
       <p className="text-xs text-os-text-muted" role="status" data-testid="interpreters-scan-status">
@@ -163,8 +163,8 @@ function DefaultsSection({ config }) {
     <Section
       title="Default interpreter per language" testId="interpreters-defaults"
       description={config.remote
-        ? 'What a file uses when no interpreter was chosen for it or for its folder (the interpreter in the status bar chooses those). Kept by the server for your account.'
-        : 'What a file uses when no interpreter was chosen for it or for its folder (the interpreter in the status bar chooses those). Automatic prefers a virtual environment of the Files folder.'}
+        ? 'Used when no interpreter was chosen for a file or its folder in the status bar. Stored on the server for your account.'
+        : 'Used when no interpreter was chosen for a file or its folder in the status bar. Automatic prefers a virtual environment of the Files folder.'}
     >
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {languages.map(({ language, options, missing }) => {
@@ -204,7 +204,7 @@ function AdvancedSection({ config }) {
   const summary = `${CWD_OPTIONS.find((o) => o.id === config.cwd)?.label || ''}`;
   return (
     <Collapsible id="interpreters-advanced-content" title="Advanced" open={open} onToggle={setOpen} summary={summary} testId="interpreters-advanced">
-      <Field label="Run files from" htmlFor="run-cwd" hint="Where programs run: relative paths like data.csv are looked up here. For Run file and for the code blocks of a Markdown file, in Output and in a terminal." testId="run-cwd-field">
+      <Field label="Run files from" htmlFor="run-cwd" hint="Where programs run. Relative paths like data.csv are looked up here. Applies to Run file and to the code blocks of a Markdown file." testId="run-cwd-field">
         <Select id="run-cwd" value={config.cwd} onChange={(e) => saveRunSettings({ cwd: e.target.value })} data-testid="run-cwd">
           {CWD_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
         </Select>
@@ -212,8 +212,8 @@ function AdvancedSection({ config }) {
       {!config.remote && <Field
         label="Folder for Document code blocks"
         hint={custom
-          ? 'Where the code blocks of Documents run: a Document has no folder of its own.'
-          : 'Where the code blocks of Documents run: a Document has no folder of its own. By default the Files folder when one is open, otherwise your home folder.'}
+          ? 'Where the code blocks of Documents run. A Document has no folder of its own.'
+          : 'Where the code blocks of Documents run. By default the open Files folder, otherwise your home folder.'}
         testId="block-folder-field"
       >
         <div className="flex flex-wrap items-center gap-2">
@@ -285,7 +285,7 @@ function UserInterpretersSection({ config }) {
   return (
     <Section
       title="Your interpreters" testId="interpreters-user"
-      description="An interpreter of your own: for a language that is not detected, another version, or a program with its own arguments. It runs the files with the extensions you name."
+      description="Add an interpreter for a language that is not detected, another version, or a program with its own arguments. It runs files with the extensions you name."
       actions={!draft ? <Button size="sm" onClick={() => { setStatus(null); setDraft({ ...EMPTY_DRAFT }); }} data-testid="interpreter-add">Add interpreter</Button> : null}
     >
       {config.user.length > 0 && (
@@ -335,7 +335,7 @@ function UserInterpretersSection({ config }) {
               <ButtonRow align="start">
                 <Button size="sm" onClick={() => update({ env: [...draft.env, { key: '', value: '' }] })} data-testid="interpreter-form-env-add">Add variable</Button>
               </ButtonRow>
-              <p className="text-xs text-os-text-muted" data-testid="interpreter-env-note">Added to your login environment for this interpreter. Values are stored on this device as plain text, in the app&apos;s settings file: do not put a password or a token here unless you accept that.</p>
+              <p className="text-xs text-os-text-muted" data-testid="interpreter-env-note">Added to your login environment for this interpreter. Values are stored on this device as plain text. Do not put passwords or tokens here.</p>
             </div>
             <ButtonRow align="start">
               <Button variant="primary" onClick={save} disabled={!draft.name.trim() || !draft.binary || !draft.extensions.trim()} data-testid="interpreter-form-save">{draft.id ? 'Save interpreter' : 'Add interpreter'}</Button>

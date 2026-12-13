@@ -646,7 +646,7 @@ export default function AIChatSidebar({ isOpen, side = 'left' }) {
       // from fetch; anything else carries a real error message from the
       // backend that the user needs to see (e.g. SSH key setup steps).
       const detail = (error instanceof TypeError || !error.message)
-        ? 'Could not connect to AI backend. Please check that the server is running on port 8080.\n\nIf you just configured AI settings, you may need to restart your application.'
+        ? 'Could not connect to the AI backend. Check that the backend is running on port 8080.\n\nIf you just changed the AI settings, restart the app.'
         : error.message;
       const errorMessage = {
         role: 'assistant',

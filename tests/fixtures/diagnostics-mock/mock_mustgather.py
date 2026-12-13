@@ -15,18 +15,22 @@ name, ID, address and log line is invented. Layout:
             namespaces/<ns>/{core,apps,policy}/<kind>.yaml
             namespaces/<ns>/pods/<pod>/<pod>.yaml
             namespaces/<ns>/pods/<pod>/<container>/<container>/logs/{current,previous}.log
+            namespaces/<ns>/pods/<pod>/<container>/<container>/logs/rotated/<n>.log.<stamp>[.gz]
             monitoring/prometheus/rules.json
             etcd_info/*.json
 
 YAML is written by a tiny emitter (standard library only); it stays valid for
 PyYAML's safe_load, which is what backend/parsers/mustgather/* use.
 """
+import gzip
 import json
 import os
 import random
 
 import mock_audit_logs
 import mock_kinds
+import mock_security
+import mock_tracked
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -224,7 +228,7 @@ def write_cluster_scoped(t, rnd):
     t.yaml(f"{csr_dir}/config.openshift.io/networks.yaml", {
         "apiVersion": "v1", "kind": "List", "metadata": {"resourceVersion": ""},
         "items": [{"apiVersion": "config.openshift.io/v1", "kind": "Network", "metadata": meta("cluster", created=ago(days=200), uid_seed=13),
-                   "spec": {"clusterNetwork": [{"cidr": "10.128.0.0/14", "hostPrefix": 23}], "externalIP": {"policy": {}},
+                   "spec": {"clusterNetwork": [{"cidr": "10.128.0.0/14", "hostPrefix": 23}], "externalIP": {"policy": {} if QUIET else {"allowedCIDRs": ["0.0.0.0/0"]}},      # planted: any external IP may be claimed (security check F10)
                             "networkType": "OVNKubernetes", "serviceNetwork": ["172.30.0.0/16"]},
                    "status": {"clusterNetwork": [{"cidr": "10.128.0.0/14", "hostPrefix": 23}], "clusterNetworkMTU": 1400,
                               "networkType": "OVNKubernetes", "serviceNetwork": ["172.30.0.0/16"]}}]})
@@ -242,7 +246,8 @@ def write_cluster_scoped(t, rnd):
     operators = [
         ("authentication", True, False, False, "", ""), ("console", True, False, False, "", ""),
         ("dns", True, False, False, "", ""), ("etcd", True, False, False, "", ""), ("image-registry", True, False, False, "", ""),
-        ("ingress", True, False, False, "", ""), ("kube-apiserver", True, False, False, "", ""),
+        ("ingress", True, False, False, "", ""),
+        ("kube-apiserver", True, True, False, "", "NodeInstallerProgressing: 1 node is at revision 11; 2 nodes are at revision 12"),   # planted: a rollout
         ("kube-controller-manager", True, False, False, "", ""), ("kube-scheduler", True, False, False, "", ""),
         ("machine-api", True, False, False, "", ""),
         ("machine-config", True, True, False, "", "Working towards 4.16.12: 1 of 2 worker nodes updated; worker-1 is unreachable"),
@@ -490,6 +495,8 @@ def write_workload_namespaces(t, rnd):
     ]
     for p in pods:
         name = p["metadata"]["name"]
+        if name.startswith(("demo-cache-", "demo-migrate-")):     # admitted under the fixture's custom SCC (mock_security.py; Workloads > SCC counts them)
+            p["metadata"]["annotations"]["openshift.io/scc"] = "example-app-scc"
         t.yaml(f"namespaces/{ns}/pods/{name}/{name}.yaml", p)
         cname = p["spec"]["containers"][0]["name"]
         if cname not in ("web", "cache"):
@@ -517,7 +524,8 @@ def write_workload_namespaces(t, rnd):
     t.yaml(f"namespaces/{ns}/policy/poddisruptionbudgets.yaml", {"apiVersion": "policy/v1", "kind": "PodDisruptionBudgetList", "metadata": {"resourceVersion": ""}, "items": [
         pdb(ns, "demo-web-pdb", "demo-web", 1, 2, 3, 1, 203)]})
     t.yaml(f"namespaces/{ns}/core/services.yaml", {"apiVersion": "v1", "kind": "ServiceList", "metadata": {"resourceVersion": ""}, "items": [
-        {"apiVersion": "v1", "kind": "Service", "metadata": meta("demo-web", ns, uid_seed=204), "spec": {"clusterIP": "172.30.41.7", "ports": [{"port": 80, "targetPort": 8080, "protocol": "TCP"}], "selector": {"app": "demo-web"}, "type": "ClusterIP"}, "status": {"loadBalancer": {}}}]})
+        {"apiVersion": "v1", "kind": "Service", "metadata": meta("demo-web", ns, uid_seed=204), "spec": {"clusterIP": "172.30.41.7", **({} if QUIET else {"externalIPs": ["192.0.2.50"]}),      # planted: an external IP (security check F9)
+                                                                                                         "ports": [{"port": 80, "targetPort": 8080, "protocol": "TCP"}], "selector": {"app": "demo-web"}, "type": "ClusterIP"}, "status": {"loadBalancer": {}}}]})
     t.write(f"namespaces/{ns}/{ns}.yaml", to_yaml({"apiVersion": "v1", "kind": "Namespace", "metadata": meta(ns, labels={"kubernetes.io/metadata.name": ns}, uid_seed=200), "spec": {"finalizers": ["kubernetes"]}, "status": {"phase": "Active"}}) + "\n")
 
     # ---- payments-demo: OOMKilled api, CrashLoopBackOff worker, statefulset postgres
@@ -787,7 +795,8 @@ def write_platform_namespaces(t, rnd):
             "auth.openshift.io/certificate-not-after": iso(not_after), "auth.openshift.io/certificate-not-before": iso(not_after - timedelta(days=730)),
             "auth.openshift.io/certificate-issuer": "openshift-service-serving-signer@1700000000",
             "service.beta.openshift.io/originating-service-name": name.replace("-tls", ""), "service.beta.openshift.io/expiry": iso(not_after)}),
-            "type": "kubernetes.io/tls", "data": {"tls.crt": "UkVEQUNURUQ=", "tls.key": "UkVEQUNURUQ="}})
+            # planted: node-exporter's certificate survived the gather and has a 1024-bit RSA key (mock_security.WEAK_CERT)
+            "type": "kubernetes.io/tls", "data": {"tls.crt": b64(mock_security.WEAK_CERT) if name == "node-exporter-tls" and not QUIET else "UkVEQUNURUQ=", "tls.key": "UkVEQUNURUQ="}})
     secrets.append({"apiVersion": "v1", "kind": "Secret", "metadata": meta("grafana-datasources", ns, uid_seed=250), "type": "Opaque", "data": {"datasources.yaml": "UkVEQUNURUQ="}})
     t.yaml(f"namespaces/{ns}/core/secrets.yaml", {"apiVersion": "v1", "kind": "SecretList", "metadata": {"resourceVersion": ""}, "items": secrets})
     t.yaml(f"namespaces/{ns}/core/events.yaml", {"apiVersion": "v1", "kind": "EventList", "metadata": {"resourceVersion": ""}, "items": [
@@ -800,19 +809,33 @@ def write_platform_namespaces(t, rnd):
     ns = "openshift-etcd"
     for i in range(3):
         name = f"etcd-master-{i}"
-        p = pod(ns, name, f"master-{i}", NODES[i][4], [{"name": "etcd", "image": ocp_img, "port": 2379}, {"name": "etcdctl", "image": ocp_img, "port": 2379},
+        p = pod(ns, name, f"master-{i}", NODES[i][4], [{"name": "etcd", "image": ocp_img, "port": 2379, "env": [{"name": "ETCD_QUOTA_BACKEND_BYTES", "value": str(ETCD_QUOTA)}]},
+                                                    {"name": "etcdctl", "image": ocp_img, "port": 2379},
                                                     {"name": "etcd-metrics", "image": ocp_img, "port": 9979}, {"name": "etcd-readyz", "image": ocp_img, "port": 9980}],
                 uid_seed=530 + i, labels={"app": "etcd", "etcd": "true", "k8s-app": "etcd", "revision": "7"}, created=ago(days=20), qos="Burstable")
         p["spec"]["hostNetwork"] = True
         p["spec"]["priorityClassName"] = "system-node-critical"
         t.yaml(f"namespaces/{ns}/pods/{name}/{name}.yaml", p)
+        # the quiet variant draws the same random numbers and logs no slow request
         t.write(f"namespaces/{ns}/pods/{name}/etcd/etcd/logs/current.log", container_log_lines(
             rnd, COLLECTED - timedelta(hours=1), 60,
-            lambda j, r, i=i: "stderr F " + json.dumps({"level": "warn" if j % 5 == 4 else "info", "ts": (COLLECTED - timedelta(hours=1, seconds=-j * 7)).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
-                                                        "caller": "etcdserver/util.go:170" if j % 5 == 4 else "mvcc/kvstore_compaction.go:66",
-                                                        "msg": "apply request took too long" if j % 5 == 4 else "finished scheduled compaction",
+            lambda j, r, i=i: "stderr F " + json.dumps({"level": "warn" if j % 5 == 4 and not QUIET else "info", "ts": (COLLECTED - timedelta(hours=1, seconds=-j * 7)).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+                                                        "caller": "etcdserver/util.go:170" if j % 5 == 4 and not QUIET else "mvcc/kvstore_compaction.go:66",
+                                                        "msg": "apply request took too long" if j % 5 == 4 and not QUIET else "finished scheduled compaction",
                                                         **({"took": f"{r.randint(120, 900)}.{r.randint(0, 999):03d}ms", "expected-duration": "100ms", "prefix": "read-only range ",
-                                                            "request": "key:\"/kubernetes.io/pods/\" range_end:\"/kubernetes.io/pods0\" limit:500 "} if j % 5 == 4 else {"compact-revision": 48000000 + j * 500, "took": f"{r.randint(10, 90)}.{r.randint(0, 999):03d}ms"})}, separators=(",", ":"))))
+                                                            "request": "key:\"/kubernetes.io/pods/\" range_end:\"/kubernetes.io/pods0\" limit:500 "} if j % 5 == 4 else {"compact-revision": 48000000 + j * 500, "took": f"{r.randint(10, 90)}.{r.randint(0, 999):03d}ms"})}, separators=(",", ":")))
+            + ("" if QUIET else etcd_trouble_lines(i)))
+    # the earlier files of etcd-master-1's log, as oc adm inspect --rotated-pod-logs fetches them from the kubelet
+    # (logs/rotated/<n>.log.<stamp>[.gz], the raw CRI lines); planted: three more slow disk syncs in the older one
+    for hours, gz in ((3, True), (2, False)):
+        at = COLLECTED - timedelta(hours=hours)
+        body = etcd_rotated_lines(at, planted=gz and not QUIET)
+        rel = f"namespaces/{ns}/pods/etcd-master-1/etcd/etcd/logs/rotated/0.log.{at.strftime('%Y%m%d-%H%M%S')}"
+        if gz:
+            t.write_bytes(rel + ".gz", gzip.compress(body.encode(), mtime=0))
+        else:
+            t.write(rel, body)
+    write_control_plane_pods(t, ocp_img)
     t.yaml(f"namespaces/{ns}/core/events.yaml", {"apiVersion": "v1", "kind": "EventList", "metadata": {"resourceVersion": ""}, "items": [
         event(ns, "etcd-master-1.17f5d1", "Warning", "SlowRequest", "etcd member master-1 reported 14 slow requests (>100ms) in the last 5 minutes", "Pod", "etcd-master-1", ago(minutes=12), 14, "etcd-operator", 431)]})
     t.yaml(f"namespaces/{ns}/core/configmaps.yaml", {"apiVersion": "v1", "kind": "ConfigMapList", "metadata": {"resourceVersion": ""}, "items": [
@@ -905,20 +928,113 @@ def write_monitoring(t):
         {"labels": {"alertname": "ClusterOperatorDegraded", "name": "monitoring", "severity": "warning"}, "startsAt": ago(minutes=95), "endsAt": "0001-01-01T00:00:00Z", "status": {"state": "active", "silencedBy": [], "inhibitedBy": []}}]}, indent=2) + "\n")
 
 
+ETCD_QUOTA = 8 * 1024 ** 3
+# name, namespace, the operator object's plural and kind, the revision, the static pod's prefix, labels and containers
+CONTROL_PLANE = [
+    ("kube-apiserver", "openshift-kube-apiserver", "kubeapiservers", "KubeAPIServer", 12, "kube-apiserver-", {"app": "openshift-kube-apiserver", "apiserver": "true"},
+     ["kube-apiserver", "kube-apiserver-cert-syncer", "kube-apiserver-cert-regeneration-controller", "kube-apiserver-insecure-readyz", "kube-apiserver-check-endpoints"]),
+    ("kube-controller-manager", "openshift-kube-controller-manager", "kubecontrollermanagers", "KubeControllerManager", 9, "kube-controller-manager-",
+     {"app": "kube-controller-manager", "kube-controller-manager": "true"},
+     ["kube-controller-manager", "cluster-policy-controller", "kube-controller-manager-cert-syncer", "kube-controller-manager-recovery-controller"]),
+    ("kube-scheduler", "openshift-kube-scheduler", "kubeschedulers", "KubeScheduler", 8, "openshift-kube-scheduler-", {"app": "openshift-kube-scheduler", "scheduler": "true"},
+     ["kube-scheduler", "kube-scheduler-cert-syncer", "kube-scheduler-recovery-controller"]),
+]
+
+
+def etcd_trouble_lines(i):
+    """Planted, in the etcd logs: master-1 (the leader until then) syncs its disk slowly, sends heartbeats late and loses
+    the leadership; the others see the leader go and one request fail; master-2's clock is off."""
+    def line(minute, second, level, caller, msg, **more):
+        at = COLLECTED - timedelta(minutes=minute, seconds=-second)
+        body = {"level": level, "ts": at.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "caller": caller, "msg": msg, **more}
+        return f"{at.strftime('%Y-%m-%dT%H:%M:%S')}.{second:09d}+00:00 stderr F " + json.dumps(body, separators=(",", ":"))
+    me, old, new = (f"{1000000000000000001 + n:x}" for n in (i, 1, 0))
+    out = []
+    if i == 1:
+        out += [line(26, n * 3, "warn", "wal/wal.go:805", "slow fdatasync", took=f"{1.2 + n / 10:.1f}s", **{"expected-duration": "1s"}) for n in range(4)]
+        out += [line(25, n * 2, "warn", "etcdserver/raft.go:416", "leader failed to send out heartbeat on time; took too long, leader is overloaded likely from slow disk",
+                     to=new, **{"heartbeat-interval": "100ms", "expected-duration": "200ms", "exceeded-duration": f"{310 + n * 40}ms"}) for n in range(6)]
+    else:
+        out.append(line(24, 1, "info", "etcdserver/zap_raft.go:77", f"raft.node: {me} lost leader {old} at term 16", logger="raft"))
+        out.append(line(24, 4, "warn", "etcdserver/v3_server.go:897", "failed to get read index from Raft", error="etcdserver: leader changed"))
+    out.append(line(24, 2, "info", "etcdserver/zap_raft.go:77", f"raft.node: {me} elected leader {new} at term 17", logger="raft"))
+    if i != 2:
+        out += [line(20 - n * 6, 9, "warn", "rafthttp/probing_status.go:82", "prober found high clock drift", **{"round-tripper-name": "ROUND_TRIPPER_RAFT_MESSAGE",
+                     "remote-peer-id": f"{1000000000000000003:x}", "clock-drift": f"{1.4 + n / 5:.1f}s", "rtt": "2.1ms"}) for n in range(3)]
+    return "\n".join(out) + "\n"
+
+
+def etcd_rotated_lines(end, planted=False):
+    """A rotated file of an etcd container log: 40 routine lines of the hour before `end`; planted: three slow disk syncs."""
+    out = []
+    for n in range(40):
+        at = end - timedelta(minutes=60 - n)
+        slow = planted and n in (11, 12, 13)
+        body = {"level": "warn" if slow else "info", "ts": at.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "caller": "wal/wal.go:805" if slow else "mvcc/kvstore_compaction.go:66",
+                "msg": "slow fdatasync" if slow else "finished scheduled compaction", **({"took": f"1.{n}s", "expected-duration": "1s"} if slow else {"compact-revision": 47000000 + n * 500, "took": f"{20 + n}.000ms"})}
+        out.append(f"{at.strftime('%Y-%m-%dT%H:%M:%S')}.{n:09d}+00:00 stderr F " + json.dumps(body, separators=(",", ":")))
+    return "\n".join(out) + "\n"
+
+
+def operator_status(revision, behind=None):
+    """status of a static pod operator's `cluster` object: every control-plane node at `revision`; behind: a node
+    still at the revision before, the new one its target (planted: a rollout in progress)."""
+    nodes = []
+    for n in NODES[:3]:
+        late = n[0] == behind and not QUIET
+        nodes.append({"nodeName": n[0], "currentRevision": revision - 1 if late else revision, **({"targetRevision": revision} if late else {})})
+    return {"conditions": [cond("NodeInstallerProgressing", "True" if behind and not QUIET else "False", "NodeInstaller" if behind and not QUIET else "AllNodesAtLatestRevision", "", ago(hours=2)),
+                           cond("StaticPodsAvailable", "True", "AsExpected", f"3 nodes are active; 3 nodes are at revision {revision}", ago(days=20))],
+            "latestAvailableRevision": revision, "nodeStatuses": nodes, "readyReplicas": 0}
+
+
+def write_control_plane_pods(t, image):
+    """The static pods of kube-apiserver, kube-controller-manager and kube-scheduler on the three control-plane nodes.
+    Planted: kube-apiserver on master-2 is a revision behind; kube-controller-manager on master-1 restarted 6 times."""
+    for c, (name, ns, _plural, _kind, revision, prefix, labels, containers) in enumerate(CONTROL_PLANE):
+        for i in range(3):
+            pod_name = f"{prefix}master-{i}"
+            behind = name == "kube-apiserver" and i == 2 and not QUIET
+            specs = [{"name": cn, "image": image, "port": 6443 + c} for cn in containers]
+            if name == "kube-controller-manager" and i == 1:
+                specs[0].update(restarts=6, last_state={"terminated": {"containerID": f"cri-o://{'ee' * 32}", "exitCode": 1, "finishedAt": ago(minutes=24), "reason": "Error", "startedAt": ago(hours=5)}})
+            p = pod(ns, pod_name, f"master-{i}", NODES[i][4], specs, uid_seed=540 + c * 3 + i, labels={**labels, "revision": str(revision - 1 if behind else revision)}, created=ago(days=20))
+            p["spec"]["hostNetwork"] = True
+            p["spec"]["priorityClassName"] = "system-node-critical"
+            t.yaml(f"namespaces/{ns}/pods/{pod_name}/{pod_name}.yaml", p)
+
+
+def write_control_plane_operators(t):
+    """operator.openshift.io: the etcd, kube-controller-manager and kube-scheduler `cluster` objects (the
+    kube-apiserver's is mock_security's, with the status from operator_status)."""
+    t.yaml("cluster-scoped-resources/operator.openshift.io/etcds/cluster.yaml", {
+        "apiVersion": "operator.openshift.io/v1", "kind": "Etcd", "metadata": meta("cluster", created=ago(days=200), uid_seed=560),
+        "spec": {"managementState": "Managed"}, "status": operator_status(7)})
+    for c, (_name, _ns, plural, kind, revision, _prefix, _labels, _containers) in enumerate(CONTROL_PLANE[1:]):
+        t.yaml(f"cluster-scoped-resources/operator.openshift.io/{plural}/cluster.yaml", {
+            "apiVersion": "operator.openshift.io/v1", "kind": kind, "metadata": meta("cluster", created=ago(days=200), uid_seed=561 + c),
+            "spec": {"managementState": "Managed"}, "status": operator_status(revision)})
+
+
 def write_etcd_and_top(t):
+    write_control_plane_operators(t)
     members = [{"ID": 1000000000000000001 + i, "name": f"master-{i}", "peerURLs": [f"https://{NODES[i][4]}:2380"], "clientURLs": [f"https://{NODES[i][4]}:2379"]} for i in range(3)]
     t.write("etcd_info/member_list.json", json.dumps({"header": {"cluster_id": 2000000000000000001, "member_id": 1000000000000000001, "raft_term": 17}, "members": members}, indent=2) + "\n")
     t.write("etcd_info/endpoint_health.json", json.dumps([{"endpoint": f"https://{NODES[i][4]}:2379", "health": True, "took": f"{[9, 41, 11][i]}.{123 + i}ms"} for i in range(3)], indent=2) + "\n")
     t.write("etcd_info/endpoint_status.json", json.dumps([{"Endpoint": f"https://{NODES[i][4]}:2379", "Status": {
         "header": {"cluster_id": 2000000000000000001, "member_id": 1000000000000000001 + i, "revision": 48123456, "raft_term": 17},
-        "version": "3.5.14", "dbSize": 412340224 + i * 1000, "dbSizeInUse": 198765432, "leader": 1000000000000000001, "raftIndex": 51234567, "raftTerm": 17, "raftAppliedIndex": 51234567,
-        "errors": ["memberID:1000000000000000002 alarm:NOSPACE"] if False else []}} for i in range(3)], indent=2) + "\n")
-    t.write("etcd_info/etcd_version", "etcd Version: 3.5.14\nGit SHA: Not provided (use ./build instead of go build)\nGo Version: go1.21.11\nGo OS/Arch: linux/amd64\n")
+        "version": "3.5.14", "dbSize": (412340224 if QUIET else 6957847040) + i * 4096, "dbSizeInUse": 371234816 if QUIET else 3221225472,   # planted: 81% of the quota, 54% of the file free
+        "leader": 1000000000000000001, "raftIndex": 51234567, "raftTerm": 17, "raftAppliedIndex": 51234567}} for i in range(3)], indent=2) + "\n")
+    t.write("etcd_info/alarm_list.json", json.dumps({"header": {"cluster_id": 2000000000000000001, "member_id": 1000000000000000001, "revision": 48123456, "raft_term": 17}}, indent=2) + "\n")
+    # the fifth file of the etcd collection script (release-4.16 on: a count and a size per key prefix); no page reads it
+    t.write("etcd_info/object_count.json", json.dumps({"etcd_resources": [{"object_count": str(n), "object_name": name, "object_size": size} for n, name, size in (
+        (4210, "/kubernetes.io/events", "2.1M"), (1873, "/kubernetes.io/secrets", "38M"), (642, "/kubernetes.io/configmaps", "11M"), (118, "/kubernetes.io/pods", "1.4M"))]}, separators=(",", ":")) + "\n")
 
     stamp = COLLECTED.strftime("%Y-%m-%d %H:%M:%S.123456789 +0000 UTC m=+0.052191348")
     end = (COLLECTED + timedelta(minutes=2, seconds=41)).strftime("%Y-%m-%d %H:%M:%S.987654321 +0000 UTC m=+161.916409880")
     t.write("timestamp", f"{stamp}\n{end}\n")
     t.write("version", f"ClusterID: {CLUSTER_ID}\nClusterVersion: Stable at \"{OCP_VERSION}\"\nClusterOperators:\n"
+                       "\tclusteroperator/kube-apiserver is progressing: NodeInstallerProgressing: 1 node is at revision 11; 2 nodes are at revision 12\n"
                        "\tclusteroperator/machine-config is progressing: Working towards 4.16.12: 1 of 2 worker nodes updated; worker-1 is unreachable\n"
                        "\tclusteroperator/monitoring is degraded because UpdatingPrometheusK8sFailed\n")
     t.write("cluster-scoped-resources/core/nodes/.gitkeep", "")
@@ -949,7 +1065,8 @@ def write_logs(t, rnd):
     t.yaml("cluster-scoped-resources/config.openshift.io/apiservers/cluster.yaml", {
         "apiVersion": "config.openshift.io/v1", "kind": "APIServer", "metadata": meta("cluster", created=ago(days=200), uid_seed=77),
         "spec": {"audit": {"profile": "Default", "customRules": [{"group": "system:authenticated:oauth", "profile": "WriteRequestBodies"}]},
-                 "encryption": {"type": ""}, "tlsSecurityProfile": {"intermediate": {}, "type": "Intermediate"}}, "status": {}})
+                 "encryption": {"type": "aesgcm" if QUIET else ""}, "tlsSecurityProfile": {"intermediate": {}, "type": "Intermediate"},   # planted: etcd not encrypted
+                 **({} if QUIET else {"additionalCORSAllowedOrigins": ["(?i)//.*"]})}, "status": {}})
     t.write("network_logs/ovs-vsctl_show_master-0", "Bridge br-int\n    fail_mode: secure\n" + "".join(f"    Port {name}\n        Interface {name}\n            type: internal\n" for name in [f"veth{i:04x}" for i in range(40)]))
     t.write("network_logs/iptables-save_master-0", "# Generated by iptables-save\n*filter\n:INPUT ACCEPT [0:0]\n" + "".join(f"-A KUBE-SERVICES -d 172.30.{i // 256}.{i % 256}/32 -p tcp -m tcp --dport 443 -j KUBE-SVC-{i:08X}\n" for i in range(300)) + "COMMIT\n")
     t.write("network_logs/ovnkube-trace_demo-app", "ovn-trace: demo-app/demo-web -> demo-app/demo-cache: reachable (2 hops)\n")
@@ -1092,6 +1209,8 @@ def _build(base, rnd_seed):
     write_platform_namespaces(inner, rnd)
     write_olm(inner)
     mock_kinds.write(inner)
+    mock_security.write(inner)
+    mock_tracked.write_mustgather(inner)
     write_monitoring(inner)
     write_etcd_and_top(inner)
     write_logs(inner, rnd)

@@ -39,7 +39,7 @@ export default function FilesAutoSaveSettings() {
   const off = settings.mode === 'off';
   return (
     <Group title="Files: Auto save" testId="files-autosave-group">
-      <Field label="Files: Auto save" htmlFor="files-autosave-mode" hint="When a file of the Files section is written to disk. Cmd/Ctrl+S always saves the file you are in; an unsaved file is marked with a dot on its tab and in the tree. Documents are saved as before." testId="files-autosave-mode-field">
+      <Field label="Files: Auto save" htmlFor="files-autosave-mode" hint="When files of the Files section are saved to disk. Cmd/Ctrl+S always saves the current file. A dot marks unsaved files. Documents are not affected." testId="files-autosave-mode-field">
         <Select id="files-autosave-mode" value={settings.mode} onChange={(e) => update({ mode: e.target.value })} data-testid="files-autosave-mode">
           {AUTO_SAVE_MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
         </Select>
@@ -56,7 +56,7 @@ export default function FilesAutoSaveSettings() {
         <Note testId="files-autosave-tiers-note">
           {off
             ? 'Auto save is off: files of every size are saved only when you ask (Cmd/Ctrl+S).'
-            : 'A big file is saved less often, because every save writes the whole file. A rule here can only make saving less frequent than the mode above, never more.'}
+            : 'Big files are saved less often, because every save writes the whole file. A rule can only make saving less frequent than the mode above.'}
         </Note>
         {settings.tiers.map((tier, i) => {
           const applied = effectiveRule(settings, tier.lines + 1);

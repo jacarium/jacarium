@@ -91,6 +91,8 @@ LIMITS = {
     'maxFolders': 5000,
     'maxDepth': 24,
     'maxCount': 1000000,
+    'maxFind': 50,
+    'maxExists': 2000,
     'maxSearchBytes': 32 * 1024 * 1024,
 }
 MEDIA_KINDS = {
@@ -522,6 +524,44 @@ class FsLibrary:
         out = []
         walked = self.walk([], on_folder=out.append)
         return {'folders': sorted(out, key=natural_key), 'truncated': walked['truncated']}
+
+    def find(self, query, limit=8):
+        """The files whose name or path matches `query`, best first, at most `limit`: { files: [{ path }], truncated }.
+        The same search as the desktop's (electron/fs-library.cjs find): names only, hidden names not walked, every
+        word of the query in the path, a name starting with the query before one containing it."""
+        q = query.strip().lower()[:MAX_REL_LENGTH] if isinstance(query, str) else ''
+        words = q.split()
+        wanted = limit if isinstance(limit, int) and not isinstance(limit, bool) else 8
+        most = max(1, min(self.limits['maxFind'], wanted))
+        ranks = [[], [], [], []]
+        seen = [0]
+
+        def on_file(rel):
+            seen[0] += 1
+            lower = rel.lower()
+            if all(w in lower for w in words):
+                name = lower.rsplit('/', 1)[-1]
+                rank = 0 if (not q or name.startswith(q)) else 1 if q in name else 2 if all(w in name for w in words) else 3
+                if len(ranks[rank]) < most:
+                    ranks[rank].append(rel)
+            return len(ranks[0]) < most and seen[0] < self.limits['maxCount']
+
+        walked = self.walk([], on_file=on_file)
+        found = [rel for rank in ranks for rel in rank][:most]
+        return {'files': [{'path': rel} for rel in found], 'truncated': walked['truncated'] or (walked['stopped'] and seen[0] >= self.limits['maxCount'])}
+
+    def exists(self, paths):
+        """Which of the given paths are files of the folder now: { exists: { path: bool } }. A path that is not a
+        plain one below the root, leaves it through a link, or is not a regular file is not there."""
+        out = {}
+        for rel in (paths if isinstance(paths, list) else [])[:self.limits['maxExists']]:
+            if not isinstance(rel, str):
+                continue
+            try:
+                out[rel] = self.resolve_inside(rel, kind='anyfile', must_exist=False)[2] is not None
+            except (FsError, OSError):
+                out[rel] = False
+        return {'exists': out}
 
     def count(self, paths):
         files = folders = 0

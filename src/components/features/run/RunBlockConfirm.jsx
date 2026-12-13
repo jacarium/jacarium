@@ -26,14 +26,14 @@ export default function RunBlockConfirm() {
   // (a server keeps the answer per account; the desktop app on the device)
   const server = where === 'this server';
   const scope = server ? 'for your account on this server' : 'on this device';
-  const rights = server ? 'It runs as a program in the server\'s runner, with your rights there: it can read, change and delete everything in your folder on the server, and use the network the runner has. Only run code you trust.' : 'It runs as a program with your rights: it can read, change and delete what you can. Only run code you trust.';
+  const rights = server ? 'It runs with your rights on the server. It can read, change or delete anything in your folder and use the network. Only run code you trust.' : 'It runs with your rights on this computer. It can read, change or delete anything you can. Only run code you trust.';
   const who = foreign && foreign.by ? foreign.by : '';
   const reason = foreign
     ? (foreign.reason === 'unknown'
-      ? 'The server has not received this document yet (it is synchronised a moment after a change), so it cannot tell whose it is. It is asked about every time until it has.'
+      ? 'The server has not received this document yet, so it cannot tell whose it is. You are asked every time until it has.'
       : foreign.reason === 'shared'
-      ? `This document is shared with you${who ? ` by ${who}` : ''}: its code was not written ${server ? 'by you' : 'on this device'}. It is asked about every time.`
-      : `This document was last edited by ${who || 'someone else (another person or device)'}. It is asked about every time until you edit it yourself.`)
+      ? `This document is shared with you${who ? ` by ${who}` : ''}. Its code was not written ${server ? 'by you' : 'on this device'}. You are asked every time.`
+      : `This document was last edited by ${who || 'someone else (another person or device)'}. You are asked every time until you edit it yourself.`)
     : why === 'changed'
       ? 'This code block is new or has changed since you allowed this document\'s code.'
       : `This is the first time code from this document is run ${scope}.`;

@@ -329,16 +329,16 @@ from flask import Flask  # noqa: E402
 import log_viewer  # noqa: E402
 
 reg = log_viewer.PARSERS["mustgather"]
-check("the registry: Service, Route and Ingress lead the Network group; InstallPlan, CatalogSource and OperatorGroup follow Subscription under Workloads, then Job, CronJob and PersistentVolumeClaim; Storage holds the cluster-scoped kinds",
+check("the registry: Service, Route and Ingress lead the Network group; InstallPlan, CatalogSource and OperatorGroup follow Subscription under Workloads, then Job, CronJob and PersistentVolumeClaim (SecurityContextConstraints, a list that judges nothing, is last: mustgather_scc.test.py); Storage holds the cluster-scoped kinds",
       list(reg["network"]["sub_tabs"]) == ["service", "route", "ingress", "nmstate"] and list(reg["storage"]["sub_tabs"]) == ["persistentvolume", "storageclass"] and reg["storage"]["label"] == "Storage"
-      and list(reg["workloads"]["sub_tabs"])[list(reg["workloads"]["sub_tabs"]).index("subscription") + 1:] == ["installplan", "catalogsource", "operatorgroup", "job", "cronjob", "persistentvolumeclaim"]
+      and list(reg["workloads"]["sub_tabs"])[list(reg["workloads"]["sub_tabs"]).index("subscription") + 1:] == ["installplan", "catalogsource", "operatorgroup", "job", "cronjob", "persistentvolumeclaim", "securitycontextconstraints"]
       and list(reg).index("storage") == list(reg).index("workloads") + 1)
 check("every tab is labelled by its full kind name, reads its own parser and has its template (two lines over the shared kinds page)",
       all(reg[tab]["sub_tabs"][key]["label"] == kind and reg[tab]["sub_tabs"][key]["module"] == f"parsers.mustgather.{key}" for key, (tab, kind, _p, _g, _c) in KINDS.items())
       and all('{% import "tabs/_kinds.html" as kinds %}\n{{ kinds.page(data, findings) }}\n' in open(os.path.join(BACKEND, "templates", "tabs", f"mustgather_{key}.html"), encoding="utf-8").read() for key in KINDS))
 check("a deep link by a sub-tab's own id resolves to its group", all(log_viewer._resolve_tab("mustgather", key, None) == (tab, key) for key, (tab, *_rest) in KINDS.items()))
 check("the group pages read their parsers", network.SUBS == ("service", "route", "ingress", "nmstate") and storage.SUBS == ("persistentvolume", "storageclass")
-      and workloads.SUBS[-6:] == ("installplan", "catalogsource", "operatorgroup", "job", "cronjob", "persistentvolumeclaim"))
+      and workloads.SUBS[-7:] == ("installplan", "catalogsource", "operatorgroup", "job", "cronjob", "persistentvolumeclaim", "securitycontextconstraints"))
 for mod, tab, expect in ((network, "network", ("bad", "route: demo-app/demo-legacy: Service missing")), (storage, "storage", ("bad", "persistentvolume: pv-demo-0004: Failed")), (workloads, "workloads", ("bad", "job: demo-app/demo-migrate-schema: Failed"))):
     group_findings = mod.parse(GATHER)["findings"]
     check(f"the {tab} group page sums its tabs' findings, each named by its tab and linked to it", expect in titles(group_findings) and all(f["link"]["tab"] == tab for f in group_findings if f["severity"] in ("bad", "warn") and f["title"].split(":")[0] in KINDS), titles(group_findings)[:8])
@@ -348,7 +348,7 @@ client = app.test_client()
 tabs = client.post("/get_tabs", json={"report_type": "mustgather", "directory": GATHER}).get_json()["tabs"]
 by_tab = {t["tab_name"]: [s["label"] for s in t.get("sub_tabs") or []] for t in tabs}
 check("/get_tabs lists the new tabs in their groups, by kind name", by_tab["network"][:3] == ["Service", "Route", "Ingress"] and by_tab["storage"] == ["PersistentVolume", "StorageClass"]
-      and by_tab["workloads"][-6:] == ["InstallPlan", "CatalogSource", "OperatorGroup", "Job", "CronJob", "PersistentVolumeClaim"], by_tab)
+      and by_tab["workloads"][-7:] == ["InstallPlan", "CatalogSource", "OperatorGroup", "Job", "CronJob", "PersistentVolumeClaim", "SCC"], by_tab)
 html = client.post("/load_tab", json={"report_type": "mustgather", "tab": "storage", "directory": GATHER}).get_json().get("html", "")
 check("/load_tab storage: the group page is its tabs' Findings", 'class="ui-findings"' in html and "pv-demo-0004: Failed" in html, html[:300])
 for key, (tab, kind, _p, _g, cluster) in KINDS.items():

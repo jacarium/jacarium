@@ -266,7 +266,7 @@ export default function AboutSettings({ onShowWhatsNew }) {
         </InfoRows>
       </Section>
 
-      <Section title="All open-source licences" description="Every package that ships with this build - the app's, the desktop app's, the central server's and the backend's - with its licence and, where the package provides one, the licence text. Generated from the lock files when the app is built." testId="about-licences-section">
+      <Section title="All open-source licences" description="Every package that ships with this build, with its licence and, where provided, the licence text. Generated from the lock files at build time." testId="about-licences-section">
         <LicencesList />
       </Section>
     </div>

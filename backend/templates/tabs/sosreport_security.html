@@ -1,0 +1,59 @@
+{#
+  The Security group page of a sosreport (parsers/sosreport/security.py): the Findings of its pages, worst first,
+  each linked to the page it came from; the checks' counts as the shared status cards (never a GOOD while a check
+  could not be judged); a card per page. What a sosreport cannot show is a line of the Findings. Shared pieces only.
+#}
+{% import "tabs/_ui.html" as ui %}
+{% set words = {'bad': 'BAD', 'warn': 'WARN', 'info': 'INFO', 'muted': 'NO DATA', 'good': 'GOOD'} %}
+{{ ui.findings(findings) }}
+{% if data.checks %}
+{% set c = data.checks %}
+{% set high = c['Critical'] + c['High'] %}
+<div class="panel rounded-lg shadow-sm" id="sosSecuritySummary">
+  <div class="ui-grid ui-grid-4">
+    <div class="ui-card" data-card="violations">
+      {% set kind = 'bad' if high else ('warn' if c['Medium'] else ('info' if c.violation else ('muted' if c.missing else 'good'))) %}
+      {% call ui.card_title('Checks violated') %}{{ ui.badge(kind, words[kind]) }}{% endcall %}
+      <div class="ui-stat-value{% if high %} ui-bad{% elif c['Medium'] %} ui-warn{% endif %}">{{ c.violation }} of {{ c.total }}</div>
+      <div class="ui-muted">{{ high }} High, {{ c['Medium'] }} Medium, {{ c['Low'] }} Low, {{ c['Info'] }} Info.</div>
+    </div>
+    <div class="ui-card" data-card="passed">
+      {% call ui.card_title('Checks passed') %}{{ ui.badge('good' if c.pass else 'muted', 'GOOD' if c.pass else 'NO DATA') }}{% endcall %}
+      <div class="ui-stat-value">{{ c.pass }}</div>
+      <div class="ui-muted">Judged on what the sosreport holds.</div>
+    </div>
+    <div class="ui-card" data-card="missing">
+      {% call ui.card_title('Not judged') %}{{ ui.badge('muted' if c.missing else 'good', 'NO DATA' if c.missing else 'GOOD') }}{% endcall %}
+      <div class="ui-stat-value">{{ c.missing }}</div>
+      <div class="ui-muted">What these checks read is not in this sosreport: never counted as passed.</div>
+    </div>
+    <div class="ui-card" data-card="source">
+      {% call ui.card_title('Source') %}{{ ui.badge('info', 'INFO') }}{% endcall %}
+      <div class="ui-stat-value">Jacarium</div>
+      <div class="ui-muted">Each check names the CIS RHEL 9 Benchmark recommendation, the STIG requirement, the MITRE ATT&amp;CK technique or the NIST publication it is based on.</div>
+    </div>
+  </div>
+  <div class="mt-3">{{ ui.open_tab('Open Security Checks', 'security', 'sec_checks') }}</div>
+</div>
+<div class="panel rounded-lg shadow-sm" id="sosSecurityAreas">
+  <div class="ui-grid ui-grid-4">
+    {% for a in data.areas %}
+    <div class="ui-card" data-card="{{ a.sub_tab }}">
+      {% call ui.card_title(a.label) %}{{ ui.badge(a.badge, words[a.badge]) }}{% endcall %}
+      <div class="ui-stat-value{% if a.badge == 'bad' %} ui-bad{% elif a.badge == 'warn' %} ui-warn{% endif %}">{{ a.counts.violation }} of {{ a.counts.total }}</div>
+      <div class="ui-muted">{{ a.counts.pass }} passed, {{ a.counts.missing }} not judged{% if a.counts.na %}, {{ a.counts.na }} not applicable{% endif %}.</div>
+      <div class="mt-3">{{ ui.open_tab('Open', 'security', a.sub_tab) }}</div>
+    </div>
+    {% endfor %}
+    {# Tracked Issues: not checks of the catalogue, a selected list of public issues - a card like a page's #}
+    {% if data.tracked %}{% set t = data.tracked %}
+    <div class="ui-card" data-card="sec_tracked">
+      {% call ui.card_title('Tracked Issues') %}{{ ui.badge(t.badge, words[t.badge]) }}{% endcall %}
+      <div class="ui-stat-value{% if t.badge == 'bad' %} ui-bad{% elif t.badge == 'warn' %} ui-warn{% endif %}">{{ t.affected }} of {{ t.total }}</div>
+      <div class="ui-muted">{{ t.not_affected }} not affected, {{ t.mitigated }} mitigated, {{ t.cant_tell }} can't tell.</div>
+      <div class="mt-3">{{ ui.open_tab('Open', 'security', 'sec_tracked') }}</div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}

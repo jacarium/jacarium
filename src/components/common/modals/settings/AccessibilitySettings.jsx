@@ -40,29 +40,29 @@ export default function AccessibilitySettings() {
   const set = (patch) => saveReadingAids(patch);
   const asDefault = isDefaultReadingAids(settings);
   return (
-    <Section title="Accessibility" description="Reading aids for the whole app, on this device. They change how things are shown here, never the content: documents, exports, sync and other readers see everything as it is." testId="accessibility-section">
+    <Section title="Accessibility" description="Reading aids for the whole app, stored on this device. They change only how things look here, never the content." testId="accessibility-section">
       <div className="space-y-2" data-testid="ra-profiles-block">
         <div>
           <p className="text-xs font-medium text-os-text-primary">Profiles</p>
-          <p className="text-xs text-os-text-secondary">A quick start: a profile sets every option below at once (the ones it names, the rest back to default). Adjust anything afterwards.</p>
+          <p className="text-xs text-os-text-secondary">A profile sets every option below at once. Options it does not name go back to default. Adjust anything afterwards.</p>
         </div>
         <ProfileGallery {...profileState(settings)} onSelect={(id) => applyProfile(id)} />
       </div>
 
       <Group scope="app" hint="Colour, contrast, links and images: the whole window, dialogs, menus and the rail included.">
         <div className="space-y-2">
-          <Toggle label="High contrast" hint="Black on white in a light theme, white on black in a dark one - text, borders, buttons, links, code and the status colours at 7:1 or better, whatever the theme." checked={settings.highContrast} onChange={(highContrast) => set({ highContrast })} testId="ra-high-contrast" />
+          <Toggle label="High contrast" hint="Black on white in a light theme, white on black in a dark one. Text, borders, links and status colours have a contrast of at least 7:1." checked={settings.highContrast} onChange={(highContrast) => set({ highContrast })} testId="ra-high-contrast" />
           <Toggle label="Greyscale" hint="Everything in greys." checked={settings.greyscale} onChange={(greyscale) => set({ greyscale })} testId="ra-greyscale" />
-          <Toggle label="Highlighted links" hint="Every text link underlined, on a tint, so links stand apart from the text - in documents, chat, descriptions, reports and settings." checked={settings.highlightLinks} onChange={(highlightLinks) => set({ highlightLinks })} testId="ra-links" />
-          <Toggle label="Hide images" hint="Where your content shows images (documents, chat, descriptions): a placeholder with the image's alt text and a Show image button takes each image's place." checked={settings.hideImages} onChange={(hideImages) => set({ hideImages })} testId="ra-hide-images" />
+          <Toggle label="Highlighted links" hint="Underlines every text link and gives it a tint, so links stand apart from the text." checked={settings.highlightLinks} onChange={(highlightLinks) => set({ highlightLinks })} testId="ra-links" />
+          <Toggle label="Hide images" hint="Replaces images in documents, chat and descriptions with a placeholder. It shows the alt text and a Show image button." checked={settings.hideImages} onChange={(hideImages) => set({ hideImages })} testId="ra-hide-images" />
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Colour-vision palette" htmlFor="ra-color-vision" hint="Links, the accent, the status and severity colours, syntax colours and callouts from a palette told apart with that kind of colour vision (Okabe-Ito); good, warning and bad differ in lightness too.">
+          <Field label="Colour-vision palette" htmlFor="ra-color-vision" hint="Uses a palette (Okabe-Ito) that stays distinguishable with that kind of colour vision. Good, warning and bad also differ in lightness.">
             <Select id="ra-color-vision" value={settings.colorVision} onChange={(e) => set({ colorVision: e.target.value })} data-testid="ra-color-vision">
               {COLOR_VISIONS.map((v) => <option key={v} value={v}>{COLOR_VISION_LABELS[v]}</option>)}
             </Select>
           </Field>
-          <Field label="Reduce motion" hint="Animation and movement everywhere - sidebars and panels sliding, dialogs and toasts appearing, spinners and skeletons, hover effects, smooth scrolling, charts drawing - replaced by instant changes. Follow system takes the setting from the OS (Reduce motion on macOS, Animation effects on Windows, GNOME's Animations); On and Off override it on this device.">
+          <Field label="Reduce motion" hint="Replaces animations and movement with instant changes. Follow system uses the operating system's setting. On and Off override it on this device.">
             <Segmented value={settings.reduceMotion} onChange={(reduceMotion) => set({ reduceMotion })} testId="ra-reduce-motion" options={[{ id: 'system', label: 'Follow system' }, { id: 'on', label: 'On' }, { id: 'off', label: 'Off' }]} />
           </Field>
           <Field label="Saturation" htmlFor="ra-saturation" hint="Less colour everywhere; greyscale above takes it all away.">
@@ -71,13 +71,13 @@ export default function AccessibilitySettings() {
         </div>
       </Group>
 
-      <Group scope="reading" hint="Body copy, descriptions, chat messages, report text, dialogs, toasts and the document editor - never code, logs, terminals, fixed-width output or chart labels. Controls (labels, buttons, fields, tabs, the rail) keep their sizes.">
-        <Field label="Reading font" htmlFor="ra-font" hint="Atkinson Hyperlegible, Lexend and OpenDyslexic ship with the app (SIL Open Font License), so they work offline; a font loads the first time it is chosen. Code keeps its own font.">
+      <Group scope="reading" hint="Body text, descriptions, chat, reports, dialogs and the document editor. Code, logs, terminals and controls are not changed.">
+        <Field label="Reading font" htmlFor="ra-font" hint="Atkinson Hyperlegible, Lexend and OpenDyslexic ship with the app and work offline. Code keeps its own font.">
           <Select id="ra-font" value={settings.font} onChange={(e) => set({ font: e.target.value })} data-testid="ra-font">
             {Object.entries(READING_FONTS).map(([id, f]) => <option key={id} value={id}>{f.label}</option>)}
           </Select>
         </Field>
-        <Field label="Code font" htmlFor="ra-code-font" hint="Monospaced fonts designed to tell similar characters apart (0/O, 1/l/I). Code stays aligned. For code blocks and inline code, the editor's code and line numbers, logs, terminals and the Diagnostics report's monospace parts; ships with the app (SIL Open Font License) and loads the first time it is chosen.">
+        <Field label="Code font" htmlFor="ra-code-font" hint="Monospaced fonts that tell similar characters apart (0/O, 1/l/I). Used for code, logs and terminals. Code stays aligned.">
           <Select id="ra-code-font" value={settings.codeFont} onChange={(e) => set({ codeFont: e.target.value })} data-testid="ra-code-font">
             {Object.entries(CODE_FONTS).map(([id, f]) => <option key={id} value={id}>{f.label}</option>)}
           </Select>
@@ -102,7 +102,7 @@ export default function AccessibilitySettings() {
         </div>
         {/* the interface's size and the documents' size, each its own slider (the theme editor's Text section shows the same two) */}
         <TextSizeControls />
-        <Toggle label="Reading ruler" hint="A band that follows the line you're reading - under the pointer, or the caret in the editor; with the text focused, ↑ and ↓ move it. Mask dims the rest." checked={settings.ruler} onChange={(ruler) => set({ ruler })} testId="ra-ruler" />
+        <Toggle label="Reading ruler" hint="A band that follows the line you are reading, under the pointer or the editor's caret. With the text focused, ↑ and ↓ move it. Mask dims the rest." checked={settings.ruler} onChange={(ruler) => set({ ruler })} testId="ra-ruler" />
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Band height">
             <Segmented value={String(settings.rulerLines)} onChange={(v) => set({ rulerLines: Number(v) })} testId="ra-ruler-lines" options={RULER_LINES.map((n) => ({ id: String(n), label: n === 1 ? '1 line' : `${n} lines` }))} />
@@ -121,7 +121,7 @@ export default function AccessibilitySettings() {
             <Segmented value={settings.textAlign} onChange={(textAlign) => set({ textAlign })} testId="ra-text-align" options={[{ id: 'left', label: 'Left' }, { id: 'justify', label: 'Justified' }, { id: 'justify-hyphens', label: 'Justified, hyphenated' }]} />
           </Field>
         </div>
-        <Field label="Zen mode" hint="On every page: hides the rail, the page's sidebar and the panels and leaves the page's main content; the slim pull-out tabs at the middle of the window's edges (and the shortcuts Show sidebar / sections and Show navigation, Settings > Shortcuts > Reading) open the page's sidebar on the left and Navigation - the pages and the panels - on the right as overlays; what you open or close there is for the moment, the layout comes back as it was when zen ends. Documents centres the document. Esc, the same shortcut, or the Zen label in the bottom-right corner leaves it. A mode of the moment: it is not remembered.">
+        <Field label="Zen mode" hint="Hides everything except the page content. The tabs at the window edges open the sidebar and navigation as overlays. Press Esc or click Zen (bottom right) to leave. Not remembered.">
           <ButtonRow align="start">
             <Button size="sm" onClick={() => zenMode.toggle()} data-testid="ra-zen" aria-pressed={zen}>{zen ? 'Leave zen mode' : 'Enter zen mode'}</Button>
           </ButtonRow>
@@ -142,7 +142,7 @@ export default function AccessibilitySettings() {
         </div>
       )}
       {!asDefault && <Note tone="info" testId="ra-active-note">Reading aids are on for this device. Reset to defaults puts everything back.</Note>}
-      <Note testId="ra-scope-note">Stored on this device only (like the editor&apos;s spell checking): these choices depend on the screen, the fonts and the eyes in front of it. Shortcuts for zen mode, the ruler, high contrast, greyscale, hidden images and highlighted links are in Settings &gt; Shortcuts.</Note>
+      <Note testId="ra-scope-note">Stored on this device only. Shortcuts for zen mode, the ruler and the other aids are in Settings &gt; Shortcuts.</Note>
     </Section>
   );
 }

@@ -15,7 +15,7 @@ export default function CodeCompletionSettings() {
     <Group title="Code completion" testId="code-completion-group">
       <Toggle
         label="Code completion" checked={settings.completion} onChange={(on) => setCodeEditor({ completion: on })} testId="code-completion-toggle"
-        hint={`Suggest names, keywords and words while you type in a code file (JavaScript, CSS, HTML, Python, SQL, and the words of the file for other text). Ctrl+Space opens the list, Esc closes it. Off in files of more than ${limit.toLocaleString()} lines.`}
+        hint={`Suggests names, keywords and words while you type in a code file. Ctrl+Space opens the list, Esc closes it. Off in files of more than ${limit.toLocaleString()} lines.`}
       />
       <Field label="Accept with" htmlFor="code-completion-accept" hint="The key that inserts the highlighted suggestion. The other key keeps its usual meaning while the list is open." testId="code-completion-accept-field">
         <Select id="code-completion-accept" value={settings.acceptWith} disabled={!settings.completion && !settings.markdownWords} onChange={(e) => setCodeEditor({ acceptWith: e.target.value })} data-testid="code-completion-accept">

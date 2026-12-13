@@ -800,7 +800,7 @@ export default function SentenceBuilderTool() {
                               e.dataTransfer.effectAllowed = 'copy';
                             }}
                             onClick={() => placeFromBank(token)}
-                            title="Click to pin a copy to the board, or drag one to an exact spot - place the same word as many times as you like"
+                            title="Click to pin a copy to the board, or drag it to an exact spot. A word can be placed many times."
                             className={`bg-os-card border rounded-sm px-2 py-1 text-sm hover:bg-os-card-secondary transition-colors cursor-grab ${category.chip}${(placedCounts[token.id] ?? 0) >= 1 ?' opacity-50':''}`}
                           >
                             {token.text}
@@ -919,7 +919,7 @@ export default function SentenceBuilderTool() {
                     ref={registerNodeEl(node.id)}
                     onMouseDown={(e) => beginNodeDrag(e, node.id)}
                     style={{ position: 'absolute', left: node.x, top: node.y }}
-                    title="Drag to move (a grouped word drags its whole group, a selected word the whole selection) - click to toggle it in or out of the selection"
+                    title="Drag to move. A grouped or selected word moves its whole group or selection. Click to select or deselect it."
                     className={`flex items-center gap-1.5 bg-os-card border rounded px-2 py-1 text-sm shadow-xs cursor-move select-none ${
  CHIP_CLASS_BY_CATEGORY[node.token.category]
  } ${selectedIds.has(node.id) ?'ring-2 ring-os-blue':''}`}

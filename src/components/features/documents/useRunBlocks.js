@@ -156,7 +156,7 @@ export function useRunBlocks({ targetId, document: row, enabled = true, surfaceR
     // the document's block that is exactly what the preview shows: what is read is what runs
     const match = matchPreviewBlock(fencedBlocksOf(text), shown);
     if (!match) {
-      startBlockRun({ source: src, ordinal: 0, info: shown.language, text: '' }, { failure: 'This code block is not in the document as the preview shows it: the preview is being brought up to date. Try again in a moment.' });
+      startBlockRun({ source: src, ordinal: 0, info: shown.language, text: '' }, { failure: 'The preview is still updating, so this code block cannot be run yet. Try again in a moment.' });
       return true;
     }
     if (button.dataset.runState === 'running') stop(match); else run(match, text);

@@ -153,7 +153,8 @@ const page = read('src/components/DocumentsPage.jsx');
 // (three: the left editor, the right editor, and the side preview - a document's preview in the other pane, src/utils/sidePreview.js)
 check('DocumentsPage hands the documents list and the open-by-id path to both editors and to the side preview', (page.match(/linkableDocuments=\{documents\}/g) || []).length === 3 && (page.match(/onOpenDocumentById=\{openDocumentById\}/g) || []).length === 3);
 const skip = read('src/components/features/documents/codemirror/spellcheckSkip.js');
-check('the spell-check skip list covers the directive', /\\\[\\\[doc:/.test(skip));
+// (one alternation with the file links' directive, [[file:...]] - src/utils/fileLinks.js)
+check('the spell-check skip list covers the directive', /\\\[\\\[\(\?:doc\|file\):/.test(skip));
 const im = read('src/utils/interactiveMarkdown.js');
 check('the renderer documents the directive with the others and renders it before marked', /\[\[doc:<stableId>\]\]/.test(im) && im.indexOf('renderDocLinks(processedText') < im.indexOf("Replace [[input:id:placeholder]]"));
 

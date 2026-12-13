@@ -83,7 +83,7 @@
   {% for f in items %}
     <li class="ui-finding ui-finding-{{ f.severity }}">
       {{ badge(f.badge, f.severity | upper) }}
-      <div class="ui-finding-body"><span class="ui-finding-title">{{ f.title }}</span>{% if f.detail %}<span class="ui-finding-detail">{{ f.detail }}</span>{% endif %}</div>
+      <div class="ui-finding-body"><span class="ui-finding-title"{% if f.hint %} title="{{ f.hint }}"{% endif %}>{{ f.title }}</span>{% if f.detail %}<span class="ui-finding-detail">{{ f.detail }}</span>{% endif %}</div>
       {% if f.link %}<button type="button" class="ui-link ui-finding-link" data-tab="{{ f.link.tab }}" data-sub-tab="{{ f.link.sub_tab or '' }}" data-query="{{ f.link.query or '' }}">Open</button>{% endif %}
     </li>
   {% endfor %}

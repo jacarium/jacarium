@@ -335,7 +335,7 @@ export default function ImportDBModal({
               disabled={imported || busy !== null}
               onChange={(checked) => { setMergeMode(checked); setResult(null); }}
               label="Keep existing data and merge newer records"
-              hint="Nothing is deleted. Imported records that match an existing one keep your current values and only fill in fields that are empty locally (a newer imported copy replaces the record); everything else is added alongside your current data."
+              hint="Nothing is deleted. Matching records keep your values and only get their empty fields filled in, unless the imported copy is newer. Everything else is added."
             />
 
             {mergeMode ? (
@@ -344,16 +344,15 @@ export default function ImportDBModal({
                 <div>
                   <p className="text-sm font-medium text-(--status-info-fg)">Merge Mode</p>
                   <p className="text-sm text-(--status-info-fg) mt-1">
-                    Your existing data will be kept. Matching records have their empty
-                    fields filled in from the import (and are replaced only when the
-                    imported version is newer); new records are added.
+                    Your existing data is kept. Matching records get their empty fields
+                    filled in, or are replaced when the imported copy is newer. New
+                    records are added.
                   </p>
                   {hasTaskwarriorTasks(importData) && (
                     <p className="text-sm text-(--status-info-fg) mt-1">
-                      TaskWarrior tasks are matched to your instances by name and applied
-                      through the TaskWarrior CLI where it answers (new and newer tasks are
-                      imported by uuid; tasks you deleted here are never brought back). Where
-                      the CLI is not reachable they go into the app's task cache only.
+                      TaskWarrior tasks are matched to your instances by name and imported
+                      through the TaskWarrior CLI. Tasks you deleted here are not brought back.
+                      If the CLI is not reachable, they go into the app's task cache only.
                     </p>
                   )}
                 </div>
@@ -367,9 +366,9 @@ export default function ImportDBModal({
                     This will replace all existing data with the imported database. This action cannot be undone.
                   </p>
                   <p className="text-sm text-(--status-warning-fg) mt-1">
-                    TaskWarrior tasks: only the app's local task cache is replaced. Nothing is
-                    deleted, purged or imported in your TaskWarrior data files; the Tasks page
-                    re-syncs from the CLI when an instance opens.
+                    TaskWarrior tasks: only the app's local task cache is replaced. Your
+                    TaskWarrior data files are not changed. The Tasks page re-syncs from the
+                    CLI when an instance opens.
                   </p>
                 </div>
               </div>

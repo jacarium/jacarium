@@ -106,7 +106,8 @@ def report_capture_time(filepath):
     markers), as a naive datetime; None without one."""
     d = os.path.dirname(os.path.abspath(filepath))
     for _ in range(8):
-        for rel in ('date', 'sos_commands/date/date', 'sos_commands/general/date'):
+        # the date plugin's `date` first: the root's `date` is `timedatectl` since sos 4.2, which no format here reads
+        for rel in ('sos_commands/date/date', 'date', 'sos_commands/general/date'):
             p = os.path.join(d, rel)
             if os.path.isfile(p):
                 try:
@@ -1771,6 +1772,82 @@ class RhsmLogParser(LogParser):
 
 
 # Parser registry
+class AccessLogParser(LogParser):
+    """A web server's access log in the common or combined log format (httpd, nginx):
+        192.0.2.7 - - [12/Oct/2026:03:05:00 +0000] "GET / HTTP/1.1" 200 1843 "-" "agent"
+    (a virtual host first in httpd's vhost_combined). The time is the line's own, as written (its offset dropped, as
+    for a journal line); the level is the answer's: 5xx error, 4xx warning, the others info; the process is the
+    server's directory (httpd, nginx, apache2); the message is the whole line, so a search for a client finds it.
+    A line in another format is not an entry. Asked last but for the journal parser: a file another parser already
+    took (the OpenStack services' logs) stays that parser's."""
+
+    LINE_RE = re.compile(r'^(?:\S+ )?\S+ \S+ \S+ \[(\d{2}/[A-Z][a-z]{2}/\d{4}:\d{2}:\d{2}:\d{2})(?: [+-]\d{4})?\] "[^"]*" (\d{3}) ')
+
+    def can_parse(self, filepath):
+        name = os.path.basename(filepath).lower()
+        return 'access_log' in name or 'access.log' in name
+
+    @classmethod
+    def _time(cls, line):
+        m = cls.LINE_RE.match(line)
+        if not m:
+            return None, None
+        try:
+            return datetime.strptime(m.group(1), '%d/%b/%Y:%H:%M:%S'), m.group(2)
+        except ValueError:
+            return None, None
+
+    def extract_date_range(self, filepath):
+        min_date = max_date = None
+        total_lines = 0
+        try:
+            file_size = os.path.getsize(filepath)
+            with open(filepath, 'rb') as f:
+                head = f.read(200000)
+                f.seek(max(0, file_size - 200000))
+                tail = f.read()
+            if head.count(b'\n'):
+                total_lines = int(file_size / (len(head) / head.count(b'\n')))
+            for line in head.decode('utf-8', errors='ignore').splitlines()[:1000]:
+                min_date = self._time(line)[0]
+                if min_date:
+                    break
+            for line in reversed(tail.decode('utf-8', errors='ignore').splitlines()[-1000:]):
+                max_date = self._time(line)[0]
+                if max_date:
+                    break
+        except OSError as e:
+            print(f"[AccessLogParser] Failed to extract date range from {filepath}: {e}")
+        if not (min_date and max_date):
+            return None, None, total_lines
+        return min(min_date, max_date), max(min_date, max_date), total_lines
+
+    def parse_entries_streaming(self, filepath, start_date, end_date):
+        server = os.path.basename(os.path.dirname(filepath)) or 'web'
+        try:
+            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+                for line_num, line in enumerate(f, 1):
+                    ts, status = self._time(line)
+                    if ts is None or (start_date and ts < start_date) or (end_date and ts > end_date):
+                        continue
+                    yield {
+                        'line_number': line_num,
+                        'timestamp': ts.strftime("%b %d %H:%M:%S"),
+                        'timestamp_obj': ts.isoformat(),
+                        'hostname': '',
+                        'process': server,
+                        'pid': '',
+                        'severity': 'error' if status[0] == '5' else ('warning' if status[0] == '4' else 'info'),
+                        'message': _sanitize(line.rstrip('\n')),
+                        'issues': [],
+                    }
+        except OSError as e:
+            print(f"[AccessLogParser] Error streaming {filepath}: {e}")
+
+    def parse_entries(self, filepath, start_date, end_date):
+        return list(self.parse_entries_streaming(filepath, start_date, end_date))
+
+
 PARSERS = [
     ContainerLogParser(),
     OVSLogParser(),
@@ -1778,6 +1855,7 @@ PARSERS = [
     OpenStackLogParser(),
     DnfLogParser(),
     RhsmLogParser(),
+    AccessLogParser(),
     JournalctlParser(),
 ]
 
@@ -2105,6 +2183,13 @@ _MAIN_JOURNAL_RE = re.compile(r'^journalctl_+--no-pager$')
 _MAIN_JOURNAL_CANONICAL = 'journalctl_--no-pager'
 
 
+# Logs of var/log that do not end in .log and that a page links to by name (the Security checks read them): the
+# authentication log, the mail log and the web servers' access logs, with their rotations (secure-20261005, secure.1,
+# access_log-20261005) - syslog lines the journal parser reads, access lines AccessLogParser does. Not the compressed
+# rotations: the viewer reads plain text.
+_NAMED_LOG_RE = re.compile(r'^(?:secure|auth\.log|maillog|mail\.log|\w*access[_.]log)(?:[-.][\w.-]+)?(?<!\.gz)(?<!\.xz)(?<!\.bz2)(?<!\.zst)$')
+
+
 def _find_main_journal(directory):
     """Path of the main `journalctl --no-pager` capture, or None.
 
@@ -2261,7 +2346,7 @@ def _parse(directory):
         for root, dirs, files in os.walk(var_log_path):
             for file in files:
                 full_path = os.path.join(root, file)
-                if file.endswith('.log') or file.endswith('.log.1') or file.endswith('.log.2') or is_pod_log_file(full_path):
+                if file.endswith('.log') or file.endswith('.log.1') or file.endswith('.log.2') or is_pod_log_file(full_path) or _NAMED_LOG_RE.match(file):
                     found.append((full_path, os.path.relpath(full_path, var_log_path)))
 
         # A file is listed once. var/log/containers/*.log are symlinks to the pods' files: where the report holds

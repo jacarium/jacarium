@@ -248,7 +248,7 @@ check('the Anthropic panel: the key stored on the account shows as set, tagged "
 check('the field\'s label is the catalog\'s (what the copy sheet showed for the same key)', $$('label.sc-label').find((l) => l.textContent.startsWith('Anthropic API Key'))?.firstChild?.textContent === sheetLabels.ANTHROPIC_API_KEY, $$('label.sc-label').map((l) => l.firstChild?.textContent).join(' | '));
 check('the "last synced" line names the server', /Last synced .* with pi\.console/.test($('[data-testid="scope-synced"]')?.textContent || ''), $('[data-testid="scope-synced"]')?.textContent);
 await subTab('Default Settings');
-check('the account note: the computer runs on the account\'s settings, secrets stay in the keychain', /runs on your account.s settings/.test($('[data-testid="scope-account-note"]')?.textContent || ''));
+check('the account note: the computer runs on the account\'s settings, secrets stay in the keychain', /uses your account.s settings/.test($('[data-testid="scope-account-note"]')?.textContent || ''));
 // save: the model changes; ifRevision travels; a 409 shows
 const modelInput = $$('input').find((i) => i.value === 'qwen3:30b');
 setNative(modelInput, 'mistral'); await sleep(50);

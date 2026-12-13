@@ -27,11 +27,13 @@
 # .npmrc applies to npm packages).
 
 # ---------------------------------------------------------------------------
-# UI build (Vite) - node 26.14.0 of the LTS "Lithium" line (2026-11-30; the official image
-# pushed 2026-12-01, pinned by its manifest-list digest 2026-12-08, past the seven-day rule -
-# docs/security/urgent-updates.md). Its node binary is also what the runtime stage copies for the central server.
+# UI build (Vite) - node 26.15.0 of the LTS "Lithium" line (the security release of 2026-12-09: 17 CVEs, four
+# of them High - CVE-2026-143941 http2, CVE-2026-143942 / 143943 tls, CVE-2026-143948 crypto; the official image
+# pushed 2026-12-09 17:53 UTC, pinned by its manifest-list digest, amd64 and arm64, on 2026-12-11 at 2.0 days
+# through the security lane - docs/security/urgent-updates.md). Its node binary is also what the runtime stage
+# copies for the central server.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS ui
+FROM docker.io/library/node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS ui
 WORKDIR /src
 # bash: scripts/build-ui.sh; git: optional for the What's New page
 RUN apt-get update \
@@ -62,7 +64,7 @@ LABEL com.jacarium.image=deploy com.jacarium.stage=ui
 # same ubi9-minimal the runtime stage uses, with the toolchain from the UBI
 # repos (tar for the tarball: minimal does not carry it).
 # ---------------------------------------------------------------------------
-FROM registry.access.redhat.com/ubi9-minimal:9.9-1796160797@sha256:8f9823218c47955ba8bb32eb9840a3c0ee5c95a026f301cc96d041afa9fec411 AS taskwarrior
+FROM registry.access.redhat.com/ubi9-minimal:9.9-1796881798@sha256:969c614c9128a36df6652a1b2a4e8cd20f3bb8ee0e95b4a2942389d374e82d74 AS taskwarrior
 RUN microdnf -y --setopt=install_weak_deps=0 --nodocs install tar gzip gcc-c++ cmake make libuuid-devel \
  && microdnf clean all
 WORKDIR /build
@@ -101,12 +103,22 @@ LABEL com.jacarium.image=deploy com.jacarium.stage=taskwarrior
 # Caddy is the internet-facing server here), taken 2026-11-13 under the maintainer's explicit exception to the
 # seven-day rule (docs/security/urgent-updates.md). The build asserts the Go version Caddy was built with
 # (GO_VERSION, declared inside the stage: an ARG between stages belongs to the stage before it).
-FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS caddy
-ARG GO_VERSION=1.27.4
+# Go 1.27.5 (2026-12-08): six advisories against the standard library of 1.27.4 - GO-2026-7037, GO-2026-7038,
+# GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 (CVE-2026-97048 / 97050 / 97049 / 97053 / 97044 /
+# 97047: net/http, net/http/httputil, mime/multipart and encoding/json, the request side of an HTTP server and
+# reverse proxy among them). The image is golang:1.27.5-alpine, manifest list of 2026-12-11 10:23 UTC; its amd64
+# and arm64 images are the ones of 2026-12-08 18:25 UTC, unchanged - the list only gained riscv64 - taken
+# 2026-12-11 at 3.1 days through the security lane (docs/security/urgent-updates.md).
+FROM docker.io/library/golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS caddy
+ARG GO_VERSION=1.27.5
 # Caddy 2.11.9 (2026-11-05, the security lane at 2.1 days: FastCGI hardening and the fix of 2.11.8's PHP-index
 # regression - neither used by deploy/Caddyfile; docs/security/urgent-updates.md, 2026-11-07)
 ARG CADDY_VERSION=v2.11.9
-ARG XNET_VERSION=v0.62.0
+# golang.org/x/net v0.64.0 (2026-12-08; sum.golang.org record 73143393): the module's side of two of the Go
+# 1.27.5 advisories - GO-2026-7051 / CVE-2026-97044 (x/net/idna: excessive CPU on long invalid labels) and
+# GO-2026-7052 / CVE-2026-97047 (x/net/http2: quadratic trailer deduplication), reported against the v0.62.0 this
+# build had - the security lane at 3.0 days (docs/security/urgent-updates.md, 2026-12-11)
+ARG XNET_VERSION=v0.64.0
 # go-chi/chi v5.4.0 (2026-10-12): GHSA-j6qf-3m9c-vwj3, reported against the v5.3.2 Caddy 2.11.7 pulls in
 ARG CHI_VERSION=v5.4.0
 # go-jose/v4 v4.1.6 (2026-10-14; sum.golang.org record 69076000): GHSA-mgcc-cww5-fp2q (CVE-2026-116587,
@@ -117,8 +129,11 @@ ARG GOJOSE_VERSION=v4.1.6
 ARG KCOMPRESS_VERSION=v1.20.2
 # golang.org/x/crypto v0.59.0 (2026-11-11; sum.golang.org record 71189631): GO-2026-5932, the unmaintained
 # x/crypto/openpgp (which Caddy does not link) flagged on every x/crypto before it - taken at 4.7 days under the
-# maintainer's explicit exception to the seven-day rule (docs/security/urgent-updates.md, 2026-11-16)
-ARG XCRYPTO_VERSION=v0.59.0
+# maintainer's explicit exception to the seven-day rule (docs/security/urgent-updates.md, 2026-11-16). v0.60.0
+# (2026-12-04 22:11 UTC; sum.golang.org record 72875585) since 2026-12-11: x/net v0.64.0 requires it (its go.mod),
+# and with v0.59.0 named here `go get` takes x/net back to v0.63.0; no advisory of its own, past its seven days
+# when taken
+ARG XCRYPTO_VERSION=v0.60.0
 # OpenTelemetry 1.47.0 (2026-10-02): GHSA-q7gw-24fr-5p69 / CVE-2026-128085 (AttributeValueLengthLimit bypassed by
 # U+FFFD runes) in otel/sdk, otel/sdk/log and otel/trace 1.46.0. The whole release set moves together, so the
 # build graph has no version skew: the 1.47.0 modules, the log exporters (0.23.0), the Prometheus exporter
@@ -167,22 +182,26 @@ RUN printf '%s\n' 'package main' '' 'import (' '	caddycmd "github.com/caddyserve
  && test "$(/usr/bin/caddy build-info | grep -E "^dep\s+go.opentelemetry.io/otel(/[a-z/]+)?\s" | grep -cvE "\s(${OTEL_VERSION}|${OTEL_LOG_EXPORTERS_VERSION}|${OTEL_PROMETHEUS_VERSION})\s")" = 0
 
 # ---------------------------------------------------------------------------
-# Runtime - ubi9-minimal 9.9-1796160797 (pushed 2026-12-01 22:40 UTC, RHEL 9.9; pinned
-# by its manifest-list digest, amd64 and arm64; taken on 2026-12-03 at 2.0 days
-# through the security lane, for RHSA-2026:104787 - json-glib 1.6.6-1.el9_9.1 -
-# and RHSA-2026:106120 - libmodulemd 2.13.0-3.el9_9; over 9.9-1796072640 it
-# changes those two packages and nothing else; the image's signature verified
-# against Red Hat's release key - docs/security/urgent-updates.md). It carries
-# glibc 2.34-290.el9_9, the
+# Runtime - ubi9-minimal 9.9-1796881798 (pushed 2026-12-10 06:26 UTC, RHEL 9.9; pinned
+# by its manifest-list digest, amd64 and arm64; taken on 2026-12-12 at 2.0 days
+# through the security lane, for RHSA-2026:110819 - glibc 2.34-290.el9_9.2 -,
+# RHSA-2026:111466 - openssl-libs 3.5.10-1.el9_9 - and RHSA-2026:111400 - rpm
+# 4.16.1.3-45.el9_9; over 9.9-1796753429 (2026-12-11: libzstd 1.5.5-1.el9_9.1
+# and glib2 2.68.4-29.el9_9.2) it changes those six packages and nothing else;
+# the image's signature verified against Red Hat's release key -
+# docs/security/urgent-updates.md). It carries
+# glibc 2.34-290.el9_9.2 (CVE-2026-136270), the
 # util-linux libraries 2.37.4-28.el9_9.1, libgcc / libstdc++ 11.5.0-17.el9_9
 # (RHSA-2026:98640 / 99632), systemd-libs 252-79.el9_9.1,
-# xz-libs 5.2.5-8.el9_9.1, libxml2 2.9.13-18.el9_9.1, openssl-libs 3.5.9-1.el9_9
+# xz-libs 5.2.5-8.el9_9.1, libxml2 2.9.13-18.el9_9.1, openssl-libs 3.5.10-1.el9_9
 # and ca-certificates 2026.2.92 (CVE-2026-114406), and the three builds the
 # security lane had raised past the previous base: krb5-libs 1.21.1-10.el9_9.2
-# (RHSA-2026:99715), rpm / rpm-libs 4.16.1.3-43.el9_9 (RHSA-2026:99593) and
+# (RHSA-2026:99715), rpm / rpm-libs (4.16.1.3-43.el9_9 of RHSA-2026:99593, now
+# 4.16.1.3-45.el9_9 of RHSA-2026:111400) and
 # curl-minimal / libcurl-minimal 7.76.1-44.el9_9.1 (RHSA-2026:100686), and
 # sqlite-libs 3.34.1-12.el9_9 (RHSA-2026:104830: CVE-2026-119586 / 119379 / 119373), and the two
-# builds of 2026-12-01: json-glib 1.6.6-1.el9_9.1 and libmodulemd 2.13.0-3.el9_9. 109 RPMs,
+# builds of 2026-12-01: json-glib 1.6.6-1.el9_9.1 and libmodulemd 2.13.0-3.el9_9, and the two of the
+# base before: libzstd 1.5.5-1.el9_9.1 (CVE-2026-124851) and glib2 2.68.4-29.el9_9.2 (CVE-2026-86469). 109 RPMs,
 # without the system Python 3.9, dnf, python3-urllib3, brotli and the s2i
 # tooling that ubi9/python-314 carried and nothing in the image ran - the
 # packages the scanners kept reporting. Red Hat's Python 3.14 (python3.14:
@@ -193,12 +212,12 @@ RUN printf '%s\n' 'package main' '' 'import (' '	caddycmd "github.com/caddyserve
 # base-image bump (no blanket update in the build: the image stays
 # reproducible from the pinned digest); a package raised past the base by the
 # security lane is pinned by name and exact build in SECURITY_LANE_EVRS below
-# (libzstd 1.5.5-1.el9_9.1 since 2026-12-08; the base carries every other
-# build the lane had verified - glibc 2.34-290.el9_9, util-linux
-# 2.37.4-28.el9_9.1, krb5-libs, rpm, curl, sqlite-libs and json-glib -
+# (empty since 2026-12-11; the base carries every build the lane had
+# verified - glibc, util-linux 2.37.4-28.el9_9.1, krb5-libs,
+# rpm, curl, sqlite-libs, json-glib and libzstd -
 # docs/security/urgent-updates.md).
 # ---------------------------------------------------------------------------
-FROM registry.access.redhat.com/ubi9-minimal:9.9-1796160797@sha256:8f9823218c47955ba8bb32eb9840a3c0ee5c95a026f301cc96d041afa9fec411
+FROM registry.access.redhat.com/ubi9-minimal:9.9-1796881798@sha256:969c614c9128a36df6652a1b2a4e8cd20f3bb8ee0e95b4a2942389d374e82d74
 LABEL org.opencontainers.image.title="Jacarium" \
       org.opencontainers.image.description="Jacarium UI + backend behind Caddy (HTTPS)" \
       org.opencontainers.image.url="https://jacarium.com"
@@ -232,10 +251,10 @@ LABEL org.opencontainers.image.title="Jacarium" \
 # whatever the repositories' newest is, and when the repositories stop serving it the build fails here, in one
 # place, with the name of the missing build - never silently with a newer, unvetted one (UBI's move from RHEL
 # 9.8 to 9.9 on 2026-11-11 dropped glibc 2.34-284.el9_8.4 and failed the 4.4.0 build that way). The
-# list was empty with the 9.9-1796160797 base from 2026-12-03 to 2026-12-08 (libzstd, below), as it was with 9.9-1795198179: it carries the builds the lane had raised past
+# list is empty with the 9.9-1796881798 base, as with 9.9-1796753429 before it (since 2026-12-11), as it was with the 9.9-1796160797 base from 2026-12-03 to 2026-12-08 (libzstd, below) and with 9.9-1795198179: it carries the builds the lane had raised past
 # 9.9-1794467051 on 2026-11-22 - krb5-libs 1.21.1-10.el9_9.2 (RHSA-2026:99715), rpm / rpm-libs
-# 4.16.1.3-43.el9_9 (RHSA-2026:99593), curl-minimal / libcurl-minimal 7.76.1-44.el9_9.1 (RHSA-2026:100686) -
-# as it carries glibc 2.34-290.el9_9 and the util-linux libraries 2.37.4-28.el9_9.1; LANE_BASE_EVRS asserts
+# 4.16.1.3-43.el9_9 (RHSA-2026:99593; superseded in the base by 4.16.1.3-45.el9_9), curl-minimal / libcurl-minimal 7.76.1-44.el9_9.1 (RHSA-2026:100686) -
+# as it carries glibc (2.34-290.el9_9.2 now) and the util-linux libraries 2.37.4-28.el9_9.1; LANE_BASE_EVRS asserts
 # them by exact build, so a base that lost one fails the build by name. The packages installed by name float with the base's repositories on
 # purpose: they are what the base ships (no lane decision behind them), and a repository move must not break
 # the build; two builds of the same commit against the same repositories still agree
@@ -248,17 +267,24 @@ LABEL org.opencontainers.image.title="Jacarium" \
 # CVE-2026-92822 / 92823 / 92824), so both are asserted below.
 #
 # libzstd 1.5.5-1.el9_9.1 (RHSA-2026:109348, Important, CVE-2026-124851 - streaming decompression of crafted
-# input copies an internal buffer, uninitialized memory included, into its output) is in the list since
-# 2026-12-08, raised past the 9.9-1796160797 base under the maintainer's explicit exception of 2026-12-08 to the
+# input copies an internal buffer, uninitialized memory included, into its output) was in the list from
+# 2026-12-08 to 2026-12-11, raised past the 9.9-1796160797 base under the maintainer's explicit exception of 2026-12-08 to the
 # lane's two-day floor: the erratum was released 2026-12-07 22:38:33 UTC (two days old on 2026-12-09 22:38:33
 # UTC), and the flaw has a path in the running backend - Python 3.14's compression.zstd links this library and
 # urllib3 decodes a zstd response with it, for requests to addresses an account names. The build is Red Hat's,
-# signed, served for both architectures (docs/security/urgent-updates.md, 2026-12-08). To come out of the list,
-# into LANE_BASE_EVRS, with the base image that carries it.
-ARG SECURITY_LANE_EVRS="libzstd-1.5.5-1.el9_9.1"
+# signed, served for both architectures (docs/security/urgent-updates.md, 2026-12-08). The 9.9-1796753429 base
+# carries it, so it is asserted below (docs/security/urgent-updates.md, 2026-12-11).
+ARG SECURITY_LANE_EVRS=""
 # The lane's builds that the base now carries: asserted, never installed (rpm -q fails the build by name when the
-# base in use does not have exactly these).
-ARG LANE_BASE_EVRS="krb5-libs-1.21.1-10.el9_9.2 rpm-4.16.1.3-43.el9_9 rpm-libs-4.16.1.3-43.el9_9 curl-minimal-7.76.1-44.el9_9.1 libcurl-minimal-7.76.1-44.el9_9.1 sqlite-libs-3.34.1-12.el9_9 json-glib-1.6.6-1.el9_9.1 libmodulemd-2.13.0-3.el9_9"
+# base in use does not have exactly these). With the 9.9-1796881798 base (2026-12-12) the list also names the three
+# errata that base was taken for, none of which the lane ever raised by itself: glibc / glibc-common /
+# glibc-minimal-langpack 2.34-290.el9_9.2 (RHSA-2026:110819, Important, CVE-2026-136270 - the finding that failed
+# the gate on 2026-12-11), openssl-libs 3.5.10-1.el9_9 (RHSA-2026:111466, Important) and rpm / rpm-libs
+# 4.16.1.3-45.el9_9 (RHSA-2026:111400, Moderate; it replaces the -43 of RHSA-2026:99593 in the list). openssl-libs
+# is the one entry a repository move can break: the `openssl` program installed by name below requires its
+# libraries at its own build, so once the repositories serve a newer openssl, microdnf raises openssl-libs with it
+# and this assert fails the build by name - a newer openssl then comes in through a decision, not silently.
+ARG LANE_BASE_EVRS="krb5-libs-1.21.1-10.el9_9.2 rpm-4.16.1.3-45.el9_9 rpm-libs-4.16.1.3-45.el9_9 curl-minimal-7.76.1-44.el9_9.1 libcurl-minimal-7.76.1-44.el9_9.1 sqlite-libs-3.34.1-12.el9_9 json-glib-1.6.6-1.el9_9.1 libmodulemd-2.13.0-3.el9_9 libzstd-1.5.5-1.el9_9.1 glibc-2.34-290.el9_9.2 glibc-common-2.34-290.el9_9.2 glibc-minimal-langpack-2.34-290.el9_9.2 openssl-libs-3.5.10-1.el9_9"
 # util-linux, util-linux-core and libfdisk are not in the base: openssh-clients pulls them in from the
 # repositories (its dependency chain), where they can only be as new as the base's util-linux libraries or newer
 # (util-linux requires its libraries at the same build). UTIL_LINUX_MIN is the floor the lane verified

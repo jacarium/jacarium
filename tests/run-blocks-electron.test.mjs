@@ -415,8 +415,8 @@ try {
   check('Advanced is a folded section of Settings > Interpreters', adv.open === 'false' && adv.hidden === true, JSON.stringify(adv));
   await tid('interpreters-advanced-toggle').click();
   adv = await advanced();
-  check('"Run files from": the file\'s folder (the default) / the top of the Files folder, with what it means', adv.open === 'true' && adv.cwd === 'file' && adv.options.join('|') === "The file's folder|The top of the Files folder" && /relative paths like data\.csv are looked up here/.test(adv.hints[0]), JSON.stringify(adv));
-  check('"Folder for Document code blocks": the Files folder by default, shown as a path, with Change...', adv.folder === 'auto' && /Block library/.test(adv.path) && /Files folder when one is open, otherwise your home folder/.test(adv.hints[1]) && (await tid('block-folder-change').count()) === 1 && (await tid('block-folder-default').count()) === 0, JSON.stringify(adv));
+  check('"Run files from": the file\'s folder (the default) / the top of the Files folder, with what it means', adv.open === 'true' && adv.cwd === 'file' && adv.options.join('|') === "The file's folder|The top of the Files folder" && /Relative paths like data\.csv are looked up here/.test(adv.hints[0]), JSON.stringify(adv));
+  check('"Folder for Document code blocks": the Files folder by default, shown as a path, with Change...', adv.folder === 'auto' && /Block library/.test(adv.path) && /By default the open Files folder, otherwise your home folder/.test(adv.hints[1]) && (await tid('block-folder-change').count()) === 1 && (await tid('block-folder-default').count()) === 0, JSON.stringify(adv));
   check('"Working directory" is no longer among the Running settings', (await page.locator('[data-testid="interpreters-running"] [data-testid="run-cwd"]').count()) === 0);
   await tid('interpreter-add').click();
   await tid('interpreter-form').waitFor({ timeout: 4000 });

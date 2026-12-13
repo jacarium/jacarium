@@ -1,6 +1,6 @@
 import { useRef, useEffect, useLayoutEffect, useState, useMemo, useCallback } from 'react';
 import { homeEndSelection } from '../../../utils/lineCaret';
-import { Loader2, Bold, Italic,Info, Lightbulb, MessageSquareWarning, TriangleAlert, OctagonAlert, Code, List, ListOrdered, ListTodo, Link, Quote, Pilcrow, Heading1, Heading2, Heading3, Table, TableOfContents, FileSymlink, Image as ImageIcon, Strikethrough, IndentDecrease, IndentIncrease, Minus, SeparatorHorizontal, File, AlignCenter, PanelTop, PanelBottom, Ellipsis, Plus, Eye, Edit3, BookTemplate, Bot, X, RefreshCw, Check, Trash2, FileCode, Search, Replace, ChevronDown, ChevronUp, Square, Type, Download, WrapText } from 'lucide-react';
+import { Loader2, Bold, Italic,Info, Lightbulb, MessageSquareWarning, TriangleAlert, OctagonAlert, Code, List, ListOrdered, ListTodo, Link, Quote, Pilcrow, Heading1, Heading2, Heading3, Table, TableOfContents, FileSymlink, FileInput, Image as ImageIcon, Strikethrough, IndentDecrease, IndentIncrease, Minus, SeparatorHorizontal, File, AlignCenter, PanelTop, PanelBottom, Ellipsis, Plus, Eye, Edit3, BookTemplate, Bot, X, RefreshCw, Check, Trash2, FileCode, Search, Replace, ChevronDown, ChevronUp, Square, Type, Download, WrapText } from 'lucide-react';
 import { CALLOUT_TYPES } from '../../../utils/callouts';
 import ToolbarMenu from './ToolbarMenu';
 import ToolbarButton, { TOOLBAR_BUTTON, ToolbarSeparator } from './ToolbarButton';
@@ -11,6 +11,9 @@ import { eventIsAction, useShortcut, useShortcutHint, useShortcutLabel } from '.
 import { hasChordModifier } from '../../../shortcuts/registry';
 import { BUILTIN_COMMANDS, matchesSlashQuery, slashQueryAt, isInsideCode } from '../../../utils/slashCommands';
 import { createDocLinkResolver, docLinkContextAt, searchDocuments, docLinkDirective } from '../../../utils/docLinks';
+import { FILE_LINK_OPENER, fileLinkContextAt, fileLinkDirective, fileLinkFolder, fileLinkName, isSafeFilePath } from '../../../utils/fileLinks';
+import { useFileLinkResolver } from '../../../hooks/useFileLinks';
+import { fileLinksUnavailableReason } from '../../../utils/fileLinkStore';
 import { useCaretPopupPosition } from './useCaretPopup.js';
 import { previewBlockForLine, previewLineAtOffset, previewOffsetForLine, settleScroll } from '../../../utils/previewPlace';
 import { placeKeyFor, rememberPlace, rememberedPlace } from '../../../utils/documentPlaces';
@@ -134,7 +137,10 @@ function previewRenderOf(resolveDocLink, html) {
   return last && last.html === html ? last : null;
 }
 
-const CLOSED_DOC_LINK_MENU = Object.freeze({ visible: false, position: { x: 0, y: 0 }, query: '', start: 0, end: 0, closed: false, selectedIndex: 0 });
+// (`kind`: 'doc' - the documents' titles, [[doc:...]]; 'file' - the files of Files, [[file:...]]: one picker for both)
+const NO_FILE_SEARCH = Object.freeze({ query: null, files: [], message: '' });
+const FILE_LINK_RESULTS = 8;   // (as many as the documents' picker lists)
+const CLOSED_DOC_LINK_MENU = Object.freeze({ kind: 'doc', visible: false, position: { x: 0, y: 0 }, query: '', start: 0, end: 0, closed: false, selectedIndex: 0 });
 import { downloadBlob } from '../../../utils/exportHelpers';
 import { useContextMenu } from '../../../hooks/useContextMenu';
 import ContextMenu, { ContextMenuItem } from '../../common/menus/ContextMenu';
@@ -155,7 +161,7 @@ import { takePendingEditorFocus, takePendingEditorJump, DOCUMENT_JUMP_EVENT } fr
 import { lineStartOffset } from '../../../utils/findInFiles';
 import { isSpellcheckEnabled, SPELLCHECK_CHANGED_EVENT, isSectionLineEnabled, SECTION_LINE_CHANGED_EVENT, browserOwnsSpelling, leavesMenuToBrowser, takeBrowserMenuPress } from '../../../utils/editorSurface';
 import CodeMirrorEditor from './codemirror/CodeMirrorEditor';
-import { isFsId, fsPathOf } from '../../../storage/fsLibrary';
+import { isFsId, fsIdOf, fsPathOf, findFsFiles } from '../../../storage/fsLibrary';
 import { isCodePath } from '../../../utils/fileKinds';
 import { PLAIN_TEXT, useLanguageOfPath } from '../../../utils/codeLanguages';
 import { completionActive, setCodeEditor, useCodeEditor } from '../../../utils/codeEditorSettings';
@@ -232,7 +238,7 @@ export default function DocumentEditor({
   document,
   content = '',
   onContentChange,
-  templates = BUILTIN_COMMANDS, // the page hands in the built-ins followed by its templates; alone, the built-ins
+  templates: everyTemplate = BUILTIN_COMMANDS, // the page hands in the built-ins followed by its templates; alone, the built-ins
   locked = false,
   className = '',
   isOnline = true,
@@ -406,11 +412,46 @@ export default function DocumentEditor({
   // click inserts [[doc:<stableId>]] over start..end; Escape leaves the text.
   const [docLinkMenu, setDocLinkMenu] = useState(CLOSED_DOC_LINK_MENU);
   const docLinkMenuRef = useRef(null);
-  const docLinkResolver = useMemo(() => createDocLinkResolver(linkableDocuments), [linkableDocuments]);
-  const docLinkResults = useMemo(
-    () => (docLinkMenu.visible ? searchDocuments(linkableDocuments, docLinkMenu.query, { excludeId: documentId ?? null }) : []),
-    [docLinkMenu.visible, docLinkMenu.query, linkableDocuments, documentId],
+  // The files' resolver ([[file:...]], src/utils/fileLinks.js; live: src/utils/fileLinkStore.js) travels on the
+  // documents' one, so the preview, the chips and the side preview get both from the one they were always handed;
+  // a new one - a document renamed, a linked file gone or back, Files shown or hidden - draws the links again.
+  const fileLinkResolver = useFileLinkResolver();
+  const filesOpen = fileLinkResolver.available;
+  const docLinkResolver = useMemo(() => {
+    const resolve = createDocLinkResolver(linkableDocuments);
+    resolve.fileLinks = fileLinkResolver;
+    return resolve;
+  }, [linkableDocuments, fileLinkResolver]);
+  // "/file" is a command only where there are files to link to (typing "[[file:" there says why there are none)
+  const templates = useMemo(() => (filesOpen ? everyTemplate : everyTemplate.filter((t) => t.id !== 'block-filelink')), [everyTemplate, filesOpen]);
+  const linkMenuKind = docLinkMenu.kind;
+  const documentResults = useMemo(
+    () => (docLinkMenu.visible && linkMenuKind === 'doc' ? searchDocuments(linkableDocuments, docLinkMenu.query, { excludeId: documentId ?? null }) : []),
+    [docLinkMenu.visible, linkMenuKind, docLinkMenu.query, linkableDocuments, documentId],
   );
+  // the files that match what is typed after "[[file:": searched by the host of Files (names only), the answer
+  // of the latest question shown - { query, files: [{ path }], message } (message: why there is nothing to list)
+  const [fileSearch, setFileSearch] = useState(NO_FILE_SEARCH);
+  const fileMenuOpen = docLinkMenu.visible && linkMenuKind === 'file';
+  useEffect(() => {
+    if (!fileMenuOpen) return undefined;
+    let stale = false;
+    const query = docLinkMenu.query;
+    const unavailable = fileLinksUnavailableReason();
+    // (one more than is shown: the file being edited is left out of its own list)
+    const search = unavailable ? Promise.reject(new Error(unavailable)) : findFsFiles(query, { limit: FILE_LINK_RESULTS + 1 });
+    search.then(
+      (answer) => { if (!stale) setFileSearch({ query, files: answer.files, message: '' }); },
+      (error) => { if (!stale) setFileSearch({ query, files: [], message: error?.message || 'The files could not be searched.' }); },
+    );
+    return () => { stale = true; };
+  }, [fileMenuOpen, docLinkMenu.query, fileLinkResolver]);
+  const ownFilePath = isFsId(documentId) ? fsPathOf(documentId) : null;
+  const fileResults = useMemo(
+    () => (fileMenuOpen ? fileSearch.files.filter((f) => f.path !== ownFilePath).slice(0, FILE_LINK_RESULTS).map((f) => ({ path: f.path, name: fileLinkName(f.path), folder: fileLinkFolder(f.path) })) : []),
+    [fileMenuOpen, fileSearch, ownFilePath],
+  );
+  const docLinkResults = linkMenuKind === 'file' ? fileResults : documentResults;
   useEffect(() => {
     if (!docLinkMenu.visible || !docLinkMenuRef.current) return;
     docLinkMenuRef.current.querySelector(`[data-doc-link-entry]:nth-child(${docLinkMenu.selectedIndex + 1})`)?.scrollIntoView({ block: 'nearest' });
@@ -1518,21 +1559,24 @@ export default function DocumentEditor({
 
   // The document picker at the caret, over the directive at start..end
   // (closed: a title-form directive to convert; open: "[[doc:" plus what is typed after it)
-  const openDocLinkMenu = (surface, cursorPos, { start, end, query, closed }) => {
+  // (kind 'file': the same picker over the files of Files, for "[[file:")
+  const openDocLinkMenu = (surface, cursorPos, { start, end, query, closed }, kind = 'doc') => {
     setDocLinkMenu((prev) => ({
+      kind,
       visible: true,
       position: caretPopupAnchor(surface, cursorPos),
       query, start, end, closed,
-      selectedIndex: prev.visible && prev.query === query ? prev.selectedIndex : 0,
+      selectedIndex: prev.visible && prev.kind === kind && prev.query === query ? prev.selectedIndex : 0,
     }));
   };
 
   // Insert the id-form directive of `doc` over the picker's range (the typed
   // "[[doc:query", or the whole title-form directive it converts); the caret
   // lands after the link, which the editor then shows as a chip
+  // (a file: [[file:<its path in Files>]], src/utils/fileLinks.js - the path escaped where it has to be)
   const insertDocLink = (doc) => {
     if (!doc || !docLinkMenu.visible) return;
-    const directive = docLinkDirective(doc.stableId);
+    const directive = docLinkMenu.kind === 'file' ? fileLinkDirective(doc.path) : docLinkDirective(doc.stableId);
     const { start, end } = docLinkMenu;
     setDocLinkMenu(CLOSED_DOC_LINK_MENU);
     replaceRange(start, end, directive, start + directive.length);
@@ -1540,20 +1584,23 @@ export default function DocumentEditor({
 
   // Insert > Link to document and the /link command: "[[doc:" goes in at the
   // caret (over the selection) and the picker opens with every document listed
-  const insertDocLinkPrompt = () => {
+  const insertLinkPrompt = (kind) => {
     if (locked || isPreviewActive) return;
     const textarea = textareaRef.current;
     if (!textarea) return;
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
-    const opener = '[[doc:';
+    const opener = kind === 'file' ? FILE_LINK_OPENER : '[[doc:';
     replaceRange(start, end, opener, start + opener.length);
     setTimeout(() => {
       const surface = textareaRef.current;
       if (!surface) return;
-      openDocLinkMenu(surface, start + opener.length, { start, end: start + opener.length, query: '', closed: false });
+      openDocLinkMenu(surface, start + opener.length, { start, end: start + opener.length, query: '', closed: false }, kind);
     }, 1);
   };
+  const insertDocLinkPrompt = () => insertLinkPrompt('doc');
+  // Insert > Link to file and the /file command: "[[file:" and the picker over the files of Files
+  const insertFileLinkPrompt = () => insertLinkPrompt('file');
 
   const handleContentInput = (e) => {
     // (a code file: no "/" menu and no document links - "/" and "[[" are just characters there)
@@ -1577,6 +1624,13 @@ export default function DocumentEditor({
     if (docLinkContext) {
       if (slashMenu.visible) setSlashMenu(prev => ({ ...prev, visible: false }));
       openDocLinkMenu(textarea, cursorPos, docLinkContext);
+      return;
+    }
+    // a link to a file of Files being typed ("[[file:", unclosed): the same picker over the files
+    const fileLinkContext = lineText.includes(FILE_LINK_OPENER) ? fileLinkContextAt(value, cursorPos, { isInsideCode }) : null;
+    if (fileLinkContext) {
+      if (slashMenu.visible) setSlashMenu(prev => ({ ...prev, visible: false }));
+      openDocLinkMenu(textarea, cursorPos, fileLinkContext, 'file');
       return;
     }
     if (docLinkMenu.visible) setDocLinkMenu(CLOSED_DOC_LINK_MENU);
@@ -1758,6 +1812,8 @@ export default function DocumentEditor({
     codeblock: insertCodeBlock,
     // /link: "[[doc:" at the caret and the document picker (src/utils/docLinks.js)
     doclink: insertDocLinkPrompt,
+    // /file: "[[file:" at the caret and the picker over the files of Files (src/utils/fileLinks.js)
+    filelink: insertFileLinkPrompt,
     // the PDF directives (/pagebreak, /blankpage, /centerpage, /header, /footer)
     pagebreak: () => insertPdfDirective('[[pagebreak]]'),
     blankpage: () => insertPdfDirective('[[blankpage]]'),
@@ -2161,6 +2217,18 @@ export default function DocumentEditor({
       e.stopPropagation();
       const id = Number(docLink.getAttribute('data-doc-id'));
       if (Number.isFinite(id) && onOpenDocumentById) onOpenDocumentById(id);
+      return;
+    }
+
+    // a link to a file of Files ([[file:...]]): opened the way the Files tree opens it (the page's open path:
+    // a text file in the editor, an image / PDF / audio file in its viewer). The path is checked again here -
+    // and by the host - so nothing but a plain path below the folder is ever asked for.
+    const fileLink = e.target.closest('a[data-file-link]');
+    if (fileLink) {
+      e.preventDefault();
+      e.stopPropagation();
+      const path = fileLink.getAttribute('data-file-link');
+      if (isSafeFilePath(path) && onOpenDocumentById) onOpenDocumentById(fsIdOf(path));
       return;
     }
 
@@ -3402,6 +3470,8 @@ export default function DocumentEditor({
   const imageItem = { id: 'image', Icon: ImageIcon, label: 'Image', onSelect: () => { mediaOpener.current = (isMobile ? moreMenu : insertMenu).anchor.current; setShowMediaLibrary(true); } };
   const tocItem = { id: 'toc', Icon: TableOfContents, label: 'Table of contents', onSelect: insertTableOfContents };
   const docLinkItem = { id: 'doc-link', Icon: FileSymlink, label: 'Link to document', onSelect: insertDocLinkPrompt };
+  // (offered where Files is open: there is nothing to pick from otherwise)
+  const fileLinkItem = { id: 'file-link', Icon: FileInput, label: 'Link to file', onSelect: insertFileLinkPrompt };
   const calloutItems = CALLOUT_TYPES.map((c) => ({ id: `callout-${c.type}`, Icon: CALLOUT_ICONS[c.type], label: c.label, onSelect: () => insertCallout(c.type) }));
   const quoteItem = { id: 'quote', Icon: Quote, label: 'Quote', onSelect: () => insertMarkdown('> ', '', 'quote') };
   const ruleItem = { id: 'rule', Icon: Minus, label: 'Horizontal rule', onSelect: insertHorizontalRule };
@@ -3414,11 +3484,12 @@ export default function DocumentEditor({
     { id: 'pdf-header', Icon: PanelTop, label: 'Page header', onSelect: () => wrapPdfDirective('header', 'Example Header') },
     { id: 'pdf-footer', Icon: PanelBottom, label: 'Page footer', onSelect: () => wrapPdfDirective('footer', 'Example Footer') },
   ];
-  // A file of the File System library: the Media Library and [[doc:...]] links belong to the Documents database
-  // (a media id, a document's stable id), so the two entries are not offered and the menu says so.
+  // A file of the File System library: the Media Library belongs to the Documents database (a media id), so its
+  // entry is not offered. A link to a document ([[doc:...]]) and one to a file ([[file:...]]) are text like any
+  // other Markdown: both are offered in a document and in a file alike.
   const isFile = isFsId(documentId);
   const insertItems = [
-    tableItem, ...(isFile ? [] : [imageItem]), tocItem, ...(isFile ? [] : [docLinkItem]),
+    tableItem, ...(isFile ? [] : [imageItem]), tocItem, docLinkItem, ...(filesOpen ? [fileLinkItem] : []),
     { heading: 'Callouts' }, ...calloutItems,
     { heading: 'Blocks' }, quoteItem, ruleItem, codeBlockItem,
     { heading: 'PDF' }, ...pdfItems,
@@ -3593,10 +3664,9 @@ export default function DocumentEditor({
       {serverCopyUnavailable && (
         <NoticeBanner tone="warning" title="Server copy unavailable:" testId="document-server-copy-banner">
           <span>
-            This document could not be loaded from the server (its stored copy is
-            corrupted or unreadable). You are viewing your local cached copy,
-            read-only. To restore it, right-click the document and choose
-            &quot;Sync Changes&quot; to re-upload a local copy.
+            This document could not be loaded from the server. You are viewing
+            your local copy, read-only. To restore it, right-click the document
+            and choose &quot;Sync Changes&quot;.
           </span>
         </NoticeBanner>
       )}
@@ -3607,7 +3677,7 @@ export default function DocumentEditor({
         <NoticeBanner tone="warning" testId="document-file-conflict" role="alert" title={fileConflict.trashed ? 'Moved to the trash:' : fileConflict.deleted ? 'Deleted outside Jacarium:' : 'Changed outside Jacarium:'}>
           <span>
             {fileConflict.trashed
-              ? 'this file went to the system trash with its folder (its text was saved first). The tab is kept: restore the folder from the trash, or keep the text by saving it again.'
+              ? 'this file went to the system trash with its folder. Its text was saved first and the tab is kept. Restore the folder from the trash, or save the text again.'
               : fileConflict.deleted
                 ? 'this file is no longer in the folder. The tab and its text are kept.'
                 : 'this file was edited in another app, and you have unsaved edits here. Nothing has been overwritten.'}
@@ -3899,26 +3969,54 @@ export default function DocumentEditor({
           <div
             ref={docLinkMenuRef}
             role="listbox"
-            aria-label="Link to document"
+            aria-label={linkMenuKind === 'file' ? 'Link to file' : 'Link to document'}
             data-testid="doc-link-menu"
+            data-link-kind={linkMenuKind}
             className="fixed w-96 flex flex-col bg-os-card border border-os-border rounded-lg shadow-2xl overflow-hidden"
             style={{ zIndex: 2147483647 }}
           >
             <div className="px-3 py-2 bg-os-card-secondary">
               <div className="flex items-center gap-2">
-                <FileSymlink size={14} className="text-os-blue" />
+                {linkMenuKind === 'file' ? <FileInput size={14} className="text-os-blue" /> : <FileSymlink size={14} className="text-os-blue" />}
                 <span className="text-xs font-medium text-os-text-primary">
-                  {docLinkMenu.closed ? 'Convert to a permanent link' : 'Link to document'}{docLinkMenu.query && ` - "${docLinkMenu.query}"`}
+                  {linkMenuKind === 'file' ? 'Link to file' : docLinkMenu.closed ? 'Convert to a permanent link' : 'Link to document'}{docLinkMenu.query && ` - "${docLinkMenu.query}"`}
                 </span>
               </div>
             </div>
             <div className="overflow-y-auto max-h-80 min-h-0" data-caret-popup-list>
-              {docLinkResults.length === 0 ? (
+              {docLinkResults.length === 0 && linkMenuKind === 'file' ? (
+                // (nothing is said while the first answer is on its way: the list appears, or this does)
+                fileSearch.query !== docLinkMenu.query && !fileSearch.message ? null : (
+                  <div className="p-6 text-center" data-testid="file-link-empty">
+                    <FileInput size={32} className="text-os-text-muted mx-auto mb-2" />
+                    <p className="text-sm text-os-text-secondary">{fileSearch.message || (docLinkMenu.query ? `No file matches "${docLinkMenu.query}"` : 'No other files to link to')}</p>
+                    <p className="text-xs text-os-text-muted mt-1">{fileSearch.message ? 'Escape leaves the text as it is' : 'Keep typing a name or a folder, or Escape to leave the text as it is'}</p>
+                  </div>
+                )
+              ) : docLinkResults.length === 0 ? (
                 <div className="p-6 text-center">
                   <FileSymlink size={32} className="text-os-text-muted mx-auto mb-2" />
                   <p className="text-sm text-os-text-secondary">{docLinkMenu.query ? `No document titled "${docLinkMenu.query}"` : 'No other documents to link to'}</p>
                   <p className="text-xs text-os-text-muted mt-1">Keep typing a title, or Escape to leave the text as it is</p>
                 </div>
+              ) : linkMenuKind === 'file' ? (
+                docLinkResults.map((file, idx) => (
+                  <div
+                    key={file.path}
+                    role="option"
+                    aria-selected={idx === docLinkMenu.selectedIndex}
+                    data-doc-link-entry={file.path}
+                    data-file-link-entry={file.path}
+                    title={file.path}
+                    onMouseEnter={() => setDocLinkMenu(prev => ({ ...prev, selectedIndex: idx }))}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => insertDocLink(file)}
+                    className={`w-full px-3 py-2 text-left transition-colors border-b border-os-border last:border-b-0 cursor-pointer ${idx === docLinkMenu.selectedIndex ? 'bg-os-card-secondary' : 'hover:bg-os-card-secondary'}`}
+                  >
+                    <div className="text-sm font-medium text-os-text-primary truncate">{file.name}</div>
+                    <div className="text-xs text-os-text-muted mt-0.5 truncate">{file.folder ? `${file.folder}/` : 'Files'}</div>
+                  </div>
+                ))
               ) : (
                 docLinkResults.map((doc, idx) => (
                   <div

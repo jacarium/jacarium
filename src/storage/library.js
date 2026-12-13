@@ -37,7 +37,9 @@ export const LIBRARIES = Object.freeze({
   }),
   [LIBRARY_FS]: Object.freeze({
     id: LIBRARY_FS, label: 'Files', name: 'File System', section: 'Files', groupNoun: 'Folder',
-    features: Object.freeze({ sync: false, sharing: false, lock: false, mediaLibrary: false, aiContext: false, docLinks: false, tasks: false, export: false, syncedTabs: false }),
+    // (docLinks: a Markdown file can LINK to a Local Database document, [[doc:...]], and to another file,
+    // [[file:...]] - the link is text in the file; what a link points at is looked up on this device)
+    features: Object.freeze({ sync: false, sharing: false, lock: false, mediaLibrary: false, aiContext: false, docLinks: true, tasks: false, export: false, syncedTabs: false }),
   }),
 });
 
@@ -49,7 +51,6 @@ const FS_REASONS = {
   lock: 'Locking is a Local Database feature.',
   mediaLibrary: 'The Media Library belongs to the Local Database. In a file, link images by path or URL.',
   aiContext: 'AI context and the search index read Local Database documents.',
-  docLinks: 'Document links ([[...]]) point at Local Database documents.',
   tasks: 'Tasks are linked to Local Database documents.',
   export: 'Export is for Local Database documents. A file is already a file: use Reveal.',
 };

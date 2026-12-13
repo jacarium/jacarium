@@ -818,7 +818,7 @@ export default function TaskInstanceList({
         isOpen={showImportModal}
         onClose={() => setShowImportModal(false)}
         title="Import Task Instances"
-        description={'Upload a JSON file or paste JSON data: an array of TaskWarrior instances, as "Export All (JSON)" writes it. Dry Run checks the data and shows what would be imported without writing anything.'}
+        description={'Upload or paste JSON: an array of TaskWarrior instances, as "Export All (JSON)" writes it. Dry Run shows what would be imported without writing anything.'}
         importLabel="Import Instances"
         validateFn={validateInstancesImport}
         onDryRun={(items, { mergeMode }) => runInstancesImport(items, { dryRun: true, mergeMode })}

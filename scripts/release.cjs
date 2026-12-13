@@ -46,11 +46,11 @@ const whatsNew = require('./whats-new-from-git.cjs');
 
 function usage() {
   console.error('Usage: node scripts/release.cjs [<X.Y.Z> | --minor | --major] [--dry-run] [--yes] [--trailer <line>] [--repo <dir>]');
-  console.error('       node scripts/release.cjs tag [--yes] [--trailer <line>] [--repo <dir>] [--skip-privacy-scan]');
+  console.error('       node scripts/release.cjs tag [--yes] [--trailer <line>] [--repo <dir>] [--skip-privacy-scan] [--skip-tracked-issues-check]');
 }
 
 function parseArgs(argv) {
-  const args = { command: 'prepare', target: null, bump: 'patch', dryRun: false, yes: false, trailers: [], repo: path.resolve(__dirname, '..'), skipPrivacyScan: false };
+  const args = { command: 'prepare', target: null, bump: 'patch', dryRun: false, yes: false, trailers: [], repo: path.resolve(__dirname, '..'), skipPrivacyScan: false, skipTrackedIssuesCheck: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === 'tag') args.command = 'tag';
@@ -59,6 +59,7 @@ function parseArgs(argv) {
     else if (a === '--major') args.bump = 'major';
     else if (a === '--patch') args.bump = 'patch';
     else if (a === '--skip-privacy-scan') args.skipPrivacyScan = true;
+    else if (a === '--skip-tracked-issues-check') args.skipTrackedIssuesCheck = true;
     else if (a === '--yes' || a === '-y') args.yes = true;
     else if (a === '--repo') args.repo = path.resolve(argv[++i]);
     else if (a === '--trailer') args.trailers.push(argv[++i]);
@@ -298,6 +299,22 @@ function privacyScan(repo) {
   if (r.status !== 0) throw new Error('the privacy scan found something - fix it before tagging (or pass --skip-privacy-scan on purpose)');
 }
 
+/**
+ * Before anything is tagged: scripts/tracked-issues-check.py over the Tracked
+ * Issues catalogue (backend/parsers/_tracked/catalogue.py) - public sources
+ * only, own short wording, no copied vendor text (docs/tracked-issues.md). A
+ * problem stops the release; --skip-tracked-issues-check bypasses it
+ * deliberately. A repo without the script (the tests' throwaway
+ * repositories) is not checked.
+ */
+function trackedIssuesCheck(repo) {
+  const script = path.join(repo, 'scripts', 'tracked-issues-check.py');
+  if (!fs.existsSync(script)) return;
+  console.error('Tracked Issues check of the catalogue (scripts/tracked-issues-check.py)...');
+  const r = spawnSync('python3', ['-I', script], { cwd: repo, stdio: 'inherit' });
+  if (r.status !== 0) throw new Error('the Tracked Issues check found something - fix it before tagging (or pass --skip-tracked-issues-check on purpose)');
+}
+
 async function tag(args) {
   const { repo } = args;
   const version = readJson(path.join(repo, 'package.json')).version;
@@ -310,6 +327,7 @@ async function tag(args) {
   const answer = args.yes ? 'y' : await ask('Proceed? [y/N] ');
   if (answer !== 'y' && answer !== 'yes') { console.error('Not committed.'); return { version, tagged: false }; }
   if (!args.skipPrivacyScan) privacyScan(repo);
+  if (!args.skipTrackedIssuesCheck) trackedIssuesCheck(repo);
   git(repo, 'add', '-A');
   const trailers = (args.trailers || []).filter(Boolean);
   const message = trailers.length ? `Release ${tagName}\n\n${trailers.join('\n')}` : `Release ${tagName}`;

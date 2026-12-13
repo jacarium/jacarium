@@ -1,0 +1,71 @@
+{#
+  Kernel > Kdump (parsers/sosreport/kernel_kdump.py): the Findings strip, the state of kdump as a key/value grid (the
+  service, the reservation, the crash kernel, the dump target), the dumps /var/crash holds, the end of each
+  vmcore-dmesg.txt, the kernel's panic settings as a table, then kdump.conf and the unit's status as collected.
+#}
+{% import "tabs/_ui.html" as ui %}
+{{ ui.findings(findings) }}
+{% if data.collected %}
+{% set badge = {'operational': 'good', 'not operational': 'warn', 'unknown': 'muted'} %}
+<div class="panel rounded-lg shadow-sm">
+  {% call ui.card_title('kdump') %}{{ ui.badge(badge[data.state], 'NOT COLLECTED' if data.state == 'unknown' else data.state | upper) }}{% endcall %}
+  {{ ui.kv([
+    ('Service', (data.unit.active or 'state not collected') if data.unit else 'not collected'),
+    ('Starts at boot', data.unit.enabled if data.unit else ''),
+    ('Kernel option', (('crashkernel=' ~ data.reservation.option) if data.reservation.option else 'crashkernel= not set') if data.reservation.cmdline_known else 'not collected', 'mono'),
+    ('Reserved', data.reservation.size or 'not collected'),
+    ('Crash kernel loaded', {'1': 'yes', '0': 'no'}.get(data.loaded, 'not collected')),
+    ('kdumpctl status', data.kdumpctl, 'mono'),
+    ('Dump target', data.conf.target if data.conf.present else 'not collected', 'mono'),
+    ('Path', data.conf.path, 'mono'),
+    ('Core collector', data.conf.core_collector, 'mono'),
+    ('Failure action', data.conf.failure_action, 'mono'),
+  ]) }}
+  <div class="ui-xrow-actions">{{ ui.open_tab('Open services', 'system', 'services', 'kdump.service') }}{{ ui.open_tab('Open journal', 'log_collection', 'log_viewer', 'kdump') }}</div>
+</div>
+{% if data.dumps %}
+<div class="panel rounded-lg shadow-sm">
+  {% call ui.card_title('Crash dumps', data.dumps | length) %}<span class="ui-card-sub">{{ data.dumps_file }}</span>{% endcall %}
+  <div class="ui-table-wrap">
+    <table id="kdumpDumps" class="ui-table">
+      <thead><tr><th data-w="flex">Directory</th><th class="ui-num" data-w="num">vmcore</th><th data-w="text">Files</th><th data-w="narrow">State</th></tr></thead>
+      <tbody>
+        {% for d in data.dumps %}
+        <tr{% if d.incomplete %} class="ui-row-warn"{% endif %}>
+          <td class="ui-mono">{{ d.dir }}</td>
+          <td class="ui-num">{{ d.vmcore }}</td>
+          <td class="ui-mono">{{ d.files | join(', ') }}</td>
+          <td>{% if d.incomplete %}{{ ui.badge('warn', 'INCOMPLETE') }}{% else %}{{ ui.badge('info', 'COMPLETE') }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% for d in data.dmesgs %}
+<div class="panel rounded-lg shadow-sm">
+  {% call ui.card_title('Kernel log of the crash') %}<span class="ui-card-sub">{{ d.file }}</span>{% endcall %}
+  {{ ui.kv([('Crash', d.panic, 'mono')]) }}
+  {% call ui.fold('Last lines of vmcore-dmesg.txt', open=True) %}{{ ui.code(d.text, 'Copy log') }}{% endcall %}
+</div>
+{% endfor %}
+{% if data.panic %}
+<div class="panel rounded-lg shadow-sm">
+  {{ ui.card_title('Panic settings') }}
+  <div class="ui-table-wrap">
+    <table id="kdumpPanic" class="ui-table">
+      <thead><tr><th data-w="flex">Setting</th><th class="ui-num" data-w="num">Value</th></tr></thead>
+      <tbody>{% for name, value in data.panic %}<tr><td class="ui-mono">{{ name }}</td><td class="ui-num">{{ value }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% if data.conf.text or (data.unit and data.unit.block) %}
+<div class="panel rounded-lg shadow-sm">
+  {{ ui.card_title('As collected') }}
+  {% if data.conf.text %}{% call ui.fold('etc/kdump.conf') %}{{ ui.code(data.conf.text, 'Copy kdump.conf') }}{% endcall %}{% endif %}
+  {% if data.unit and data.unit.block %}{% call ui.fold('systemctl status kdump.service') %}{{ ui.code(data.unit.block, 'Copy status') }}{% endcall %}{% endif %}
+</div>
+{% endif %}
+{% endif %}

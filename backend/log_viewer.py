@@ -45,6 +45,26 @@ PARSERS = {
                     'icon': 'fas fa-gears',
                     'label': 'Services'
                 },
+                # every scheduled job (cron, anacron, at, systemd timers), a row each with everything known about it: a
+                # plain list (parsers/sosreport/scheduled_jobs.py); Security > Scheduled Jobs judges the same jobs
+                'scheduled_jobs': {
+                    'module': 'parsers.sosreport.scheduled_jobs',
+                    'icon': 'fas fa-calendar-days',
+                    'label': 'Scheduled Jobs'
+                },
+                # what was installed, upgraded or removed, and when: dnf / yum history, the rpm log, installed-rpms
+                # (parsers/sosreport/packages.py)
+                'packages': {
+                    'module': 'parsers.sosreport.packages',
+                    'icon': 'fas fa-cubes',
+                    'label': 'Package Changes'
+                },
+                # registration, the pinned release, the repositories, Insights (parsers/sosreport/subscription.py)
+                'subscription': {
+                    'module': 'parsers.sosreport.subscription',
+                    'icon': 'fas fa-certificate',
+                    'label': 'Subscription & Repos'
+                },
                 'cstates': {
                     'module': 'parsers.sosreport.cstates',
                     'icon': 'fas fa-power-off',
@@ -89,6 +109,12 @@ PARSERS = {
                     'icon': 'fas fa-folder-open',
                     'label': 'Disk Usage'
                 },
+                # the multipath maps and the state of every path (parsers/sosreport/disk_multipath.py)
+                'disk_multipath': {
+                    'module': 'parsers.sosreport.disk_multipath',
+                    'icon': 'fas fa-route',
+                    'label': 'Multipath'
+                },
             }
         },
         'cgroups': {
@@ -127,6 +153,12 @@ PARSERS = {
                     'module': 'parsers.sosreport.network_config',
                     'icon': 'fas fa-sliders',
                     'label': 'Network Configuration'
+                },
+                # every socket of the host (ss / netstat): states, processes, peers, what listens where
+                'network_connections': {
+                    'module': 'parsers.sosreport.network_connections',
+                    'icon': 'fas fa-ethernet',
+                    'label': 'Connections'
                 },
             }
         },
@@ -176,6 +208,81 @@ PARSERS = {
                     'module': 'parsers.sosreport.kernel_oom_killer',
                     'icon': 'fas fa-skull-crossbones',
                     'label': 'OOM Killer'
+                },
+                # can the host capture a crash dump, and did it: the service, the reservation, /var/crash
+                # (parsers/sosreport/kernel_kdump.py)
+                'kernel_kdump': {
+                    'module': 'parsers.sosreport.kernel_kdump',
+                    'icon': 'fas fa-box-archive',
+                    'label': 'Kdump'
+                },
+            }
+        },
+        # signs of a compromise and dangerous configuration a sosreport can answer (parsers/sosreport/_seccheck.py):
+        # every check once, then a page per area; all on the shared kinds page, evaluated when a page is opened
+        'security': {
+            'module': 'parsers.sosreport.security',
+            'icon': 'fas fa-shield-halved',
+            'label': 'Security',
+            'sub_tabs': {
+                'sec_checks': {
+                    'module': 'parsers.sosreport.sec_checks',
+                    'icon': 'fas fa-list-check',
+                    'label': 'Security Checks'
+                },
+                'sec_logins': {
+                    'module': 'parsers.sosreport.sec_logins',
+                    'icon': 'fas fa-right-to-bracket',
+                    'label': 'Logins & Accounts'
+                },
+                'sec_ssh': {
+                    'module': 'parsers.sosreport.sec_ssh',
+                    'icon': 'fas fa-key',
+                    'label': 'SSH & Authentication'
+                },
+                'sec_persistence': {
+                    'module': 'parsers.sosreport.sec_persistence',
+                    'icon': 'fas fa-clock',
+                    'label': 'Processes & Persistence'
+                },
+                # every scheduled job in every place one can be scheduled (cron, anacron, at, systemd timers), a row
+                # each, with the checks J1-J10 (parsers/sosreport/sec_jobs.py)
+                'sec_jobs': {
+                    'module': 'parsers.sosreport.sec_jobs',
+                    'icon': 'fas fa-calendar-days',
+                    'label': 'Scheduled Jobs'
+                },
+                'sec_selinux': {
+                    'module': 'parsers.sosreport.sec_selinux',
+                    'icon': 'fas fa-lock',
+                    'label': 'SELinux & Audit'
+                },
+                'sec_firewall': {
+                    'module': 'parsers.sosreport.sec_firewall',
+                    'icon': 'fas fa-globe',
+                    'label': 'Firewall & Exposure'
+                },
+                # the TLS of the web servers and proxies whose configuration sos copies (httpd, nginx, HAProxy): the
+                # checks T1-T3 (parsers/sosreport/sec_tls.py)
+                'sec_tls': {
+                    'module': 'parsers.sosreport.sec_tls',
+                    'icon': 'fas fa-certificate',
+                    'label': 'Web Server TLS'
+                },
+                # who probed the web server, from its own access logs: the checks W1 and W2
+                # (parsers/sosreport/sec_web.py)
+                'sec_web': {
+                    'module': 'parsers.sosreport.sec_web',
+                    'icon': 'fas fa-clipboard-list',
+                    'label': 'Web Access Logs'
+                },
+                # a short, selected list of public issues (CVEs, bugs, bulletins), each checked against the report:
+                # Affected, Mitigated, Not affected or Can't tell (parsers/_tracked/catalogue.py holds the entries
+                # and their rules; parsers/sosreport/sec_tracked.py)
+                'sec_tracked': {
+                    'module': 'parsers.sosreport.sec_tracked',
+                    'icon': 'fas fa-bug',
+                    'label': 'Tracked Issues'
                 },
             }
         },
@@ -228,6 +335,13 @@ PARSERS = {
                     'module': 'parsers.mustgather.alerts',
                     'icon': 'fas fa-bell',
                     'label': 'Firing Alerts'
+                },
+                # etcd, kube-apiserver, kube-controller-manager and kube-scheduler: operator, revisions, pods, the etcd
+                # members and the warnings of their logs
+                'controlplane': {
+                    'module': 'parsers.mustgather.controlplane',
+                    'icon': 'fas fa-gauge-high',
+                    'label': 'Control Plane'
                 },
             },
         },
@@ -343,6 +457,16 @@ PARSERS = {
                     'icon': 'fas fa-hard-drive',
                     'label': 'PersistentVolumeClaim'
                 },
+                # what a pod may ask for: every SCC with its settings and the pods admitted under it - a list, not a
+                # judgement (Security > SCC & Admission judges the same objects and links here). The label is the
+                # abbreviation, as in 'SCC & Admission': the kind's name is too long for the sidebar; 'title' is the
+                # full name, shown on hover over the sidebar entry and the page heading
+                'securitycontextconstraints': {
+                    'module': 'parsers.mustgather.securitycontextconstraints',
+                    'icon': 'fas fa-user-lock',
+                    'label': 'SCC',
+                    'title': 'SecurityContextConstraints'
+                },
             }
         },
         # The cluster-scoped storage kinds (a namespace's claims are under Workloads)
@@ -368,6 +492,66 @@ PARSERS = {
             'icon': 'fas fa-shield-halved',
             'label': 'Security & Certificates',
             'sub_tabs': {
+                # the security checks a must-gather answers (parsers/mustgather/_seccheck.py: the StackRox / ACS workload
+                # policies and the cluster checks beside them), every check once, then a page per area; all on the shared
+                # kinds page
+                'sec_checks': {
+                    'module': 'parsers.mustgather.sec_checks',
+                    'icon': 'fas fa-list-check',
+                    'label': 'Security Checks'
+                },
+                'sec_workloads': {
+                    'module': 'parsers.mustgather.sec_workloads',
+                    'icon': 'fas fa-user-shield',
+                    'label': 'Workload Security'
+                },
+                'sec_network': {
+                    'module': 'parsers.mustgather.sec_network',
+                    'icon': 'fas fa-globe',
+                    'label': 'Network Exposure'
+                },
+                'sec_auth': {
+                    'module': 'parsers.mustgather.sec_auth',
+                    'icon': 'fas fa-user-check',
+                    'label': 'Authentication'
+                },
+                'sec_apiserver': {
+                    'module': 'parsers.mustgather.sec_apiserver',
+                    'icon': 'fas fa-lock',
+                    'label': 'API Server & Encryption'
+                },
+                'sec_images': {
+                    'module': 'parsers.mustgather.sec_images',
+                    'icon': 'fas fa-box-archive',
+                    'label': 'Image Policy'
+                },
+                'sec_admission': {
+                    'module': 'parsers.mustgather.sec_admission',
+                    'icon': 'fas fa-shield-halved',
+                    'label': 'SCC & Admission'
+                },
+                'sec_secrets': {
+                    'module': 'parsers.mustgather.sec_secrets',
+                    'icon': 'fas fa-file-shield',
+                    'label': 'Secrets & Config'
+                },
+                'sec_rbac': {
+                    'module': 'parsers.mustgather.sec_rbac',
+                    'icon': 'fas fa-users',
+                    'label': 'RBAC'
+                },
+                'sec_nodes': {
+                    'module': 'parsers.mustgather.sec_nodes',
+                    'icon': 'fas fa-screwdriver-wrench',
+                    'label': 'Node Configuration'
+                },
+                # a short, selected list of public issues (CVEs, bugs, bulletins), each checked against the gather
+                # (parsers/_tracked/catalogue.py; parsers/mustgather/sec_tracked.py)
+                'sec_tracked': {
+                    'module': 'parsers.mustgather.sec_tracked',
+                    'icon': 'fas fa-bug',
+                    'label': 'Tracked Issues'
+                },
                 'csr': {
                     'module': 'parsers.mustgather.csr',
                     'icon': 'fas fa-certificate',
@@ -438,6 +622,29 @@ PARSERS = {
         },
     }
 }
+
+
+def tabs_metadata_of(report_type):
+    """The sidebar of a report type, as / and /get_tabs answer it: every group with its tabs - the id (tab_name), the
+    icon, the label, and for a tab whose label is an abbreviation the full name as `title` (absent otherwise: the hover
+    text of the sidebar entry and of the page heading)."""
+    out = []
+    for tab, tab_info in PARSERS[report_type].items():
+        out.append({
+            'tab_name': tab,
+            'icon': tab_info.get('icon', ''),
+            'label': tab_info.get('label', tab.capitalize()),
+            'has_sub_tabs': 'sub_tabs' in tab_info,
+            'sub_tabs': [{
+                'tab_name': sub_tab,
+                'icon': sub_tab_info.get('icon', ''),
+                'label': sub_tab_info.get('label', sub_tab.capitalize()),
+                **({'title': sub_tab_info['title']} if sub_tab_info.get('title') else {}),
+            } for sub_tab, sub_tab_info in tab_info.get('sub_tabs', {}).items()],
+        })
+    return out
+
+
 def _report_directory(raw):
     """
     Resolve a directory the client sent (see backend/reports_root.py: in the
@@ -474,26 +681,7 @@ def index():
         session['report_type'] = report_type
         session['uploaded_dir'] = uploaded_dir
 
-        tabs_metadata = []
-        for tab, tab_info in PARSERS[report_type].items():
-            tab_entry = {
-                'tab_name': tab,
-                'icon': tab_info.get('icon', ''),
-                'label': tab_info.get('label', tab.capitalize()),
-                'has_sub_tabs': 'sub_tabs' in tab_info,
-                'sub_tabs': []
-            }
-
-            if 'sub_tabs' in tab_info:
-                for sub_tab, sub_tab_info in tab_info['sub_tabs'].items():
-                    sub_tab_entry = {
-                        'tab_name': sub_tab,
-                        'icon': sub_tab_info.get('icon', ''),
-                        'label': sub_tab_info.get('label', sub_tab.capitalize())
-                    }
-                    tab_entry['sub_tabs'].append(sub_tab_entry)
-
-            tabs_metadata.append(tab_entry)
+        tabs_metadata = tabs_metadata_of(report_type)
 
         return render_template("layout.html",
                                tabs=tabs_metadata,
@@ -595,26 +783,7 @@ def get_tabs():
     for key in keys_to_remove:
         del parsed_cache[key]
 
-    tabs_metadata = []
-    for tab, tab_info in PARSERS[report_type].items():
-        tab_entry = {
-            'tab_name': tab,
-            'icon': tab_info.get('icon', ''),
-            'label': tab_info.get('label', tab.capitalize()),
-            'has_sub_tabs': 'sub_tabs' in tab_info,
-            'sub_tabs': []
-        }
-
-        if 'sub_tabs' in tab_info:
-            for sub_tab, sub_tab_info in tab_info['sub_tabs'].items():
-                sub_tab_entry = {
-                    'tab_name': sub_tab,
-                    'icon': sub_tab_info.get('icon', ''),
-                    'label': sub_tab_info.get('label', sub_tab.capitalize())
-                }
-                tab_entry['sub_tabs'].append(sub_tab_entry)
-
-        tabs_metadata.append(tab_entry)
+    tabs_metadata = tabs_metadata_of(report_type)
 
     return jsonify({
         "tabs": tabs_metadata,

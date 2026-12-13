@@ -141,11 +141,11 @@ function UserDetails({ user, me, onError, sso = null }) {
           <form onSubmit={deleteData} className="space-y-3" data-testid={`delete-data-form-${user.username}`}>
             <Note tone="danger">
               You are deleting the data of <span className="font-semibold">{user.username}</span>{user.id === me?.id ? ' (your own account)' : ''}: their documents, boards, tasks, templates and settings data
-              leave the server and every device of that account empties those records at its next synchronisation. A backup is written first (kept with the account, the last 3).
+              are removed from the server and from every device of that account. A backup is written first (the last 3 are kept).
               Type <span className="font-mono">{user.username}</span> and YOUR password to confirm.
             </Note>
             <Checkbox label={`Also delete ${user.username}'s files on the server`} checked={includeFiles} onChange={setIncludeFiles}
-              hint="Taskwarrior data, SSH keys and known_hosts, the settings file, the calendar token, the RAG index, the reports directory - archived next to the backup first. Off by default." />
+              hint="Taskwarrior data, SSH keys and known_hosts, the settings file, the calendar token, the RAG index and the reports directory. They are archived next to the backup first. Off by default." />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field label={<>Type the username (<span className="font-mono">{user.username}</span>)</>}>
                 <TextInput mono value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" data-testid="delete-data-username" />
@@ -237,7 +237,7 @@ export default function UsersSettings({ server = null }) {
   }
 
   async function unlinkSso(u) {
-    if (!(await confirm({ title: `Unlink ${u.username}'s single sign-on identity?`, message: 'That identity no longer signs in to this account; the account keeps its password. It can be linked again from the account\'s own settings, or with an approval here.', type: 'warning', confirmLabel: 'Unlink' }))) return;
+    if (!(await confirm({ title: `Unlink ${u.username}'s single sign-on identity?`, message: 'That identity can no longer sign in to this account. The account keeps its password. The identity can be linked again from the account\'s settings or with an approval here.', type: 'warning', confirmLabel: 'Unlink' }))) return;
     await run(() => admin.ssoUnlink(u.id));
   }
 
@@ -248,7 +248,7 @@ export default function UsersSettings({ server = null }) {
   }
 
   async function deleteUser(u) {
-    if (!(await confirm({ title: `Delete the account ${u.username}?`, message: 'The account can no longer sign in; its sessions and linked devices end. Its data directory stays on the server volume (delete the data first if it should go too). This cannot be undone.', type: 'danger', confirmLabel: 'Delete account', confirmPhrase: u.username }))) return;
+    if (!(await confirm({ title: `Delete the account ${u.username}?`, message: 'The account can no longer sign in, and its sessions and linked devices end. Its data stays on the server. Delete the data first if it should go too. This cannot be undone.', type: 'danger', confirmLabel: 'Delete account', confirmPhrase: u.username }))) return;
     await run(() => admin.deleteUser(u.id, u.username));
   }
 
@@ -257,7 +257,7 @@ export default function UsersSettings({ server = null }) {
 
   return (
     <div className="space-y-6" data-testid="users-settings">
-      <Section title={server ? `Accounts on ${server}` : 'Accounts on this server'} description={server ? 'The home server this profile is linked to. Changing an account asks for your password once per action (the device token alone may only read).' : undefined}>
+      <Section title={server ? `Accounts on ${server}` : 'Accounts on this server'} description={server ? 'The home server this profile is linked to. Each change to an account asks for your password.' : undefined}>
         <StatusLine status={error ? { ok: false, text: error } : null} />
         {users === null ? (
           <p className="text-xs text-os-text-muted flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> Loading accounts...</p>

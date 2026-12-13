@@ -645,6 +645,12 @@ class Agent:
     def op_fs_folders(self, _a):
         return self.library.folders()
 
+    def op_fs_find(self, a):
+        return self.library.find(a.get('query'), limit=a.get('limit'))
+
+    def op_fs_exists(self, a):
+        return self.library.exists(a.get('paths'))
+
     def op_fs_count(self, a):
         return {'count': self.library.count([p for p in (a.get('paths') or []) if isinstance(p, str)])}
 

@@ -50,7 +50,7 @@ export default function TextSizeControls({ compact = false, idPrefix = 'ra' }) {
           </ButtonRow>
         )}
       </Field>
-      <Field label="Document text size" hint="The editor, the preview and the other reading text - chat, descriptions, reports - with their code and logs, in their own fonts. Separate from the desktop app's zoom (⌘+ / ⌘− / ⌘0), which scales the whole window; they multiply." htmlFor={`${idPrefix}-text-scale`}>
+      <Field label="Document text size" hint="The editor, the preview and other reading text such as chat and reports. Separate from the desktop app's zoom (⌘+ / ⌘− / ⌘0); the two multiply." htmlFor={`${idPrefix}-text-scale`}>
         <RangeInput id={`${idPrefix}-text-scale`} min={TEXT_SCALE_MIN} max={TEXT_SCALE_MAX} step={TEXT_SCALE_STEP} pageStep={25} value={textScale} onChange={(v) => preview('textScale', snapTextScale(v))} onCommit={(v) => commit('textScale', snapTextScale(v))} format={percent} marks={TEXT_SCALES.map((v) => ({ value: v, label: v === 100 ? 'Default' : `${v} %` }))} testId={`${idPrefix}-text-scale`} />
         {textScale !== 100 && (
           <ButtonRow align="start" className="mt-1">

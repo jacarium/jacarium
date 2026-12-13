@@ -95,7 +95,7 @@ export default function AuditSettings({ server = null }) {
 
   return (
     <Section title={server ? `Audit log of ${server}` : 'Audit log'} testId="audit-settings"
-      description="Who signed in (and who failed to), password changes, resets and recoveries, accounts created, disabled, promoted or deleted, sessions and devices ended, and every deletion of an account's data on the server. Newest first; the file is /data/accounts-audit.log on the server."
+      description="Sign-ins and failed sign-ins, password changes, account changes, ended sessions and devices, and data deletions. Newest first. The file is /data/accounts-audit.log on the server."
       actions={<Button onClick={() => load(limit)}>Refresh</Button>}>
       <StatusLine status={error ? { ok: false, text: error } : null} />
       {entries === null ? (

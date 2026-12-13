@@ -211,8 +211,8 @@ async function runTheme(app, theme) {
   await app.evaluate(`document.querySelector('input[type="checkbox"]').click()`);
   check(`${theme}: merge callout shown`, !!(await waitText(app, /^Merge Mode$/)));
   checkText(theme, 'Merge Mode callout title', await textContrast(app, /^Merge Mode$/));
-  checkText(theme, 'Merge Mode callout body', await textContrast(app, /Your existing data will be kept/));
-  checkText(theme, 'Merge Mode callout TaskWarrior line', await textContrast(app, /applied\s+through the TaskWarrior CLI/));
+  checkText(theme, 'Merge Mode callout body', await textContrast(app, /Your existing data is kept/));
+  checkText(theme, 'Merge Mode callout TaskWarrior line', await textContrast(app, /imported\s+through the TaskWarrior CLI/));
   console.log(`  screenshot: ${await screenshot(app, `${theme}-import-merge`)}`);
 
   // ---- Import: Dry Run statistics block ----

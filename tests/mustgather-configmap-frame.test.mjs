@@ -51,7 +51,9 @@ const TOKEN = 'PLACEHOLDER-not-a-real-token';
 // ---------------------------------------------------------------------------
 {
   const registry = read('backend/log_viewer.py');
-  const workloads = registry.slice(registry.indexOf("'workloads': {"), registry.indexOf("'security': {"));
+  // the must-gather registry's own groups: the sosreport registry before it has a 'security' group too
+  const mustgather = registry.slice(registry.indexOf("'mustgather': {"));
+  const workloads = mustgather.slice(mustgather.indexOf("'workloads': {"), mustgather.indexOf("'security': {"));
   check('the registry lists Config Map under Workloads, after the Pod Disruption Budget', /'pdb': \{[\s\S]*'configmap': \{\s*'module': 'parsers\.mustgather\.configmap',\s*'icon': 'fas fa-sliders',\s*'label': 'Config Map'/.test(workloads));
   const diag = read('src/components/DiagnosticsPage.jsx');
   check('the sidebar maps the tab\'s icon and the frame bridge allow-lists /mustgather_configmap (a plain request, not a stream)',

@@ -107,6 +107,7 @@ def parse(directory):
                     status, days_left, days_display = expiry_status(expiry_time, current_time)
 
                     result.append({
+                        "weak": weak_of(secret),
                         "namespace": metadata.get("namespace", ""),
                         "name": metadata.get("name", ""),
                         "type": secret.get("type", ""),
@@ -135,6 +136,21 @@ def parse(directory):
     return result
 
 
+def weak_of(secret):
+    """What is weak about the certificate a Secret carries in tls.crt (_certs.strength: an RSA key under 2048
+    bits, a SHA-1 signature): ['RSA 1024', 'SHA-1'], [] when it is sound or the value was not collected."""
+    import base64
+    from parsers.mustgather import _certs
+    raw = (secret.get("data") or {}).get("tls.crt") if isinstance(secret.get("data"), dict) else None
+    if not isinstance(raw, str) or len(raw) > _certs.MAX_PEM_BYTES * 2:
+        return []
+    try:
+        cert = _certs.read_pem(base64.b64decode(raw, validate=False).decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001 - not base64: not a certificate
+        return []
+    return cert["weak"] if cert else []
+
+
 def findings(directory):
     # the parser's list, or the one way to say the gather holds nothing of this (never a GOOD without data)
     return recall(('tls_secrets', resolve_data_dir(directory)), lambda: parse(directory)) or [no_data('No TLS secrets in this must-gather', ['namespaces/*/core/secrets.yaml'], 'secrets are not collected by default; trimmed gather')]
@@ -157,6 +173,9 @@ def findings_for(secrets):
         out.append(finding('warn', f"{len(soon)} certificate{'s' if len(soon) != 1 else ''} expire within 30 days", ', '.join(f"{t['namespace']}/{t['name']} ({t['days_display']})" for t in soon[:5]) + (' …' if len(soon) > 5 else ''), count=len(soon)))
     if later:
         out.append(finding('info', f"{len(later)} certificate{'s' if len(later) != 1 else ''} expire within 60 days", ', '.join(f"{t['namespace']}/{t['name']} ({t['days_display']})" for t in later[:5]) + (' …' if len(later) > 5 else ''), count=len(later)))
+    weak = [t for t in secrets if t.get('weak')]
+    if weak:
+        out.append(finding('warn', f"{len(weak)} certificate{'s' if len(weak) != 1 else ''} with a weak key or signature", ', '.join(f"{t['namespace']}/{t['name']} ({', '.join(t['weak'])})" for t in weak[:5]) + (' …' if len(weak) > 5 else ''), count=len(weak)))
     if not secrets:
         out.append(finding('info', 'No certificate secrets in this must-gather', 'no secret carries the auth.openshift.io/certificate-not-after annotation'))
     elif not any(f['severity'] in ('bad', 'warn') for f in out):

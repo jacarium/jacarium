@@ -143,6 +143,9 @@ def parse(directory):
         elif head == 'namespaces' and len(parts) >= 7 and parts[2] == 'pods' and parts[-2] == 'logs':
             # namespaces/<ns>/pods/<pod>/<container>/<container>/logs/<current|previous>.log
             keepers['pod_logs'].add(_item(f"{parts[1]}/{parts[3]}/{parts[4]} ({parts[-1]})", size, detail=parts[-1]))
+        elif head == 'namespaces' and len(parts) >= 8 and parts[2] == 'pods' and parts[-3:-1] == ('logs', 'rotated'):
+            # .../logs/rotated/<n>.log.<stamp>[.gz]: the earlier files of the log (oc adm inspect --rotated-pod-logs)
+            keepers['pod_logs'].add(dict(_item(f"{parts[1]}/{parts[3]}/{parts[4]} ({parts[-1]})", size, detail=parts[-1]), rotated=True))
         elif head == 'host_service_logs':
             keepers['host'].add(_item('/'.join(parts[1:]), size))
         elif head == 'audit_logs':
@@ -167,7 +170,7 @@ def parse(directory):
             # a container log "ns/pod/container (file)": namespace / pod / container shown as segments, the file as the detail
             segments = item['name'].split(' (', 1)[0].split('/')[:3] if key == 'pod_logs' else None
             rows.append(dict(item, section=key, section_label=label, color=color, segments=segments,
-                             detail=item['detail'] if key == 'pod_logs' else '', rotated=False, extra=i >= TOP, bar_pct=0.0))
+                             detail=item['detail'] if key == 'pod_logs' else '', rotated=bool(item.get('rotated')), extra=i >= TOP, bar_pct=0.0))
             if not item['is_dir'] and item['size'] is not None and (largest is None or item['size'] > largest['size']):
                 largest = {'name': item['name'], 'size': item['size'], 'size_text': item['size_text'], 'section_label': label}
     rows.sort(key=sort_key)

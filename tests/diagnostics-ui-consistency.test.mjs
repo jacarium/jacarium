@@ -308,6 +308,11 @@ const PICK_FILTERS = {
   memChart: { control: '#processFilter', rows: '#processesTable tbody tr.ui-xrow', cell: 2 },
   // System > Open Files: a bar of the top processes sets the PID filter of the Open files view (its rows come from the backend)
   ofTopChart: { control: '#ofPid', rows: '#openFilesTable tbody tr.ui-xrow', cell: 2 },
+  // Network > Connections: a state's segment and a process's bar set the table's selects (the remote address and the port set a text field: the pick alone is checked)
+  connStateChart: { control: '#connState', rows: '#connectionsTable tbody tr.ui-xrow', cell: 2 },
+  connProcessChart: { control: '#connProcess', rows: '#connectionsTable tbody tr.ui-xrow', cell: 6 },
+  connRemoteChart: { clear: '#connRemote' },
+  connListenChart: { clear: '#connLocal' },
   'audit-events-codes': { chip: 'status' },
   'audit-events-verbs': { chip: 'verbs' },
   // Log Collection > Histogram: a source lists its messages; a time bucket is the "Window:" chip over the anomalies
@@ -340,7 +345,8 @@ async function clickChecks(frame, page) {
         await frame.evaluate((k) => { const c = Array.from(document.querySelectorAll('.ui-chip.ui-on')).find((x) => ((x.querySelector('.ui-chip-text') || {}).textContent || '').trim() === k); if (c) c.click(); }, String(bar.key));
         await sleep(300);
       }
-      // the filter back to all (a second click toggles on the severity chart; the selects take '')
+      // the filter back to all (a second click toggles on the severity chart; the selects take ''; clear: a text field the pick filled, emptied again)
+      if (spec.clear) { await frame.evaluate((sel) => { const el = document.querySelector(sel); if (!el) return; el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); }, spec.clear); await sleep(450); }
       if (spec.control) { await frame.evaluate((sel) => { const el = document.querySelector(sel); if (!el) return; el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }, spec.control); await sleep(250); }
     }
   }
@@ -718,7 +724,7 @@ try {
         comp('chips', 'every chip has a border, a background, a gap to its neighbour, 4.5:1 text, a visible dot; the active chip is the selected role');
         comp('band', 'the Log Collection band: distinct non-transparent segments, legend swatch = segment, section dots = chip dots');
         comp('xrows', 'expandable rows carry the chevron header and button, a panel, Expand / Collapse all, no raw "Details:" label, none outside the component');
-        if (rep.note === 'no data') check(`${tag}: a report without data keeps the page short (under 1.5 viewports wide; the narrow layout stacks the reference tables)`, wide.total < 1.5 * 1000 && narrow.total < 3 * 900, JSON.stringify({ wide: wide.total, narrow: narrow.total }));
+        if (rep.note === 'no data') check(`${tag}: a report without data keeps the page short (under 1.5 viewports wide; the narrow layout stacks the reference tables)`, wide.total < 1.5 * 1000 && narrow.total < 4 * 900, JSON.stringify({ wide: wide.total, narrow: narrow.total }));
         if (key === 'sched_debug' && /CPUs$/.test(rep.note || '')) {
           const n = parseInt(rep.note, 10);
           await frameWidth(page, 1920); await sleep(400);

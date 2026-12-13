@@ -583,7 +583,7 @@ export default function SettingsModal({
                   )}
                   {desktopLinked && scope === 'account' && (
                     <p className="text-xs text-os-text-muted" data-testid="scope-account-note">
-                      This device runs on your account&apos;s settings - its own file is not used while this is chosen. Secrets stay in your keychain here and are never shown.
+                      This device uses your account&apos;s settings. Its own settings file is not used meanwhile. Secrets stay in this device&apos;s keychain and are never shown.
                     </p>
                   )}
                   {scope === 'server' && (

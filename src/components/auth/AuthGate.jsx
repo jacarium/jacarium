@@ -248,9 +248,9 @@ export function LegacyImportPage({ user, onDone = () => window.location.reload()
   return (
     <Card icon={Database} title="Data from before sign-in" subtitle={`Signed in as ${user.displayName || user.username}`}>
       <p className="text-sm text-os-text-primary">
-        This browser still holds documents, tasks, boards and other data from before accounts existed on this server.
-        Import it into your account? Your account's data is empty right now, so nothing is overwritten.
-        The old data stays in this browser either way until you delete it from Settings &gt; General.
+        This browser holds data from before accounts existed on this server.
+        Import it into your account? Your account is empty, so nothing is overwritten.
+        The old data stays in this browser until you delete it in Settings &gt; General.
       </p>
       {progress && <p className="text-xs text-os-text-muted font-mono">{progress}</p>}
       <ErrorBox error={error} />

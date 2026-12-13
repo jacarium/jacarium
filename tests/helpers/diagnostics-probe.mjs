@@ -519,7 +519,7 @@ export const pagerShapes = (frame) => frame.evaluate(() => {
  */
 export const containment = (frame) => frame.evaluate(() => {
   const root = document.querySelector('#diagnostics-content') || document.body;
-  const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+  const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden' && (!el.checkVisibility || el.checkVisibility()); };   // checkVisibility: not inside a folded <details> (its content keeps a box)
   const name = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : '');
   const rect = (el) => { const r = el.getBoundingClientRect(); return { left: r.left + scrollX, top: r.top + scrollY, right: r.right + scrollX, bottom: r.bottom + scrollY }; };
   const inside = (a, b, tol) => a.left >= b.left - tol && a.right <= b.right + tol && a.top >= b.top - tol && a.bottom <= b.bottom + tol;
@@ -777,7 +777,7 @@ export const headerButtons = (frame) => frame.evaluate(() => {
     if (active.length !== 1) { problems.push(id + ': ' + active.length + ' active sort markers on ' + sortable.length + ' sortable headers'); return; }
     const th = active[0], dir = th.getAttribute('aria-sort'), i = ths.indexOf(th);
     const rows = Array.from(t.tBodies[0] ? t.tBodies[0].rows : []).filter((r) => !r.classList.contains('ui-xrow-panel') && r.offsetParent !== null && !(r.cells[0] && r.cells[0].colSpan > 1)).slice(0, 60);
-    const vals = rows.map((r) => { const c = r.cells[i]; if (!c) return null; const raw = c.getAttribute('data-raw'); const txt = (raw !== null ? raw : c.textContent).trim().replace(/[,\s]/g, ''); return /^[-+]?\d+(\.\d+)?%?$/.test(txt) ? parseFloat(txt) : txt.toLowerCase(); }).filter((v) => v !== null && v !== '' && v !== '-');   // a figure only when the whole cell is one (a '1 min 0.0 s' is text)
+    const vals = rows.map((r) => { const c = Array.from(r.cells).filter((x) => getComputedStyle(x).display !== 'none')[i]; if (!c) return null;   /* the i-th shown cell: a column the frame's width hides keeps its cells */ const raw = c.getAttribute('data-raw'); const txt = (raw !== null ? raw : c.textContent).trim().replace(/[,\s]/g, ''); return /^[-+]?\d+(\.\d+)?%?$/.test(txt) ? parseFloat(txt) : txt.toLowerCase(); }).filter((v) => v !== null && v !== '' && v !== '-');   // a figure only when the whole cell is one (a '1 min 0.0 s' is text)
     if (vals.some((v) => typeof v !== 'number')) return;   // a text column's order (a state's rank, a size's unit) is the page's own; only figures are checked
     let ordered = true;
     for (let k = 1; k < vals.length; k++) { const a = vals[k - 1], b = vals[k]; if (typeof a !== typeof b) continue; const cmp = typeof a === 'number' ? a - b : a.localeCompare(b); if (dir === 'ascending' ? cmp > 0 : cmp < 0) { ordered = false; break; } }
@@ -1036,11 +1036,13 @@ export const clickableCharts = (frame) => frame.evaluate(() => Object.values(win
   const keys = c.data.keys || [], others = c.data.others || [], rows = c.$diagRows || [];
   const bars = meta.data.map((b, i) => {
     const horizontal = c.options.indexAxis === 'y';
-    const x = horizontal ? (b.base + b.x) / 2 : b.x, y = horizontal ? b.y : (b.base + b.y) / 2;
+    const arc = typeof b.innerRadius === 'number' && typeof b.startAngle === 'number' && typeof b.getCenterPoint === 'function';   // a doughnut's segment: its click target is the middle of the arc
+    const mid = arc ? b.getCenterPoint() : null;
+    const x = arc ? mid.x : (horizontal ? (b.base + b.x) / 2 : b.x), y = arc ? mid.y : (horizontal ? b.y : (b.base + b.y) / 2);
     const raw = c.data.datasets[0].data[i];
     const label = c.data.labels ? c.data.labels[i] : (raw && raw.label);
     const key = keys[i] !== undefined ? keys[i] : (rows[i] && rows[i].key !== undefined ? rows[i].key : label);
-    return { i, x: r.left + x + window.scrollX, y: r.top + y + window.scrollY, px: x, py: y, key, label, other: !!(others[i] || (rows[i] && rows[i].other)), width: horizontal ? Math.abs(b.x - b.base) : b.width, height: horizontal ? b.height : Math.abs(b.y - b.base) };
+    return { i, x: r.left + x + window.scrollX, y: r.top + y + window.scrollY, px: x, py: y, key, label, other: !!(others[i] || (rows[i] && rows[i].other)), width: arc ? b.outerRadius - b.innerRadius : (horizontal ? Math.abs(b.x - b.base) : b.width), height: arc ? (b.endAngle - b.startAngle) * (b.innerRadius + b.outerRadius) / 2 : (horizontal ? b.height : Math.abs(b.y - b.base)) };
   });
   return { id: c.canvas.id, horizontal: c.options.indexAxis === 'y', bars };
 }));

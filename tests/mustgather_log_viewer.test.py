@@ -54,7 +54,12 @@ check("the frame bridge allow-lists the search and the cancel, as plain (non-str
 r = lv.parse(GATHER)
 src = r["available_logs"]
 names = [s["name"] for s in src]
-check("the registry: 22 container logs in 4 namespaces (3 previous) and 4 host service logs, nothing unavailable", r["counts"]["container"] == 22 and r["counts"]["namespaces"] == 4 and r["counts"]["previous"] == 3 and r["counts"]["host"] == 4 and r["unavailable_logs"] == [] and len(src) == 26, r["counts"])
+check("the registry: 24 container logs in 4 namespaces (3 previous, 2 rotated) and 4 host service logs, nothing unavailable", r["counts"]["container"] == 24 and r["counts"]["namespaces"] == 4 and r["counts"]["previous"] == 3 and r["counts"]["rotated"] == 2 and r["counts"]["host"] == 4 and r["unavailable_logs"] == [] and len(src) == 28, r["counts"])
+rot_src = [s for s in src if s["kind"].startswith("rotated")]
+check("the rotated files of a container log (logs/rotated/<n>.log.<stamp>[.gz], oc adm inspect --rotated-pod-logs) are sources of their container, oldest first, after its current log",
+      [s["name"] for s in rot_src] == ["openshift-etcd/etcd-master-1/etcd (rotated 20261012-114012)", "openshift-etcd/etcd-master-1/etcd (rotated 20261012-124012)"]
+      and [os.path.basename(s["path"]) for s in rot_src] == ["0.log.20261012-114012.gz", "0.log.20261012-124012"] and all(os.path.basename(os.path.dirname(s["path"])) == "rotated" and s["container"] == "etcd" and s["size"] > 0 for s in rot_src)
+      and names.index(rot_src[0]["name"]) == names.index("openshift-etcd/etcd-master-1/etcd (current)") + 1, rot_src)
 crash_src = [s for s in src if s["name"].startswith(CRASH)]
 check("a pod's logs: current, previous and previous.insecure, named ns/pod/container (kind), grouped by namespace, with the path and the size", [s["kind"] for s in crash_src] == ["current", "previous", "previous.insecure"] and all(s["group"] == "Containers: payments-demo" and s["type"] == "container" and s["path"].endswith("/worker/worker/logs/" + s["kind"] + ".log") and s["namespace"] == "payments-demo" and s["container"] == "worker" for s in crash_src) and crash_src[0]["size"] == 0 and crash_src[1]["size"] > 0, crash_src)
 host = [s for s in src if s["type"] == "host"]
@@ -62,7 +67,7 @@ check("the host service logs: masters/ and workers/ kubelet and crio, in the Hos
 check("the container groups come first, sorted by namespace, the host services after them", names.index("masters/crio_service.log") > names.index(crash_src[0]["name"]) and [s["group"] for s in src] == sorted([s["group"] for s in src if s["type"] == "container"]) + ["Host services"] * 4)
 check("the initial date range spans the sampled logs (the gather's day, 08:40 to 14:36)", r["date_range"]["start"] == "2026-10-12T08:40:14" and r["date_range"]["end"] == "2026-10-12T14:36:01", r["date_range"])
 titles = [f["title"] for f in r["findings"]]
-check("Findings: the counts and the span with what to do, and the Audit link for the API audit logs", titles[0].startswith("22 container logs in 4 namespaces (3 previous), 4 host service logs, 2026-10-12 08:40 to 2026-10-12 14:36") and any(f["title"] == "The API audit logs are on the Audit page" and f.get("link", {}).get("tab") == "audit" for f in r["findings"]) and all(f["severity"] == "info" for f in r["findings"]), r["findings"])
+check("Findings: the counts and the span with what to do, and the Audit link for the API audit logs", titles[0].startswith("24 container logs in 4 namespaces (3 previous, 2 rotated), 4 host service logs, 2026-10-12 08:40 to 2026-10-12 14:36") and any(f["title"] == "The API audit logs are on the Audit page" and f.get("link", {}).get("tab") == "audit" for f in r["findings"]) and all(f["severity"] == "info" for f in r["findings"]), r["findings"])
 check("findings(directory) answers the same strip", [f["title"] for f in lv.findings(GATHER)] == titles)
 empty = tempfile.mkdtemp(prefix="mg-empty-")
 os.makedirs(os.path.join(empty, "quay-io-x-sha256-0000", "namespaces"))

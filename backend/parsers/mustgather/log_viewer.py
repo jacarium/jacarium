@@ -5,9 +5,10 @@ must-gather adapter's server side.
     parse(directory)  -> {'available_logs': [source, ...], 'unavailable_logs': [], 'date_range': {start, end},
                           'counts': {...}, 'findings': [...]}
         source = {'name': 'ns/pod/container (current)', 'path': '<absolute>', 'size': bytes, 'type': 'container',
-                  'group': 'Containers: <ns>', 'kind': 'current' | 'previous' | 'previous.insecure',
+                  'group': 'Containers: <ns>', 'kind': 'current' | 'previous' | 'previous.insecure' | 'rotated <stamp>',
                   'namespace', 'pod', 'container'}
-        The registry: the container logs (namespaces/<ns>/pods/<pod>/<container>/<container>/logs/*.log), the host
+        The registry: the container logs (namespaces/<ns>/pods/<pod>/<container>/<container>/logs/*.log and
+        logs/rotated/<n>.log.<stamp>[.gz], the earlier files of the same log: container_logs), the host
         service logs (host_service_logs/<role>/<service>.log), the node journals (nodes/<node>/*journal*), the
         network logs (network_logs/*.log). Capped at MAX_SOURCES (the largest kept); a finding says so.
     search(directory, params) -> {'ok', 'entries', 'cursor', 'done', 'scanned', 'files', 'seconds', 'truncated'}
@@ -34,6 +35,7 @@ must-gather adapter's server side.
 """
 import gzip
 import os
+import re
 import threading
 import time
 from datetime import datetime
@@ -52,6 +54,7 @@ CHECK_EVERY = 2000
 SAMPLE_BYTES = 65536
 # the line formats and timestamp_of live in parsers/logtime.py (shared with the Log Collection Histogram)
 PROBE_LINES = 60
+ROTATED_LOG = re.compile(r'^[0-9]+\.log\..+')      # oc adm inspect's own pattern of a rotated file's name
 
 _lock = threading.Lock()
 _generation = {}
@@ -64,6 +67,33 @@ def _size(path):
         return os.path.getsize(path)
     except OSError:
         return None
+
+
+def container_logs(logs):
+    """[(kind, path)] of a container's logs directory, as oc adm inspect writes it (openshift/oc
+    pkg/cli/admin/inspect/pod.go, the same from release-4.14 on): current.log, previous.log, their .insecure variants
+    (the retry without TLS verification), then rotated/<n>.log.<stamp>[.gz] - the files the kubelet rotated, fetched
+    with --rotated-pod-logs, which must-gather's gather script passes unless REDUCE_LOGS=skip_rotated_logs - oldest
+    first. A .log.gz is one that REDUCE_LOGS=compress_logs compressed. kind: 'current', 'previous',
+    'previous.insecure', 'rotated <stamp>'. Symlinks are not followed."""
+    out = []
+    try:
+        names = os.listdir(logs)
+    except OSError:
+        return out
+    # current first, then previous, then the insecure ones (the plain sort puts previous.insecure before previous)
+    for fn in sorted((f for f in names if f.endswith('.log') or f.endswith('.log.gz')), key=lambda f: ({'current.log': 0, 'previous.log': 1}.get(f, 2), f)):
+        p = os.path.join(logs, fn)
+        if not os.path.islink(p) and os.path.isfile(p):
+            out.append((fn[:-7] if fn.endswith('.gz') else fn[:-4], p))
+    rotated = os.path.join(logs, 'rotated')
+    if os.path.isdir(rotated) and not os.path.islink(rotated):
+        for fn in sorted(os.listdir(rotated)):
+            p = os.path.join(rotated, fn)
+            if ROTATED_LOG.match(fn) and not os.path.islink(p) and os.path.isfile(p):
+                stamp = fn.split('.log.', 1)[1]
+                out.append(('rotated ' + (stamp[:-3] if stamp.endswith('.gz') else stamp), p))
+    return out
 
 
 def sources_of(directory):
@@ -85,12 +115,7 @@ def sources_of(directory):
                     logs = os.path.join(pod_dir, container, container, 'logs')
                     if not os.path.isdir(logs):
                         continue
-                    # current first, then previous, then previous.insecure (the plain sort puts the insecure one before previous)
-                    for fn in sorted((f for f in os.listdir(logs) if f.endswith('.log') or f.endswith('.log.gz')), key=lambda f: ({'current.log': 0, 'previous.log': 1}.get(f, 2), f)):
-                        p = os.path.join(logs, fn)
-                        if os.path.islink(p) or not os.path.isfile(p):
-                            continue
-                        kind = fn[:-7] if fn.endswith('.gz') else fn[:-4]
+                    for kind, p in container_logs(logs):
                         out.append({'name': f'{ns}/{pod}/{container} ({kind})', 'path': p, 'size': _size(p) or 0, 'type': 'container',
                                     'group': f'Containers: {ns}', 'kind': kind, 'namespace': ns, 'pod': pod, 'container': container})
     host = os.path.join(root, 'host_service_logs')
@@ -248,11 +273,13 @@ def parse(directory):
     year = _year_of(directory)
     ref = _ref_of(directory)
     sources = sources_of(directory)
-    counts = {'container': 0, 'host': 0, 'node': 0, 'network': 0, 'namespaces': len({s.get('namespace') for s in sources if s['type'] == 'container'}), 'previous': 0}
+    counts = {'container': 0, 'host': 0, 'node': 0, 'network': 0, 'namespaces': len({s.get('namespace') for s in sources if s['type'] == 'container'}), 'previous': 0, 'rotated': 0}
     for s in sources:
         counts[s['type']] = counts.get(s['type'], 0) + 1
         if s['kind'].startswith('previous'):
             counts['previous'] += 1
+        elif s['kind'].startswith('rotated'):
+            counts['rotated'] += 1
     capped = 0
     if len(sources) > MAX_SOURCES:
         # the largest kept, every host / node / network log kept
@@ -304,7 +331,8 @@ def findings_for(result):
         return out
     parts = []
     if c['container']:
-        parts.append(f"{c['container']} container log{'s' if c['container'] != 1 else ''} in {c['namespaces']} namespace{'s' if c['namespaces'] != 1 else ''}" + (f" ({c['previous']} previous)" if c['previous'] else ''))
+        kinds = ', '.join(f'{c[k]} {k}' for k in ('previous', 'rotated') if c.get(k))
+        parts.append(f"{c['container']} container log{'s' if c['container'] != 1 else ''} in {c['namespaces']} namespace{'s' if c['namespaces'] != 1 else ''}" + (f' ({kinds})' if kinds else ''))
     if c['host']:
         parts.append(f"{c['host']} host service log{'s' if c['host'] != 1 else ''}")
     if c.get('node'):
@@ -349,7 +377,7 @@ def _parse_iso(s):
 def _container_row(ts, message, source, stderr=False):
     badges = []
     if source['kind'] != 'current':
-        badges.append({'kind': 'muted', 'text': source['kind'], 'title': 'the log of the container\'s previous run'})
+        badges.append({'kind': 'muted', 'text': source['kind'], 'title': 'an earlier file of this log, rotated by the kubelet' if source['kind'].startswith('rotated') else 'the log of the container\'s previous run'})
     if stderr:
         badges.append({'kind': 'muted', 'text': 'stderr'})
     return {'timestamp': ts.strftime('%b %d %H:%M:%S') if ts else '', 'timestamp_obj': ts.isoformat() if ts else '', 'severity': classify_severity(message),

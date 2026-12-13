@@ -621,11 +621,11 @@ await sleep(150);
 check('preview counts the TaskWarrior tasks per instance and the tombstones',
   doc.body.textContent.includes('7 TaskWarrior tasks in 1 instance, 1 deleted-task tombstone'), doc.body.textContent.slice(0, 400));
 check('replace-mode warning says the TaskWarrior data files are untouched',
-  /Nothing is\s+deleted, purged or imported in your TaskWarrior data files/.test(doc.body.textContent));
+  /Your\s+TaskWarrior data files are not changed/.test(doc.body.textContent));
 click(doc.querySelector('input[type="checkbox"]'));
 await sleep(30);
 check('merge-mode notice explains the CLI path and that deleted tasks are not brought back',
-  /applied\s+through the TaskWarrior CLI/.test(doc.body.textContent) && /never brought back/.test(doc.body.textContent));
+  /imported\s+through the TaskWarrior CLI/.test(doc.body.textContent) && /not brought back/.test(doc.body.textContent));
 click(buttonByText('Dry Run'));
 await sleep(60);
 const stats = doc.querySelector('[data-testid="import-stats"]');

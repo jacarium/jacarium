@@ -210,12 +210,13 @@ def main():
         pages[sub or key] = html
         check(f"{sub or key}: /get_tab_data and /load_tab answer 200 with a page", d.status_code == 200 and h.status_code == 200 and len(html) > 5000, f"{d.status_code}/{h.status_code} {html[:200]}")
     html = pages["audit"]
-    check("the Audit page: no heading of its own (the app titles the tab), the content card first; the filter bar (search, user, verb, resource, namespace, name, status, category, time range), more filters (IP, agent, apiserver, node, URI, limit, stage, the body filters), the status line, the visuals (histogram, status codes, verbs), the list; no profile / strip / tables / presets / From-To; the Changes category live on this bodies fixture",
+    check("the Audit page: no heading of its own (the app titles the tab), the content card first; the filter bar (search, user, verb, resource, namespace, name, status, category, time range), more filters (IP, agent, apiserver, node, URI, limit, stage, the body filters), the status line, the visuals (histogram, status codes, verbs), the list; the security checks folded at the top of the card; no profile / strip / presets bar / From-To; the Changes category live on this bodies fixture",
           "<h2>" not in html and re.search(r'</style>\s*<div class="ae-main"', html)
           and all(s in html for s in ('id="ae-q"', 'id="ae-user"', 'id="ae-verb"', 'id="ae-resource"', 'id="ae-namespace"', 'id="ae-name"', 'id="ae-status"', 'id="ae-category"', 'id="ae-range"', 'id="ae-ip"', 'id="ae-agent"', 'id="ae-apiserver"', 'id="ae-node"', 'id="ae-text"', 'id="ae-limit"', 'id="ae-stage"', 'id="ae-hasbody"', 'id="ae-field"', 'id="ae-ctype"', 'id="audit-events-status"', 'id="audit-events-hist"', 'id="audit-events-codes"', 'id="audit-events-verbs"', 'id="audit-events-list"', 'id="audit-events-pager"', 'id="audit-events-page-status"', 'class="ui-pagebar"')) and 'id="audit-events-more"' not in html and 'Load older' not in html
           and 'id="ae-group"' not in html and 'audit-events-advanced' not in html and 'More filters' not in html
           and not any(s in html for s in ('id="audit-profile"', 'id="audit-strip"', 'class="au-table"', 'au-break', 'data-preset=', 'au-f-from', 'placeholder="HH:MM"', 'id="audit-apiservers"', 'id="audit-files"'))
-          and '<option value="changes">Changes (writes with bodies)</option>' in html and 'innerHTML' not in html, html[:300])
+          and '<option value="changes">Changes (writes with bodies)</option>' in html and 'innerHTML' not in html
+          and re.search(r'<div class="ae-main" id="audit-events-card">\s*<div id="audit-security">\s*<details class="ui-details "', html) and html.count('data-audit-preset="filters=check=') == 10, html[:300])
     hostile = [json.dumps(ev(user={"username": "<script>alert(1)</script>"}, userAgent="<img src=x onerror=alert(2)>", objectRef={"resource": "secrets", "namespace": "</pre><b>ns</b>", "name": "\"><svg onload=alert(3)>"},
                             verb="delete", responseStatus={"code": 403}, annotations={"authorization.k8s.io/reason": "<i>reason</i>"}, sourceIPs=["<b>ip</b>"]))] * 2
     hroot = tree("hostile", hostile)

@@ -52,7 +52,9 @@ const connect = read('src/components/features/calendars/CalendarConnectState.jsx
 const shared = read('src/components/common/IntegrationNotConfigured.jsx');
 const jql = read('src/components/JQLBuilder.jsx');
 check("the unconfigured state is the shared IntegrationNotConfigured (the Jira one), its button opening the integration's own section", /<IntegrationNotConfigured/.test(connect) && /<IntegrationNotConfigured/.test(jql) && /openAppSettings\('integrations', \{ section \}\)/.test(shared) && /isn't set up/.test(shared) && /section="calendar"/.test(connect) && /section="jira"/.test(jql));
-check('the not-set-up texts are one short sentence each, without a README mention or a Google Cloud link', !/README|console\.cloud\.google/.test(connect) && /to see and sync your calendars here\.'/.test(connect) && !/Nothing is contacted/.test(connect) && !/Nothing is contacted|README/.test(jql.slice(jql.indexOf('<IntegrationNotConfigured'), jql.indexOf('<IntegrationNotConfigured') + 400)));
+// the text of the not-set-up state itself (the signed-out state beside it has its own, longer text: "... Nothing is contacted until then.")
+const notSetUp = (connect.match(/const NOT_SET_UP = '([^']*)';/) || [])[1] || '';
+check('the not-set-up texts are one short sentence each, without a README mention or a Google Cloud link', !/README|console\.cloud\.google/.test(connect) && /description=\{NOT_SET_UP\}/.test(connect) && /to see and sync your calendars here\.$/.test(notSetUp) && (notSetUp.match(/[.!?](\s|$)/g) || []).length === 1 && notSetUp.split(/\s+/).length <= 20 && !/nothing is contacted/i.test(notSetUp) && !/Nothing is contacted|README/.test(jql.slice(jql.indexOf('<IntegrationNotConfigured'), jql.indexOf('<IntegrationNotConfigured') + 400)));
 const settings = read('src/components/common/modals/settings/integrations/GoogleCalendarSettings.jsx');
 check('the settings panel explains the Desktop app client and the home server limitation', /Desktop app/.test(settings) && /desktop app/.test(settings));
 const desktopDoc = read('docs/DESKTOP.md');

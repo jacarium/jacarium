@@ -105,9 +105,9 @@ def write(t):
         endpoints("postgres-demo", 516, [address("10.128.6.41", "postgres-demo-0", "worker-0")], [], 5432)]))
 
     # ------------------------------------------------------------ Routes, Ingresses
-    def route(ns, name, seed, to, target, termination="edge", cert=None, key=None, admitted=True, reason="", message="", path=None):
+    def route(ns, name, seed, to, target, termination="edge", cert=None, key=None, admitted=True, reason="", message="", path=None, insecure="Redirect"):
         host = f"{name}.{APPS}"
-        tls = {"termination": termination, "insecureEdgeTerminationPolicy": "Redirect", **({"certificate": cert} if cert else {}), **({"key": key} if key else {})}
+        tls = {"termination": termination, "insecureEdgeTerminationPolicy": insecure, **({"certificate": cert} if cert else {}), **({"key": key} if key else {})}
         return {"apiVersion": "route.openshift.io/v1", "kind": "Route", "metadata": meta(name, ns, labels={"app": to}, uid_seed=seed, annotations={"openshift.io/host.generated": "true"}),
                 "spec": {"host": host, **({"path": path} if path else {}), "port": {"targetPort": target}, "tls": tls, "to": {"kind": "Service", "name": to, "weight": 100}, "wildcardPolicy": "None"},
                 "status": {"ingress": [{"conditions": [cond("Admitted", "True" if admitted else "False", reason, message, ago(days=9))], "host": host, "routerCanonicalHostname": f"router-default.{APPS}",
@@ -116,7 +116,7 @@ def write(t):
     ns = "demo-app"
     demo_routes = [route(ns, "demo-web", 521, "demo-web", 8080, cert=None if quiet else CERT_SOON)]   # planted: the certificate ends 19 days after the gather
     if not quiet:   # planted: the Service is gone and the certificate expired 12 days before the gather
-        demo_routes.append(route(ns, "demo-legacy", 522, "demo-legacy", "http", cert=CERT_EXPIRED))
+        demo_routes.append(route(ns, "demo-legacy", 522, "demo-legacy", "http", cert=CERT_EXPIRED, insecure="Allow"))
     for r in demo_routes:
         t.yaml(f"namespaces/{ns}/route.openshift.io/routes/{r['metadata']['name']}.yaml", r)
     ns = "payments-demo"

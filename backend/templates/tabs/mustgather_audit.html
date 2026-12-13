@@ -29,6 +29,14 @@
   filter they follow the search. The rows are built by the shared
   events_script(). The app's own page title says "Audit" and the frame's
   tab panel is the page's one card: no heading and no card of its own.
+
+  Above the filter bar, folded: Security checks - the audit-log checks of
+  the Security pages (L1-L6, I1-I4) from the cached scan's counts, one row
+  each in the shared table, with a "Show events" chip that REPLACES the
+  filters with the check's (in place: no navigation, no scan; the tags
+  show what is set). The same preset arrives as a cross-link query
+  ("filters=...", window.diagFilters.applyQuery) from the Security Checks
+  page, and from this page's own Findings.
 #}
 {% import "tabs/_ui.html" as ui %}
 {{ ui.findings(findings) }}
@@ -51,6 +59,24 @@
 </style>
   {% set notip = 'No request bodies recorded in these audit logs' %}
   <div class="ae-main" id="audit-events-card">
+  {% if e.security_rows %}
+  <div id="audit-security">
+  {% call ui.fold('Security checks', open=False) %}
+  <p class="ui-muted">What the audit logs say about the security checks: counted while the logs were read for this page. Show events sets the filters below to a check's events, in place of the ones set.</p>
+  <table class="ui-table">
+    <thead><tr><th data-w="narrow">ID</th><th data-w="flex">Check</th><th data-w="text" data-p="3">Source</th><th data-w="narrow" data-p="2">Severity</th><th data-w="num" class="ui-num">Count</th><th data-w="text" data-p="2">Top users</th><th data-w="status">Result</th><th data-w="narrow">Events</th></tr></thead>
+    <tbody>
+    {% for r in e.security_rows %}<tr data-check="{{ r.id }}">
+      <td title="{{ r.hint }}">{{ r.id }}</td><td title="{{ r.fix }}">{{ r.check }}</td><td>{{ r.source }}</td><td>{{ r.severity }}</td><td class="ui-num" title="{{ r.unit }}">{{ r.count }}</td>
+      <td>{% for u in r.users %}{{ u.name }} ({{ u.count }}){% if not loop.last %}, {% endif %}{% else %}-{% endfor %}</td>
+      <td>{{ ui.badge(r.badge, r.result) }}</td>
+      <td><button type="button" class="ui-chip" aria-pressed="false" data-audit-preset="{{ r.query }}" aria-label="Show events: {{ r.hint }}" title="Filters: {{ r.filters }}{% if r.note %} ({{ r.note }}){% endif %}">Show events</button></td>
+    </tr>{% endfor %}
+    </tbody>
+  </table>
+  {% endcall %}
+  </div>
+  {% endif %}
     <div class="ae-rows" id="audit-events-form">
       <div class="au-search">
         <label class="ui-field au-wide">{{ au.icon('search') }}<input type="search" class="ui-input" id="ae-q" placeholder="Search: time (13:4), user, verb, resource, name, IP, agent, reason, URI; several: a,b or &quot;a b&quot;,&quot;c, d&quot;" aria-label="Search"></label>
@@ -311,6 +337,7 @@
       lastOpts = Object.assign({}, opts, { sort });
       if (fresh) takeText();
       markPicked();
+      markPreset();
       const q = nav ? pageQuery(nav) : counting ? Object.assign({}, shownQuery, { count_all: true, count: true, limit: 1 }) : query();
       if (fresh) describe(q);
       status.classList.add('ui-busy'); status.textContent = nav ? 'Loading page ' + E.fmt(nav.page) + '…' : counting ? 'Counting every match…' : 'Searching…'; countAll.hidden = true;
@@ -403,6 +430,44 @@
     root.querySelectorAll('#audit-events-bodyfilters input[type="checkbox"]').forEach((c) => c.addEventListener('change', () => run()));
     countAll.addEventListener('click', () => run({ countAll: true, trigger: 'countAll' }));
     window.auTags = tags;
+    // A preset of filters ("filters=<field>=<a,b>&..."): a security check's events. It REPLACES what is set - the tags show it, each
+    // with its x - and searches; from this page's Security section and Findings in place, from another page as the cross-link's query
+    // the check whose filters are set is marked (the shared chip's "on") for as long as the filters are exactly its own
+    const filterSig = () => JSON.stringify([tags, range, $('ae-stage').checked, $('ae-hasbody').checked]);
+    let presetSig = null;
+    const markPreset = () => {
+      if (presetSig !== null && filterSig() !== presetSig) { presetSig = null; root.dataset.preset = ''; }
+      root.querySelectorAll('[data-audit-preset]').forEach((b) => { const on = !!root.dataset.preset && b.closest('tr').dataset.check === root.dataset.preset; b.classList.toggle('ui-on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    };
+    const applyPreset = (text) => {
+      if (typeof text !== 'string' || text.indexOf('filters=') !== 0) return false;
+      const p = new URLSearchParams(text.slice(8));
+      Object.keys(tags).forEach((k) => { tags[k] = []; });
+      Object.values(TEXT).forEach((id) => { $(id).value = ''; });
+      range = null; $('ae-range').value = ''; $('ae-stage').checked = false; $('ae-hasbody').checked = false;
+      sort = 'time';
+      p.forEach((value, k) => {
+        if (k === 'sort') { const [field, dir] = value.split('_'); if (DEFAULT_DIR[field]) sort = field + '_' + (dir === 'asc' || dir === 'desc' ? dir : DEFAULT_DIR[field]); return; }
+        if (!(k in tags)) return;
+        let vals = splitValues(value);
+        if (PICK[k]) { const sel = $(PICK[k]); vals = vals.filter((v) => Array.from(sel.options).some((o) => o.value === v && o.dataset.off !== '1')); }
+        addTags(k, vals);
+      });
+      root.dataset.preset = p.get('check') || '';
+      presetSig = filterSig();
+      showSort();
+      run({ trigger: 'search' });
+      return true;
+    };
+    window.diagFilters = { applyQuery: applyPreset };
+    root.querySelectorAll('[data-audit-preset]').forEach((b) => b.addEventListener('click', () => applyPreset(b.dataset.auditPreset)));
+    // this page's own Findings link here: in place, not a reload of the tab
+    document.addEventListener('click', (ev) => {
+      const a = ev.target.closest ? ev.target.closest('[data-tab="audit"][data-query^="filters="]') : null;
+      if (!a) return;
+      ev.preventDefault(); ev.stopPropagation();
+      applyPreset(a.getAttribute('data-query'));
+    }, true);
     run();
   })();
   </script>

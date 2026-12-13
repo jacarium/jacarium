@@ -333,7 +333,7 @@ async function runTheme(app, theme) {
   checkText(theme, 'input: merge hint (add as new)', await textContrast(app, /^Every document in the file is added as a new document/, optionRoot));
   await app.evaluate(`${optionRoot}.querySelector('input[type="checkbox"]').click()`);
   check(`${theme}: input: ticking the checkbox clears the dry-run statistics`, !!(await app.waitFor(`!document.querySelector('[data-testid="import-stats"]')`, 2000)));
-  checkText(theme, 'input: merge hint (merge on)', await textContrast(app, /^Documents already here/, optionRoot));
+  checkText(theme, 'input: merge hint (merge on)', await textContrast(app, /^Existing documents \(same title and category\) are kept/, optionRoot));
   check(`${theme}: input: merge Dry Run clicked`, await clickButton(app, /^Dry Run$/));
   check(`${theme}: input: merge dry-run statistics shown`, !!(await app.waitFor(`!!document.querySelector('[data-testid="import-stats"]')`, 8000)));
   await app.evaluate(`document.querySelectorAll('.overflow-y-auto').forEach((el) => { el.scrollTop = el.scrollHeight; })`);

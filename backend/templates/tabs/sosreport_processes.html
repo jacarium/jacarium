@@ -72,7 +72,7 @@
   var fmt = window.diagChart ? window.diagChart.fmt : { num: String, bytes: String, pct: String };
   var kib = function (v) { var n = parseFloat(v); return isNaN(n) ? (v || '-') : fmt.bytes(n * 1024); };
 
-  var state = { key: keys[0], headers: [], rows: [], filtered: [], page: 1, pageSize: 100, sortKey: '%CPU', sortDir: 'desc', hidden: {}, shown: {} };
+  var state = { key: keys[0], headers: [], rows: [], filtered: [], page: 1, pageSize: 100, sortKey: '%CPU', sortDir: 'desc', hidden: {}, shown: {}, pid: null };
 
   function dataset() { return allDatasets[state.key] || { headers: [], processes: [], summary: {} }; }
 
@@ -101,7 +101,10 @@
       tooltip: function (r) { return r.other ? [] : [r.command || '', r.rss ? 'RSS ' + fmt.bytes(r.rss * 1024) : '']; }, onRow: function (r) { if (!r.other) filterTo(String(r.pid)); },
     });
   }
-  function filterTo(q) { var f = document.getElementById('processFilter'); f.value = q; applyFilters(); f.scrollIntoView({ block: 'nearest' }); }
+  // A bar is one process: the search field shows its PID and the table that process alone. The field's own
+  // search reads every column, where the same digits are also a child's PPID, a longer PID or a size - so the
+  // pick is kept beside the field (state.pid) and holds until the field's text is changed.
+  function filterTo(pid) { var f = document.getElementById('processFilter'); f.value = pid; state.pid = pid; applyFilters(); f.scrollIntoView({ block: 'nearest' }); }
 
   // ---- the table ----
   function emptyColumns(rows, headers) {
@@ -168,11 +171,13 @@
     var cpuMin = parseFloat(document.getElementById('cpuMinFilter').value) || 0;
     var memMin = parseFloat(document.getElementById('memMinFilter').value) || 0;
     var re = null;
+    if (state.pid !== null && (q !== state.pid || state.headers.indexOf('PID') < 0)) state.pid = null;
     if (q) { try { re = new RegExp(q, 'i'); } catch (e) { re = null; } }
     state.filtered = state.rows.filter(function (p) {
       if (stat && String(p.STAT || '').indexOf(stat) < 0) return false;
       if ((parseFloat(p['%CPU']) || 0) < cpuMin || (parseFloat(p['%MEM']) || 0) < memMin) return false;
       if (!q) return true;
+      if (state.pid !== null) return String(p.PID) === state.pid;
       var hay = state.headers.map(function (h) { return p[h]; }).join(' ');
       return re ? re.test(hay) : hay.toLowerCase().indexOf(q.toLowerCase()) >= 0;
     });
@@ -245,7 +250,7 @@
     state.headers = (d.headers || []).slice();
     state.rows = d.processes || [];
     state.hidden = emptyColumns(state.rows, state.headers); state.shown = {};
-    state.sortKey = '%CPU'; state.sortDir = 'desc'; state.page = 1;
+    state.sortKey = '%CPU'; state.sortDir = 'desc'; state.page = 1; state.pid = null;
     ['processFilter', 'statFilter', 'cpuMinFilter', 'memMinFilter'].forEach(function (id) { document.getElementById(id).value = ''; });
     panel.hidden = !state.rows.length;
     buildHead(); buildColumnsMenu(); drawCharts();
@@ -253,7 +258,7 @@
   }
   var filter = function (el, fn) { if (window.diagBusy) window.diagBusy.filter(el, fn); else fn(); };
   select.addEventListener('change', function () { filter(select, function () { load(select.value); }); });
-  ['processFilter', 'cpuMinFilter', 'memMinFilter'].forEach(function (id) { var el = document.getElementById(id); var t = null; el.addEventListener('input', function () { clearTimeout(t); t = setTimeout(function () { filter(el, applyFilters); }, 250); }); });
+  ['processFilter', 'cpuMinFilter', 'memMinFilter'].forEach(function (id) { var el = document.getElementById(id); var t = null; el.addEventListener('input', function () { if (id === 'processFilter') state.pid = null; clearTimeout(t); t = setTimeout(function () { filter(el, applyFilters); }, 250); }); });
   document.getElementById('statFilter').addEventListener('change', function () { filter(this, applyFilters); });
   document.getElementById('pageSizeSelect').addEventListener('change', function () { state.pageSize = parseInt(this.value, 10); state.page = 1; render(); });
   load(select.value && keys.indexOf(select.value) >= 0 ? select.value : keys[0]);

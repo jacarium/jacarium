@@ -24,7 +24,13 @@
     {% if pg.namespaced %}<label class="ui-rows">Namespaces<span class="ui-select-wrap"><select aria-label="Namespaces" id="kindNamespaceFilter" class="ui-select">
  <option value="">All</option>
  </select>{{ ui.icon('chevron') }}</span></label>{% endif %}
-    <label class="ui-check-label" for="kind-only-problematic"><input type="checkbox" id="kind-only-problematic" class="ui-check">{{ pg.only }}</label>
+    {# the parser's own selects (_kinds.page filters): an object passes when its _facets hold the chosen value #}
+    {% for f in pg.filters %}<label class="ui-rows">{{ f.label }}<span class="ui-select-wrap"><select aria-label="{{ f.label }}" data-kind-facet="{{ f.key }}" class="ui-select">
+ <option value="">All</option>
+ {% for o in f.options %}<option value="{{ o.value }}"{% if o.title %} title="{{ o.title }}"{% endif %}>{{ o.text }}</option>
+ {% endfor %}</select>{{ ui.icon('chevron') }}</span></label>{% endfor %}
+    {# the problems checkbox: not on a page that judges nothing (_kinds.page only='') #}
+    {% if pg.only %}<label class="ui-check-label" for="kind-only-problematic"><input type="checkbox" id="kind-only-problematic" class="ui-check">{{ pg.only }}</label>{% endif %}
     {% call ui.end() %}<span class="ui-status" id="filteredKindCount" aria-live="polite">Showing all {{ pg.plural }}</span><label class="ui-rows">Rows per page<span class="ui-select-wrap ui-narrow"><select aria-label="Rows per page" id="kindPageSizeSelect" onchange="window.diagBusy ? window.diagBusy.filter(this, function () { window.changeKindPageSize(); }) : window.changeKindPageSize()" class="ui-select">
  <option value="50">50</option>
  <option value="100" selected>100</option>
@@ -36,7 +42,7 @@
  <thead>
  <tr>
  {% if pg.namespaced %}<th class="cursor-pointer" data-w="narrow" data-p="2" onclick="window.sortKindBy('namespace')">Namespace <i id="kind-indicator-namespace" class="ml-1 fas text-sm"></i></th>{% endif %}
- <th class="cursor-pointer" data-w="flex" onclick="window.sortKindBy('name')">Name <i id="kind-indicator-name" class="ml-1 fas text-sm"></i></th>
+ <th class="cursor-pointer" data-w="{{ pg.name_w }}" onclick="window.sortKindBy('name')">{{ pg.name }} <i id="kind-indicator-name" class="ml-1 fas text-sm"></i></th>
  {% for c in pg.columns %}<th class="cursor-pointer{% if c.num %} ui-num{% endif %}" data-w="{{ c.w }}"{% if c.p > 1 %} data-p="{{ c.p }}"{% endif %} onclick="window.sortKindBy('{{ c.key }}')">{{ c.label }} <i id="kind-indicator-{{ c.key }}" class="ml-1 fas text-sm"></i></th>
  {% endfor %}<th class="cursor-pointer" data-w="status" onclick="window.sortKindBy('state')">{{ pg.state }} <i id="kind-indicator-state" class="ml-1 fas text-sm"></i></th>
  </tr>
@@ -65,8 +71,9 @@
  var kindTableBody = document.getElementById("kind-table-body");
  var kindNamespaceFilter = document.getElementById("kindNamespaceFilter");   // a namespaced kind only
  var kindSearchInput = document.getElementById("kindSearchInput");
- var kindOnlyProblematic = document.getElementById("kind-only-problematic");
+ var kindOnlyProblematic = document.getElementById("kind-only-problematic") || { checked: false };   // a page that judges nothing has no such checkbox
  var kindListPanel = document.getElementById("kindListPanel");
+ var kindFacets = Array.prototype.slice.call(kindListPanel.querySelectorAll('select[data-kind-facet]'));   // the parser's own filters
 
  // the parser's verdict (_state: parsers/mustgather/_kinds.py judge): the same rule the Findings strip uses
  var KIND_RANK = { bad: 0, warn: 1, info: 2, muted: 3, ok: 4 };
@@ -98,6 +105,8 @@
  });
  }
 
+ // a column's value: text, or a cross-link ({link: ...} of _kinds.link) drawn as the shared link button
+ function cellText(v) { return v && typeof v === 'object' && v.link ? v.link.text : v; }
  function isProblem(it) { return it.state.kind === 'bad' || it.state.kind === 'warn'; }
 
  function getFilteredKinds() {
@@ -106,7 +115,8 @@
  return allKinds.filter(function (it) {
  if (selectedNamespace && it.namespace !== selectedNamespace) return false;
  if (kindOnlyProblematic.checked && !isProblem(it)) return false;
- if (searchTerm && [it.namespace, it.name, it.state.text].concat(kindPage.columns.map(function (c) { return it.row[c.key]; })).join(' ').toLowerCase().indexOf(searchTerm) === -1) return false;
+ if (kindFacets.some(function (f) { return f.value && ((it.raw._facets || {})[f.getAttribute('data-kind-facet')] || []).indexOf(f.value) === -1; })) return false;
+ if (searchTerm && [it.namespace, it.name, it.state.text].concat(kindPage.columns.map(function (c) { return cellText(it.row[c.key]); })).join(' ').toLowerCase().indexOf(searchTerm) === -1) return false;
  return true;
  });
  }
@@ -115,16 +125,21 @@
  if (key === 'state') return KIND_RANK[it.state.kind];
  if (key === 'namespace' || key === 'name') return it[key].toLowerCase();
  if (typeof it.sort[key] === 'number') return it.sort[key];
- return String(it.row[key] || '').toLowerCase();
+ return String(cellText(it.row[key]) || '').toLowerCase();
  }
 
  function renderKindTable() {
  var filtered = getFilteredKinds();
  filtered.sort(function (a, b) {
  var x = sortValue(a, kindSort.key), y = sortValue(b, kindSort.key);
+ if (typeof x === 'string' && typeof y === 'string') {   // text in its natural order: A2 before A10, pod-2 before pod-10
+ var c = x.localeCompare(y, undefined, { numeric: true });
+ if (c) return c * kindSort.direction;
+ } else {
  if (x < y) return -1 * kindSort.direction;
  if (x > y) return 1 * kindSort.direction;
- return a.key.localeCompare(b.key);   // a tie: by namespace and name
+ }
+ return a.key.localeCompare(b.key, undefined, { numeric: true });   // a tie: by namespace and name
  });
 
  var total = filtered.length;
@@ -145,8 +160,9 @@
  if (it.state.kind === 'bad') row.classList.add('ui-row-bad');
  function cell(text, cls, title) { var td = document.createElement('td'); if (cls) td.className = cls; td.textContent = text; if (title) td.title = title; return td; }
  if (kindPage.namespaced) row.appendChild(cell(it.namespace, 'ui-cmd', it.namespace));
- row.appendChild(cell(it.name, 'ui-cmd', it.name));
- kindPage.columns.forEach(function (c) { var v = it.row[c.key]; v = v === undefined || v === null || v === '' ? '-' : String(v); row.appendChild(cell(v, c.num ? 'ui-num' : '', v.length > 24 ? v : '')); });
+ row.appendChild(cell(it.name, 'ui-cmd', it.raw._title || it.name));   // _title: what the name stands for (a check's id), on hover
+ if (it.raw._title) row.setAttribute('aria-description', it.raw._title);   // the row takes the focus: the same words for a screen reader
+ kindPage.columns.forEach(function (c) { var v = it.row[c.key]; if (v && typeof v === 'object' && v.link) { var ltd = document.createElement('td'); ltd.appendChild(window.diagDetail.link(v.link.text, v.link.tab, v.link.sub_tab, v.link.query, v.link.title)); row.appendChild(ltd); return; } v = v === undefined || v === null || v === '' ? '-' : String(v); row.appendChild(cell(v, c.num ? 'ui-num' : '', (it.raw._titles || {})[c.key] || (v.length > 24 ? v : ''))); });
  var sc = document.createElement('td'); var badge = document.createElement('span'); badge.className = 'ui-badge ui-badge-' + it.state.kind; badge.textContent = it.state.text; if (it.state.why) badge.title = it.state.why; sc.appendChild(badge); row.appendChild(sc);
  row.setAttribute('data-detail', it.key);
  row.tabIndex = 0;
@@ -158,6 +174,7 @@
  var filters = [];
  if (kindOnlyProblematic.checked) filters.push(kindPage.only.charAt(0).toLowerCase() + kindPage.only.slice(1));
  if (kindNamespaceFilter && kindNamespaceFilter.value) filters.push('namespace ' + kindNamespaceFilter.value);
+ kindFacets.forEach(function (f) { if (f.value) filters.push(f.getAttribute('aria-label').toLowerCase() + ' ' + f.options[f.selectedIndex].textContent); });
  if (kindSearchInput.value.trim()) filters.push('search "' + kindSearchInput.value.trim() + '"');
  var text = total === all ? (all + ' of ' + all + ' ' + kindPage.plural) : (total + ' of ' + all + ' shown');
  if (kindPageSize !== -1 && total > kindPageSize) text = 'Showing ' + (start + 1) + '–' + end + ' of ' + total + (total !== all ? ' (of ' + all + ')' : '') + ' ' + kindPage.plural;
@@ -191,7 +208,7 @@
  });
  }
 
- [kindNamespaceFilter, kindOnlyProblematic].forEach(function (f) { if (f) f.addEventListener("change", function () { kindCurrentPage = 1; renderKindTable(); }); });
+ [kindNamespaceFilter, kindOnlyProblematic].concat(kindFacets).forEach(function (f) { if (f && f.addEventListener) f.addEventListener("change", function () { kindCurrentPage = 1; renderKindTable(); }); });
  kindSearchInput.addEventListener("input", function () { kindCurrentPage = 1; renderKindTable(); });
 
  populateNamespaceFilter();

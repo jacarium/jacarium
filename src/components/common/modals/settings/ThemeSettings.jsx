@@ -15,7 +15,7 @@ export default function ThemeSettings({ onOpenEditor }) {
   const open = () => { if (onOpenEditor) onOpenEditor(); openThemeEditor(); };
   return (
     <Section title="Theme" testId="theme-section">
-      <p className="text-xs text-os-text-muted" data-testid="theme-opener-hint">Choose a colour scheme, change its colours and set the text sizes in the theme editor: it opens beside the app, so every choice shows on the real app as you make it.</p>
+      <p className="text-xs text-os-text-muted" data-testid="theme-opener-hint">Choose a colour scheme, change its colours and set the text sizes in the theme editor. It opens beside the app, so every change shows at once.</p>
       {ctx && (
         <ButtonRow align="start">
           <Button variant="primary" onClick={open} data-testid="theme-customize-open">Open theme editor</Button>

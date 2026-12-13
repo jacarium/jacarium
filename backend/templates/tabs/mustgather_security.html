@@ -1,6 +1,50 @@
 {% import "tabs/_ui.html" as ui %}
 {{ ui.findings(findings) }}
 <div id="securityOverviewPanel" class="space-y-4">
+ {# the security checks: the shared status cards (a card title with its badge, the figure, a secondary line), then
+    what a must-gather cannot show #}
+ {% if data.checks %}
+ {% set c = data.checks %}
+ <div class="panel rounded-lg shadow-sm" id="securityChecksSummary">
+  <div class="ui-grid ui-grid-4">
+   <div class="ui-card" data-card="violations">
+    {% call ui.card_title('Checks violated') %}{# no violation is GOOD only when every check was judged; with checks not judged it says so, never GOOD #}{{ ui.badge('bad' if c['Critical'] or c['High'] else ('warn' if c['Medium'] else ('info' if c.violation else ('muted' if c.missing else 'good'))), 'BAD' if c['Critical'] or c['High'] else ('WARN' if c['Medium'] else ('INFO' if c.violation else ('NO DATA' if c.missing else 'GOOD')))) }}{% endcall %}
+    <div class="ui-stat-value{% if c['Critical'] or c['High'] %} ui-bad{% elif c['Medium'] %} ui-warn{% endif %}">{{ c.violation }} of {{ c.total }}</div>
+    <div class="ui-muted">{{ c['Critical'] }} Critical, {{ c['High'] }} High, {{ c['Medium'] }} Medium, {{ c['Low'] }} Low, {{ c['Info'] }} Info{% if c.optional %}; {{ c.optional }} more that StackRox ships disabled{% endif %}.</div>
+   </div>
+   <div class="ui-card" data-card="passed">
+    {% call ui.card_title('Checks passed') %}{{ ui.badge('good' if c.pass else 'muted', 'GOOD' if c.pass else 'NO DATA') }}{% endcall %}
+    <div class="ui-stat-value">{{ c.pass }}</div>
+    <div class="ui-muted">Judged on what the must-gather holds.</div>
+   </div>
+   <div class="ui-card" data-card="missing">
+    {% call ui.card_title('Not judged') %}{{ ui.badge('muted' if c.missing else 'good', 'NO DATA' if c.missing else 'GOOD') }}{% endcall %}
+    <div class="ui-stat-value">{{ c.missing }}</div>
+    <div class="ui-muted">What these checks read is not in this must-gather: never counted as passed.</div>
+   </div>
+   <div class="ui-card" data-card="scope">
+    {% call ui.card_title('Namespaces with workloads') %}{{ ui.badge('info', 'INFO') }}{% endcall %}
+    <div class="ui-stat-value">{{ c.namespaces | length }}</div>
+    <div class="ui-muted">{% if c.namespaces %}{{ c.namespaces[:6] | join(', ') }}{% if c.namespaces | length > 6 %} …{% endif %}. {% endif %}A namespace that was not collected is not judged. {{ c.images }} image digest{{ '' if c.images == 1 else 's' }} seen.</div>
+   </div>
+  </div>
+  <div class="mt-3">{{ ui.open_tab('Open Security Checks', 'security', 'sec_checks') }} {{ ui.open_tab('Open Workload Security', 'security', 'sec_workloads') }}</div>
+ </div>
+ {% endif %}
+ {# Tracked Issues: a selected list of public issues, each checked against the gather - the same status card #}
+ {% if data.tracked %}{% set t = data.tracked %}{% set words = {'bad': 'BAD', 'warn': 'WARN', 'info': 'INFO', 'muted': 'NO DATA', 'good': 'GOOD'} %}
+ <div class="panel rounded-lg shadow-sm" id="securityTrackedSummary">
+  <div class="ui-grid ui-grid-4">
+    <div class="ui-card" data-card="sec_tracked">
+      {% call ui.card_title('Tracked Issues') %}{{ ui.badge(t.badge, words[t.badge]) }}{% endcall %}
+      <div class="ui-stat-value{% if t.badge == 'bad' %} ui-bad{% elif t.badge == 'warn' %} ui-warn{% endif %}">{{ t.affected }} of {{ t.total }}</div>
+      <div class="ui-muted">{{ t.not_affected }} not affected, {{ t.mitigated }} mitigated, {{ t.cant_tell }} can't tell.</div>
+      <div class="mt-3">{{ ui.open_tab('Open', 'security', 'sec_tracked') }}</div>
+    </div>
+  </div>
+ </div>
+ {% endif %}
+ {{ ui.note(data.limits) }}
  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
  <div class="panel rounded-lg shadow-sm">
  <h3 class="text-lg font-medium mb-2">
@@ -94,6 +138,22 @@
  </div>
  {% endif %}
  {% endif %}
+ </div>
+
+ {# the StackRox policies a must-gather cannot answer: named, so the report accounts for every default policy #}
+ <div class="panel rounded-lg shadow-sm" id="securityNotPossible">
+  <details class="ui-details">
+   <summary>{{ ui.card_title('StackRox policies a must-gather cannot answer', data.not_possible | length) }}</summary>
+   <p class="ui-muted">Of the {{ data.stackrox.total }} default policies of StackRox {{ data.stackrox.version }}, {{ data.stackrox.answered }} are answered by the security checks; these need what a must-gather does not hold.</p>
+   <table class="ui-table">
+    <thead><tr><th data-w="flex">Policy</th><th data-w="narrow">Severity</th><th data-w="narrow">In StackRox</th><th data-w="text">Needs</th></tr></thead>
+    <tbody>
+    {% for p in data.not_possible %}
+     <tr><td>{{ p.policy }}</td><td>{{ p.severity }}</td><td>{{ 'on by default' if p.default else 'off by default' }}</td><td>{{ p.needs }}</td></tr>
+    {% endfor %}
+    </tbody>
+   </table>
+  </details>
  </div>
 
  {% if data.tls.errors or data.csr.errors %}

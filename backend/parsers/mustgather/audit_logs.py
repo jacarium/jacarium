@@ -46,6 +46,18 @@ READ_VERBS = {"get", "list", "watch"}
 RE_AUDIT_FILE = re.compile(r'^(?P<node>.+?)-audit(?:-(?P<stamp>[0-9T:.-]+))?\.log(?P<gz>\.gz)?$')
 RE_TS = re.compile(r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?')
 
+# The security checks answered from the audit log (parsers/mustgather/_seccheck.py: L1-L6 are StackRox policies,
+# I1-I3 jacarium's own; I4 is read from the 403s per user). The users a StackRox policy excludes by default:
+SEC_KUBEADMIN_READERS = {'system:serviceaccount:openshift-authentication-operator:authentication-operator', 'system:apiserver', 'system:serviceaccount:openshift-authentication:oauth-openshift',
+                         'system:serviceaccount:openshift-compliance:api-resource-collector', 'system:serviceaccount:openshift-oauth-apiserver:oauth-apiserver-sa'}
+SEC_CENTRAL_READERS = {'system:serviceaccount:openshift-authentication-operator:rhacs-operator-controller-manager', 'system:serviceaccount:rhacs-operator:rhacs-operator-controller-manager'}
+SEC_IMPERSONATORS = {'system:serviceaccount:openshift-insights:operator'}
+SEC_PUBLIC_PATHS = ('/healthz', '/livez', '/readyz', '/version', '/openapi', '/.well-known')      # and discovery: /api, /apis and the group / version below them
+RE_SEC_DISCOVERY = re.compile(r'^/apis?(/[^/]+){0,2}/?$')
+SEC_POD_ACTIONS = {'exec': 'L1', 'attach': 'L2', 'portforward': 'L3'}
+SEC_IDS = ('L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'I1', 'I2', 'I3')
+SEC_DENIALS = 100               # 403s of one user that count as a spike (I4)
+
 _cache = {}
 _spans = {}   # (path, size, mtime) -> (first, last) requestReceivedTimestamp per file: the scan and the searches fill it, the searches skip files outside their time range by it
 
@@ -194,6 +206,7 @@ class _Agg:
         self.profile_window = [Counter(), Counter()]
         self.window_split = None
         self.bodies_total = 0
+        self.sec = {cid: {'count': 0, 'users': Counter()} for cid in SEC_IDS}   # the security checks' hits: how many and by whom (the events themselves are the Audit page's search)
         self.bodies = audit_bodies.BodyStore()   # the sampled events' unmasked bodies for Reveal (memory only)
 
     def prune(self):
@@ -390,6 +403,7 @@ def _consume(agg, ev, apiserver, node):
             w[which] += 1
             if has_body:
                 w[which + '_bodies'] += 1
+    _security(agg, ev, user, verb, resource, sub, name, code)
     summary = None
 
     def summ():
@@ -444,6 +458,43 @@ def _consume(agg, ev, apiserver, node):
             heapq.heappush(agg.slowest, (entry, summ()))
         elif entry > agg.slowest[0][0]:
             heapq.heapreplace(agg.slowest, (entry, summ()))
+
+
+def _security(agg, ev, user, verb, resource, sub, name, code):
+    """The security checks an audit event answers: a count and who, per check. No event is kept (the Audit page's
+    search lists them, by the check's filters), so the memory does not grow with the capture; never a body. Most
+    events take the first branch of nothing: a few comparisons per event."""
+    hit = None
+    if resource == 'pods':
+        if sub in SEC_POD_ACTIONS:
+            hit = [SEC_POD_ACTIONS[sub]]
+    elif resource == 'secrets':
+        hit = []
+        if verb == 'get':
+            imp = ev.get('impersonatedUser')
+            if name == 'kubeadmin' and user not in SEC_KUBEADMIN_READERS:
+                hit.append('L4')
+            if isinstance(imp, dict) and imp.get('username') and user not in SEC_IMPERSONATORS:
+                hit.append('L5')
+        if name == 'central-htpasswd' and verb in ('get', 'patch', 'update') and user not in SEC_CENTRAL_READERS:
+            hit.append('L6')
+    elif resource in ('clusterrolebindings', 'rolebindings') and verb in ('create', 'update', 'patch') and code < 400:
+        body = ev.get('requestObject') if isinstance(ev.get('requestObject'), dict) else {}
+        role = body.get('roleRef') if isinstance(body.get('roleRef'), dict) else {}
+        if role.get('name') == 'cluster-admin' or 'cluster-admin' in name:
+            hit = ['I3']
+    if user == 'system:anonymous':
+        if 200 <= code < 300:
+            uri = str(ev.get('requestURI') or '').split('?', 1)[0]
+            if resource or not (uri in ('', '/') or any(uri == p or uri.startswith(p + '/') for p in SEC_PUBLIC_PATHS) or RE_SEC_DISCOVERY.match(uri)):
+                hit = (hit or []) + ['I1']
+    elif user == 'kube:admin':
+        hit = (hit or []) + ['I2']
+    if hit:
+        for cid in hit:
+            rec = agg.sec[cid]
+            rec['count'] += 1
+            rec['users'][user] += 1
 
 
 # ---------------------------------------------------------------------------
@@ -561,6 +612,8 @@ def build(agg, files, root, directory):
         'apiservers': per_api, 'nodes': [{'name': n, 'count': c} for n, c in agg.nodes.most_common()],
         'sample': SAMPLE, 'levels': [{'name': k, 'count': v} for k, v in agg.levels.most_common()],
         'profile': profile, 'bodies_total': agg.bodies_total,
+        'security': dict({cid: {'count': r['count'], 'users': [{'name': u, 'count': c} for u, c in r['users'].most_common(TOP)]} for cid, r in agg.sec.items()},
+                         I4={'count': sum(1 for c in agg.forbidden_users.values() if c >= SEC_DENIALS), 'users': [{'name': u, 'count': c} for u, c in agg.forbidden_users.most_common(TOP) if c >= SEC_DENIALS]}),
     }
 
 

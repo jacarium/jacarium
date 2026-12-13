@@ -198,9 +198,16 @@ layout never has them.
   drop. Tabs of files and documents sit side by side.
 - **Not synced, not merged**: Documents live in the local database, Files
   live in your folder, and nothing is copied between them. Home-server sync,
-  sharing, live collaboration and `[[doc:...]]` links belong to Documents;
-  to sync a folder, use the tool you already use on it (Git, Syncthing,
-  iCloud ...).
+  sharing and live collaboration belong to Documents; to sync a folder, use
+  the tool you already use on it (Git, Syncthing, iCloud ...).
+- **Links to files**: `[[file:Runbooks/Incident triage.md]]` links to a file
+  by its path from the Files folder (`/file`, typing `[[file:`, or Insert >
+  Link to file opens a search by name); `[[file:path|text]]` sets the text.
+  It works in a document and in a Markdown file alike, and so does a link
+  to a document (`[[doc:...]]`, `/link`). Clicking one in the preview opens
+  the file in Files. A file has no permanent id: after a rename or a move
+  the link shows **File not found** until it is picked again. Where Files
+  is not available the link shows the file's name and says so.
 - **Code mode**: any text file that is not Markdown opens with syntax
   highlighting for its language - 143 languages, listed in
   [docs/FILES_LANGUAGES.md](docs/FILES_LANGUAGES.md) - and local code

@@ -3,7 +3,8 @@ import { marked } from 'marked';
 import { commonPrefix, commonSuffix } from './textDiff.js';
 import DOMPurify from 'dompurify';
 import { highlightCode, resolveHighlightLanguage } from './codeHighlight';
-import { renderDocLinks } from './docLinks';
+import { mapOutsideCode, renderDocLinks } from './docLinks';
+import { FILE_LINK_OPENER, renderFileLinksIn } from './fileLinks';
 
 function escapeHtml(str) {
   return String(str)
@@ -203,7 +204,8 @@ marked.setOptions({ renderer });
  *   the PDF export can add right-aligned target page numbers to its
  *   entries (emitted by the editor's Insert Table of Contents button).
  * - [[doc:<stableId>]], [[doc:<stableId>|custom text]], [[doc:Some title]] -
- *   a link to another document (src/utils/docLinks.js): the document's
+ *   a link to another document (src/utils/docLinks.js; [[file:<path>]], src/utils/fileLinks.js, is the
+ *   same for a file of Files - its resolver is `options.resolveDocLink.fileLinks`): the document's
  *   permanent stable id (or a title, resolved by exact match) rendered as a
  *   link carrying the document's CURRENT title; a document not on this
  *   device renders as a muted "Document not found". The titles come from
@@ -246,6 +248,12 @@ function expandDirectives(markdownText, resolveDocLink) {
   // <a> / <span> survives marked and DOMPurify keeps class, href="#", title,
   // role and the data-* attributes the preview's click handler reads)
   processedText = renderDocLinks(processedText, resolveDocLink);
+  // ...and [[file:...]] with links to files of Files (src/utils/fileLinks.js): the files' resolver travels on
+  // the documents' one (resolve.fileLinks); without it every link says that Files is not available
+  if (processedText.includes(FILE_LINK_OPENER)) {
+    const resolveFileLink = resolveDocLink && typeof resolveDocLink.fileLinks === 'function' ? resolveDocLink.fileLinks : null;
+    processedText = mapOutsideCode(processedText, (segment) => renderFileLinksIn(segment, resolveFileLink));
+  }
 
   // Replace [[input:id:placeholder]] with HTML input fields
   processedText = processedText.replace(/\[\[input:([^:]+):([^\]]+)\]\]/g, (match, id, placeholder) => {

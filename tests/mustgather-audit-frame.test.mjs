@@ -43,7 +43,7 @@ const req = createRequire(path.join(REPO, 'package.json'));
 let failed = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}: ${name}${!ok && detail ? ' | ' + String(detail).slice(0, 1500) : ''}`); if (!ok) failed++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const TABS = ['audit', 'log_collection'];   // Log Collection: the table header the Audit header must match
+const TABS = ['audit', 'log_collection', 'sec_checks'];   // Log Collection: the table header the Audit header must match
 
 // ---- static ----
 {
@@ -99,9 +99,15 @@ let GAP_HTML = {};
 const searches = [];
 let searchDelay = 0, searchError = null, searchPartial = false;   // searchPartial: a first answer says its count stopped at the budget
 const cancels = [];
+// searchReplay: a request this test has answered before is answered again from memory, at once - the one check that is about a FAST
+// answer ("within 300 ms no pill") must not depend on how long a Python process takes to start on a loaded machine
+const answered = new Map();
+let searchReplay = false, replayed = 0;
 async function answerSearch(route) {
   let body = {}; try { body = route.request().postDataJSON() || {}; } catch { /* no body */ }
   searches.push(body.query || {});
+  const key = JSON.stringify(body);
+  if (searchReplay && answered.has(key)) { replayed += 1; route.fulfill(answered.get(key)); return; }
   if (searchDelay) await sleep(searchDelay);
   if (searchError) { route.fulfill({ status: 500, json: { error: searchError } }); return; }
   const tmp = path.join(OUT, `req-${process.pid}-${searches.length}.json`);
@@ -112,6 +118,7 @@ async function answerSearch(route) {
   try { parsed = JSON.parse(out.stdout); } catch { /* the error above */ }
   const asked = body.query || {};
   if (searchPartial && parsed.status === 200 && !asked.cursor && !asked.back && !asked.count_all && asked.count !== false) { parsed.json.partial = true; parsed.json.has_more = true; }
+  if (parsed.status === 200 && !searchDelay && !searchPartial) answered.set(key, { status: parsed.status, json: parsed.json });
   route.fulfill({ status: parsed.status, json: parsed.json });
 }
 const tabs = JSON.parse(fs.readFileSync(path.join(HTML_DIR, 'tabs.json'), 'utf8'));
@@ -404,15 +411,15 @@ try {
       const searchBtn = document.getElementById('ae-search').getBoundingClientRect(), lastSel = document.getElementById('ae-ctype').getBoundingClientRect();
       const limit = document.getElementById('ae-limit'), bar = limit.closest('.ui-pagebar');
       const rule = Array.from(document.styleSheets).some((sh) => { try { return Array.from(sh.cssRules).some((r) => /calendar-picker-indicator/.test(r.selectorText || '') && /display: none/.test(r.style ? r.style.cssText : '')); } catch (e) { return false; } });
-      return { above, order: Array.from(card.children).map((c) => c.id || c.className.split(' ')[0]), extras: root.querySelectorAll('h2, .au-break, .au-table, table:not(.au-diff), #audit-profile, .au-strip, #audit-events-presets, #audit-events-advanced, details.au-advanced, #ae-group, .au-f-from, input[placeholder="HH:MM"]').length,
+      return { above, order: Array.from(card.children).map((c) => c.id || c.className.split(' ')[0]), extras: root.querySelectorAll('h2, .au-break, .au-table, table:not(.au-diff):not(#audit-security table), #audit-profile, .au-strip, #audit-events-presets, #audit-events-advanced, details.au-advanced, #ae-group, .au-f-from, input[placeholder="HH:MM"]').length,
         moreFilters: /More filters/.test(root.textContent), category: Array.from(document.querySelectorAll('#ae-category option')).map((o) => o.value + (o.disabled ? '(off)' : '')), selects: document.querySelectorAll('select').length,
         inputsVisible: ['ae-q', 'ae-user', 'ae-verb', 'ae-resource', 'ae-namespace', 'ae-name', 'ae-status', 'ae-category', 'ae-range', 'ae-apiserver', 'ae-node', 'ae-ip', 'ae-agent', 'ae-text', 'ae-limit', 'ae-stage', 'ae-hasbody', 'ae-field', 'ae-ctype', 'ae-search'].filter((id) => { const el = document.getElementById(id); const r = el && el.getBoundingClientRect(); return !(r && r.width > 0 && r.height > 0); }),
         datalistRule: rule, scope: root.dataset.scope, bordered, searchRow: Math.abs(searchBtn.top - lastSel.top) < 4 && searchBtn.left > lastSel.left,
         pagebar: { inBar: !!bar && !!limit.closest('.ui-pagebar-right') && !!bar.querySelector('#audit-events-pager.ui-pager') && !!bar.querySelector('#audit-events-page-status.ui-status'), label: limit.closest('label') ? limit.closest('label').textContent.replace(/\s+/g, ' ').trim().slice(0, 13) : '', sizes: Array.from(limit.options).map((o) => o.value).join(), size: limit.value, below: bar && bar.getBoundingClientRect().top >= document.getElementById('audit-events-list').getBoundingClientRect().bottom - 1, loadOlder: !!document.getElementById('audit-events-more') || /Load older/.test(root.textContent) },
         frameWidth: document.documentElement.clientWidth };
     });
-    check(`${theme}: nothing above the content card (the app's title is the only heading; no h2 in the page); the order is filter rows, chips, status line, visuals, note, sort-by (narrow), header, table, page bar, footer; every filter visible at once (no "More filters" toggle), no group toggle, no profile / strip / tables / From-To`,
-      shape.above.length === 0 && shape.order.join() === 'audit-events-form,audit-events-chips,audit-events-status,audit-events-visuals,audit-events-note,audit-events-sort-narrow,audit-events-head,audit-events-list,ui-pagebar,ae-foot' && shape.extras === 0 && !shape.moreFilters && shape.inputsVisible.length === 0 && shape.datalistRule, JSON.stringify(shape));
+    check(`${theme}: nothing above the content card (the app's title is the only heading; no h2 in the page); the order is the folded security checks, filter rows, chips, status line, visuals, note, sort-by (narrow), header, table, page bar, footer; every filter visible at once (no "More filters" toggle), no group toggle, no profile / strip / tables / From-To`,
+      shape.above.length === 0 && shape.order.join() === 'audit-security,audit-events-form,audit-events-chips,audit-events-status,audit-events-visuals,audit-events-note,audit-events-sort-narrow,audit-events-head,audit-events-list,ui-pagebar,ae-foot' && shape.extras === 0 && !shape.moreFilters && shape.inputsVisible.length === 0 && shape.datalistRule, JSON.stringify(shape));
     check(`${theme}: exactly one card between the page and the search box (the frame's tab panel; the Audit content draws none of its own) and the Search button shares the last filter row at ${shape.frameWidth}px`,
       shape.bordered.length === 1 && shape.bordered[0] === 'audit-events' && shape.searchRow && shape.frameWidth >= 900, JSON.stringify({ bordered: shape.bordered, searchRow: shape.searchRow, w: shape.frameWidth }));
     check(`${theme}: the page bar under the table is the shared one (ui-pagebar: the range on the left, "Rows per page" 100 / 200 / 500 / 1000 with 200 chosen and the pager on the right); no "Load older" anywhere`,
@@ -521,11 +528,11 @@ try {
       await clearAll();
       return out;
     });
-    check(`${theme}: the default view lists the newest 200 of every event ("${ev.start}"), newest first, successes among them; the visuals come from the cached scan: the histogram, the status-code and verb bars add up to the 3,048 events`,
-      /^Events: 3,048 match · showing the newest 200 · scanned 16 files in [\d.]+ s$/.test(ev.start) && ev.rows === 200 && ev.desc && ev.successes > 100 && ev.scope === 'scan' && ev.visuals.hist && ev.visuals.histPoints > 100 && ev.visuals.histTotal === 3048 && ev.visuals.codesTotal === 3048 && ev.visuals.verbsTotal === 3048 && ev.visuals.codes.includes('403') && ev.visuals.verbs.includes('get'), JSON.stringify({ start: ev.start, rows: ev.rows, visuals: ev.visuals }));
+    check(`${theme}: the default view lists the newest 200 of every event ("${ev.start}"), newest first, successes among them; the visuals come from the cached scan: the histogram, the status-code and verb bars add up to the 3,058 events`,
+      /^Events: 3,058 match · showing the newest 200 · scanned 17 files in [\d.]+ s$/.test(ev.start) && ev.rows === 200 && ev.desc && ev.successes > 100 && ev.scope === 'scan' && ev.visuals.hist && ev.visuals.histPoints > 100 && ev.visuals.histTotal === 3058 && ev.visuals.codesTotal === 3058 && ev.visuals.verbsTotal === 3058 && ev.visuals.codes.includes('403') && ev.visuals.verbs.includes('get'), JSON.stringify({ start: ev.start, rows: ev.rows, visuals: ev.visuals }));
     check(`${theme}: the verb select is an additive picker: create gives a "verb: create" tag (the select back to "Any verb", create marked), then delete adds a second tag (OR: ${ev.deleteOnly.nCreate} + ${ev.deleteOnly.nDelete} = ${ev.deleteOnly.nBoth}); removing create keeps delete; removing delete restores the whole capture`,
       ev.create.chips.join() === 'verbs=create' && ev.create.sel === '' && ev.create.marked.join() === '✓ create' && ev.create.allCreate && ev.both.chips.join() === 'verbs=create,verbs=delete' && ev.both.allIn && ev.both.marked.length === 2
-      && ev.deleteOnly.chips.join() === 'verbs=delete' && ev.deleteOnly.allDelete && ev.deleteOnly.sum && ev.deleteOnly.marked.join() === '✓ delete' && ev.verbsGone.chips.length === 0 && ev.verbsGone.scope === 'scan' && ev.verbsGone.marked === 0 && /^Events: 3,048 match/.test(ev.verbsGone.status), JSON.stringify({ c: ev.create, b: ev.both, d: ev.deleteOnly, g: ev.verbsGone }));
+      && ev.deleteOnly.chips.join() === 'verbs=delete' && ev.deleteOnly.allDelete && ev.deleteOnly.sum && ev.deleteOnly.marked.join() === '✓ delete' && ev.verbsGone.chips.length === 0 && ev.verbsGone.scope === 'scan' && ev.verbsGone.marked === 0 && /^Events: 3,058 match/.test(ev.verbsGone.status), JSON.stringify({ c: ev.create, b: ev.both, d: ev.deleteOnly, g: ev.verbsGone }));
     check(`${theme}: the search box takes several values as free text: create,"cannot list" gives two search chips and no verb tag, matches events holding either string anywhere (more than the create verb alone); search AND a verb tag narrows`,
       ev.search.chips.join() === 'q=create,q=cannot list' && ev.search.verbTags === 0 && ev.search.q === '' && ev.search.allMatch && ev.search.total > ev.deleteOnly.nCreate && ev.searchOne.chips.join() === 'q=create' && ev.searchOne.total < ev.search.total && ev.searchOne.total >= ev.deleteOnly.nCreate && ev.and.chips.join() === 'q=create,q=delete,verbs=delete' && ev.and.narrower && ev.and.allDelete, JSON.stringify({ s: ev.search, one: ev.searchOne, and: ev.and }));
     check(`${theme}: the one box matches the time text (13:5); with a filter the visuals follow the matches (the status bars add up to the match count)`,
@@ -533,11 +540,11 @@ try {
     check(`${theme}: status 403 lists the 413 forbidden decisions (the code bar shows 403 only, the select back to "Any status"); 429 added = 433 (OR); the box over every forbidden event finds the old denial outside the scan's sample; the chips remove one value each`,
       /^Events: 413 match · showing the newest 200/.test(ev.forbidden.status) && ev.forbidden.rows === 200 && ev.forbidden.all403 && ev.forbidden.codes.join() === '403' && ev.forbidden.sel === '' && ev.forbidden.chips.join() === 'status=403'
       && /^Events: 433 match/.test(ev.status2.status) && ev.status2.all && ev.status2.codes === '403,429' && /^Events: 1 match · showing all 1/.test(ev.old.status) && ev.old.user === 'svc-deployer' && ev.old.chips.slice().sort().join() === 'q=registry-creds-old,status=403'
-      && /^Events: 413 match/.test(ev.chipGone.status) && ev.allAgain.scope === 'scan' && ev.allAgain.chips.length === 0 && /^Events: 3,048 match/.test(ev.allAgain.status), JSON.stringify({ f: ev.forbidden.status, s2: ev.status2, old: ev.old, gone: ev.chipGone, all: ev.allAgain }));
-    check(`${theme}: the Category picker: Impersonation 4 (each row with an "acting as" line naming the impersonated identity in full), plus Secret reads = 17 (OR, both marked), Secret reads alone 13; Sensitive deletes 38; RBAC changes 21; Deprecated APIs 39`,
+      && /^Events: 413 match/.test(ev.chipGone.status) && ev.allAgain.scope === 'scan' && ev.allAgain.chips.length === 0 && /^Events: 3,058 match/.test(ev.allAgain.status), JSON.stringify({ f: ev.forbidden.status, s2: ev.status2, old: ev.old, gone: ev.chipGone, all: ev.allAgain }));
+    check(`${theme}: the Category picker: Impersonation 4 (each row with an "acting as" line naming the impersonated identity in full), plus Secret reads = 18 (OR, both marked), Secret reads alone 14; Sensitive deletes 38; RBAC changes 22; Deprecated APIs 39`,
       /^Impersonation: 4 match · showing all 4/.test(ev.imp.status) && ev.imp.rows === 4 && ev.imp.asLines === 4 && ev.imp.asFits && ev.imp.asLabel === 'acting as' && ev.imp.asTitle === 'system:serviceaccount:demo-app:default' && ev.imp.asText === 'SAdemo-app:default' && ev.imp.chips.join() === 'category=impersonation' && ev.imp.sel === ''
-      && ev.cat2.total === 17 && ev.cat2.chips.join() === 'category=impersonation,category=secret_reads' && ev.cat2.marked.slice().sort().join() === 'impersonation,secret_reads' && /^Secret reads: 13 match/.test(ev.secretReads.status) && ev.secretReads.allSecrets
-      && /^Sensitive deletes: 38 match/.test(ev.sensitive.status) && ev.sensitive.allDeletes && /^RBAC changes: 21 match/.test(ev.rbac.status) && ev.rbac.allRbac && /^Deprecated APIs: 39 match/.test(ev.deprecated.status), JSON.stringify({ imp: ev.imp, c2: ev.cat2, sr: ev.secretReads, s: ev.sensitive, r: ev.rbac, d: ev.deprecated }));
+      && ev.cat2.total === 18 && ev.cat2.chips.join() === 'category=impersonation,category=secret_reads' && ev.cat2.marked.slice().sort().join() === 'impersonation,secret_reads' && /^Secret reads: 14 match/.test(ev.secretReads.status) && ev.secretReads.allSecrets
+      && /^Sensitive deletes: 38 match/.test(ev.sensitive.status) && ev.sensitive.allDeletes && /^RBAC changes: 22 match/.test(ev.rbac.status) && ev.rbac.allRbac && /^Deprecated APIs: 39 match/.test(ev.deprecated.status), JSON.stringify({ imp: ev.imp, c2: ev.cat2, sr: ev.secretReads, s: ev.sensitive, r: ev.rbac, d: ev.deprecated }));
     check(`${theme}: apiserver and node pickers take several values (the count grows with the second pick)`, ev.apiservers.chips.join() === 'apiserver=openshift-apiserver,apiserver=oauth-server' && ev.apiservers.more && ev.nodes.chips.join() === 'node=master-0,node=master-1' && ev.nodes.more, JSON.stringify({ a: ev.apiservers, n: ev.nodes }));
     check(`${theme}: a click on the verb bar adds a verb tag; a click on a histogram bucket adds from / to tags for that minute, the histogram redraws per second for the one-minute range (no gap note), every bar in both charts carries its label; removing the from tag restores the whole capture`,
       ev.barClick.chips.join() === 'verbs=' + ev.barClick.firstLabel && ev.histClick.chips.some((c) => /^from=/.test(c)) && ev.histClick.chips.some((c) => /^to=/.test(c)) && ev.histClick.sameMinute && ev.histClick.drawn && ev.histClick.buckets >= 1 && ev.histClick.note === '' && /per \d+ s/.test(ev.histClick.step) && ev.histClick.labelled && ev.histCleared.chips.length === 0 && ev.histCleared.scope === 'scan', JSON.stringify({ bar: ev.barClick, hist: ev.histClick, cleared: ev.histCleared }));
@@ -747,6 +754,7 @@ try {
       !!lcHead && diffs.length === 0 && auHead.active.text === 'When' && lcHead.active.text === 'Size' && auHead.plain.text === 'Who' && lcHead.plain.text === 'Name' && /25BE|\u25BE/.test(auHead.active.marker.content) && auHead.plain.marker.content === 'none', JSON.stringify({ diffs, au: auHead, lc: lcHead }).slice(0, 1400));
     await frameWidth(page, 1920);
     {
+      await frame.evaluate(() => document.getElementById('audit-events-head').scrollIntoView({ block: 'center' })); await sleep(200);   // the Findings above may push it below the fold
       const box = await boxOnPage(page, frame, '#audit-events-head', 96);
       if (box) await page.screenshot({ path: path.join(OUT, `audit-header-1920-${theme}.png`), clip: box });
       // both headers side by side (the backend venv's Pillow; the two shots stay either way)
@@ -857,16 +865,30 @@ try {
     { const i = consoleErrors.findIndex((m) => /status of 500/.test(m)); if (i >= 0) consoleErrors.splice(i, 1); }   // the deliberate 500 above, logged by the browser
     check(`${theme}: a failed search shows "Search failed: boom" in the pill with Retry (no Cancel), the rows kept; Retry repeats the request and the verb sort lands`,
       /Search failed: boom/.test(e1.status) && !e1.pill.hidden && /Search failed: boom/.test(e1.pill.text) && e1.pill.retry && !e1.pill.cancel && e1.pill.cls.includes('ui-error') && e1.busy === 'false' && e1.rows.join() === m2.rows.join() && e2.pill.hidden && /sorted by verb/.test(e2.status) && e2.busy === 'false', JSON.stringify({ e1: { status: e1.status, pill: e1.pill }, e2: { status: e2.status, pill: e2.pill } }));
-    // A fast search shows no pill at all
-    const reveals = await frame.evaluate(async () => {
+    // A fast search shows no pill at all. The answer has to BE fast for this to say anything: the status sort is asked once (answered by
+    // a Python process, however long that takes), the sort is put back, and the same request is then answered from memory, at once -
+    // the check measures the answer and holds only what it is about: an answer within 300 ms, no pill
+    const sortBy = async (field) => { const b = await frame.evaluate(() => document.getElementById('audit-events-status').textContent); await frame.evaluate((f) => document.querySelector(`#audit-events-head .lc-sort[data-sort="${f}"]`).click(), field); await settled(frame, 'audit-events-status', b); await sleep(300); };
+    // (a browser that itself needs 300 ms on a loaded machine proves nothing either way: the attempt is repeated, at most three times)
+    await sortBy('status');
+    let reveals = null;
+    for (let attempt = 0; attempt < 3 && !(reveals && reveals.ms >= 0 && reveals.ms < 300); attempt++) {
+    await sortBy('verb');
+    searchReplay = true; const replayedBefore = replayed;
+    reveals = await frame.evaluate(async () => {
       const pill = document.getElementById('ui-busy-pill'); let n = 0;
       const mo = new MutationObserver(() => { if (!pill.hidden) n++; }); mo.observe(pill, { attributes: true, attributeFilter: ['hidden'] });
       const status = document.getElementById('audit-events-status'); const before = status.textContent;
+      const t0 = performance.now(); let ms = -1;
       document.querySelector('#audit-events-head .lc-sort[data-sort="status"]').click();
-      for (let i = 0; i < 200; i++) { if (!status.classList.contains('ui-busy') && status.textContent !== before) break; await new Promise((r) => setTimeout(r, 50)); }
+      for (let i = 0; i < 1000; i++) { if (!status.classList.contains('ui-busy') && status.textContent !== before) { ms = Math.round(performance.now() - t0); break; } await new Promise((r) => setTimeout(r, 10)); }
       await new Promise((r) => setTimeout(r, 400)); mo.disconnect();
-      return { n, status: status.textContent, hidden: pill.hidden };
+      return { n, ms, status: status.textContent, hidden: pill.hidden };
     });
+    searchReplay = false;
+    reveals.replayed = replayed - replayedBefore; reveals.attempt = attempt + 1;
+    }
+    check(`${theme}: the fast search was answered from memory, within 300 ms (${reveals.ms} ms)`, reveals.replayed === 1 && reveals.ms >= 0 && reveals.ms < 300, JSON.stringify(reveals));
     check(`${theme}: a search answered within 300 ms never shows the pill`, reveals.n === 0 && reveals.hidden && /sorted by status/.test(reveals.status), JSON.stringify(reveals));
     // The busy state at 420 (the header hidden: the bar and spinner on the "Sort by" row, the pill in the pane) and at 1920, with screenshots of the pane
     searchDelay = 1500;
@@ -917,7 +939,7 @@ try {
     check(`${theme}: the Changes category lists the successful writes with bodies ("${chg.changes.status}"), chips on every row; the story deployment's image bump opens to its field diff (old 1.4.0, new 1.5.0, the old value known from an earlier write in the same search)`,
       /^Changes: \d+ match/.test(chg.changes.status) && chg.changes.rows > 50 && chg.changes.withChips === chg.changes.rows && chg.changes.chips.join() === 'category=changes' && Array.isArray(chg.diff) && chg.diff.some((r) => /image$/.test(r[0]) && /1\.4\.0/.test(r[1]) && /1\.5\.0/.test(r[2])) && chg.oldKnown, JSON.stringify({ c: chg.changes, diff: chg.diff }));
     check(`${theme}: the changed-field filter (spec.replicas) keeps only writes that changed it (a tag); the rbac change-type pick only RBAC changes (a tag); clearing restores the whole capture`,
-      chg.field.allReplicas && chg.field.chips.slice().sort().join() === 'category=changes,changed_field=spec.replicas' && /^Changes: \d+ match/.test(chg.field.status) && chg.ctype.allRbac && chg.ctype.chips.slice().sort().join() === 'category=changes,change_types=rbac' && /^Events: 3,048 match/.test(chg.end), JSON.stringify({ field: chg.field, ctype: chg.ctype, end: chg.end }));
+      chg.field.allReplicas && chg.field.chips.slice().sort().join() === 'category=changes,changed_field=spec.replicas' && /^Changes: \d+ match/.test(chg.field.status) && chg.ctype.allRbac && chg.ctype.chips.slice().sort().join() === 'category=changes,change_types=rbac' && /^Events: 3,058 match/.test(chg.end), JSON.stringify({ field: chg.field, ctype: chg.ctype, end: chg.end }));
     await complete(page, frame, 'the Audit page', theme, html.audit, errors, consoleErrors);
     await page.screenshot({ path: path.join(OUT, `audit-${theme}.png`) }); console.log(`  screenshot: ${path.join(OUT, `audit-${theme}.png`)}`);
     await widths(page, frame, 'audit', theme);
@@ -935,6 +957,92 @@ try {
       await settled(frame, 'audit-events-status', before);
       await frame.evaluate(() => { const r = document.querySelector('#audit-events-list .au-ev'); if (r) r.open = true; });
       await widths(page, frame, label, theme);
+    }
+
+    // The security checks: the page's own section (counts from the cached scan), a check's filters set in place, the same
+    // filters from a Finding's Open and from the Security Checks page's link
+    await frameWidth(page, 1360);
+    await frame.evaluate(() => { document.querySelectorAll('#audit-events-list .au-ev').forEach((r) => { r.open = false; }); });
+    const before = searches.length;
+    const sec = await frame.evaluate(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const status = document.getElementById('audit-events-status');
+      const rows = () => Array.from(document.querySelectorAll('#audit-events-list .au-ev'));
+      const settle = async (b) => { for (let i = 0; i < 240; i++) { if (!status.classList.contains('ui-busy') && status.textContent !== b && !/^(Searching|Loading)/.test(status.textContent)) return; await wait(250); } };
+      const chips = () => Array.from(document.querySelectorAll('#audit-events-chips .au-chip')).map((c) => c.dataset.filter + '=' + c.dataset.value).sort().join();
+      const box = document.querySelector('#audit-security details');
+      const out = { folded: !box.open, summary: box.querySelector('summary').textContent.trim(), shared: !!box.closest('#audit-events-card') && box.classList.contains('ui-details') && !!box.querySelector('table.ui-table') };
+      box.open = true;
+      const trs = Array.from(box.querySelectorAll('tbody tr'));
+      out.rows = trs.map((tr) => [tr.cells[0].textContent, tr.cells[4].textContent, tr.cells[5].textContent.trim(), tr.querySelector('.ui-badge').textContent.trim()].join('|'));
+      out.l1 = { hint: trs[0].cells[0].title, source: trs[0].cells[2].textContent, severity: trs[0].cells[3].textContent, button: trs[0].querySelector('[data-audit-preset]').className, label: trs[0].querySelector('[data-audit-preset]').getAttribute('aria-label'), tip: trs[0].querySelector('[data-audit-preset]').title };
+      out.badges = trs.map((tr) => Array.from(tr.querySelector('.ui-badge').classList).find((c) => c.startsWith('ui-badge-')));
+      const press = async (id) => { const b = status.textContent; box.querySelector(`tr[data-check="${id}"] [data-audit-preset]`).click(); await settle(b); };
+      document.getElementById('ae-user').value = 'nobody'; document.getElementById('ae-stage').checked = true;
+      await press('L1');
+      out.exec = { chips: chips(), status: status.textContent, n: rows().length, all: rows().every((r) => /exec/.test(r.textContent)), pressed: box.querySelector('tr[data-check="L1"] [data-audit-preset]').getAttribute('aria-pressed'), cleared: document.getElementById('ae-user').value === '' && !document.getElementById('ae-stage').checked };
+      await press('L4');
+      out.kubeadmin = { chips: chips(), status: status.textContent, pressed: [box.querySelector('tr[data-check="L1"] [data-audit-preset]').getAttribute('aria-pressed'), box.querySelector('tr[data-check="L4"] [data-audit-preset]').getAttribute('aria-pressed')].join() };
+      await press('I4');
+      out.denied = { chips: chips(), status: status.textContent };
+      await press('I3');
+      out.binding = { chips: chips(), status: status.textContent, hasIt: rows().some((r) => /demo-cluster-admin/.test(r.textContent)) && rows().every((r) => /rolebindings/.test(r.textContent)) };
+      // a Finding of the page: Open sets the same filters, in place
+      const open = Array.from(document.querySelectorAll('.ui-finding')).find((li) => /^L3 /.test(li.querySelector('.ui-finding-title').textContent));
+      out.finding = { title: open ? open.querySelector('.ui-finding-title').title : '', query: open ? open.querySelector('.ui-finding-link').getAttribute('data-query') : '' };
+      if (open) { const b = status.textContent; open.querySelector('.ui-finding-link').click(); await settle(b); }
+      out.forward = { chips: chips(), status: status.textContent };
+      // a tag's x takes the filter away again
+      const b = status.textContent; document.querySelector('#audit-events-chips .au-chip').click(); await settle(b);
+      out.clearedAgain = { chips: chips(), status: status.textContent, pressed: Array.from(box.querySelectorAll('[data-audit-preset][aria-pressed="true"]')).length };
+      await press('L1');
+      return out;
+    });
+    const sameFrame = (await diagnosticsFrame(page, '#audit-events')) === frame;
+    check(`${theme}: the Audit page's Security section: folded at the top of the card, on the shared fold, table, badges and chips; a row per audit-log check with the scan's count, the top users and the result`,
+      sec.folded && sec.summary === 'Security checks' && sec.shared && JSON.stringify(sec.rows) === JSON.stringify(['L1|2|alice (2)|Violation', 'L2|1|bob-admin (1)|Violation', 'L3|1|alice (1)|Violation', 'L4|1|bob-admin (1)|Violation', 'L5|0|-|Pass', 'L6|0|-|Pass',
+        'I1|1|system:anonymous (1)|Violation', 'I2|2|kube:admin (2)|Violation', 'I3|1|bob-admin (1)|Violation', 'I4|1|system:serviceaccount:demo-app:example-scanner (400)|Violation'])
+      && sec.badges[0] === 'ui-badge-bad' && sec.badges[4] === 'ui-badge-ok' && sec.l1.source === 'StackRox policy: Kubernetes Actions: Exec into Pod' && sec.l1.severity === 'High' && /^ui-chip\b/.test(sec.l1.button), JSON.stringify(sec.rows) + JSON.stringify(sec.l1) + JSON.stringify(sec.badges));
+    check(`${theme}: an id's hover text says what its letter stands for, on the row and on the Finding; the button names its check and its filters`,
+      sec.l1.hint === 'L1 · StackRox audit-log policy: Kubernetes Actions: Exec into Pod' && sec.l1.label === 'Show events: ' + sec.l1.hint && sec.l1.tip === 'Filters: resource pods/exec'
+      && sec.finding.title === 'L3 · StackRox audit-log policy: Kubernetes Actions: Port Forward to Pod', JSON.stringify([sec.l1, sec.finding]));
+    check(`${theme}: Show events sets the check's filters in place - what was set is replaced, the tags show them, the list holds the check's events; the next check replaces them`,
+      sec.exec.chips === 'resource=pods/exec' && /^Events: 2 match/.test(sec.exec.status) && sec.exec.n === 2 && sec.exec.all && sec.exec.pressed === 'true' && sec.exec.cleared
+      && sec.kubeadmin.chips === 'name=kubeadmin,resource=secrets,verbs=get' && /^Events: 1 match/.test(sec.kubeadmin.status) && sec.kubeadmin.pressed === 'false,true'
+      && sec.denied.chips === 'status=403' && /^Events: 413 match/.test(sec.denied.status) && sec.binding.chips === 'resource=rolebindings,verbs=create,verbs=patch,verbs=update' && /^Events: \d+ match/.test(sec.binding.status) && sec.binding.hasIt, JSON.stringify(sec));
+    check(`${theme}: a Finding's Open sets its check's filters on the same page (no reload of the tab); a tag's x clears a filter and the check's mark; every one is a search of the events, none a new scan of the page`,
+      sec.finding.query === 'filters=check=L3&resource=pods%2Fportforward' && sec.forward.chips === 'resource=pods/portforward' && /^Events: 1 match/.test(sec.forward.status) && sameFrame
+      && sec.clearedAgain.chips === '' && sec.clearedAgain.pressed === 0 && /^Events: 3,058 match/.test(sec.clearedAgain.status) && searches.length - before >= 7, JSON.stringify([sec.finding, sec.forward, sec.clearedAgain, searches.length - before, sameFrame]));
+    {
+      await frame.evaluate(() => document.getElementById('audit-security').scrollIntoView({ block: 'start' })); await sleep(300);
+      await page.screenshot({ path: path.join(OUT, `audit-security-preset-${theme}.png`) });
+      const b0 = await frame.evaluate(() => document.getElementById('audit-events-status').textContent);
+      await frame.evaluate(() => document.querySelector('#audit-events-chips .au-chip').click());
+      await settled(frame, 'audit-events-status', b0);
+      await frame.evaluate(() => document.getElementById('audit-security').scrollIntoView({ block: 'start' })); await sleep(300);
+      const sbox = await boxOnPage(page, frame, '#audit-security', 8);
+      if (sbox && sbox.y + sbox.height <= 900) await page.screenshot({ path: path.join(OUT, `audit-security-${theme}.png`), clip: sbox }); else await page.screenshot({ path: path.join(OUT, `audit-security-${theme}.png`) });
+    }
+    // from the Security Checks page: the row's link opens this page with the check's filters
+    await expandGroup(page, 'Security & Certificates'); await sleep(300);
+    check(`${theme}: Security Checks opens`, await clickSidebarSpan(page, 'Security Checks'));
+    const checks = await diagnosticsFrame(page, '#kindListPanel');
+    const row = checks ? await checks.waitForFunction(() => { const tr = document.querySelector('tr[data-detail="L1"]'); if (!tr) return false; tr.scrollIntoView({ block: 'center' }); const b = tr.querySelector('button.ui-link[data-tab="audit"]');
+      return { hint: tr.querySelector('td.ui-cmd').title, described: tr.getAttribute('aria-description'), link: b ? [b.textContent.trim(), b.getAttribute('data-query'), b.title].join('|') : '', badge: tr.querySelector('.ui-badge').textContent.trim(), kind: Array.from(tr.querySelector('.ui-badge').classList).find((c) => c.startsWith('ui-badge-')),
+        linked: Array.from(document.querySelectorAll('tr[data-detail] button.ui-link[data-tab="audit"]')).map((x) => x.closest('tr').getAttribute('data-detail')).sort().join(), found: tr.cells[tr.cells.length - 2].textContent.trim() }; }, null, { timeout: 20000 }).then((h) => h.jsonValue()).catch(() => null) : null;
+    check(`${theme}: Security Checks: an audit-log check is a link, not a verdict - the info badge "On the Audit page", no count, "Shown on" the link to the Audit page with the check's filters; the id's hover text on the cell and the row`,
+      !!row && row.link === 'Audit|filters=check=L1&resource=pods%2Fexec|The Audit page with the filters: resource pods/exec' && row.badge === 'On the Audit page' && row.kind === 'ui-badge-info' && row.found === '-'
+      && row.linked === 'I1,I2,I3,I4,L1,L2,L3,L4,L5,L6' && row.hint === 'L1 · StackRox audit-log policy: Kubernetes Actions: Exec into Pod' && row.described === row.hint, JSON.stringify(row));
+    if (checks && row) {
+      await sleep(300);
+      await page.screenshot({ path: path.join(OUT, `sec-audit-link-${theme}.png`) });
+      await checks.evaluate(() => document.querySelector('tr[data-detail="L1"] button.ui-link[data-tab="audit"]').click());
+      let landed = null;
+      for (let i = 0; i < 8 && !landed; i++) { const f2 = await diagnosticsFrame(page, '#audit-events'); if (f2 && await loaded(f2, '#audit-events')) landed = f2; else await sleep(500); }
+      const got = landed ? await landed.waitForFunction(() => { const chips = Array.from(document.querySelectorAll('#audit-events-chips .au-chip')).map((c) => c.dataset.filter + '=' + c.dataset.value).join(); const st = document.getElementById('audit-events-status');
+        return chips === 'resource=pods/exec' && !st.classList.contains('ui-busy') && /^Events: 2 match/.test(st.textContent) ? { chips, status: st.textContent, rows: document.querySelectorAll('#audit-events-list .au-ev').length, pressed: document.querySelector('#audit-security tr[data-check="L1"] [data-audit-preset]').getAttribute('aria-pressed') } : false; }, null, { timeout: 30000 }).then((h) => h.jsonValue()).catch(() => null) : null;
+      check(`${theme}: its link lands on the Audit page with the check's filters applied: the tag, the two exec events`, !!got && got.rows === 2 && got.pressed === 'true', JSON.stringify(got));
+      if (landed) { await sleep(400); await page.screenshot({ path: path.join(OUT, `audit-preset-${theme}.png`) }); }
     }
 
     // The two-window must-gather (Default profile): the broken axis of the histogram after five theme toggles, the pixels under the bars, the body filters disabled
@@ -962,15 +1070,15 @@ try {
         const tallest = (w) => { let best = null; c.getDatasetMeta(0).data.forEach((bar, i) => { const p = ds.data[i]; if (!p || p.y === null) return; if (bar.x >= w.x0 - 1 && bar.x <= w.x1 + 1 && (!best || p.y > best.y)) best = { x: bar.x, y: p.y, base: bar.base, top: bar.y }; }); return best; };
         const samples = wins.map((w) => { const t = tallest(w); return t ? Array.from(c.ctx.getImageData(Math.round(t.x), Math.round((t.base + t.top) / 2), 1, 1).data) : [0, 0, 0, 0]; });
         const codes = window.auEvents.charts['audit-events-codes'];
-        const bar = codes ? Array.from(codes.ctx.getImageData(Math.round(codes.chartArea.left + 6), Math.round(codes.getDatasetMeta(0).data[0].y), 1, 1).data) : [0, 0, 0, 0];
+        const bar = codes ? Array.from(codes.ctx.getImageData(Math.round(codes.chartArea.left + 6), Math.round(codes.getDatasetMeta(0).data.reduce((a, b) => (Math.abs(b.x - b.base) > Math.abs(a.x - a.base) ? b : a)).y), 1, 1).data)   /* the longest bar: the first code may be a few 101s */ : [0, 0, 0, 0];
         const inBreak = c.getDatasetMeta(0).data.filter((bar) => c.$gaps.some((g) => bar.x > g.x0 && bar.x < g.x1)).length;
         return { gaps: c.$gaps, width: ca.width, windows: wins.map((w) => w.x1 - w.x0), ticks: xs.ticks.map((t) => t.label), nulls: ds.data.filter((p) => p.y === null).length, inBreak, samples, bar, dark: document.documentElement.classList.contains('dark'),
           note: document.getElementById('audit-events-hist-note').textContent, status: document.getElementById('audit-events-status').textContent, step: document.getElementById('audit-events-hist-step').textContent,
           disabled: Array.from(document.querySelectorAll('#audit-events-bodyfilters [disabled], #ae-category option[disabled]')).map((e) => e.id || e.value), tips: Array.from(document.querySelectorAll('#audit-events-bodyfilters [title], #ae-category option[title]')).map((e) => e.title) };
       });
       const breakW = gap.gaps && gap.gaps.length === 1 ? gap.gaps[0].x1 - gap.gaps[0].x0 : -1;
-      check(`${theme}: the two capture windows a day apart draw on a broken axis: one ${Math.round(breakW)} px break labelled "no events for 24 h 3 min", each window at least 30% of the plot, no bar inside the break, the date on each window's first tick, the gap note with the exact from / to; "Events: 3,625 match", per 1 min over the active time`,
-        breakW >= 20 && breakW <= 40 && /no events for 24 h 3 min/.test(gap.gaps[0].label) && gap.windows.length === 2 && gap.windows.every((w) => w >= 0.3 * gap.width) && gap.nulls === 0 && gap.inBreak === 0 && gap.ticks[0] === 'Oct 12 12:40' && gap.ticks.includes('Oct 13 14:40') && /no events for 24 h 3 min \(2026-10-12 14:37 → 2026-10-13 14:40\)/.test(gap.note) && /^Events: 3,625 match/.test(gap.status) && /per 1 min/.test(gap.step), JSON.stringify({ gaps: gap.gaps, windows: gap.windows, width: gap.width, ticks: gap.ticks, nulls: gap.nulls, inBreak: gap.inBreak, note: gap.note, status: gap.status }));
+      check(`${theme}: the two capture windows a day apart draw on a broken axis: one ${Math.round(breakW)} px break labelled "no events for 24 h 3 min", each window at least 30% of the plot, no bar inside the break, the date on each window's first tick, the gap note with the exact from / to; "Events: 3,634 match", per 1 min over the active time`,
+        breakW >= 20 && breakW <= 40 && /no events for 24 h 3 min/.test(gap.gaps[0].label) && gap.windows.length === 2 && gap.windows.every((w) => w >= 0.3 * gap.width) && gap.nulls === 0 && gap.inBreak === 0 && gap.ticks[0] === 'Oct 12 12:40' && gap.ticks.includes('Oct 13 14:40') && /no events for 24 h 3 min \(2026-10-12 14:37 → 2026-10-13 14:40\)/.test(gap.note) && /^Events: 3,634 match/.test(gap.status) && /per 1 min/.test(gap.step), JSON.stringify({ gaps: gap.gaps, windows: gap.windows, width: gap.width, ticks: gap.ticks, nulls: gap.nulls, inBreak: gap.inBreak, note: gap.note, status: gap.status }));
       const blue = (p) => p[3] > 0 && p[2] > p[0] && (p[0] + p[1] + p[2]) > 60;
       check(`${theme}: after five theme toggles (now ${gap.dark ? 'dark' : 'light'}) the histogram's bars are the accent blue in both windows and the status bar keeps its colour (no black fill)`,
         gap.samples.length === 2 && gap.samples.every(blue) && gap.bar[3] === 255 && (gap.bar[0] + gap.bar[1] + gap.bar[2]) > 60, JSON.stringify({ samples: gap.samples, bar: gap.bar }));

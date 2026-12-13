@@ -21,7 +21,9 @@
 #   --max-mb <n>        largest file a tarball may carry (default 1)
 #
 # What is checked (no personal data lives in this file):
-#   email addresses outside example/test/invalid domains; user@<private IP>
+#   email addresses outside example/test/invalid domains (the published SSH
+#   algorithm names, <name>@openssh.com and the like, are not addresses);
+#   user@<private IP>
 #   (a real deploy target); dash-encoded IPv4 hostnames (ip-A-B-C-D: the
 #   AWS / OpenShift node names, also inside a sosreport's name) outside the
 #   documentation ranges 192.0.2/24, 198.51.100/24 and 203.0.113/24
@@ -53,7 +55,7 @@ while [ $# -gt 0 ]; do
         --denylist) DENYLIST="$2"; shift ;;
         --no-denylist) NO_DENYLIST=yes ;;
         --max-mb) MAX_MB="$2"; shift ;;
-        -h|--help) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "privacy-scan: unknown option $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -132,6 +134,20 @@ SAFE_DOMAIN = re.compile(r'^(?:[a-z0-9-]+\.)*(?:example|test|sample|dummy|placeh
 # release identity, which .github/scripts/fetch-tool.sh verifies cosign's own release against (exactly this
 # string - a change here is a change of the trust root and shows up in review)
 PUBLIC_IDENTITIES = {'keyless@projectsigstore.iam.gserviceaccount.com'}
+# SSH algorithm names: the protocol names a vendor's extension <name>@<the vendor's domain> (RFC 4251, section 6),
+# so sshd_config, `ssh -Q` and the Security checks that read them are full of words shaped like addresses.
+# Exactly the published names - any other word at these domains is still reported (a developer's address is one)
+SSH_ALGORITHMS = {name + '@openssh.com' for name in (
+    'aes128-gcm', 'aes256-gcm', 'chacha20-poly1305', 'zlib',
+    'umac-64', 'umac-128', 'umac-64-etm', 'umac-128-etm', 'hmac-ripemd160', 'hmac-ripemd160-etm',
+    'hmac-md5-etm', 'hmac-md5-96-etm', 'hmac-sha1-etm', 'hmac-sha1-96-etm', 'hmac-sha2-256-etm', 'hmac-sha2-512-etm',
+    'sntrup761x25519-sha512', 'kex-strict-c-v00', 'kex-strict-s-v00',
+    'ssh-rsa-cert-v00', 'ssh-dss-cert-v00', 'ssh-rsa-cert-v01', 'ssh-dss-cert-v01', 'ssh-ed25519-cert-v01',
+    'rsa-sha2-256-cert-v01', 'rsa-sha2-512-cert-v01',
+    'ecdsa-sha2-nistp256-cert-v01', 'ecdsa-sha2-nistp384-cert-v01', 'ecdsa-sha2-nistp521-cert-v01',
+    'sk-ssh-ed25519', 'sk-ecdsa-sha2-nistp256', 'sk-ssh-ed25519-cert-v01', 'sk-ecdsa-sha2-nistp256-cert-v01',
+    'webauthn-sk-ecdsa-sha2-nistp256',
+)} | {'curve25519-sha256@libssh.org', 'sntrup4591761x25519-sha512@tinyssh.org', 'rijndael-cbc@lysator.liu.se'}
 # a real address ends in an alphabetic TLD: python@3.14, pi@192.168.0.50 and
 # a user:password@<private IP> URL are not e-mail (the private-IP form has its
 # own check)
@@ -254,7 +270,8 @@ for path in paths:
     for lineno, line in enumerate(text.split('\n'), 1):
         for m in EMAIL.finditer(line):
             domain = m.group(0).split('@', 1)[1]
-            if not SAFE_DOMAIN.match(domain) and m.group(0) not in PUBLIC_IDENTITIES:
+            # sshd_config's list modifiers (+name, -name: add to / remove from the defaults) are not part of the name
+            if not SAFE_DOMAIN.match(domain) and m.group(0) not in PUBLIC_IDENTITIES and m.group(0).lstrip('+-') not in SSH_ALGORITHMS:
                 found('email', path, lineno, mask(m.group(0)))
         for m in USER_AT_PRIVATE_IP.finditer(line):
             if m.group(1).lower() not in GENERIC_USERS:

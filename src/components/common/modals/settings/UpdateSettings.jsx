@@ -18,7 +18,7 @@ import { isDesktopApp, getBackendInfo } from '../../../../utils/platform';
 import { apiFetch, getBackendUrl } from '../../../../utils/backendUrl';
 import { UPDATE_AVAILABLE_EVENT } from '../../../../utils/updateNotes';
 
-const PRIVACY_HINT = 'Once a day, asks GitHub (api.github.com) for the latest release. Nothing about you or this app is sent - GitHub sees the request\'s IP address, nothing else. Off by default.';
+const PRIVACY_HINT = 'Asks GitHub (api.github.com) once a day for the latest release. Nothing about you or this app is sent. GitHub sees only your IP address. Off by default.';
 const SERVER_UPDATE_DOC = 'https://github.com/jacarium/jacarium/blob/main/docs/SELF_HOSTING.md#updating';
 
 /** The server stores seconds, the desktop milliseconds. */

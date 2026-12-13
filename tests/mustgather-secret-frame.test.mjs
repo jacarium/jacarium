@@ -53,7 +53,9 @@ const B64 = Buffer.from(TOKEN).toString('base64');
 // ---------------------------------------------------------------------------
 {
   const registry = read('backend/log_viewer.py');
-  const workloads = registry.slice(registry.indexOf("'workloads': {"), registry.indexOf("'security': {"));
+  // the must-gather registry's own groups: the sosreport registry before it has a 'security' group too
+  const mustgather = registry.slice(registry.indexOf("'mustgather': {"));
+  const workloads = mustgather.slice(mustgather.indexOf("'workloads': {"), mustgather.indexOf("'security': {"));
   check('the registry lists Secret under Workloads, right after Config Map; Security & Certificates keeps the TLS Secret Expiration page', /'configmap': \{[^}]*\},\s*(#[^\n]*\n\s*)*'secret': \{\s*'module': 'parsers\.mustgather\.secret',\s*'icon': 'fas fa-key',\s*'label': 'Secret'/.test(workloads) && /'tls_secrets': \{/.test(registry.slice(registry.indexOf("'security': {"))));
   const diag = read('src/components/DiagnosticsPage.jsx');
   check('the sidebar maps the tab\'s icon and the frame bridge allow-lists /mustgather_secret (a plain request, not a stream)',
@@ -262,7 +264,7 @@ try {
     await frame.evaluate(() => window.sortBy('type')); const byTypeSort = (await listRows(frame)).map((r) => r[2]);
     await frame.evaluate(() => window.sortBy('size')); await frame.evaluate(() => window.sortBy('size')); const bySizeDesc = (await listRows(frame))[0][1];
     await frame.evaluate(() => window.sortBy('namespace'));
-    check(`${theme}: a header click sorts (Type: Opaque first; Size twice: the largest first)`, byTypeSort[0] === 'Opaque' && byTypeSort[11] === 'kubernetes.io/tls' && bySizeDesc === 'payments-api-secrets', JSON.stringify({ byTypeSort, bySizeDesc }));
+    check(`${theme}: a header click sorts (Type: Opaque first; Size twice: the largest first)`, byTypeSort[0] === 'Opaque' && byTypeSort[11] === 'kubernetes.io/tls' && bySizeDesc === 'node-exporter-tls', JSON.stringify({ byTypeSort, bySizeDesc }));   // the one secret that carries a real (made-up, 1024-bit) certificate: the Security checks' E3
 
     // ---- the detail, masked: a real mouse click on the name's text
     await frame.locator(`tr[data-detail="${KEY}"] > td:nth-child(2)`).click({ position: { x: 20, y: 10 } });

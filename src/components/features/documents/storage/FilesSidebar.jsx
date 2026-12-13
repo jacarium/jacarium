@@ -87,6 +87,7 @@ export default function FilesSidebar({
   documents: everyDocument = [],   // the folder's files (metadata), any order - the hidden ones too (filtered here)
   folders: everyFolder = [],       // every folder's relative path - the hidden ones too
   onExpandedChange,        // (expanded folders): the page lists the tree as far as it is open
+  reveal = null,           // { path, token }: a file opened from elsewhere (a [[file:...]] link) - its folders open and its row is selected
   error = null,            // the listing failed
   currentDocument,
   rightPaneDocument,
@@ -227,6 +228,19 @@ export default function FilesSidebar({
   });
   const selection = nav.selection ? { kind: nav.selection.kind, path: nav.selection.id } : null;
   const { isSelected, select } = nav;
+  // A file opened from a link (`reveal`): the folders above it open - the page then lists them - and once its
+  // row is there it becomes the selection, which also scrolls it into view. Asked once per token.
+  const revealed = useRef(0);
+  const revealToken = reveal?.token || 0;
+  const revealPath = reveal?.path || '';
+  const revealListed = !!revealPath && tree.paths.has(revealPath);
+  useEffect(() => {
+    if (!revealPath || revealed.current === revealToken) return;
+    if (!revealListed) { expand(folderOf(revealPath)); return; }
+    revealed.current = revealToken;
+    select('file', revealPath);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- expand and select are this render's; the effect is about the token and the row being listed
+  }, [revealToken, revealPath, revealListed]);
   /** Where New File / New Folder create: the selected folder, the selected file's folder, else the top level. */
   const targetFolder = !selection ? TOP : selection.kind === 'folder' ? selection.path : selection.kind === 'file' ? folderOf(selection.path) : TOP;
   const targetLabel = targetFolder ? ` in ${middleEllipsis(`${targetFolder}/`, 20)}` : '';

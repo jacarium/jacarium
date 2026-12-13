@@ -147,6 +147,15 @@ export function escapeDocLinkText(s) {
 }
 
 /**
+ * A link's VISIBLE text, which marked still reads as Markdown after the directive became HTML: besides the HTML
+ * escapes, the characters Markdown acts on are written as numeric entities, so a title or a file name is shown
+ * as it is ("__init__.py" is not bold, "a `b` c" is not code, "*draft*" is not italic).
+ */
+export function escapeDocLinkLabel(s) {
+  return escapeDocLinkText(s).replace(/[`*_~[\]\\!|$:]/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+/**
  * The HTML of one directive for the preview (src/utils/interactiveMarkdown.js
  * replaces every match with this before marked runs; DOMPurify sanitises the
  * result as part of the page). Data attributes only: the editor's delegated
@@ -158,10 +167,10 @@ export function escapeDocLinkText(s) {
 export function renderDocLinkHtml({ ref, label }, resolve) {
   const hit = typeof resolve === 'function' ? resolve(ref) : { status: 'missing' };
   if (hit && hit.status === 'found') {
-    const text = escapeDocLinkText(label || hit.title);
+    const text = escapeDocLinkLabel(label || hit.title);
     return `<a href="#" class="doc-link" data-doc-link="${escapeDocLinkText(hit.stableId)}" data-doc-id="${escapeDocLinkText(String(hit.id))}" title="Open ${escapeDocLinkText(hit.title)}">${text}</a>`;
   }
-  const raw = escapeDocLinkText(label || ref);
+  const raw = escapeDocLinkLabel(label || ref);
   if (hit && hit.status === 'ambiguous') {
     return `<span class="doc-link doc-link-ambiguous" role="note" title="${hit.count} documents are titled ${escapeDocLinkText(hit.title)} - pick one with the editor's link picker" data-doc-link-ambiguous="${escapeDocLinkText(ref)}">${raw} <span class="doc-link-state">(ambiguous: ${hit.count} documents)</span></span>`;
   }
@@ -169,14 +178,11 @@ export function renderDocLinkHtml({ ref, label }, resolve) {
 }
 
 /**
- * Replace every directive in `markdown` with its preview HTML - outside code:
- * a directive inside a ``` / ~~~ fence or inline `code` is left as written
- * (so the syntax can be shown in a document), the way marked will print it.
+ * `markdown` with `render(segment)` applied to everything that is outside code: a ``` / ~~~ fence and inline
+ * `code` are left as written (so a directive's syntax can be shown in a document), the way marked prints them.
  */
-export function renderDocLinks(markdown, resolve) {
+export function mapOutsideCode(markdown, render) {
   const text = String(markdown || '');
-  if (!text.includes('[[doc:')) return text;
-  const render = (segment) => segment.replace(DOC_LINK_RE, (raw, ref, label) => renderDocLinkHtml({ ref: ref.trim(), label: label != null ? label.trim() : '' }, resolve));
   const out = [];
   let fence = null;   // the open fence's marker characters
   for (const line of text.split('\n')) {
@@ -202,4 +208,15 @@ export function renderDocLinks(markdown, resolve) {
     out.push(rendered);
   }
   return out.join('\n');
+}
+
+/**
+ * Replace every directive in `markdown` with its preview HTML - outside code:
+ * a directive inside a ``` / ~~~ fence or inline `code` is left as written
+ * (so the syntax can be shown in a document), the way marked will print it.
+ */
+export function renderDocLinks(markdown, resolve) {
+  const text = String(markdown || '');
+  if (!text.includes('[[doc:')) return text;
+  return mapOutsideCode(text, (segment) => segment.replace(DOC_LINK_RE, (raw, ref, label) => renderDocLinkHtml({ ref: ref.trim(), label: label != null ? label.trim() : '' }, resolve)));
 }

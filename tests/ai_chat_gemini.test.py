@@ -123,6 +123,10 @@ app.register_blueprint(ai_chat.ai_chat_bp)
 client = app.test_client()
 H = {'X-App-Token': 'test-token'}
 
+# The API-key client names the API version (v1beta: google-genai 3 defaults to v1, without the
+# "-latest" aliases and the preview models); the Vertex AI client is given no option.
+API_KEY_CLIENT = {'api_key': 'gm-synthetic-not-real', 'http_options': {'api_version': 'v1beta'}}
+
 results = []
 
 
@@ -143,8 +147,8 @@ r = client.get('/api/ai/models', headers=H)
 models = (r.get_json(silent=True) or {}).get('gemini')
 check('/api/ai/models lists the generateContent models by short name',
       r.status_code == 200 and models == ['gemini-synthetic-chat', 'gemini-synthetic-flash'], f'{r.status_code} {models}')
-check('...through a Client built with the API key only',
-      [c.kwargs for c in FakeClient.instances] == [{'api_key': 'gm-synthetic-not-real'}], str([c.kwargs for c in FakeClient.instances]))
+check('...through a Client built with the API key and the API version',
+      [c.kwargs for c in FakeClient.instances] == [API_KEY_CLIENT], str([c.kwargs for c in FakeClient.instances]))
 
 # --- API-key chat -------------------------------------------------------------
 reset()
@@ -155,7 +159,7 @@ conversation = [
 ]
 text = ai_chat.handle_gemini_chat(conversation, 'gemini-synthetic-flash', 0.3, 512)
 check('API key: the reply text is returned', text == "reply to 'second question' from gemini-synthetic-flash", text)
-check('API key: one Client with the key', [c.kwargs for c in FakeClient.instances] == [{'api_key': 'gm-synthetic-not-real'}])
+check('API key: one Client with the key, asked at v1beta', [c.kwargs for c in FakeClient.instances] == [API_KEY_CLIENT])
 create = [c for c in calls if c[0] == 'chats.create']
 check('API key: a chat on the requested model with empty history',
       create == [('chats.create', 'gemini-synthetic-flash', [], None)], str(create))

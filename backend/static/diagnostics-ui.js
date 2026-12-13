@@ -247,7 +247,7 @@
   /* (emptyColumns / noteEmpty). Opt-in: a table without the attribute  */
   /* keeps all its columns.                                             */
   /* ------------------------------------------------------------------ */
-  var FIT_SAMPLE = 80, FIT_PAD = 20, FIT_FLEX_MIN = 240, FIT_FLOOR = 64;
+  var FIT_SAMPLE = 100, FIT_PAD = 20, FIT_FLEX_MIN = 240, FIT_FLOOR = 64;   // the sample is a whole page of the default size: a badge on row 81-100 is measured too
   var fitCtx = null;
   function textWidth(text, font) { if (!fitCtx) fitCtx = doc.createElement('canvas').getContext('2d'); fitCtx.font = font; return fitCtx.measureText(text).width; }
   // the font of an element as the canvas wants it (the computed shorthand is not reliable across browsers)
@@ -1376,6 +1376,10 @@
   page once it is up, and the page applies it to its main search field - the
   ONE input a page marks with data-ui-search (an input event follows, so the
   page's own filter runs). diagLinks.applyQuery(q) is also callable directly.
+  A page whose filter bar has several fields takes a preset of them:
+  "filters=<field>=<a,b>&<field>=..." goes to window.diagFilters.applyQuery,
+  which the page registers and which sets its own filter model (the Audit
+  page: a security check's events).
 */
 (function () {
   var doc = document;
@@ -1384,6 +1388,8 @@
     // diagLogView, every other query to the page's search field
     if (window.diagDetail && window.diagDetail.applyQuery(q)) return true;
     if (window.diagLogView && window.diagLogView.applyQuery && window.diagLogView.applyQuery(q)) return true;
+    if (window.diagFilters && window.diagFilters.applyQuery && window.diagFilters.applyQuery(q)) return true;
+    if (/^filters=/.test(q || '')) return false;   // a preset of filters is never typed into a search box
     var field = doc.querySelector('[data-ui-search]');
     if (!field || !q) return false;
     field.value = q;
@@ -1737,7 +1743,7 @@
     items.forEach(function (f) {
       var li = el('li', 'ui-finding ui-finding-' + (f.severity || 'info'));
       li.appendChild(badge(f.badge || f.severity || 'info', String(f.severity || 'info').toUpperCase()));
-      var body = el('div', 'ui-finding-body'); body.appendChild(el('span', 'ui-finding-title', f.title)); if (f.detail) body.appendChild(el('span', 'ui-finding-detail', f.detail)); li.appendChild(body);
+      var body = el('div', 'ui-finding-body'); var ft = el('span', 'ui-finding-title', f.title); if (f.hint) ft.title = f.hint; body.appendChild(ft); if (f.detail) body.appendChild(el('span', 'ui-finding-detail', f.detail)); li.appendChild(body);
       if (f.link && f.link.tab) { var b = el('button', 'ui-link ui-finding-link', 'Open'); b.type = 'button'; b.setAttribute('data-tab', f.link.tab); b.setAttribute('data-sub-tab', f.link.sub_tab || ''); b.setAttribute('data-query', f.link.query || ''); li.appendChild(b); }
       ul.appendChild(li);
     });
@@ -2377,7 +2383,10 @@
     and nothing else, reads their date range, loads them and puts the term in the search: <ns>/<pod> is every
     container log of the pod (current and previous), <ns>/<pod>/<container> one container's, node:<node> the node's
     journals, host:<role> the role's host service logs, host:<role>/<file> one of them, any other value a source's
-    listed name (a sosreport's file).
+    listed name (a sosreport's file), where * stands for any run of characters ("audit/audit.log*": the log and its
+    rotations). A last value "else:default" is not a source: when no listed source is one of those named, the
+    sources the page selects by itself are read instead and a note above the range says so (a link to a file that
+    not every report holds: var/log/secure, else the journal).
         onProgress after every page / chunk, rows or not: the viewer's "Loading logs… N entries (k of n files)" line and pill
       exportPrefix: 'logs',                       // the CSV file name
     }
@@ -2564,6 +2573,9 @@ function alerter() {
 // the cross-link grammar of a Log Collection page: sources=<a>,<b>[&from=<ISO minute>][&to=<ISO minute>][&level=<l>][&q=<term>]
 // (the values URI-encoded, the term last)
 const QUERY = /^sources=([^&]*)((?:&(?:from|to|level)=[^&]*)*)(?:&q=(.*))?$/;
+
+// a source name of a cross-link with * in it, as a pattern over the whole listed name (every other character literal)
+const glob = (w) => new RegExp('^' + w.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
 
 function sourceRange(adapter, showAlert, opts) {
   opts = opts || {};
@@ -3047,15 +3059,28 @@ function sourceRange(adapter, showAlert, opts) {
       if (w.startsWith('node:')) return d.type === 'node' && d.node === w.slice(5);
       if (w.startsWith('host:')) { const [role, file] = w.slice(5).split('/'); return d.type === 'host' && d.role === role && (!file || d.name === `${role}/${file}`); }
       if (d.type === 'container') { const parts = w.split('/'); return d.namespace === parts[0] && d.pod === parts[1] && (parts.length < 3 || d.container === parts[2]); }
-      return d.name === w;
+      return w.includes('*') ? glob(w).test(d.name || '') : d.name === w;
     };
     let n = 0;
     document.querySelectorAll('.log-file-checkbox').forEach((box) => { const on = wanted.some((w) => hit(box, w)); box.checked = on; if (on) n += 1; });
     updateSelectionDisplay();
     return n;
   }
+  // the sources the page selected by itself (a link's "else:default"); the number checked
+  function checkDefaults() {
+    let n = 0;
+    document.querySelectorAll('.log-file-checkbox').forEach((box) => { box.checked = box.defaultChecked; if (box.checked) n += 1; });
+    updateSelectionDisplay();
+    return n;
+  }
+  // the note of a link that fell back to the default sources ('' hides it); it goes when the selection is changed by hand
+  function linkNote(text) {
+    const note = document.getElementById('log-link-note');
+    if (note) { note.textContent = text || ''; note.hidden = !text; }
+  }
+  document.addEventListener('change', (ev) => { if (ev.target && ev.target.classList && ev.target.classList.contains('log-file-checkbox')) linkNote(''); });
   return {
-    selectedPaths, updateSelectionDisplay, getRange, setWindow, checkSources, window: window_,
+    selectedPaths, updateSelectionDisplay, getRange, setWindow, checkSources, checkDefaults, linkNote, window: window_,
     rangeDates: () => ({ start: rangeStartDate, end: rangeEndDate }),
     known: () => dateRangeKnown, loadsWhole: () => loadsWhole,
   };
@@ -3265,10 +3290,16 @@ function mount(root, adapter) {
   function applyQuery(q) {
     const m = QUERY.exec(String(q || ''));
     if (!m) return false;
-    const wanted = decodeURIComponent(m[1]).split(',').map((s) => s.trim()).filter(Boolean);
+    const named = decodeURIComponent(m[1]).split(',').map((s) => s.trim()).filter(Boolean);
+    const wanted = named.filter((w) => !w.startsWith('else:')), orDefault = named.includes('else:default');
     const opt = {};
     (m[2] || '').split('&').filter(Boolean).forEach((kv) => { const i = kv.indexOf('='); opt[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
-    const n = sr.checkSources(wanted);
+    let n = sr.checkSources(wanted);
+    sr.linkNote('');
+    if (!n && orDefault) {
+      n = sr.checkDefaults();
+      if (n) sr.linkNote(`This report's Log Viewer lists no ${wanted.join(', ')}: the link opened ${n === 1 ? 'the log' : 'the logs'} selected by default instead.`);
+    }
     if (searchInput) { searchInput.value = m[3] ? decodeURIComponent(m[3]) : ''; }
     if (severityFilter) severityFilter.value = SEVERITY_LEVELS.includes(opt.level) ? opt.level : '';
     if (!n) { showAlert('No Matching Logs', `None of the listed logs is ${wanted.join(', ')}.`, 'warning'); return true; }

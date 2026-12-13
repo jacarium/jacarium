@@ -2422,3 +2422,601 @@ that carries the build (libzstd then moves to `LANE_BASE_EVRS`, like the earlier
 replaced, the assert passes, the 4.10.0 gate exits 0. The images of both architectures from this commit are
 built and scanned with the release; not done at the time of this entry. The copies of zstd that are not the RPM
 (Pillow's wheel, pyarrow, the Node.js binary) are as the entry above leaves them.
+
+## 2026-12-10 - the round after 4.10.0: nine npm updates and the Python lock through the ordinary lane; Go 1.27.5, Node.js 26.15.0 and the base image that carries libzstd wait; chart.js still waits
+
+Checked from 00:12 UTC (the seven-day line: 2026-12-03 00:12 UTC; the lane's two-day line: 2026-12-08 00:12
+UTC). Nothing here went through the security lane: every version taken is older than seven days, counted to
+the hour from its publish time. `.npmrc` still says `min-release-age=7` and every install ran under it. One
+commit per update.
+
+**npm, taken.** The registry record of each was compared with the version it replaces: the same publisher,
+the registry signatures, no install script, no dependency added; where a provenance attestation exists, the
+same repository and workflow as before and a subject digest equal to the lock's integrity.
+
+- **dompurify 3.5.0 -> 3.5.1** (2026-12-02 11:06 UTC; the same publishing account, no provenance, as before).
+  The HTML sanitiser, so its notes were read first. No advisory (OSV lists none for 3.5.0). Fixes for
+  `WHOLE_DOCUMENT` (a `body` holding only text and a comment was dropped; a forbidden `html` threw) and for
+  a `body` / `html` DOM node given as input, a hardening of `IN_PLACE` with `<selectedcontent>`, and the
+  `RETURN_DOM` types gain `null`. Two behaviour changes: a forbidden root of a DOM-node input no longer
+  throws, and a node named `BODY` / `HTML` outside the HTML namespace is removed. The app uses none of
+  `WHOLE_DOCUMENT`, `RETURN_DOM`, `RETURN_DOM_FRAGMENT`, `IN_PLACE` or `SAFE_FOR_TEMPLATES` and passes strings
+  at every call site, so none of the changed paths is reached and no VEX statement is needed. mermaid uses
+  the same copy (`dompurify ^3.4.17`).
+- **mermaid 12.4.0 -> 12.4.1** (2026-12-01 15:51 UTC; provenance, mermaid-js/mermaid `release.yml`): state,
+  flowchart, ER and class diagrams no longer hang when a container is nested inside itself.
+- **marked 18.3.0 -> 18.4.0** (2026-11-30 17:06 UTC; provenance, markedjs/marked): parsing fixes (lazy
+  continuation after a list item, zero-padded ordered lists, a backtick in a fence's info string, strong
+  after a word, setext headings). 18.4.1 (2026-12-08) is inside its seven days.
+- **vite 8.4.0 -> 8.4.1** (2026-12-02 03:26 UTC) and **@vitejs/plugin-react 6.3.0 -> 6.3.1** (2026-12-02 07:43
+  UTC), one commit, both with provenance from their own repositories. vite raises postcss 8.5.33 -> 8.5.34
+  (2026-11-27, provenance at its tag), which raises source-map-js 1.2.2 -> 1.3.0 (2026-11-29, the same
+  publisher, no provenance, as before); rolldown stays at 1.3.4. No package is added to the lock and none
+  leaves it. vite 8.4.2 (2026-12-08) is inside its seven days.
+- **@lezer/markdown 1.8.2 -> 1.8.3** (2026-11-30 07:17 UTC; the same publishing account, no provenance, as
+  before). Its source diff was read: escaped backslashes in `<>` link targets, list items that start with a
+  blank line, and the table delimiter expression rewritten so that it no longer matches in exponential time
+  (no advisory id).
+- **lucide-react 1.83.0 -> 1.86.0** (2026-12-02 06:14 UTC; provenance, lucide-icons/lucide `ci.yml`, commit
+  `7541cdc742308767a270f9e3741d2f9d2a0661da`). Checked as on 2026-12-07: all 260 names the app imports are
+  exported, none renders blank, and `lucide-react/icons/play` and `/square` (src/utils/runBlockButton.js) are
+  unchanged. 248 of the 259 icons render markup byte-identical to 1.83.0's. Eleven differ: **Link and Unlink
+  were redrawn upstream** (two hooks; Link has a bar through them, Unlink four ticks around them) - the one
+  change a user sees; Link2 gains a second class name; BadgeCheck, Boxes, Cloud, Database, Redo2, Regex, Skull
+  and Undo2 differ in path notation alone (a closing `Z` or a repeated command letter dropped, absolute arcs
+  written relative: the same outline). One behaviour change in the component: an icon given children and no
+  accessibility prop used to lose `aria-hidden` and now keeps it; the app gives no icon children. 1.87.0 -
+  1.89.0 are inside their seven days.
+- **react-colorful 5.8.2 -> 5.9.0** (2026-12-02 18:37 UTC; provenance, omgovich/react-colorful `release.yml`,
+  as 5.8.2): OKLab / OKLCH pickers (new files; the app imports `HexColorPicker` alone) and a cursor fix in
+  `HexColorInput`. No dependency, no script, no network or storage use in the bundle.
+- **playwright-core 1.65.1 -> 1.65.2** (2026-12-01 18:46 UTC; test-only). Provenance for microsoft/playwright
+  `publish_manual.yml`, but the workflow was started from `refs/heads/main` this time (1.65.1: from
+  `release-1.65`), and the commit the attestation names is main's, not the tag's. The tarball was therefore
+  compared with 1.65.1: `browsers.json` is identical (the browser builds on disk still fit), and besides the
+  version only the bundled cross-spawn (7.0.6 -> 7.1.0, the fix for GHSA-ghv9-86vm-4v8m) and the trace
+  viewer's bundle change - what the release notes say ("bump dependencies with advisories"). tests/run-all.sh
+  reads the version to install from the lock, so nothing else names it.
+
+`npm audit signatures`: 854 packages with verified registry signatures, 167 with verified attestations.
+jacarium-central: nothing newer than its lock within the ranges; untouched.
+
+**npm, not taken.**
+
+- **chart.js 4.6.2**: still held at 4.6.1. `https://registry.npmjs.org/-/npm/v1/attestations/chart.js@4.6.2`
+  answered 404 again (2026-12-10 00:12 UTC; 4.6.1's answers 200). **4.6.3** was published on 2026-12-06 18:12
+  UTC and its attestation answers 200: it is seven days old on 2026-12-13 18:12 UTC and can replace the held
+  version then.
+- **@codemirror/view** stays pinned at 6.43.15 (2026-12-04); 6.44.2 is still the newest.
+- Majors, not this round: @eslint/js 10.0.1, globals 17.15.0, concurrently 10.1.0, wait-on 9.5.1, asn1js
+  4.1.0, pkijs 4.0.1.
+- Inside their seven days: marked 18.4.1, vite 8.4.2, lucide-react 1.87.0 - 1.89.0, Electron 45.6.2
+  (2026-12-08 23:50 UTC) and 45.7.0 (2026-12-09 16:50 UTC).
+
+**pip, taken** (the ordinary lane): `backend/lock-requirements.sh --upgrade` after raising four direct pins;
+releases uploaded before 2026-12-03 00:00 UTC only, so cooldown-exceptions.txt is unchanged. 14 pins move,
+none is added or removed, 113 in all, and none crosses a major version.
+
+- Direct: boto3 1.44.12 -> 1.44.18 (botocore 1.44.18), python-socketio 5.18.1 -> 5.19.0 (python-engineio
+  4.15.2; "do not allow duplicate connections", disconnects while the connect handler runs), google-auth
+  2.63.1 -> 2.63.2, lancedb 0.41.0 -> 0.42.1.
+- Indirect: bcrypt 5.0.0 -> 5.1.0, httpx 0.28.1 -> 0.29.0, httpx2 and httpcore2 2.16.2 -> 2.17.0,
+  google-api-core 2.44.0 -> 2.45.0, opentelemetry-api 1.45.2 -> 1.45.3, filelock 4.3.1 -> 4.3.2, soupsieve
+  4.1.3 -> 4.1.4.
+- The direct pins the entries of 2026-12-02 and 2026-12-03 named as waiting (cryptography 50.0.2, PyYAML
+  6.0.4, markdownify 1.2.4, python-dotenv 1.2.4, pytz 2026.6, selenium 4.54.0, markdown 3.11.4,
+  Flask-Compress 1.26, gunicorn 27.0.1) came in with the lock of 2026-12-04 and are still the newest of their
+  major lines.
+- `scripts/verify-pypi-release.py` over the 14: every release is older than seven days (the youngest, bcrypt
+  5.1.0, 8.1 days), no change of author, maintainer or Trusted Publisher, no provenance lost, every digest
+  equals the index. Seven exit with flags, of the two kinds seen before: counts of environment / network /
+  ctypes / pattern-matching use rising in changed source files (google-auth and google-api-core gain
+  universe-domain checks, filelock two ctypes calls, lancedb new embedding providers) and dependency ranges
+  that moved (boto3 / botocore, httpx2 / httpcore2, optional extras of httpx and lancedb). The flagged files
+  of google-auth, google-api-core and httpx were read.
+- lancedb 0.42.1: a `document_chunks` table written by 0.41.0 opens under it with no metadata, and searches,
+  filters, adds, deletes and updates.
+- OSV over the new lock (113 packages): no finding.
+- Tested in a venv made for this checkout (Python 3.14.7, pip 26.3 with `--uploaded-prior-to=P7D`, the lock
+  as constraints, as rebuild.sh does; `pip check` clean): **all 106 tests/*.test.py pass**. The frozen
+  (PyInstaller) backend was not rebuilt; its two tests skip their frozen parts.
+
+**pip, not taken.** cryptography 51.0.0 (2026-12-02 00:08 UTC, past the seven days; a major: OpenSSL 4.1.1,
+DSA deprecated, stricter X.509 parsing) - the maintainer's to decide. The three AI SDKs across their majors
+are the entry below. Held by a dependant's range: python-dateutil 4.0.0, loguru 0.8.0, tenacity 9.2.1. Inside
+their seven days: boto3 1.44.19 and later, google-auth 2.63.3, google-api-python-client 2.203.0, cryptography
+51.0.1.
+
+**Go, Caddy, Node.js: nothing taken; two security releases are inside the lane's two days.**
+
+- **Go 1.27.5** was released on 2026-12-08: security fixes to encoding/json, mime, mime/multipart and
+  net/http. The image `docker.io/library/golang:1.27.5-alpine` was pushed on 2026-12-08 19:24 UTC (manifest
+  list `sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d` on that day) - 1.2 days old at
+  this check. The Go vulnerability database and OSV name no advisory for the standard library of 1.27.4 yet,
+  so nothing puts it in the security lane today; once its ids are published the lane opens on 2026-12-10
+  19:24 UTC, the ordinary lane on 2026-12-15 19:24 UTC. Caddy serves HTTP with that standard library, so
+  this is the one to watch.
+- golang.org/x/net 0.64.0 (2026-12-08) and 0.65.0 (2026-12-09), x/crypto 0.60.0 (2026-12-04) and 0.61.0
+  (2026-12-09): no advisory against the pinned 0.62.0 / 0.59.0. Caddy 2.11.9 is still the newest; chi 5.5.0,
+  go-jose/v4 4.1.9, klauspost/compress 1.20.5 and OpenTelemetry 1.48.0 (2026-12-03) are newer than the pins
+  with no advisory against them. The pins (each raised for an advisory) stay.
+- **Node.js 26.15.0**, a security release (the release of 2026-12-09 08:56 UTC; 17 CVEs, four of them High:
+  CVE-2026-143941 http2, CVE-2026-143942 and CVE-2026-143943 tls, CVE-2026-143948 crypto). The official image
+  `node:26.15.0-bookworm-slim` was pushed on 2026-12-09 17:53 UTC - 0.3 days old. It names advisories, so it
+  is a security-lane candidate from 2026-12-11 17:53 UTC; earlier only on the maintainer's decision.
+  `.nvmrc` and deploy/Containerfile stay at 26.14.0.
+
+**The base image: two newer builds carry libzstd 1.5.5-1.el9_9.1; both are under the lane's two days.**
+Red Hat's catalogue lists `ubi9-minimal:9.9-1796753429` (pushed 2026-12-08 19:39 UTC, manifest list
+`sha256:d529488be6796da23a6957df54c1ba7319372de0b1e35f941626998ccdbcfa2b`) and `9.9-1796838022` (pushed
+2026-12-09 19:05 UTC, `sha256:597d58634e145d840c1508f8c4997e4b3e3a946447f50ab45324ebfcc4769e69`, the current
+`latest`). By the catalogue's package lists (arm64 and amd64, 111 packages each), 9.9-1796753429 differs from
+the pinned 9.9-1796160797 in two packages - **libzstd 1.5.5-1.el9 -> 1.5.5-1.el9_9.1** (RHSA-2026:109348) and
+glib2 2.68.4-29.el9_9.1 -> 2.68.4-29.el9_9.2 (the fix for CVE-2026-86469, Medium - the one finding of today's
+scan, below) -
+and 9.9-1796838022 has the same packages as 9.9-1796753429. Either would empty `SECURITY_LANE_EVRS` (libzstd
+then moves to `LANE_BASE_EVRS`) and bring the glib2 fix. 9.9-1796753429 is two days old on **2026-12-10 19:39 UTC** (the lane: it
+carries the erratum) and seven days on 2026-12-15 19:39 UTC; 9.9-1796838022 a day later each. Not pulled, not
+built and not verified by signature here; deploy/Containerfile's base and lane lines are unchanged. The
+proposal, for the maintainer: move both `FROM` lines to 9.9-1796753429 once it is past its two days, with
+`SECURITY_LANE_EVRS=""` and `libzstd-1.5.5-1.el9_9.1` added to `LANE_BASE_EVRS`, after the checks of
+2026-12-03 (both architectures by digest, the package diff, the RPM signatures, the image signature, the
+build and the scan).
+
+**The image and the scan.** An arm64 image built from this branch's last code commit with podman (the pinned
+base; `rpm -q` in it: libzstd-1.5.5-1.el9_9.1, glib2-2.68.4-29.el9_9.1) and scanned with Grype 0.121.0
+(database built 2026-12-09 06:24 UTC) the way the release gate does, with vex/jacarium-4.10.0.openvex.json and
+`--ignore-states not-fixed,wont-fix`: `--fail-on high` passes; one finding in all, **glib2 CVE-2026-86469
+(Medium)**, fixed in the 2.68.4-29.el9_9.2 the newer base builds carry. The database predates the Node.js
+release above, so the scan does not show its CVEs yet. osv-scanner.toml and the VEX are unchanged (no
+advisory is added or closed by this round). The image was removed afterwards.
+
+**Tests.** `npm run build` and `npm run lint` pass. 68 node tests chosen for what moved (the preview, markdown,
+mermaid and sanitiser tests, the icon tests, the editor, the dependency, lock, audit and privacy checks): 67
+passed on the first run; tests/tab-side-preview-live.test.mjs failed one check of 166 (the phone-layout
+check, chromium) while the image build was running on the same machine, and passed 166 of 166 three times
+in a row afterwards. All 106 tests/*.test.py pass (above), the VEX, lock-consistency, cooldown-exception,
+reproducible-container and workflow checks among them. tests/run-all.sh was not run on this branch, and no
+workflow file changed.
+
+## 2026-12-10 - the three AI SDKs across their majors: openai 3.60.0, anthropic 2.14.0, google-genai 3.6.1 (the ordinary lane; branch deps/ai-sdks-1210)
+
+The three updates Dependabot proposed (#67, #68, #69), one commit each, on a branch of their own on top of
+the round above. All three are past the seven days; nothing went through the security lane and no advisory
+is involved. `backend/lock-requirements.sh` after each pin: the lock moves in that one pin each time (113
+pins before and after) - httpx2, httpcore2, anyio, jiter, pydantic and truststore were already in it at
+versions the new SDKs accept, and httpx stays for the packages that still use it. `pip check` is clean; OSV
+has no finding for the final lock.
+
+| Package | From | To | Uploaded (UTC) | Age at the check | Publisher |
+|---|---|---|---|---|---|
+| openai | 1.109.1 | 3.60.0 | 2026-11-26 07:10 | 13.7 days | the same author; now with provenance (openai/openai-python `create-releases.yml`) |
+| anthropic | 1.17.0 | 2.14.0 | 2026-11-24 21:01 | 15.2 days | the same author; no provenance, as before |
+| google-genai | 2.34.0 | 3.6.1 | 2026-11-18 22:18 | 21.1 days | the same author; provenance as before |
+
+`scripts/verify-pypi-release.py` for each: no change of author or maintainer, no provenance lost, every
+digest equals the index. Each exits with flags, as a jump over a major must: the dependency ranges (httpx ->
+httpx2 in openai and google-genai, new optional extras) and counts of network / environment / pattern use in
+hundreds of regenerated source files. Newer versions past their seven days exist (openai 3.62.2, anthropic
+2.16.0, google-genai 3.7.0); the versions taken are the ones the three pull requests name.
+
+**The call sites** are all in backend/ai_chat.py: the chat handlers (`handle_openai_chat`,
+`handle_anthropic_chat`, `handle_anthropic_chat_stream`, `handle_gemini_chat`) and the model list of
+`GET /api/ai/models`. Nothing else imports an SDK (the embeddings are fastembed's).
+
+- **openai, no code change.** 2.0.0 changed the output types of the Responses API, 3.0.0 moved the SDK to
+  httpx2, 3.37.0 changed the Decisions types; the backend uses chat completions and the model list alone.
+  Measured with the old and the new SDK against the same loopback server: the same path, bearer token and
+  body, the same typed errors, the same two retries of a 429 / 500.
+- **anthropic, one line.** 2.x speaks API version 2026-10-21. On the wire the header `anthropic-version`
+  changes, and **the key travels as `Authorization: Bearer` where 1.x sent `x-api-key`** - a gateway in
+  front of the API (`ANTHROPIC_BASE_URL`) that reads or sets `x-api-key` has to use `Authorization`; with
+  the API itself nothing is to do. That version refuses sampling parameters; the handlers already send none
+  through the SDK (tests/anthropic_sdk_params.test.py). Dict messages, one credential per client and the
+  stream events the handler reads are unchanged. The Vertex AI client moves with the SDK. The Bedrock path
+  builds its own body for boto3 (`bedrock-2023-05-31`, with the temperature) and is left as it is: Bedrock
+  takes the new version only for the newest models. The one change: the model list's own request to
+  `/v1/models` (requests, not the SDK) now names `2026-10-21` as well, still with `x-api-key`, as the
+  migration guide shows for requests without an SDK. The package's licence is now Apache-2.0 (was MIT);
+  scripts/licences-python.py reads it from the installed package.
+- **google-genai, the API version named.** 3.0.0 moved the Gemini Developer API default from `v1beta` to
+  `v1`, where the `-latest` aliases and the preview models do not exist. The two API-key clients (the chat
+  and the model list) are now given `http_options={'api_version': 'v1beta'}`, so requests go to the paths
+  they went to before; the Vertex AI client is given no option. Moving to `v1` later is one constant
+  (`GEMINI_API_VERSION`) and the maintainer's to decide. 3.x also verifies TLS against the operating
+  system's trust store instead of certifi's bundle (`SSL_CERT_FILE` / `SSL_CERT_DIR` still override); a
+  machine whose system store differs from certifi's bundle (a company CA installed, or a root removed) now
+  decides by its own store.
+
+**Proxies and NO_PROXY.** anthropic 2.14.0 changed what an explicit `proxy=` means: with it set, hosts in
+`NO_PROXY` go through the proxy too unless the client is given `mounts={"all://host": None}`. The server
+passes no `proxy=`, no `http_client` and no `mounts` to any of the three SDKs: the process environment
+decides (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, which backend/settings_store.py keeps out of
+the settings a user can write). So the change does not reach the server, and no code changed for it. It is
+tested all the same, for all three SDKs and for the Anthropic stream, in the upper-case and the lower-case
+spelling: with a proxy in the environment the request goes to the proxy and the provider sees nothing; with
+the host in `NO_PROXY` as well it is reached directly and the proxy sees nothing. If a `proxy=` is ever
+added to a client, the `mounts` entry has to come with it - the test would not catch that by itself, since
+it only covers the environment.
+
+**Tests.** New: tests/ai_sdk_wire.test.py runs the handlers with the installed SDKs against a server on the
+loopback interface with synthetic replies - no key, no provider, an empty HOME, the proxy variables of the
+caller removed. 53 checks: per SDK the request (path, API version, the header the key travels in, the
+body), the reply and its finish reason, a cut-off reply, the Anthropic stream's events, the Gemini history
+replay, 400 / 401 / 429 / 500 as the SDK's typed errors with the number of requests sent and without the key
+in the message, the model lists, and the proxy rule above. tests/ai_chat_gemini.test.py expects the API
+version on the API-key client. The Vertex AI and Bedrock paths need cloud credentials and are covered by
+the fakes of the two older tests alone. No request left the machine and no real key was used.
+
+Run in the venv of this checkout with the three SDKs installed from the lock: **all 107 tests/*.test.py
+pass** (the 106 of the round above and the new one), on the commit of the last SDK; `npm run lint` and the
+node tests were not run again (no JavaScript changed on this branch). Not done here: the frozen
+(PyInstaller) backend was not rebuilt with the new SDKs, no container image was built from this branch, no
+request was made to a real provider, and tests/run-all.sh was not run. Before a release the maintainer's
+build should send one real message per configured provider - a chat, a stream and the model list - since
+the loopback server answers what the SDKs' own types describe, not what the providers answer today.
+
+## 2026-12-11 - Node.js 26.15.0 through the security lane at 2.0 days (17 CVEs, four High)
+
+Checked from 18:07 UTC (the lane's two-day line: 2026-12-09 18:07 UTC). The candidate the entry of 2026-12-10
+named: the official image was pushed on 2026-12-09 17:53:05 UTC and was pinned at about 18:10 UTC on 2026-12-11 -
+past the two days by minutes; seven days on 2026-12-16 17:53 UTC.
+
+**Node.js 26.14.0 -> 26.15.0** (`.nvmrc`, the UI stage of deploy/Containerfile; nothing else in the repository
+pins the version: the build workflow reads `.nvmrc`, and CHANGELOG.md and the What's New page name 26.14.0 as
+what 4.10.0 shipped). "This is a security release" (the changelog, 2026-12-09, 'Lithium' LTS). Its advisories:
+
+- High: CVE-2026-143941 (http2: keep FileHandle alive during in-flight reads), CVE-2026-143942 (tls: reset
+  authorized when renegotiating), CVE-2026-143943 (tls: handle bracketed IPv6 server identities), CVE-2026-143948
+  (crypto: avoid prompts when parsing public PEM).
+- Medium: CVE-2026-143884 and CVE-2026-143936 (http2), CVE-2026-143937, CVE-2026-143938, CVE-2026-143940,
+  CVE-2026-143947 and CVE-2026-144277 (tls), CVE-2026-143946 (fs), CVE-2026-143949 (net), CVE-2026-144275 (http),
+  CVE-2026-144276 (https), CVE-2026-144283 (tls, http, http2).
+- Low: CVE-2026-123873 (permission: check heap snapshot destination).
+
+**Provenance.** `SHASUMS256.txt`, `.asc` and `.sig` from nodejs.org/dist/v26.15.0: a good signature, made
+2026-12-09 08:23:59 UTC by the EdDSA key `5BE8A3F6C8A5C01D106C0AD820B1A390B168D356`, which is in the list of
+current release keys in the nodejs/node README; checked with gpg against the nodejs/release-keys keyring, the
+detached and the clear-signed form both. The image `docker.io/library/node:26.15.0-bookworm-slim`, read from
+the registry on 2026-12-11: manifest list
+`sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f` (amd64
+`sha256:da84d761a68a1237f1305159c7230fb84b9b8f9c1ad14b59be8042c853902a40`, arm64
+`sha256:a0e1c1ed992a6d4cd095b532032e594cc2f8429fafc572762afcc6e30194ada0`; both built 2026-12-09 17:23 - 17:24
+UTC, `NODE_VERSION=26.15.0`), the digest Docker Hub lists for the tag. The link between the two:
+`/usr/local/bin/node` in the built arm64 image (sha256
+`0a641ff36b2298049753e28ff4b53a89d94d2047eff914307920861278f21ce3`) is byte-identical to `bin/node` of
+`node-v26.15.0-linux-arm64.tar.xz`, whose own sha256
+(`9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af`) is the one in the signed
+`SHASUMS256.txt`. The amd64 binary was not compared.
+
+**The diff, from the changelog** (the commit list of 26.15.0 was read; the source was not diffed). 17 of the
+commits carry a CVE; the others:
+
+- one of the tls fixes is marked SEMVER-MINOR (CVE-2026-143947, "harden external sessions with SNI binding"),
+  which is why the release is 26.15.0 and not 26.14.1;
+- "src: make permissions multi-threaded" (from the private security repository, no CVE), "http: re-check
+  pending data before flushing on reused sockets", "http2: send deferred RST_STREAM on stream destroy";
+- **bundled dependencies moved** - more than a patch release usually carries: OpenSSL 3.5.9 -> 3.5.10, undici
+  8.14.1, llhttp 9.5.0, zstd 1.6.0, zlib, simdjson 5.3.0, libffi 3.8.2, nbytes 0.1.5. V8 (14.6.202.34) and npm
+  (11.21.3) are unchanged (nodejs.org/dist/index.json);
+- three `tools:` commits (CI only).
+
+No new feature, no removed API, no change to the module loader or to npm. What Jacarium runs on this binary:
+the UI build (vite) in the build stage, and the central server (jacarium-central/server.js: `http` /
+`https.createServer`) in the runtime image, behind Caddy, which terminates TLS. The central server does not
+use http2 or the permission model; the http / net / fs fixes are on paths it does use.
+
+**Built and tested.** The arm64 image from this branch (the third entry of today): `node --version` is
+v26.15.0, `/app/node-version` says the same, the UI builds under it. tests/container-deploy.test.mjs (the image
+built and driven over HTTPS, the central server included; an image name and port of its own): 123 checks pass.
+Grype reports nothing for the Node.js binary - neither here nor in the 4.10.0 image with 26.14.0, under the
+database of 2026-12-11 - so the scan neither shows these CVEs nor confirms the fix; the VEX and
+osv-scanner.toml have no statement for Node.js and are unchanged.
+
+## 2026-12-11 - base image ubi9-minimal 9.9-1796753429 through the security lane at 2.9 days (libzstd RHSA-2026:109348, glib2 RHSA-2026:109517); `SECURITY_LANE_EVRS` is empty again
+
+The proposal of 2026-12-10, carried out. **Base image 9.9-1796160797 -> 9.9-1796753429**: pushed 2026-12-08
+19:39:28 to 19:39:40 UTC (Red Hat's catalogue, per architecture; built 18:13 - 18:14 UTC), pinned at about 18:12
+UTC on 2026-12-11 - 2.9 days; seven days on 2026-12-15 19:39 UTC. Manifest list
+`sha256:d529488be6796da23a6957df54c1ba7319372de0b1e35f941626998ccdbcfa2b` (amd64
+`sha256:7705cb0cb82a2a1cdc595a7aa4885069a2257de73ee036d6ee24dbadf80f3398`, arm64
+`sha256:7d2b6eaf15eddefa982d221f178adcbcd7df7e4af88366847be69740f5259c09`), read from
+registry.access.redhat.com on 2026-12-11 and equal to the digest the entry of 2026-12-10 took from the
+catalogue. What puts it in the lane are the two errata it carries, both past their own two days
+(`scripts/verify-rpm-update.sh --cve ... --no-container`, no red flag for either):
+
+- **RHSA-2026:109348**, libzstd 1.5.5-1.el9_9.1, Important, CVE-2026-124851, released 2026-12-07 22:38:33 UTC
+  (3.8 days) - the build `SECURITY_LANE_EVRS` has raised since 2026-12-08;
+- **RHSA-2026:109517**, glib2 2.68.4-29.el9_9.2, Moderate, CVE-2026-86469, released 2026-12-08 06:10:02 UTC
+  (3.5 days) - the one finding of the scan of 2026-12-10.
+
+Checked in both architecture variants, pulled by digest (`rpm -qa` in the old and the new base): 109 packages,
+as before; against 9.9-1796160797 the list differs in exactly those two (libzstd 1.5.5-1.el9 ->
+1.5.5-1.el9_9.1, glib2 2.68.4-29.el9_9.1 -> 2.68.4-29.el9_9.2), nothing added or removed; all 107 packages are
+signed by Red Hat's release key (199e2f91fd431d51; the two `gpg-pubkey` entries aside); `rpm -V libzstd glib2`
+is clean. **The image signature was verified** as on 2026-12-03: `skopeo copy` under a policy that rejects
+everything but images signed by `RPM-GPG-KEY-redhat-release` (fingerprint 567E 347A D004 4ADE 55BA 8A5F 199E
+2F91 FD43 1D51, the key from access.redhat.com/security/data/fd431d51.txt, the lookaside at
+access.redhat.com/webassets/docker/content/sigstore) accepts the manifest list and both architecture
+manifests, and the same policy refuses an image from another registry.
+
+deploy/Containerfile: both `FROM` lines move to the new digest; `SECURITY_LANE_EVRS=""` (nothing is upgraded
+by the lane at build time); `LANE_BASE_EVRS` gains `libzstd-1.5.5-1.el9_9.1`, so a base without exactly that
+build fails the build by name. `UTIL_LINUX_MIN` is unchanged. tests/container_reproducible.test.py: the label
+of the lane check says the list is empty (the check itself already accepted an empty list). No VEX decision
+changes (there is none for libzstd or glib2).
+
+**Not the newest build.** `latest` is now **9.9-1796881798** (pushed 2026-12-10 06:25:51 to 06:26:07 UTC,
+manifest list `sha256:969c614c9128a36df6652a1b2a4e8cd20f3bb8ee0e95b4a2942389d374e82d74`), 1.5 days old at this
+check - two days on **2026-12-12 06:26 UTC**. Against 9.9-1796753429 its arm64 package list differs in six
+packages: glibc, glibc-common and glibc-minimal-langpack 2.34-290.el9_9 -> 2.34-290.el9_9.2, openssl-libs
+3.5.9-1.el9_9 -> 3.5.10-1.el9_9, rpm and rpm-libs 4.16.1.3-43.el9_9 -> 4.16.1.3-45.el9_9. Not pinned, and its
+signature not checked here. The catalogue now grades 9.9-1796753429 "B".
+
+## 2026-12-11 - the image after the two: the gate fails on glibc CVE-2026-136270 (RHSA-2026:110819); Go 1.27.5 has its advisory ids; neither is taken here
+
+**Built.** linux/arm64, podman, from the commit that moves the base, the way the release job builds
+(`--format docker --timestamp <the commit's time>`); every assert of the build passes. In the image:
+`libzstd-1.5.5-1.el9_9.1`, `glib2-2.68.4-29.el9_9.2`, `node --version` v26.15.0, 136 RPMs. Also in it, and not
+from the base: **openssl-libs 3.5.10-1.el9_9**. `openssl` is one of the packages the runtime stage installs by
+name, the repositories now serve 3.5.10, and it requires its libraries at the same build, so microdnf raised
+openssl-libs past the base's 3.5.9-1.el9_9 - the float the Containerfile describes, with no lane decision
+behind it. The erratum is RHSA-2026:111466 (Important, 13 CVEs, released 2026-12-09 18:07:54 UTC, two days old
+minutes before the build). `scripts/verify-rpm-update.sh --advisory RHSA-2026:111466 --no-container
+openssl-libs-3.5.10-1.el9_9` exits with a red flag, "not among the erratum's fixed packages"; Red Hat's data
+lists the build as `openssl-libs-1:3.5.10-1.el9_9` (with the epoch), so this is probably the script's
+comparison and not the erratum - not looked into further.
+
+**The gate** (Grype 0.121.0, database built 2026-12-11 06:24 UTC, `--vex vex/jacarium-4.10.0.openvex.json
+--ignore-states not-fixed,wont-fix --fail-on high`, the archive scanned as build.yml does): **fails**. 22
+findings, 13 ids; one of them High:
+
+- **CVE-2026-136270**, glibc / glibc-common / glibc-minimal-langpack 2.34-290.el9_9, fixed in
+  2.34-290.el9_9.2: **RHSA-2026:110819**, Important (CVSS 7.8, local), released 2026-12-09 01:21:09 UTC - 2.7
+  days old, so past the lane's two days. `OUTPUT_CHARSET` is not sanitised for AT_SECURE (setuid) programs: a
+  local user who can set the environment of a setuid program can gain its privileges. Whether that has a path
+  in the image (it runs as uid 1001; the build takes the setuid bit off mount and umount) was not assessed, and
+  no VEX statement is written. The erratum also fixes CVE-2026-84243 (Medium).
+
+The rest does not gate: glibc CVE-2026-84243 (Medium, the same erratum); rpm / rpm-libs 4.16.1.3-43.el9_9 with
+CVE-2026-95519, CVE-2026-95520, CVE-2026-95521 and CVE-2026-103242 (Medium, fixed in 4.16.1.3-45.el9_9,
+RHSA-2026:111400, released 2026-12-09 13:04:08 UTC); the Go findings below and go-jose/v3 GO-2026-6813, all of
+severity "Unknown" to Grype. For comparison, the 4.10.0 arm64 image of 2026-12-08 under the same database: 49
+findings, three of them High - this glibc one and openssl CVE-2026-124709 and CVE-2026-107494
+(RHSA-2026:111466), which the branch's image no longer has; glib2 CVE-2026-86469 is gone as well.
+
+**Two ways to close the glibc finding, neither taken on this branch - the maintainer's to choose.**
+
+1. The lane's own mechanism: `SECURITY_LANE_EVRS="glibc-2.34-290.el9_9.2 glibc-common-2.34-290.el9_9.2
+   glibc-minimal-langpack-2.34-290.el9_9.2"`. `scripts/verify-rpm-update.sh --cve CVE-2026-136270` for the
+   three, run in the 9.9-1796753429 base (arm64): no red flag - the builds are in the erratum's fixed list,
+   microdnf installs exactly them, signed RSA/SHA256 by 199e2f91fd431d51, vendor Red Hat, Inc., built
+   2026-11-27, source glibc-2.34-290.el9_9.2.src.rpm. No image was built with it.
+2. The base 9.9-1796881798 once it is past its two days (2026-12-12 06:26 UTC): it carries the glibc builds,
+   openssl-libs 3.5.10 and rpm 4.16.1.3-45 (which also closes RHSA-2026:111400). `LANE_BASE_EVRS` names
+   `rpm-4.16.1.3-43.el9_9` and `rpm-libs-4.16.1.3-43.el9_9` by exact build, so those two entries move to -45
+   with it.
+
+**Go 1.27.5: the advisory ids exist now; not taken on this branch.** The Go vulnerability database (entries
+published 2026-12-08 23:02:11 UTC) names six for the standard library, each fixed in 1.27.5:
+
+- GO-2026-7037 / CVE-2026-97048 - excessive allocations parsing media-type parameters (net/http form parsing,
+  net/http/httputil.ReverseProxy, mime/multipart);
+- GO-2026-7038 / CVE-2026-97050 - memory and CPU from unused error values in encoding/json and
+  encoding/json/v2 decoding;
+- GO-2026-7039 / CVE-2026-97049 - a small field name pins a large Content-Disposition header in memory
+  (mime/multipart);
+- GO-2026-7049 / CVE-2026-97053 - a connection to an HTTPS proxy pooled under the target's address (net/http
+  client);
+- GO-2026-7051 / CVE-2026-97044 - excessive CPU in IDNA processing (net/http client; **also
+  golang.org/x/net/idna before 0.64.0**);
+- GO-2026-7052 / CVE-2026-97047 - excessive CPU forwarding many trailers (net/http/httputil.ReverseProxy and
+  the HTTP/2 server; **also golang.org/x/net/http2 before 0.64.0**).
+
+The one thing in this repository built with Go is Caddy, in the `caddy` stage of deploy/Containerfile
+(`golang:1.27.4-alpine`, `GO_VERSION=1.27.4`, `XNET_VERSION=v0.62.0`); there is no go.mod or Go source in the
+tree. Grype reports all six against `stdlib go1.27.4` in the image, and GO-2026-7051 against
+`golang.org/x/net v0.62.0` as well. Caddy is the internet-facing HTTP server and reverse proxy here, so the
+server-side ones (7037, 7038, 7039, 7052) are the ones to read first; which of them Caddy's code reaches was not
+analysed. The image `docker.io/library/golang:1.27.5-alpine`: amd64
+`sha256:8880bf9b77fb0f31eaf36b526f5a11eeaa808318e3d54468af6ec8771f2229fb` and arm64
+`sha256:65d3a95d796975da5652187b1a07f045db323be4f36a9549d40b7a6ae36f51dc`, both pushed 2026-12-08 18:25 UTC -
+3.0 days, past the lane's two days. The tag's manifest list was pushed again on 2026-12-11 10:23 UTC and is
+now `sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1`, no longer the
+`sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d` of 2026-12-10; the per-architecture
+digests of 2026-12-10 were not recorded, so that the two images are unchanged rests on Docker Hub's push dates
+alone. So Go 1.27.5 qualifies for the security lane, and x/net 0.64.0 (2026-12-08) comes into question with
+it. deploy/Containerfile's Go lines are unchanged: the move is the maintainer's to start.
+
+**Tests** (on the commit that moves the base; the host's Node.js is 24.18.0). `npm run lint` passes.
+tests/container_reproducible.test.py (19), vex.test.py (66), apply_vex.test.py (12), verify_rpm_update.test.py
+(20), github_workflows.test.py (167), cooldown_exceptions.test.py (21), backfill_release_bundles.test.py (14),
+copr_assets.test.py (18), about-runtimes.test.mjs (11), urgent-dep-update.test.mjs (49),
+whats-new-from-git.test.mjs (43), self-hosting-examples.test.mjs (64), deploy-podman-machine.test.mjs (17),
+express5-servers.test.mjs (39) and container-deploy.test.mjs (123): every check passes. Not done: the amd64
+image was not built or scanned, tests/run-all.sh was not run, the reproducible-build check (two builds
+compared) was not run, and nothing was pushed.
+
+## 2026-12-11 - Go 1.27.5 and golang.org/x/net 0.64.0 for the Caddy build through the security lane (GO-2026-7037 / 7038 / 7039 / 7049 / 7051 / 7052); x/crypto 0.60.0 comes with x/net
+
+The maintainer's decision of 2026-12-11 on the entry above: Go 1.27.5 now, on the same branch, with x/net
+0.64.0 if it is two days old; glibc waits for the base 9.9-1796881798 (not the lane) and is not touched here.
+Checked from 20:57 UTC (the lane's two-day line: 2026-12-09 20:57 UTC).
+
+**Go 1.27.4 -> 1.27.5** (the `caddy` stage of deploy/Containerfile: the image and `GO_VERSION`). The six
+advisories are listed in the entry above. The image `docker.io/library/golang:1.27.5-alpine`, read from the
+registry on 2026-12-11: manifest list
+`sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1` (amd64
+`sha256:8880bf9b77fb0f31eaf36b526f5a11eeaa808318e3d54468af6ec8771f2229fb`, arm64
+`sha256:65d3a95d796975da5652187b1a07f045db323be4f36a9549d40b7a6ae36f51dc`; both built 2026-12-08 18:11 - 18:12
+UTC and pushed 18:25 UTC, `GOLANG_VERSION=1.27.5`) - 3.1 days old when pinned.
+
+- **The re-push of 2026-12-11.** The list recorded on 2026-12-10
+  (`sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d`) is still served by digest, so the
+  two were compared entry by entry: 14 entries then, 16 now; the two added are `linux/riscv64` and its
+  attestation manifest (Docker Hub: pushed 2026-12-11 10:22 UTC); every other entry, amd64 and arm64 among
+  them, has the same digest in both. This corrects the entry above, which could only cite push dates.
+- **The toolchain.** In the arm64 image, `go`, `gofmt`, `compile` and `link` are byte-identical to the ones in
+  `go1.27.5.linux-arm64.tar.gz` from go.dev, whose sha256
+  (`6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb`) is the one go.dev/dl lists. The amd64
+  image was not compared.
+- **The diff** is the release note: security fixes to encoding/json, encoding/json/v2, mime, mime/multipart and
+  net/http, and bug fixes to cgo, the go command, the compiler, the runtime, crypto/fips140, crypto/tls,
+  encoding/json, net, net/http and time. A minor release of the 1.27 line; the Go source was not diffed.
+
+**golang.org/x/net 0.62.0 -> 0.64.0** (`XNET_VERSION`), the security lane at 3.0 days: published 2026-12-08
+21:49:24 UTC. It is the module's side of GO-2026-7051 (x/net/idna) and GO-2026-7052 (x/net/http2), both
+"fixed in 0.64.0". `scripts/verify-go-module.sh golang.org/x/net v0.64.0 --expect-sum ... --expect-mod ...`:
+no red flag - checksum database record 73143393, `h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM=` (go.mod
+`h1:gOcQcV4PHo2QhD63hJ2d6hB5KrznRWNqYXmFsfIVSWc=`), the hashes the build records and `caddy build-info` shows;
+origin go.googlesource.com/net, tag v0.64.0, commit `65c284c7f939c05cc59a39ffb1ce2d420c74c273`. The diff from
+0.62.0 (the GitHub mirror's comparison; the file list and commit subjects were read, not every line): 6
+commits, 10 files -
+
+- "idna: update from x/text, avoid excesive work in Punycode encoding" and "http2: avoid O(N^2) in trailer
+  deduplication" (the two fixes: idna/idna.go, idna/punycode.go, http2/server.go);
+- "http2: fix a few issues revealed by the net/http unified pool" (http2/transport_wrap.go and its test);
+- "quic: retire read-closed streams on FIN" (quic/, which Caddy's HTTP/3 does not use - it is quic-go);
+- two "go.mod: update golang.org/x dependencies".
+
+No file added or removed, no new dependency. **One thing the go.mod change brings:** 0.64.0 requires
+golang.org/x/crypto 0.60.0 (0.62.0 required 0.58.0), x/sys 0.50.0, x/term 0.48.0 and x/text 0.44.0. The last
+three were already in the build at those versions (x/crypto 0.59.0 required them).
+
+**golang.org/x/crypto 0.59.0 -> 0.60.0** (`XCRYPTO_VERSION`): not a fix, and not asked for - x/net 0.64.0
+cannot be had without it. Tried in the golang image before anything was changed: with `XNET_VERSION=v0.64.0`
+and x/crypto left at v0.59.0, the later `go get golang.org/x/crypto@v0.59.0` answers "downgraded
+golang.org/x/net v0.64.0 => v0.63.0", and the build's own assert on x/net would then fail. 0.60.0 was published
+2026-12-04 22:11:39 UTC and has no advisory against it or against 0.59.0, so it is not lane material by
+itself; the commit was therefore made at 22:12 UTC on 2026-12-11, after its seven days (the ordinary lane),
+and nothing was built with it before then. `scripts/verify-go-module.sh golang.org/x/crypto v0.60.0`: no red
+flag - record 72875585, `h1:ZZMKc4TJTB73XU6H3cfAlI5bOWTnn47DUwAop52Vv/I=` (go.mod
+`h1:NhOHI5RBk/SM9yMD4GtHS6kNo+dnvAWYDXffMinM6+U=`), origin go.googlesource.com/crypto, tag v0.60.0, commit
+`988db5b9fb6ef97414c924ef49936378bcf0ca9c`. The diff from 0.59.0 (file list and commit subjects): 10 commits,
+33 files - ssh and ssh/agent (the ssh-mldsa44-ed25519 composite algorithm, "do not check an accepted host key
+again on re-key", documentation), "nacl/box: reject low-order public keys", two updates of the
+x509roots/fallback bundle, a test dependency of acme; two files added (ssh/agent/composite.go and its test).
+Which x/crypto packages Caddy links was not listed; the build still asserts that x/crypto/openpgp is not
+among them.
+
+**The whole module graph, before and after** (`go list -m all` and go.sum after the Containerfile's own
+sequence of `go get` and `go mod tidy`, in the golang:1.27.5-alpine image): of some 660 lines, the x/net and
+x/crypto versions and their four go.sum lines differ, and nothing else.
+
+**Built and scanned** (linux/arm64, podman, as the release job builds; Grype 0.121.0, database of 2026-12-11
+06:24 UTC, the 4.10.0 VEX, `--ignore-states not-fixed,wont-fix --fail-on high`), twice:
+
+- with Go 1.27.5 alone: `caddy build-info` says `go go1.27.5`, x/net v0.62.0, x/crypto v0.59.0. The six
+  `stdlib go1.27.4` findings are gone; GO-2026-7051 against `golang.org/x/net v0.62.0` remains. 16 findings, 8
+  ids.
+- with x/net 0.64.0 and x/crypto 0.60.0 as well: `caddy version` v2.11.9, `go go1.27.5`, x/net v0.64.0 and
+  x/crypto v0.60.0 with the hashes above, x/sys v0.50.0, x/term v0.48.0, x/text v0.44.0; every assert of the
+  build passes. **GO-2026-7051 is gone too: no finding for the Go standard library or x/net is left.** 15
+  findings, 7 ids.
+
+**The gate still fails**, on glibc CVE-2026-136270 alone (RHSA-2026:110819; the entry above) - as decided, to be
+closed by the base 9.9-1796881798, two days old on 2026-12-12 06:26 UTC. What else is left does not gate: glibc
+CVE-2026-84243 and the four rpm CVEs (Medium; the same base closes them) and go-jose/v3 GO-2026-6813
+("Unknown", no fixed version listed, as before). The VEX and osv-scanner.toml are unchanged: the 4.10.0
+document has no statement for the six advisories, and none is needed for an image that no longer has them.
+vex/decisions.yaml still names x/net 0.62.0 and x/crypto v0.59.0 in its "fixed" statements for GO-2026-6860 /
+6866 and GO-2026-5932; they describe the releases that fixed those and were left as they are.
+
+**The epoch in scripts/verify-rpm-update.sh** (the red flag for openssl-libs in the entry above): confirmed,
+not fixed. The script matches a requested build against the erratum's list as `<name>-0:<version-release>.`
+or `<name>-<version-release>.`; RHSA-2026:111466 lists `openssl-libs-1:3.5.10-1.el9_9.<arch>` for all five
+architectures - epoch 1 - so the match fails for any package whose epoch is not 0. The erratum does fix the
+build; the flag is the script's.
+
+**Tests** (on the commit that moves x/net; the host's Node.js is 24.18.0). tests/container_reproducible.test.py
+names golang:1.27.5-alpine and `GO_VERSION=1.27.5`; tests/vex.test.py names `XNET_VERSION=v0.64.0` and
+`XCRYPTO_VERSION=v0.60.0`. `npm run lint` passes. container_reproducible.test.py (19), vex.test.py (66),
+apply_vex.test.py (12), verify_rpm_update.test.py (20), github_workflows.test.py (167),
+cooldown_exceptions.test.py (21), backfill_release_bundles.test.py (14), copr_assets.test.py (18),
+about-runtimes.test.mjs (11), urgent-dep-update.test.mjs (49), whats-new-from-git.test.mjs (43),
+self-hosting-examples.test.mjs (64), deploy-podman-machine.test.mjs (17), express5-servers.test.mjs (39) and
+container-deploy.test.mjs (123, the image built and driven over HTTPS through this Caddy): every check
+passes. Not done: the amd64 image was not built or scanned, tests/run-all.sh was not run, the
+reproducible-build check (two builds compared) was not run, and nothing was pushed.
+
+## 2026-12-12 - base image ubi9-minimal 9.9-1796881798 through the security lane at 2.0 days (glibc RHSA-2026:110819, openssl RHSA-2026:111466, rpm RHSA-2026:111400); the gate passes on both architectures
+
+The maintainer's decision of 2026-12-11 on the glibc finding: the newer base, not the lane. **Base image
+9.9-1796753429 -> 9.9-1796881798**: pushed 2026-12-10 06:25:51 to 06:26:07 UTC (Red Hat's catalogue, per
+architecture), pinned at about 06:50 UTC on 2026-12-12 - past the two days by minutes; seven days on
+2026-12-17 06:26 UTC. Manifest list
+`sha256:969c614c9128a36df6652a1b2a4e8cd20f3bb8ee0e95b4a2942389d374e82d74` (amd64
+`sha256:24c239d562d1fc8de88eb32f294bf59a8155de37a5e554102b1f65d429bfdc0a`, arm64
+`sha256:466db1f27264a9062fdb5cf81ec2fbc1d6f2ecf43f2ed49a766164ec9035530d`), read from
+registry.access.redhat.com on 2026-12-12; it is still `latest`, graded "A" in the catalogue, and the newest
+build there is. The errata it carries, each past its own two days:
+
+- **RHSA-2026:110819**, glibc / glibc-common / glibc-minimal-langpack 2.34-290.el9_9.2, Important,
+  CVE-2026-136270 (the finding that failed the gate on 2026-12-11) and CVE-2026-84243, released 2026-12-09
+  01:21:09 UTC (3.2 days);
+- **RHSA-2026:111466**, openssl-libs 3.5.10-1.el9_9, Important, 13 CVEs (CVE-2026-124709 and CVE-2026-107494
+  the High ones to Grype), released 2026-12-09 18:07:54 UTC (2.5 days);
+- **RHSA-2026:111400**, rpm / rpm-libs 4.16.1.3-45.el9_9, Moderate, CVE-2026-95519, CVE-2026-95520,
+  CVE-2026-95521 and CVE-2026-103242, released 2026-12-09 13:04:08 UTC (2.7 days).
+
+`scripts/verify-rpm-update.sh --advisory ... --no-container`: no red flag for glibc and rpm; for openssl-libs
+the one flag of the script's epoch comparison (the entry of 2026-12-11; the erratum lists
+`openssl-libs-1:3.5.10-1.el9_9` for every architecture). The script is unchanged.
+
+Checked in both architecture variants, pulled by digest (`rpm -qa` in 9.9-1796753429 and in the new base): 109
+packages, as before; the list differs in exactly six packages, the same six on amd64 and arm64, each one of
+the three errata above, nothing added or removed and nothing unexpected:
+
+| Package | 9.9-1796753429 | 9.9-1796881798 | Erratum |
+|---|---|---|---|
+| glibc, glibc-common, glibc-minimal-langpack | 2.34-290.el9_9 | 2.34-290.el9_9.2 | RHSA-2026:110819 |
+| openssl-libs | 3.5.9-1.el9_9 | 3.5.10-1.el9_9 | RHSA-2026:111466 |
+| rpm, rpm-libs | 4.16.1.3-43.el9_9 | 4.16.1.3-45.el9_9 | RHSA-2026:111400 |
+
+All 107 packages are signed by Red Hat's release key (199e2f91fd431d51; the two `gpg-pubkey` entries aside).
+`rpm -V` of the six reports three missing paths (`/var/cache/ldconfig`, `/usr/lib/rpm/rpm.daily`,
+`/usr/lib/systemd/system/rpmdb-rebuild.service`) and no changed file; 9.9-1796753429 reports the same three,
+so they are how the minimal image is made, not this build. **The image signature was verified** as before:
+`skopeo copy` under a policy that rejects everything but images signed by `RPM-GPG-KEY-redhat-release`
+(fingerprint 567E 347A D004 4ADE 55BA 8A5F 199E 2F91 FD43 1D51) accepts the manifest list and both
+architecture manifests, and the same policy refuses an image from another registry.
+
+deploy/Containerfile: both `FROM` lines move to the new digest; `SECURITY_LANE_EVRS=""` stays. `LANE_BASE_EVRS`:
+`rpm` and `rpm-libs` move from 4.16.1.3-43.el9_9 to 4.16.1.3-45.el9_9, and the list gains
+`glibc-2.34-290.el9_9.2`, `glibc-common-2.34-290.el9_9.2`, `glibc-minimal-langpack-2.34-290.el9_9.2` and
+`openssl-libs-3.5.10-1.el9_9`; libzstd and the others stay. `UTIL_LINUX_MIN` is unchanged.
+tests/container_reproducible.test.py: the label of the lane check names the base and the three builds.
+tests/vex.test.py: the check that the image is held to the rpm build names -45 (the decisions' "fixed"
+statements for RHSA-2026:99593 still name the -43 that fixed those two CVEs; -45 is the build after it).
+
+**One consequence of naming openssl-libs, for the maintainer to keep or drop.** The runtime stage installs the
+`openssl` program by name, and it requires its libraries at its own build. Until now a newer openssl in the
+repositories raised openssl-libs past the base silently (as it did on 2026-12-11); with
+`openssl-libs-3.5.10-1.el9_9` asserted, the next openssl erratum fails the build by name until the list or the
+base moves. That is what the list is for, but it is the first entry that a repository move alone can break.
+
+**Built and scanned, both architectures** (podman, `--format docker --timestamp <the commit's time>`, as
+build.yml builds; the amd64 image under emulation on an arm64 machine, not on a native runner), from the commit
+that moves the base. In each image: `glibc-2.34-290.el9_9.2`, `openssl-libs-3.5.10-1.el9_9` (and `openssl` at
+the same build), `rpm-4.16.1.3-45.el9_9`, `libzstd-1.5.5-1.el9_9.1`, `glib2-2.68.4-29.el9_9.2`; `node
+--version` v26.15.0; `caddy build-info`: `go go1.27.5`, x/net v0.64.0, x/crypto v0.60.0; 136 RPMs; every
+assert of the build passes.
+
+**The gate passes on arm64 and on amd64** (Grype 0.121.0, `--vex vex/jacarium-4.10.0.openvex.json
+--ignore-states not-fixed,wont-fix --fail-on high`, the archive scanned as build.yml does). One finding is
+left in each, not gating: go-jose/v3 v3.0.5 GO-2026-6813 (severity "Unknown", no fixed version listed, as
+before). The glibc, rpm, openssl, glib2, Go standard library and x/net findings of the last two days are
+gone. The database is the one built 2026-12-11 06:24 UTC: `grype db update` on 2026-12-12 06:45 UTC answered
+that nothing newer is published, so the scan is a day behind the advisories. Grype still reports nothing for
+the Node.js binary. The VEX and osv-scanner.toml are unchanged.
+
+**Tests**, after merging main into the branch (a clean merge: main touched no file this branch changes; the
+host's Node.js is 24.18.0). `npm run lint` passes. container_reproducible.test.py (19), vex.test.py (66),
+apply_vex.test.py (12), verify_rpm_update.test.py (20), github_workflows.test.py (167),
+cooldown_exceptions.test.py (21), backfill_release_bundles.test.py (14), copr_assets.test.py (18),
+about-runtimes.test.mjs (11), urgent-dep-update.test.mjs (49), whats-new-from-git.test.mjs (43),
+self-hosting-examples.test.mjs (64), deploy-podman-machine.test.mjs (17), express5-servers.test.mjs (39) and
+container-deploy.test.mjs (123, the arm64 image built from the merged tree and driven over HTTPS): every check
+passes. The two scanned images were built before the merge; main's changes are application code and its tests, none in
+deploy/. Not done: tests/run-all.sh was not run, the reproducible-build check (two builds compared) was not
+run, the amd64 image was not started, and nothing was pushed.

@@ -75,10 +75,12 @@ check("the fixture holds both shapes: a list per namespace (payments-demo) and o
       and os.path.isfile(os.path.join(inner, "namespaces/demo-app", GROUP, "clusterserviceversions", AUDIT + ".yaml")) and os.path.isfile(os.path.join(inner, "namespaces/demo-app", GROUP, "subscriptions", "example-cache-operator.yaml")))
 csvs = csv.parse(GATHER)
 subs = sub.parse(GATHER)
-check("CSVs: the four planted ones, keyed by namespace then name; only the namespaces that hold one",
-      names(csvs) == [f"demo-app/{AUDIT}", f"demo-app/{CACHE}", f"demo-app/{LEDGER}", f"payments-demo/{LEDGER}"] and sorted(csvs) == ["demo-app", "payments-demo"], names(csvs))
-check("Subscriptions: the five planted ones, keyed by namespace then name",
-      names(subs) == ["demo-app/example-audit-operator", "demo-app/example-cache-operator", "payments-demo/example-backup-operator", "payments-demo/example-ledger-operator", "payments-demo/example-mesh-operator"], names(subs))
+check("CSVs: the four planted ones and the operator of the tracked issue (mock_tracked.py), keyed by namespace then name; only the namespaces that hold one",
+      names(csvs) == [f"demo-app/{AUDIT}", f"demo-app/{CACHE}", f"demo-app/{LEDGER}", "external-secrets-operator/external-secrets-operator.v1.0.0", f"payments-demo/{LEDGER}"]
+      and sorted(csvs) == ["demo-app", "external-secrets-operator", "payments-demo"], names(csvs))
+check("Subscriptions: the five planted ones and the tracked issue's, keyed by namespace then name",
+      names(subs) == ["demo-app/example-audit-operator", "demo-app/example-cache-operator", "external-secrets-operator/openshift-external-secrets-operator", "payments-demo/example-backup-operator",
+                      "payments-demo/example-ledger-operator", "payments-demo/example-mesh-operator"], names(subs))
 audit = csvs["demo-app"][AUDIT]
 check("an object is the whole object (kind, metadata, spec, status) with its age at the gather and the shared detail record (events, field ownership, labels)",
       audit["kind"] == "ClusterServiceVersion" and audit["apiVersion"] == "operators.coreos.com/v1alpha1" and audit["_age_seconds"] == 190 * 60 and audit["_detail"]["age"] == "3 h 10 min"

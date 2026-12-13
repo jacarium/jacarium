@@ -29,6 +29,7 @@ export const BLOCK_COMMANDS = Object.freeze([
   Object.freeze({ id: 'block-toc', name: '/toc', label: 'Table of contents', description: 'Insert a table of contents from the headings', aliases: ['toc', 'contents'], action: 'toc', builtin: true }),
   Object.freeze({ id: 'block-code', name: '/code', label: 'Code block', description: 'Insert a fenced code block', aliases: ['code', 'codeblock', 'fence'], action: 'codeblock', builtin: true }),
   Object.freeze({ id: 'block-doclink', name: '/link', label: 'Link to document', description: 'Link to another document by its title; the link follows renames ([[doc:...]])', aliases: ['link', 'doc', 'document', 'doclink'], action: 'doclink', builtin: true }),
+  Object.freeze({ id: 'block-filelink', name: '/file', label: 'Link to file', description: 'Link to a file in Files by its name or path ([[file:...]])', aliases: ['file', 'files', 'filelink'], action: 'filelink', builtin: true }),
 ]);
 
 /**

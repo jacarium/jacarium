@@ -519,6 +519,16 @@ def _call(user, channel, args):
         return run('fs.list', {'folder': _arg(args, 0, ''), 'cursor': _arg(args, 1), 'includeHidden': isinstance(options, dict) and options.get('includeHidden') is True})
     if channel == 'fs.folders':
         return run('fs.folders')
+    # the editor's "Link to file" picker and its links' found / not found (src/utils/fileLinks.js): the runner
+    # checks every path against the user's folder like any other (fslib.resolve_inside)
+    if channel == 'fs.find':
+        options = _arg(args, 1) if isinstance(_arg(args, 1), dict) else {}
+        query = _arg(args, 0, '')
+        limit = options.get('limit')
+        return run('fs.find', {'query': query if isinstance(query, str) else '', 'limit': limit if isinstance(limit, int) and not isinstance(limit, bool) else 8})
+    if channel == 'fs.exists':
+        paths = _arg(args, 0)
+        return run('fs.exists', {'paths': [p for p in paths if isinstance(p, str)][:2000] if isinstance(paths, list) else []})
     if channel == 'fs.count':
         return run('fs.count', {'paths': _arg(args, 0, [])})
     if channel == 'fs.read':

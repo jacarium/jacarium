@@ -148,6 +148,8 @@ const LIMITS = Object.freeze({
   maxFolders: 5000,                 // folders a whole-tree walk visits (Move to Folder targets, Find in Files, counts)
   maxDepth: 24,
   maxCount: 1000000,                // files a recursive count stops at ("at least")
+  maxFind: 50,                      // files one name search answers (the "Link to file" picker shows a handful)
+  maxExists: 2000,                  // paths one "are these files there" question may name
   maxSearchBytes: 128 * 1024 * 1024, // Find in Files: text read in one search
   previewFolders: 3,                // the folder-pick dialog's preview rows
   watchDebounceMs: 250,
@@ -512,6 +514,47 @@ function createFsLibrary({ root, trash, limits: limitOverrides = {}, log = () =>
     const out = [];
     const { truncated } = await walk([], { onFolder: (rel) => { out.push(rel); } });
     return { folders: out.sort((x, y) => collator.compare(x, y)), truncated };
+  }
+  /**
+   * The files whose name or path matches `query`, best first, at most `limit` (the "Link to file" picker of the
+   * editor): { files: [{ path }], truncated }. Names only - nothing is read or stat-ed; the names the tree hides
+   * are not walked. Every word of the query must be in the path (case ignored); a name that starts with the query
+   * comes before a name that contains it, and that before a match in the folders only (the same ranking as
+   * src/utils/fileLinks.js searchFilePaths). An empty query answers the first files of the tree.
+   */
+  async function find(query, { limit = 8 } = {}) {
+    const q = typeof query === 'string' ? query.trim().toLowerCase().slice(0, MAX_REL_LENGTH) : '';
+    const words = q.split(/\s+/).filter(Boolean);
+    const max = Math.max(1, Math.min(limits.maxFind, Number.isInteger(limit) ? limit : 8));
+    const ranks = [[], [], [], []];
+    let seen = 0;
+    const walked = await walk([], {
+      onFile: (rel) => {
+        seen += 1;
+        const lower = rel.toLowerCase();
+        if (words.every((w) => lower.includes(w))) {
+          const name = lower.slice(lower.lastIndexOf('/') + 1);
+          const rank = !q || name.startsWith(q) ? 0 : name.includes(q) ? 1 : words.every((w) => name.includes(w)) ? 2 : 3;
+          if (ranks[rank].length < max) ranks[rank].push(rel);
+        }
+        // (the best rank is full, or nothing ranks: no later file can change the answer)
+        return ranks[0].length < max && seen < limits.maxCount;
+      },
+    });
+    return { files: ranks.flat().slice(0, max).map((rel) => ({ path: rel })), truncated: walked.truncated || (walked.stopped && seen >= limits.maxCount) };
+  }
+  /**
+   * Which of the given paths are files of the library now: { exists: { [path]: boolean } } (the [[file:...]]
+   * links' "found / not found"). Each path goes through resolveInside like every other: one that is not a plain
+   * path below the root, leaves it through a link, or is not a regular file is simply not there. One lstat each.
+   */
+  async function exists(paths) {
+    const out = {};
+    for (const rel of Array.isArray(paths) ? paths.slice(0, limits.maxExists) : []) {
+      if (typeof rel !== 'string') continue;
+      try { out[rel] = !!(await resolveInside(rel, { kind: 'anyfile', mustExist: false })).stat; } catch { out[rel] = false; }
+    }
+    return { exists: out };
   }
   /**
    * How many files and folders the given paths hold, recursively - for a confirmation that states the counts
@@ -941,7 +984,7 @@ function createFsLibrary({ root, trash, limits: limitOverrides = {}, log = () =>
     return stop;
   }
 
-  return { root, limits, list, folders, count, walk, read, readImage, readMedia, mediaKind, version, write, createFile, createFolder, rename, move, duplicate, remove, readAll, watch, resolveInside };
+  return { root, limits, list, folders, find, exists, count, walk, read, readImage, readMedia, mediaKind, version, write, createFile, createFolder, rename, move, duplicate, remove, readAll, watch, resolveInside };
 }
 
 /**

@@ -100,7 +100,7 @@ export default function CopySettingsSheet({ open, server, onClose, onCopied, ret
       <div className="p-4 sm:p-6" data-testid="copy-settings-sheet" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <h3 id={titleId} className="text-sm font-semibold text-os-text-primary">Copy this device&apos;s settings to your account{server ? ` on ${server}` : ''}?</h3>
         <p className="mt-1 text-xs text-os-text-muted">
-          Your phone and every device of your account will use them, and this device switches to &quot;My account&quot;. Secrets travel to your account over HTTPS, as the web app already stores them there. Nothing is removed from this device.
+          Every device of your account will use them, and this device switches to &quot;My account&quot;. Secrets are sent to your account over HTTPS. Nothing is removed from this device.
         </p>
         {error && <Note tone="danger" className="mt-3">{error}</Note>}
         {!device ? (
@@ -118,7 +118,7 @@ export default function CopySettingsSheet({ open, server, onClose, onCopied, ret
           </div>
         )}
         <p className="mt-4 text-xs text-os-text-muted">
-          &quot;localhost&quot; in an endpoint means the device that makes the call: your phone&apos;s AI calls run on the server, so a local Ollama address is only right where that Ollama runs.
+          &quot;localhost&quot; in an endpoint means the device that makes the call. Your phone&apos;s AI calls run on the server, so a local Ollama address only works where that Ollama runs.
         </p>
         <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
           <Button variant="ghost" onClick={notNow} disabled={busy} data-testid="copy-not-now">Not now</Button>

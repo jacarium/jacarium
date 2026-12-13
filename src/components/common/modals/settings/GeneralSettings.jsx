@@ -199,7 +199,7 @@ function AccountSection({ account, remoteServer = null }) {
   async function signOut() {
     const running = await runningOnServer();
     if (running && !(await confirm({ title: 'Sign out?', type: 'warning', confirmLabel: 'Sign out',
-      message: `${running} of yours ${/^1 \w+$/.test(running) ? 'is' : 'are'} running on the server. Signing out stops your running programs and terminals, unless this account is still signed in on another browser.` }))) return;
+      message: `${running} of yours ${/^1 \w+$/.test(running) ? 'is' : 'are'} running on the server. Signing out stops them, unless this account is still signed in on another browser.` }))) return;
     await signOutAndReload({ before: stopCloudSync });
   }
 
@@ -306,12 +306,12 @@ function AccountSection({ account, remoteServer = null }) {
             <div className="flex flex-wrap items-center justify-between gap-3" data-testid="account-no-password">
               {ssoState() ? (
                 <>
-                  <span>This account signs in with single sign-on and has no password. A password is needed to link the desktop app, to confirm actions from it, and to delete your data on the server. To set one, confirm with single sign-on first.</span>
+                  <span>This account signs in with single sign-on and has no password. You need one to link the desktop app and to delete your data on the server. Confirm with single sign-on to set one.</span>
                   <Button onClick={() => sso.begin('confirm').catch((err) => setMessage({ ok: false, text: err.message }))} data-testid="account-sso-confirm">Confirm with single sign-on</Button>
                 </>
               ) : (
                 // single sign-on was turned off on this server after the account used it
-                <span>This account has no password, and single sign-on is off on this server. Ask an administrator to set a password for it (Settings &gt; Users &gt; Password) before this session ends.</span>
+                <span>This account has no password, and single sign-on is off on this server. Ask an administrator to set one (Settings &gt; Users &gt; Password) before this session ends.</span>
               )}
             </div>
           </Note>
@@ -438,15 +438,14 @@ function DangerZone({ account, remoteServer = null }) {
     <Section title={remoteServer ? `Delete all my data on ${remoteServer}` : 'Delete all my data on the server'} tone="danger" testId="danger-zone">
       {remoteServer && (
         <Note tone="info" testId="danger-zone-remote">
-          A linked device cannot delete the account's data on the server (its device token is deliberately limited to that): sign in to {remoteServer} in a browser to do it. The backups are listed here; download them from the browser as well.
+          A linked device cannot delete the account's data on the server. Sign in to {remoteServer} in a browser to do that, and to download the backups listed here.
         </Note>
       )}
       <p className="text-xs text-os-text-muted">
-        Wipe Database (above) resets only this device - the data comes back from the server. This removes your
-        synchronised data <span className="font-medium text-os-text-primary">from the server, for every device</span>:
-        every browser and linked desktop profile of your account empties those records at its next synchronisation
-        instead of uploading them again (a device that is offline now does so when it reconnects). A backup is written
-        first and kept with your account (the last 3); restore one with Settings &gt; General &gt; Import Database.
+        Wipe Database (above) resets only this device. This removes your
+        synchronised data <span className="font-medium text-os-text-primary">from the server, for every device</span>.
+        Each device empties its copy at its next synchronisation. A backup is written first (the last 3 are kept).
+        Restore one with Import Database.
       </p>
       {backups.length > 0 && (
         <div className="text-xs space-y-1" data-testid="server-backups">
@@ -470,7 +469,7 @@ function DangerZone({ account, remoteServer = null }) {
             your account. It cannot be undone except by importing the backup. Type your username and your password to confirm.
           </Note>
           <Checkbox label="Also delete my files on the server" checked={includeFiles} onChange={setIncludeFiles} testId="delete-all-files"
-            hint="Taskwarrior data, SSH keys and known_hosts, the settings file with the API keys, the calendar token, the RAG index and the reports directory. They are archived next to the backup first. Off by default: only the synchronised app data is deleted." />
+            hint="Taskwarrior data, SSH keys and known_hosts, the settings file with the API keys, the calendar token, the RAG index and the reports directory. They are archived next to the backup first. Off by default." />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label={<>Type your username (<span className="font-mono">{account.username}</span>)</>}>
               <TextInput mono value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" data-testid="delete-all-username" />
@@ -550,7 +549,7 @@ function SyncSection() {
         </ul>
       )}
       <p className="text-xs text-os-text-muted">
-        A snapshot of this device&apos;s data is saved (Export Database format) once before it is first reconciled with the server, and before it empties itself after a server-side deletion; the three newest are kept. Import Database restores one if ever needed.
+        A snapshot of this device&apos;s data is saved before its first sync with the server, and before a server-side deletion empties it. The three newest are kept. Restore one with Import Database.
       </p>
     </Section>
   );
@@ -706,7 +705,7 @@ function HomeServerSection({ runScope = null, onCopySettings = null, onLinked = 
       {!status?.linked && (
         <form onSubmit={link} className="space-y-3" data-testid="home-server-form">
           <p className="text-xs text-os-text-muted">
-            Sign this profile in to your Jacarium server (the browser deployment with accounts): its documents, boards, tasks and settings data then follow your account to every device, and the team features (shared documents, boards and workflows, chat, presence, games) come with it - nothing else to set up. The password is used once; the server gives this device its own revocable token.
+            Sign this profile in to your Jacarium server. Its documents, boards, tasks and settings then sync with your account on every device, and the team features become available. Your password is used once. The server then gives this device its own revocable token.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <TextInput mono value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://pi.console" autoComplete="off" required />
@@ -744,7 +743,7 @@ function TaskwarriorSection() {
     }
   }
   return (
-    <Section title="Taskwarrior" testId="taskwarrior-section" description="Tasks synchronised from the account or restored by Import Database are applied to this device's Taskwarrior as they arrive. If some are missing there (an import or a link made with an earlier version, or Taskwarrior not installed at the time), re-apply them: instances are created under ~/.task/<name> when missing and only tasks Taskwarrior does not have yet are imported - nothing is duplicated.">
+    <Section title="Taskwarrior" testId="taskwarrior-section" description="Synced and imported tasks are added to this device's Taskwarrior automatically. If some are missing, re-apply them. Only missing tasks are added, so nothing is duplicated.">
       <div className="flex flex-wrap items-center gap-3">
         <Button onClick={reapply} disabled={busy} data-testid="taskwarrior-reapply">{busy ? 'Re-applying...' : 'Re-apply tasks to Taskwarrior'}</Button>
         <StatusLine status={result} testId="taskwarrior-reapply-status" />
@@ -784,13 +783,13 @@ export default function GeneralSettings({ remoteServer = null, runScope = null, 
             {onWipeDatabase && <Button variant="danger" onClick={onWipeDatabase}>Wipe Database</Button>}
           </div>
           <p className="text-xs text-os-text-muted">
-            Export writes every document, task, board and setting to a file; Import merges or replaces from one; Wipe asks for confirmation first{account ? ' and resets this device only - your data comes back from the server' : ''}.
+            Export writes every document, task, board and setting to a file. Import merges or replaces from one. Wipe asks for confirmation first{account ? ' and resets this device only. Your data comes back from the server' : ''}.
           </p>
           <div className="flex flex-wrap gap-2">
             {onShowWhatsNew && <Button onClick={onShowWhatsNew}>What&apos;s New</Button>}
             {!isDesktopApp() && <Button onClick={() => window.open('/api/downloads/', '_blank', 'noopener')} data-testid="download-desktop">Download the desktop app</Button>}
           </div>
-          {!isDesktopApp() && <p className="text-xs text-os-text-muted">The desktop app (macOS, and others when published) links to this server and keeps the same account data offline; the downloads page lists the installers published here with their version and SHA-256.</p>}
+          {!isDesktopApp() && <p className="text-xs text-os-text-muted">The desktop app links to this server and keeps your account data available offline. The downloads page lists the installers with their version and SHA-256.</p>}
         </Section>
       )}
 
@@ -819,9 +818,9 @@ export default function GeneralSettings({ remoteServer = null, runScope = null, 
           <p className="font-mono bg-os-modal px-2 py-1 rounded-sm border border-os-border break-all" data-testid="machine-id">{machineId || 'Loading...'}</p>
           <p className="mt-1 text-os-text-secondary">
             {isAccountIdentity(machineId)
-              ? 'This ID is used for document permissions and sharing. It is your account\'s identity: the same in every browser and linked desktop profile of the account, and the home server vouches for it to the central server - clearing this browser\'s site data does not change it.'
+              ? 'This ID is used for document permissions and sharing. It is your account\'s identity, the same on every device. Clearing this browser\'s site data does not change it.'
               : isBrowserIdentity(machineId)
-                ? 'This ID is used for document permissions and sharing. It was generated once for this browser and is kept in its site storage; clearing that storage makes this browser a new identity that no longer owns its earlier documents. Sharing with teammates needs an account on a home server.'
+                ? 'This ID is used for document permissions and sharing. It is stored in this browser. Clearing the site data creates a new identity that no longer owns your earlier documents. Sharing with teammates needs an account on a home server.'
                 : 'This ID is used for document permissions and sharing. Sharing with teammates needs this profile linked to a home server (above).'}
           </p>
         </InfoRow>

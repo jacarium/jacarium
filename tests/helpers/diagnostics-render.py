@@ -37,12 +37,7 @@ def main(argv=None):
     import log_viewer  # noqa: E402
 
     registry = log_viewer.PARSERS[args.report_type]
-    tabs = []
-    for tab, info in registry.items():
-        entry = {"tab_name": tab, "icon": info.get("icon", ""), "label": info.get("label", tab), "has_sub_tabs": "sub_tabs" in info, "sub_tabs": []}
-        for sub, sinfo in info.get("sub_tabs", {}).items():
-            entry["sub_tabs"].append({"tab_name": sub, "icon": sinfo.get("icon", ""), "label": sinfo.get("label", sub)})
-        tabs.append(entry)
+    tabs = log_viewer.tabs_metadata_of(args.report_type)     # what /get_tabs answers: the sidebar of the frame under test is the app's
 
     app = Flask(__name__, template_folder=os.path.abspath(args.templates))
     os.makedirs(args.out, exist_ok=True)

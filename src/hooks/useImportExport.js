@@ -700,6 +700,8 @@ export function useImportExport() {
         const { getDocumentsMetadata } = await import('../utils/documents');
         const { createDocLinkResolver } = await import('../utils/docLinks');
         const resolveDocLink = createDocLinkResolver(await getDocumentsMetadata());
+        // ...and the [[file:...]] links their files' names (src/utils/fileLinks.js)
+        resolveDocLink.fileLinks = (await import('../utils/fileLinks')).NAME_ONLY_FILE_LINKS;
         return await exportDocumentToPDFNative(freshDoc, { report, filename, signal, pageSize, landscape, resolveDocLink });
       }
 

@@ -16,6 +16,7 @@ hand after generate.py. Exit 0 = all checks passed.
 import argparse
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -147,6 +148,35 @@ def verify_sosreport(client, directory):
     check("Services: example-backup.service failed (planted)", names.get("example-backup.service", {}).get("active", "").startswith("failed"))
     check("Services: example-worker.service Tasks 4600 (limit: 5000) -> 92% (planted)", names.get("example-worker.service", {}).get("tasks") == "4600 (limit: 5000)")
 
+    sj = {r["id"]: r for r in (d.get("scheduled_jobs") or {}).get("jobs", [])}
+    sj_kinds = {}
+    for r in sj.values():
+        sj_kinds[r["kind"]] = sj_kinds.get(r["kind"], 0) + 1
+    check(f"System > Scheduled Jobs: {len(sj)} rows - 14 cron, 3 anacron, 2 at, 10 systemd timers - a plain list with the command lines whole and no check or verdict",
+          sj_kinds == {"Cron": 14, "Anacron": 3, "At": 2, "Systemd timer": 10} and sj.get("etc/cron.d/example-deploy:2", {}).get("command") == "/srv/deploy/bin/release.sh --env prod"
+          and [x["title"] for x in sj.get("example-backup.timer", {}).get("sources", [])] == ["Timer unit", "Activated unit"] and "Persistent=true" in sj["example-backup.timer"]["sources"][0]["text"] and sj.get("etc/cron.d/sysupdate:2", {}).get("runs") == 14
+          and not any(k in r for r in sj.values() for k in ("hits", "checks", "result", "severity")), str(sj_kinds))
+
+    sev = lambda key: [(f["severity"], f["title"]) for f in (d.get(key) or {}).get("findings", [])]   # noqa: E731
+    pk = d.get("packages") or {}
+    check("System > Package Changes: example-worker upgraded 50 minutes before the report, a newer kernel installed and not booted, transaction 4 ended with an error code (planted)",
+          sev("packages") == [("warn", "Transaction 4 ended with an error code"), ("info", "6 package changes in the 7 days before the report"), ("info", "A newer kernel is installed than the one running")]
+          and pk["rows"][1]["package"] == "example-worker-3.2.1-4.example.x86_64" and pk["rows"][1]["action"] == "Upgraded" and len(pk["history"]) == 7, str(sev("packages")))
+    check("System > Subscription & Repos: registered, the status Invalid, the release pinned to 9.4, Insights not registered, 3 of 5 repositories enabled (planted)",
+          sev("subscription") == [("warn", "Subscription status is Invalid"), ("info", "Not registered with Red Hat Insights"), ("info", "The release is pinned to 9.4")]
+          and (d["subscription"]["enabled"], len(d["subscription"]["repos"])) == (3, 5), str(sev("subscription")))
+    kd = d.get("kernel_kdump") or {}
+    check("Kernel > Kdump: not operational (the service inactive, no crash kernel loaded), one dump of the crash before the last boot with its panic line (planted)",
+          sev("kernel_kdump") == [("warn", "1 crash dump in /var/crash"), ("warn", "kdump is not operational")] and kd["reservation"]["size"] == "256 MiB"
+          and kd["dmesgs"][0]["panic"] == "Kernel panic - not syncing: Fatal exception in interrupt", str(sev("kernel_kdump")))
+    mp = d.get("disk_multipath") or {}
+    check("Disk > Multipath: mpatha degraded with 2 of 4 paths failed, mpathb healthy, 2 failing-path messages of the kernel (planted)",
+          sev("disk_multipath") == [("warn", "2 log messages of failing paths"), ("warn", "1 multipath map is degraded")]
+          and [(m["name"], m["state"], m["failed"], len(m["paths"])) for m in mp["maps"]] == [("mpatha", "degraded", 2, 4), ("mpathb", "ok", 0, 4)], str(sev("disk_multipath")))
+    # the crash's kernel log names a process: it is a row of the ps listing
+    crash_pids = set(re.findall(r"PID: (\d+) Comm:", "\n".join(x["text"] for x in kd.get("dmesgs", []))))
+    check(f"Kernel > Kdump: the process the crash log names (pid {', '.join(sorted(crash_pids))}) is a row of ps auxwwwm", crash_pids and crash_pids <= {p["PID"] for p in procs}, str(crash_pids))
+
     cst = d["cstates"] or {}
     check(f"C States: driver {cst.get('driver')!r}, {len(cst.get('cpus', {}))} CPUs, states {cst.get('state_names')}",
           cst.get("driver") == "intel_idle" and len(cst.get("cpus", {})) == 8 and cst.get("state_names", []) == ["POLL", "C1", "C1E", "C6"])
@@ -209,6 +239,89 @@ def verify_sosreport(client, directory):
     check("SAR Memory: %memused climbs above 90 on day 12", any(p.get("%memused", 0) > 90 for p in mem12))
     disk12 = (d["sar_disk"] or {}).get("day_12", {}).get("vdb", [])
     check("SAR Disk: vdb await > 40ms during the spike (planted)", any(p.get("await", 0) > 40 for p in disk12))
+
+    conn = d.get("network_connections") or {}
+    cs = conn.get("summary") or {}
+    states = {x["state"]: x["count"] for x in cs.get("states", [])}
+    warns = [f["title"] for f in conn.get("findings", []) if f["severity"] == "warn"]
+    check(f"Network > Connections: {cs.get('inet')} internet sockets from ss -peaonmi, 60 CLOSE_WAIT and 55 SYN_RECV, 120 connections from 203.0.113.200 (planted)",
+          cs.get("tool") == "ss" and states.get("CLOSE_WAIT") == 60 and states.get("SYN_RECV") == 55 and (cs.get("remotes") or [{}])[0] == {"name": "203.0.113.200", "count": 120}, str(states))
+    check("Network > Connections: the warnings - exposed insecure services, CLOSE_WAIT, SYN_RECV, a port malware is known for, one remote address (planted)",
+          len(warns) == 5 and "60 sockets in CLOSE_WAIT" in warns and "55 sockets in SYN_RECV" in warns and any("malware" in t for t in warns), str(warns))
+    sec = d.get("security") or {}
+    counts = sec.get("checks") or {}
+    check(f"Security: {counts.get('violation')} of {counts.get('total')} checks violated, none unjudged (planted; P4 and F1 are not planted)",
+          counts.get("total") == 79 and counts.get("violation") == 77 and counts.get("pass") == 2 and counts.get("missing") == 0, str(counts))
+    import json as _json
+    import mock_sos_security
+    objs = (d.get("sec_checks") or {}).get("", {})
+    check("Security Checks: 79 checks, each with the source Jacarium and a reference; L2 (login after repeated failures) names svcuser from 203.0.113.99; S13 (no post-quantum key exchange, Low) cites NIST IR 8547 4.1.2; "
+          "S14 (SHA-1 and DSA signatures, Medium) CIS 1.6.3 and NIST SP 800-131A Rev. 2; S8 (the weakened crypto policy) finds LEGACY and two subpolicies",
+          len(objs) == 79 and all(o["_row"]["source"] == "Jacarium" and o["_row"]["reference"] for o in objs.values())
+          and "svcuser from 203.0.113.99" in _json.dumps(objs.get("L2", {}).get("_detail", {}).get("tables", []))
+          and objs.get("S13", {}).get("_row", {}).get("reference") == "NIST IR 8547 4.1.2" and objs.get("S13", {}).get("_state", {}).get("text") == "Violation" and objs.get("S13", {}).get("_row", {}).get("severity") == "Low"
+          and objs.get("S14", {}).get("_row", {}).get("reference") == "CIS 1.6.3 \u00b7 NIST SP 800-131A Rev. 2 3, 9" and objs.get("S14", {}).get("_row", {}).get("severity") == "Medium" and objs.get("S14", {}).get("_row", {}).get("found") == 6
+          and objs.get("S8", {}).get("_row", {}).get("found") == 3 and objs.get("S8", {}).get("_row", {}).get("check") == "System crypto policy is weakened", str(list(objs)[:5]))
+    found = lambda cid: [(r[1]["link"]["text"] if isinstance(r[1], dict) else r[1], r[2]) for t in objs.get(cid, {}).get("_detail", {}).get("tables", []) for r in t["rows"]]   # noqa: E731
+    p14, p15 = found("P14"), found("P15")
+    check("Security > Processes & Persistence: P14 (Medium) lists the four outgoing connections to a mining pool's port - not the private peer on 4444, the listener on 5555, the web client from port 3333; "
+          "P15 (Low) the two programs no package owns at 80 % of a CPU or more - not the packaged worker, the four-second compiler, the bare name (planted)",
+          [n for n, _w in p14] == ["kdevtmpfsi", "example-cruncher", "example-cruncher", "example-worker"] and objs["P14"]["spec"]["severity"] == "Medium" and any("203.0.113.140:14444" in w for _n, w in p14)
+          and not any(x in w for _n, w in p14 for x in (mock_sos_security.PRIVATE_PEER, "203.0.113.76", ":9999"))
+          and [n for n, _w in p15] == ["/srv/example/bin/example-cruncher", "/opt/example/bin/example-solver"] and objs["P15"]["spec"]["severity"] == "Low"
+          and objs["P14"]["_row"]["reference"] == objs["P15"]["_row"]["reference"] == "T1496.001", str((p14, p15)))
+    jobs = (d.get("sec_jobs") or {}).get("", {})
+    kinds_seen = {}
+    for o in jobs.values():
+        kinds_seen[o["spec"]["kind"]] = kinds_seen.get(o["spec"]["kind"], 0) + 1
+    check(f"Security > Scheduled Jobs: {len(jobs)} rows - 14 cron (one only the cron log knows), 3 anacron, 2 at, 10 systemd timers, and who may use cron and at; the timer that pipes a download to a shell is J1 (planted)",
+          kinds_seen == {"Cron": 14, "Anacron": 3, "At": 2, "Systemd timer": 10, "Access control": 2} and jobs.get("cache-refresh.timer", {}).get("_row", {}).get("checks") == "J1, J8"
+          and jobs.get("example-backup.timer", {}).get("_row", {}).get("next") == "Tue 2026-10-13 02:00:00 UTC" and jobs.get("at job 7", {}).get("_row", {}).get("user") == "apache", str(kinds_seen))
+    check("Security Checks: J1-J10 (Scheduled Jobs) are all violated by what is planted", all(objs.get(f"J{n}", {}).get("_state", {}).get("text") == "Violation" for n in range(1, 11)),
+          str({f"J{n}": objs.get(f"J{n}", {}).get("_state", {}).get("text") for n in range(1, 11)}))
+    check("Security: the planted password-looking value is in no security page's data",
+          mock_sos_security.PLANTED_SECRET not in _json.dumps([d.get(k) for k in ("security", "sec_checks", "sec_logins", "sec_ssh", "sec_persistence", "sec_jobs", "sec_selinux", "sec_firewall", "sec_tls", "sec_web", "network_connections")]))
+    # Web Server TLS (T1-T3): a block of its own
+    tls = (d.get("sec_tls") or {}).get("", {})
+    check("Security > Web Server TLS: T1 names the httpd virtual host with SSLProtocol all -SSLv3 and the nginx server with ssl_protocols TLSv1 TLSv1.1 TLSv1.2, T2 its RC4 and 3DES suites, T3 compression and insecure "
+          "renegotiation; the stock ssl.conf (PROFILE=SYSTEM, no SSLProtocol) is in none of them (planted)",
+          sorted(tls) == ["T1", "T2", "T3"] and all(o["_state"]["text"] == "Violation" for o in tls.values())
+          and [n for n, _w in found("T1")] == [f"{mock_sos_security.TLS_HTTPD_VHOST} (*:443)", f"{mock_sos_security.TLS_NGINX_SERVER} (8443)"]
+          and [w.split(": ")[1] for _n, w in found("T2")] == ["RC4", "3DES"] and len(found("T3")) == 2
+          and "_default_" not in _json.dumps([o["_detail"]["tables"] for o in tls.values()]) and tls["T1"]["_row"]["reference"] == "SP 800-52r2 3.1 \u00b7 RFC 8996" and "(S8)" in tls["T1"]["status"]["note"],
+          str({c: found(c) for c in ("T1", "T2", "T3")}))
+    # Security > Tracked Issues: the selected public issues, each with a verdict
+    tracked = (d.get("sec_tracked") or {}).get("", {})
+    check("Security > Tracked Issues: the glibc issue is Affected (2.34-100.el9_4.2 against the fixed 2.34-290.el9_9.2, planted), the OpenSSL erratum Not affected (openssl-libs is not installed); each names its public source; "
+          "the group page counts 1 of 2 and lists the affected one",
+          {k: o["_state"]["text"] for k, o in tracked.items()} == {"CVE-2026-136270": "Affected", "RHSA-2026:111466": "Not affected"} and tracked["CVE-2026-136270"]["_state"]["kind"] == "bad"
+          and "2.34-100.el9_4.2" in tracked["CVE-2026-136270"]["status"]["why"] and all(o["spec"]["sources"] and all(u.startswith("https://access.redhat.com/") for u in o["spec"]["sources"]) for o in tracked.values())
+          and (d["security"].get("tracked") or {}).get("affected") == 1 and (d["security"].get("tracked") or {}).get("total") == 2
+          and any(f["title"] == "Tracked Issues: CVE-2026-136270: affected" and f["severity"] == "bad" for f in d["security"]["findings"]), str({k: o["_state"] for k, o in tracked.items()}))
+    # after a break-in through a web application (P16, P17, A9, A10, W1, W2): a block of its own
+    webd = (d.get("sec_web") or {}).get("", {})
+    check("Security > Web Access Logs: W1 names the address with ARTEX's user agents, sqlmap's and the Nmap scripts of a private address; W2 the address with two minutes of path guessing - no URL in either; "
+          "P16 lists the shells and tools under httpd, php-fpm, postgres and java, P17 curl, ngrok and ssh, A9 /usr/bin/cat, A10 the five account files (planted)",
+          sorted(webd) == ["W1", "W2"] and all(o["_state"]["text"] == "Violation" for o in webd.values())
+          and [n for n, _w in found("W1")] == [mock_sos_security.AGENT_CLIENT, mock_sos_security.SQLMAP_CLIENT, mock_sos_security.OWN_SCANNER] and [n for n, _w in found("W2")] == [mock_sos_security.AGENT_CLIENT]
+          and "guess-" not in _json.dumps(webd) and "item.php" not in _json.dumps(webd)
+          and [n for n, _w in found("P16")] == ["bash", "sh", "curl", "ncat", "bash", "sh"] and [n for n, _w in found("P17")] == ["curl", "ngrok", "ssh"]
+          and [n for n, _w in found("A9")] == ["/usr/bin/cat"] and len(found("A10")) == 5 and "nuclei" in [n for n, _w in found("P2")],
+          str({c: found(c) for c in ("W1", "W2", "P16", "P17", "A9", "A10")}))
+    # what the audit log recorded and brute force beyond one address (A11-A15, L11-L14, L6's audit records): a block of its own
+    check("Security > SELinux & Audit: A11 names sh, bash, agent.py and the sudo command by their programs, A12 the module loaded with insmod and the one loaded by hand, A13 /usr/bin/date, "
+          "A14 the four rule keys, A15 the daemon's end by a signal, its abort and the lost records - no command line in any (planted)",
+          [n for n, _w in found("A11")] == ["sh", "bash", "agent.py", "sh"] and [n for n, _w in found("A12")] == [mock_sos_security.ROOTKIT_MODULE, "br_netfilter"] and [n for n, _w in found("A13")] == ["/usr/bin/date"]
+          and [n for n, _w in found("A14")] == ["example-secrets", "exec", "kernel_modules", "time-change"] and [n for n, _w in found("A15")] == ["DAEMON_END", "DAEMON_ABORT", "lost 418"]
+          and objs["A11"]["_row"]["reference"] == "CIS 6.3.3.2 \u00b7 T1059.004, T1548.003" and objs["A14"]["_row"]["severity"] == "Info" and "x.sh" not in _json.dumps([objs[c] for c in ("A11", "A12", "A13", "A14", "A15")]),
+          str({c: found(c) for c in ("A11", "A12", "A13", "A14", "A15")}))
+    check("Security > Logins & Accounts: L11 names the account guessed from nine addresses, L12 the address that tried fourteen names, L13 the locked account, L14 Postfix, Dovecot, cockpit, vsftpd and the web login form "
+          "by service and address; L6 lists the removed account from the audit log beside the secure log's - the person who mistypes is in none (planted)",
+          [n for n, _w in found("L11")] == [mock_sos_security.DIST_ACCOUNT] and [n for n, _w in found("L12")] == [mock_sos_security.SPRAYER] and [n for n, _w in found("L13")] == [mock_sos_security.DIST_ACCOUNT]
+          and [n for n, _w in found("L14")] == [mock_sos_security.SMTP_CLIENT, mock_sos_security.IMAP_CLIENT, mock_sos_security.COCKPIT_CLIENT, mock_sos_security.FTP_CLIENT, mock_sos_security.LOGIN_FORM_CLIENT]
+          and [n for n, _w in found("L6")] == ["toor", "backup", "backup", "backup", "olduser", "olduser"] and objs["L12"]["_row"]["reference"] == "CIS 5.3.3.1.1 \u00b7 T1110.003"
+          and mock_sos_security.MISTYPER not in _json.dumps([objs[c] for c in ("L11", "L12", "L13", "L14")]) and "jenkins" not in _json.dumps(objs["L12"]),
+          str({c: found(c) for c in ("L6", "L11", "L12", "L13", "L14")}))
 
     st = (d["kernel_stack_traces"] or {}).get("stack_traces", {})
     traces = st.get("traces", [])
@@ -306,9 +419,13 @@ def verify_mustgather(client, directory):
 
     au = (d.get("audit") or {}).get("audit") or {}
     at = au.get("totals") or {}
-    check("Audit: 3,048 requests over 16 files, 12 malformed lines, 413 forbidden (the scanner's spike and the old registry-secret denial), 20 throttled, 4 impersonations, one spike on the timeline",
-          at.get("events") == 3048 and at.get("files") == 16 and at.get("malformed") == 12 and at.get("forbidden") == 413 and at.get("throttled") == 20 and at.get("impersonation") == 4
+    check("Audit: 3,058 requests over 17 files (one is the tracked issue's planted sign, mock_tracked.py), 12 malformed lines, 413 forbidden (the scanner's spike and the old registry-secret denial), 20 throttled, 4 impersonations, one spike on the timeline",
+          at.get("events") == 3058 and at.get("files") == 17 and at.get("malformed") == 12 and at.get("forbidden") == 413 and at.get("throttled") == 20 and at.get("impersonation") == 4
           and len((au.get("timeline") or {}).get("spikes", [])) == 1, str(at))
+    srows = {r["id"]: (r["count"], r["result"], r["users"][0]["name"] if r["users"] else "") for r in au.get("security_rows") or []}
+    check("Audit: the security checks counted by the scan - 2 execs, an attach, a port-forward, a read of the kubeadmin Secret, 2 requests by kube:admin, an anonymous list, a binding to cluster-admin, the scanner's 403s; nothing impersonated read a Secret, nobody touched ACS's admin Secret",
+          srows == {"L1": (2, "Violation", "alice"), "L2": (1, "Violation", "bob-admin"), "L3": (1, "Violation", "alice"), "L4": (1, "Violation", "bob-admin"), "L5": (0, "Pass", ""), "L6": (0, "Pass", ""),
+                    "I1": (1, "Violation", "system:anonymous"), "I2": (2, "Violation", "kube:admin"), "I3": (1, "Violation", "bob-admin"), "I4": (1, "Violation", "system:serviceaccount:demo-app:example-scanner")}, str(srows))
     from parsers.mustgather import audit_search
     sq, _ = audit_search.validate({"preset": "changes", "aggregates": True, "limit": 1000})
     sr = audit_search.search(directory, sq)
@@ -441,12 +558,13 @@ def verify_mustgather(client, directory):
           len(secs) == 12 and psec.get("keys") == 4 and psec.get("collected") == 3 and psec.get("not_collected") == 1 and secs.get("payments-demo/payments-builder-token-x7k2p", {}).get("service_account") == "payments-builder"
           and "PLACEHOLDER" not in json.dumps(d["secret"]) and "UExBQ0VIT0xERVI" not in json.dumps(d["secret"]), str(sorted(secs)))
     csvs = d["clusterserviceversion"] or {}
-    check("ClusterServiceVersions: 4 in 2 namespaces (a list file and per-object files); example-audit-operator.v2.0.0 Failed (planted); the ledger operator's copy in demo-app is named as one",
-          sum(len(v) for v in csvs.values()) == 4 and sorted(csvs) == ["demo-app", "payments-demo"] and csvs["demo-app"]["example-audit-operator.v2.0.0"]["_state"]["kind"] == "bad"
+    check("ClusterServiceVersions: 5 in 3 namespaces (a list file and per-object files); example-audit-operator.v2.0.0 Failed (planted); the ledger operator's copy in demo-app is named as one; "
+          "the External Secrets Operator of the tracked issue Succeeded",
+          sum(len(v) for v in csvs.values()) == 5 and sorted(csvs) == ["demo-app", "external-secrets-operator", "payments-demo"] and csvs["external-secrets-operator"]["external-secrets-operator.v1.0.0"]["_state"]["kind"] == "ok" and csvs["demo-app"]["example-audit-operator.v2.0.0"]["_state"]["kind"] == "bad"
           and csvs["demo-app"]["example-ledger-operator.v1.4.2"]["_copy_of"] == "payments-demo" and csvs["payments-demo"]["example-ledger-operator.v1.4.2"]["status"]["phase"] == "Succeeded", str({k: list(v) for k, v in csvs.items()}))
     olm_subs = d["subscription"] or {}
-    check("Subscriptions: 5 in 2 namespaces; example-cache-operator UpgradePending on a Manual approval, example-mesh-operator's resolution failed, example-backup-operator's catalog and install plan are missing (planted), the other two at their latest known CSV",
-          sum(len(v) for v in olm_subs.values()) == 5 and olm_subs["payments-demo"]["example-backup-operator"]["_detail"]["catalog_found"] is False and olm_subs["payments-demo"]["example-backup-operator"]["_detail"]["install_plan_found"] is False and olm_subs["demo-app"]["example-cache-operator"]["_state"]["kind"] == "warn" and olm_subs["demo-app"]["example-cache-operator"]["spec"]["installPlanApproval"] == "Manual"
+    check("Subscriptions: 6 in 3 namespaces; example-cache-operator UpgradePending on a Manual approval, example-mesh-operator's resolution failed, example-backup-operator's catalog and install plan are missing (planted), the other three at their latest known CSV",
+          sum(len(v) for v in olm_subs.values()) == 6 and olm_subs["external-secrets-operator"]["openshift-external-secrets-operator"]["_state"]["kind"] == "ok" and olm_subs["payments-demo"]["example-backup-operator"]["_detail"]["catalog_found"] is False and olm_subs["payments-demo"]["example-backup-operator"]["_detail"]["install_plan_found"] is False and olm_subs["demo-app"]["example-cache-operator"]["_state"]["kind"] == "warn" and olm_subs["demo-app"]["example-cache-operator"]["spec"]["installPlanApproval"] == "Manual"
           and olm_subs["payments-demo"]["example-mesh-operator"]["_state"]["kind"] == "bad" and [olm_subs[ns][n]["_state"]["kind"] for ns, n in (("demo-app", "example-audit-operator"), ("payments-demo", "example-ledger-operator"))] == ["ok", "ok"],
           str({k: {n: o["_state"] for n, o in v.items()} for k, v in olm_subs.items()}))
 
@@ -471,6 +589,23 @@ def verify_mustgather(client, directory):
           states("installplan") == {"demo-app/install-x4k9q": "RequiresApproval", "payments-demo/install-f3h8n": "Failed"} and "made-up manifest text" not in json.dumps(d["installplan"]), str(states("installplan")))
     check("CatalogSources: 2; example-partner-catalog TRANSIENT_FAILURE (planted)", states("catalogsource") == {"payments-demo/example-partner-catalog": "TRANSIENT_FAILURE"}, str(states("catalogsource")))
     check("OperatorGroups: 3; two in demo-app (planted)", states("operatorgroup") == {"demo-app/demo-app-extra": "Multiple OperatorGroups", "demo-app/demo-app-operators": "Multiple OperatorGroups"}, str(states("operatorgroup")))
+    sccs = d["securitycontextconstraints"][""]
+    check("SecurityContextConstraints: 15 (cluster-scoped) - the 13 a cluster ships and 2 made-up custom ones - a plain list of their settings with no check or verdict; the pods admitted under each are counted from their annotation (37 in all)",
+          len(sccs) == 15 and sorted(n for n, o in sccs.items() if o["_state"]["text"] == "Custom") == ["example-app-scc", "example-legacy-scc"] and states("securitycontextconstraints") == {}
+          and all(o["_state"]["kind"] in ("muted", "info") and not o["_detail"]["findings"] for o in sccs.values()) and sum(int(o["_row"]["pods"]) for o in sccs.values()) == 37
+          and {n: o["_row"]["pods"] for n, o in sccs.items() if o["_row"]["pods"] != "0"} == {"restricted-v2": "31", "hostaccess": "3", "example-app-scc": "2", "privileged": "1"},
+          str({n: (o["_state"]["text"], o["_row"]["pods"]) for n, o in sccs.items()}))
+    cplane = d["controlplane"][""]
+    check("Control Plane: 4 components; etcd at 81% of its quota with 59 log warnings (3 of a rotated file), kube-apiserver rolling out a revision, a kube-controller-manager pod restarting (planted); kube-scheduler Healthy",
+          states("controlplane") == {"etcd": "Database near quota", "kube-apiserver": "Progressing", "kube-controller-manager": "Pod restarting"} and cplane["kube-scheduler"]["_state"]["text"] == "Healthy"
+          and cplane["etcd"]["_row"]["warnings"] == "59" and cplane["kube-apiserver"]["_row"]["revision"] == "11, 12" and cplane["kube-controller-manager"]["_row"]["restarts"] == "6",
+          str({n: (o["_state"]["text"], o["_row"]) for n, o in cplane.items()}))
+
+    image = os.path.join(directory, mock_image_dir(directory))
+    rotated_dir = os.path.join(image, "namespaces/openshift-etcd/pods/etcd-master-1/etcd/etcd/logs/rotated")
+    check("Control Plane: the layout a gather has - etcd_info holds the five files of the collection script, etcd-master-1's rotated log files are under logs/rotated/",
+          sorted(os.listdir(os.path.join(image, "etcd_info"))) == ["alarm_list.json", "endpoint_health.json", "endpoint_status.json", "member_list.json", "object_count.json"]
+          and sorted(os.listdir(rotated_dir)) == ["0.log.20261012-114012.gz", "0.log.20261012-124012"], str(os.listdir(os.path.join(image, "etcd_info"))))
 
     csrs = d["csr"] or []
     pending = [c for c in csrs if c["status"] == "Pending"]
@@ -483,6 +618,39 @@ def verify_mustgather(client, directory):
           by_status.get("Expired") == ["thanos-querier-tls"] and len(by_status.get("Expiring Soon", [])) == 3 and len(by_status.get("Valid", [])) == 3, str(by_status))
     check("TLS Secrets: node-exporter-tls has 20 days left (relative to collection time, not today)",
           any(s["name"] == "node-exporter-tls" and 19.9 < s["days_left"] < 20.1 for s in tls), str([(s["name"], round(s["days_left"], 1)) for s in tls]))
+    check("TLS Secrets: node-exporter-tls carries a 1024-bit RSA certificate (planted): weak", [s["name"] for s in tls if s.get("weak")] == ["node-exporter-tls"], str([(s["name"], s.get("weak")) for s in tls]))
+
+    sec = {n: o["_state"]["text"] for n, o in ((d["sec_checks"] or {}).get("") or {}).items()}
+    check("Security Checks: 119 checks listed (no ACS namespace in the gather: H1-H3 are not); the Secrets of kube-system (A1) and the APIServices (G4, F12) are left out on purpose and the Compliance Operator's results (K1) are not in a default gather - "
+          "'Not in this must-gather', never Pass; the audit-log checks are links to the Audit page, not verdicts",
+          len(sec) == 119 and sorted(n for n, t in sec.items() if t == "Not in this must-gather") == ["A1", "F12", "G4", "K1"] and not any(n.startswith("H") for n in sec) and sec.get("D10") == "Not applicable"
+          and sorted(n for n, t in sec.items() if t == "On the Audit page") == ["I1", "I2", "I3", "I4", "L1", "L2", "L3", "L4", "L5", "L6"], str({n: t for n, t in sec.items() if t != "Violation"}))
+    NEW = ("X5", "X6", "X7", "X8", "X9", "X10", "A8", "A9", "A10", "A11", "A12", "R1", "R2", "R3", "R4", "R5", "R6", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "F7", "F8", "F9", "F10", "D8", "C7")
+    check("Security Checks: the checks beyond the StackRox checklist are flagged by what is planted for them - the workload (X5-X10), the identity providers and OAuth client (A9-A12), a token Secret (A8), RBAC (R1-R6), "
+          "the KubeletConfig and the custom MachineConfig (N1-N8), the IngressController (F7, F8), a Service with an external IP (F9), no project template (D8), the registry's route (C7)",
+          all(sec.get(c) == "Violation" for c in NEW), str({c: sec.get(c) for c in NEW if sec.get(c) != "Violation"}))
+    r1 = d["sec_rbac"][""]["R1"]
+    r1_tables = {t["title"]: t for t in r1["_detail"]["tables"]}
+    check("RBAC: R1 finds the planted user and default service account (2) and shows the platform's own cluster-admins beside them, marked Platform (by design) at Info level - system:masters and the operator's service account "
+          "of openshift-example-operator, with its namespace; they are not counted",
+          r1["_row"]["found"] == 2 and r1_tables["Found"]["total"] == 2 and sorted((r[0], r[2], r[4]) for r in r1_tables.get("Platform (by design)", {}).get("rows", [])) == [
+              ("", "cluster-admin", "Group system:masters is cluster-admin"), ("openshift-example-operator", "example-operator-admin", "ServiceAccount openshift-example-operator/example-operator is cluster-admin")]
+          and all(r[5] == {"badge": "info", "text": "Platform (by design)"} for r in r1_tables["Platform (by design)"]["rows"]), str(r1["_detail"]["tables"])[:600])
+    tracked = (d.get("sec_tracked") or {}).get("", {})
+    eso = tracked.get("CVE-2026-130877") or {"_state": {}, "status": {"mitigations": [], "checked": []}, "spec": {"sources": []}}
+    check("Security > Tracked Issues: CVE-2026-130877 is Affected - External Secrets Operator installed through OLM Classic, role aggregation not turned off (planted); the OpenShift release is shown, not judged; "
+          "the group page counts 1 of 1 and lists it",
+          sorted(tracked) == ["CVE-2026-130877"] and eso["_state"]["text"] == "Affected" and eso["_state"]["kind"] == "bad"
+          and [(m["state"]) for m in eso["status"]["mitigations"]] == ["Not seen"] and any(c["what"] == "OpenShift" and c["found"] == "4.16.12" for c in eso["status"]["checked"])
+          and eso["spec"]["sources"] == ["https://access.redhat.com/security/cve/CVE-2026-130877", "https://access.redhat.com/security/vulnerabilities/RHSB-2026-022"]
+          and (d["security"].get("tracked") or {}).get("affected") == 1 and any(f["title"] == "Tracked Issues: CVE-2026-130877: affected" and f["severity"] == "bad" for f in d["security"]["findings"]), str(eso["_state"]))
+    check("RBAC and Node Configuration: a page each, the checks by ID", sorted(d["sec_rbac"][""]) == [f"R{i}" for i in range(1, 7)] and sorted(d["sec_nodes"][""]) == [f"N{i}" for i in range(1, 9)])
+    check("Security Checks: the planted configuration is flagged - no encryption at rest (B2), an HTPasswd provider (A3), a CORS pattern that matches anything (B4), an insecure registry (C1), a permissive custom SCC (A6)",
+          all(sec.get(c) == "Violation" for c in ("B2", "A3", "B4", "C1", "A6")), str({c: sec.get(c) for c in ("B2", "A3", "B4", "C1", "A6")}))
+    demo = (d["sec_workloads"] or {}).get("sec-demo") or {}
+    check("Workload Security: sec-demo is 4 workloads (node-agent's 3 pods are one row); legacy-admin High with 20 or more findings (planted), frontend without a warning; no planted environment value on the page",
+          sorted(demo) == ["frontend", "legacy-admin", "node-agent", "sec-report"] and demo["legacy-admin"]["_state"]["text"] == "High" and demo["legacy-admin"]["_row"]["found"] >= 20 and demo["node-agent"]["_row"]["pods"] == 3
+          and demo["frontend"]["_state"]["kind"] not in ("bad", "warn") and "PLACEHOLDER-env-marker" not in json.dumps(d["sec_workloads"]), str({n: (o["_state"], o["_row"]) for n, o in demo.items()}))
 
 
 def mock_image_dir(directory):
@@ -490,6 +658,40 @@ def mock_image_dir(directory):
         if e.startswith("quay-io") and os.path.isdir(os.path.join(directory, e)):
             return e
     return ""
+
+
+def verify_socket_processes(directory):
+    """Every process a socket of ss / netstat names is a row of each ps capture, under that name - a socket's "Open
+    the process" (Network > Connections) must find it on System > Processes - and every parent `ps alxwww` names is
+    a process of the listing."""
+    def read(rel):
+        try:
+            with open(os.path.join(directory, rel), errors="replace") as f:
+                return f.read()
+        except OSError:
+            return ""
+    cited = {}
+    for name, pid in re.findall(r'\("([^"]+)",pid=(\d+)', read("sos_commands/networking/ss_-peaonmi")):
+        cited.setdefault(pid, set()).add(name)
+    for pid, name in re.findall(r"\s(\d+)/(\S+)", read("sos_commands/networking/netstat_-W_-neopa")):
+        cited.setdefault(pid, set()).add(name)
+    report = os.path.basename(directory)
+    for label, rel, pid_col, cmd_col in (("ps auxwwwm", "sos_commands/process/ps_auxwwwm", 1, 10), ("ps auxZww", "sos_commands/selinux/ps_auxZww", 2, 11),
+                                         ("ps alxwww", "sos_commands/process/ps_alxwww", 2, 12)):
+        rows = {}
+        for line in read(rel).splitlines()[1:]:
+            parts = line.split(None, cmd_col)
+            if len(parts) > cmd_col and parts[pid_col].isdigit():
+                rows[parts[pid_col]] = parts[cmd_col]
+        if not rows:
+            continue
+        # a socket shows the kernel's name of the process (15 characters); ps shows the command line ("sshd: user [priv]", "-bash")
+        missing = sorted(f"{'/'.join(sorted(names))} pid {pid}" for pid, names in cited.items() if pid not in rows or not any(n[:15] in rows[pid] for n in names))
+        check(f"{report}: the {len(cited)} processes its sockets name are all rows of {label}, under that name", bool(cited) and not missing, ", ".join(missing))
+        if label == "ps alxwww":
+            parents = {line.split()[2]: line.split()[3] for line in read(rel).splitlines()[1:] if len(line.split()) > 12}
+            orphans = sorted(f"{pid} (parent {ppid})" for pid, ppid in parents.items() if ppid != "0" and ppid not in parents)
+            check(f"{report}: every parent ps alxwww names is a process of the listing", not orphans, ", ".join(orphans))
 
 
 def main(argv=None):
@@ -512,6 +714,9 @@ def main(argv=None):
     check("list_reports: both mocks are found with the right type", listed.get(os.path.basename(sos)) == "sosreport" and listed.get(os.path.basename(mg)) == "mustgather", str(listed))
 
     verify_sosreport(client, sos)
+    for entry in sorted(os.listdir(out)):
+        if entry.startswith("sosreport-") and os.path.isfile(os.path.join(out, entry, "sos_commands", "process", "ps_auxwwwm")):
+            verify_socket_processes(os.path.join(out, entry))
     verify_mustgather(client, mg)
     if args.large:
         large = os.path.join(out, "sosreport-web-02-2026-10-13-bigjrnl")

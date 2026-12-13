@@ -1204,7 +1204,7 @@ export default function TasksPage() {
                 <p className="text-xs text-(--status-danger-fg) mt-1">
                   {backendUnreachable
                     ? 'The backend service did not answer, so tasks cannot be read or saved. Start it (or check its port) and retry.'
-                    : 'Install Taskwarrior (the task command) to keep tasks in sync on this device: the account\'s tasks stay in the app until it is found. On macOS a Homebrew install (/opt/homebrew/bin) is picked up after a restart of the app.'}
+                    : 'Install Taskwarrior (the task command) to sync tasks on this device. Until then the account\'s tasks stay in the app. On macOS, restart the app after a Homebrew install.'}
                 </p>
                 {!backendUnreachable && (
                 <button

@@ -54,20 +54,24 @@
  * (podman machine set --memory 6144).
  *
  * Run:  node tests/container-deploy.test.mjs
- * Env:  CONTAINER_TEST_PORT (default 18443), CONTAINER_TEST_IMAGE (default
- *       jacarium:test), CONTAINER_TEST_KEEP=1 keeps the container
- *       and data dir for inspection.
+ * Env:  CONTAINER_TEST_PORT (the first of four consecutive ports on
+ *       127.0.0.1; default: a block that is free when the test starts,
+ *       18443 when it is - nothing else on the machine is in the way, and
+ *       the test is never in the way of a port-forward someone keeps
+ *       there), CONTAINER_TEST_IMAGE (default jacarium:test),
+ *       CONTAINER_TEST_KEEP=1 keeps the container and data dir for
+ *       inspection.
  */
 import { spawnSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import https from 'node:https';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(here, '..');
-const PORT = Number(process.env.CONTAINER_TEST_PORT || 18443);
 const IMAGE = process.env.CONTAINER_TEST_IMAGE || 'jacarium:test';
 const NAME = `jacarium-test-${process.pid}`;
 const BIND = '127.0.0.1';
@@ -83,6 +87,38 @@ if (process.env.SKIP_CONTAINER_TESTS === '1') { console.log('SKIP: SKIP_CONTAINE
 const engine = ['podman', 'docker'].find((e) => spawnSync(e, ['--version'], { stdio: 'ignore' }).status === 0);
 if (!engine) { console.log('SKIP: neither podman nor docker is installed'); process.exit(0); }
 if (spawnSync(engine, ['info'], { stdio: 'ignore' }).status !== 0) { console.log(`SKIP: ${engine} is installed but its engine is not running`); process.exit(0); }
+
+// ---- the published ports ---------------------------------------------------
+// The containers publish PORT, PORT + 1 and PORT + 3 on 127.0.0.1. A fixed
+// number fails with "address already in use" on a machine where something
+// else listens there, so the block is one that is free now: the usual 18443
+// when it is, else one the system hands out. CONTAINER_TEST_PORT is taken as
+// given.
+const PORT_SPAN = 4;
+const portFree = (port) => new Promise((resolve) => {
+  const s = net.createServer();
+  s.once('error', () => resolve(false));
+  s.listen({ port, host: BIND, exclusive: true }, () => s.close(() => resolve(true)));
+});
+const blockFree = async (base) => {
+  if (base < 1024 || base + PORT_SPAN - 1 > 65535) return false;
+  for (let i = 0; i < PORT_SPAN; i++) if (!await portFree(base + i)) return false;
+  return true;
+};
+const systemPort = () => new Promise((resolve, reject) => {
+  const s = net.createServer();
+  s.once('error', reject);
+  s.listen({ port: 0, host: BIND }, () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
+async function pickPort() {
+  if (process.env.CONTAINER_TEST_PORT) return Number(process.env.CONTAINER_TEST_PORT);
+  if (await blockFree(18443)) return 18443;
+  for (let i = 0; i < 50; i++) { const base = await systemPort(); if (await blockFree(base)) return base; }
+  return 0;
+}
+const PORT = await pickPort();
+if (!PORT) { console.log(`FAIL: no ${PORT_SPAN} consecutive free ports on ${BIND}`); process.exit(1); }
+console.log(`ports: ${BIND}:${PORT}-${PORT + PORT_SPAN - 1}`);
 
 const run = (args, opts = {}) => spawnSync(engine, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...opts });
 

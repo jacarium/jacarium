@@ -255,10 +255,14 @@ def write_services(t):
     for name, desc, active, tasks, mem in UNITS:
         if QUIET and active.startswith("failed"):
             active = "inactive (dead)"
+        # planted: kdump was switched off after the last boot (Kernel > Kdump: not operational)
+        off = name == "kdump.service" and not QUIET
+        if off:
+            active = "inactive (dead)"
         bullet = "×" if active.startswith("failed") else ("○" if active.startswith("inactive") else "●")
         since = "Sat 2026-09-19 10:18:02 UTC; 3 weeks 2 days ago"
         lines = [f"{bullet} {name} - {desc}",
-                 f"     Loaded: loaded (/usr/lib/systemd/system/{name}; enabled; preset: enabled)"]
+                 f"     Loaded: loaded (/usr/lib/systemd/system/{name}; {'disabled' if off else 'enabled'}; preset: enabled)"]
         if active.startswith("failed"):
             lines += [f"     Active: {active} since Mon 2026-10-12 02:00:07 UTC; 12h ago",
                       "   Duration: 7.312s",
@@ -1327,6 +1331,15 @@ def _build(base, rnd_seed, journal_lines, var_log_lines):
     write_network_config(t)
     write_sar(t, rnd)
     write_journal(t, rnd, journal_lines, var_log_lines)
+    # the inputs of the Security pages and of Network > Connections, after the captures they extend
+    import mock_sos_security
+    mock_sos_security.write(t, QUIET, host=HOST, kernel=KERNEL)
+    # packages, subscription and repos, kdump, multipath: after the captures they extend (installed-rpms, dmesg)
+    import mock_sos_hostfacts
+    mock_sos_hostfacts.write(t, QUIET, fqdn=FQDN, kernel=KERNEL)
+    # Security > Tracked Issues: the quiet host carries the fixed glibc build (after installed-rpms is final)
+    import mock_tracked
+    mock_tracked.write_sosreport(t, QUIET)
     return base
 
 

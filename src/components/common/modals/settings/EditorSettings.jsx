@@ -73,8 +73,8 @@ export default function EditorSettings() {
       <CodeCompletionSettings />
       <Toggle label="Check spelling" checked={spellcheck} onChange={changeSpellcheck} testId="editor-spellcheck-toggle"
         hint={desktop
-          ? 'Misspelled words are underlined as you type; right-click one for suggestions and "Add to dictionary". Code blocks, inline code, links and the [[toc]]-style directives are not checked.'
-          : 'Misspelled words are underlined by your browser as you type; Shift + right-click opens the browser\'s own menu with its suggestions. Code blocks, inline code, links and the [[toc]]-style directives are not checked.'} />
+          ? 'Misspelled words are underlined as you type. Right-click one for suggestions and "Add to dictionary". Code, links and directives like [[toc]] are not checked.'
+          : 'Misspelled words are underlined by your browser as you type. Shift + right-click opens the browser\'s menu with suggestions. Code, links and directives like [[toc]] are not checked.'} />
       {languages && (
         <Field label="Spelling languages" hint={languages.native
           ? 'On macOS the system spell checker is used: its languages follow System Settings > Keyboard > Edit... > Spelling.'
@@ -90,7 +90,7 @@ export default function EditorSettings() {
         </Field>
       )}
       {words && (
-        <Field label="Custom words" hint="Words added from the editor's right-click menu (Add to dictionary); the spell checker no longer flags them. They are part of the database export too (Settings > General), and travel on their own as a text file, one word per line.">
+        <Field label="Custom words" hint="Words you added with Add to dictionary in the editor's right-click menu. They are in the database export and can be exported and imported as a text file.">
           {words.length === 0 ? (
             <p className="text-xs text-os-text-muted" data-testid="spellcheck-words-empty">None yet. Right-click a flagged word in a document and choose Add to dictionary.</p>
           ) : (

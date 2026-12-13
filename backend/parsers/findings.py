@@ -48,15 +48,18 @@ def severity_of(role):
 BADGE = {'bad': 'bad', 'warn': 'warn', 'info': 'info', 'good': 'good'}
 
 
-def finding(severity, title, detail='', tab=None, sub_tab=None, query=None, count=None):
+def finding(severity, title, detail='', tab=None, sub_tab=None, query=None, count=None, hint=None):
     """One finding. tab / sub_tab name the plugin that shows more (the
     registry keys of log_viewer.PARSERS); query is the search term that
-    page should apply when opened from the link (its [data-ui-search] field)."""
+    page should apply when opened from the link (its [data-ui-search] field);
+    hint is the hover text of the title (what an id in it stands for)."""
     if severity not in ORDER:
         severity = 'info'
     out = {'severity': severity, 'badge': BADGE[severity], 'title': str(title), 'detail': str(detail or '')}
     if count is not None:
         out['count'] = int(count)
+    if hint:
+        out['hint'] = str(hint)
     if tab:
         out['link'] = {'tab': tab, 'sub_tab': sub_tab, 'query': query or ''}
     return out

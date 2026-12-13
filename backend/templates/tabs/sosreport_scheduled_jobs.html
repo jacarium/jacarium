@@ -1,0 +1,140 @@
+{#
+  System > Scheduled Jobs (parsers/sosreport/scheduled_jobs.py): the Findings strip (how many jobs, what of the
+  scheduling is not in the report and where it was looked for), then ONE table of every scheduled job - cron, anacron,
+  at, systemd timers - on the shared design: the filter bar (search, kind, who it runs as, the count, rows per page,
+  expand / collapse all), a line per job with the command cut to the cell. A row expands (the shared expandable-row
+  component) to everything known about the job: the key/value grid (with the runs the cron log shows), then the
+  text it was read from, as written, each in the shared code block with a copy button - a cron job's line of its
+  table, a timer's unit file and the file of the unit it activates, a periodic job's script; a timer links to
+  System > Services and to the Log Viewer.
+  A list, not a judgement: no check, no verdict, no severity (Security > Scheduled Jobs judges the same jobs).
+  The command line is shown whole, as on System > Processes.
+#}
+{% import "tabs/_ui.html" as ui %}
+{{ ui.findings(findings) }}
+{% if data.jobs %}
+<div class="panel rounded-lg shadow-sm">
+  {% call ui.filter_bar() %}
+    {{ ui.search('jobSearch', 'Search jobs, commands, users, files') }}
+    <label class="ui-rows">Kind<span class="ui-select-wrap"><select id="jobKind" class="ui-select" aria-label="Kind"><option value="">All</option>{% for k in data.kinds %}<option value="{{ k }}">{{ k }}</option>{% endfor %}</select>{{ ui.icon('chevron') }}</span></label>
+    <label class="ui-rows">Runs as<span class="ui-select-wrap"><select id="jobUser" class="ui-select" aria-label="Runs as"><option value="">All</option>{% for u in data.users %}<option value="{{ u }}">{{ u }}</option>{% endfor %}</select>{{ ui.icon('chevron') }}</span></label>
+    {% call ui.end() %}<span class="ui-status" id="jobCount" aria-live="polite"></span>{{ ui.rows('jobPageSize') }}{{ ui.xrow_all('#scheduledJobsTable') }}{% endcall %}
+  {% endcall %}
+  <div class="ui-table-wrap">
+    <table id="scheduledJobsTable" class="ui-table">
+      <thead>
+        <tr>
+          {{ ui.xrow_th() }}
+          <th data-key="job" data-w="text">Job</th>
+          <th data-key="source" data-w="text" data-p="2">Source</th>
+          <th data-key="user" data-w="narrow">Runs as</th>
+          <th data-key="schedule" data-w="text">Schedule</th>
+          <th data-key="next" data-w="text" data-p="2">Next run</th>
+          <th data-key="last" data-w="text" data-p="3">Last run</th>
+          <th data-key="command" data-w="flex">Command</th>
+          <th data-key="file" data-w="text" data-p="3">Read from</th>
+        </tr>
+      </thead>
+      <tbody id="jobTableBody">
+        {% for job in data.jobs %}
+        <tr class="ui-xrow" data-name="{{ job.id }}" data-kind="{{ job.kind }}" data-user="{{ job.user }}">
+          {{ ui.xrow_cell() }}
+          <td class="ui-mono" title="{{ job.id }}">{{ job.id }}</td>
+          <td title="{{ job.kind }}: {{ job.source }}">{{ job.source }}</td>
+          <td>{{ job.user or '-' }}</td>
+          <td class="ui-mono" title="{{ job.schedule }}">{{ job.schedule or '-' }}</td>
+          <td data-sort="{{ job.next_sort }}"{% if job.left %} title="{{ job.left }}"{% endif %}>{{ job.next or '-' }}</td>
+          <td data-sort="{{ job.last_sort }}"{% if job.passed %} title="{{ job.passed }}"{% endif %}>{{ job.last or '-' }}</td>
+          <td class="ui-cmd" title="{{ job.command or job.unknown }}">{{ job.command or '-' }}</td>
+          <td class="ui-mono" title="{{ job.file }}">{{ job.file or '-' }}</td>
+        </tr>
+        {% call ui.xrow_panel(9) %}
+          <div class="ui-xrow-actions">{% if job.services %}{{ ui.open_tab('Open services', 'system', 'services', job.activates or job.id) }}{{ ui.open_tab('Open journal', 'log_collection', 'log_viewer', (job.activates or job.id).rsplit('.', 1)[0]) }}{% endif %}{% if job.file %}<span class="ui-mono ui-muted">{{ job.file }}</span>{{ ui.copy(job.file) }}{% endif %}</div>
+          {{ ui.kv([
+            ('Job', job.id, 'mono'),
+            ('Kind', job.kind),
+            ('Source', job.source),
+            ('Description', job.description),
+            ('Runs as', job.user),
+            ('Schedule', job.schedule, 'mono'),
+            ('Next run', job.next ~ (' (' ~ job.left ~ ')' if job.left else '')),
+            ('Last run', job.last ~ (' (' ~ job.passed ~ ')' if job.passed else '')),
+            ('Runs in the cron log', job.runs if job.runs else ''),
+            ('Last runs logged', job.recent | join(', ')),
+            ('Cron log', job.log, 'mono'),
+            ('Identifier', job.identifier, 'mono'),
+            ('Queue', job.queue, 'mono'),
+            ('Job file on the host', job.spool, 'mono'),
+            ('Activates', job.activates, 'mono'),
+            ('Unit it activates', job.target, 'mono'),
+            ('Command read from', job.commands_from, 'mono'),
+            ('Loaded from', job.loaded, 'mono'),
+            ('Read from', job.line_at or job.file, 'mono'),
+            ('Not in this sosreport', job.unknown),
+            ('Note', job.notes | join('; ')),
+          ]) }}
+          {# the text the job was read from, as written: the line of its table, the unit files, the script #}
+          {% for src in job.sources %}
+          <div>{{ ui.kv_title(src.title) }}{{ ui.code(src.text, src.label) }}</div>
+          {% endfor %}
+        {% endcall %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="ui-pagebar"><span class="ui-status" id="jobCountBottom" aria-live="polite"></span><div class="ui-pagebar-right"><nav id="jobPaginationControls" class="ui-pager" aria-label="Pages" hidden></nav></div></div>
+</div>
+{% endif %}
+
+<script>
+(function () {
+  var tbody = document.getElementById('jobTableBody');
+  if (!tbody) return;
+  var table = document.getElementById('scheduledJobsTable');
+  var search = document.getElementById('jobSearch');
+  var kindSel = document.getElementById('jobKind');
+  var userSel = document.getElementById('jobUser');
+  var sizeSel = document.getElementById('jobPageSize');
+  var page = 1, pageSize = 100;
+  function rowsNow() { return Array.prototype.slice.call(tbody.querySelectorAll('tr.ui-xrow')); }   // in the order the shared sort left them
+  function panelOf(r) { var n = r.nextElementSibling; return n && n.classList.contains('ui-xrow-panel') ? n : null; }
+  function matches(r) {
+    if (kindSel.value && r.getAttribute('data-kind') !== kindSel.value) return false;
+    if (userSel.value && r.getAttribute('data-user') !== userSel.value) return false;
+    var q = search.value.trim().toLowerCase();
+    if (!q) return true;
+    var p = panelOf(r);
+    return (r.textContent + ' ' + (p ? p.textContent : '')).toLowerCase().indexOf(q) >= 0;
+  }
+  function render() {
+    var rows = rowsNow();
+    var shown = rows.filter(matches);
+    var total = shown.length;
+    var start = pageSize === -1 ? 0 : (page - 1) * pageSize;
+    var end = pageSize === -1 ? total : Math.min(start + pageSize, total);
+    var onPage = shown.slice(start, end);
+    rows.forEach(function (r) {
+      var on = onPage.indexOf(r) !== -1;
+      r.hidden = !on;
+      var p = panelOf(r); if (p) p.hidden = !on || !r.classList.contains('ui-open');
+    });
+    // a search for one job by its name (a link from another page): its details open
+    var q = search.value.trim();
+    if (q) { var exact = shown.filter(function (r) { return r.getAttribute('data-name') === q; }); if (exact.length === 1 && !exact[0].hidden && window.diagTables && window.diagTables.open) window.diagTables.open(exact[0], true); }
+    var opts = { start: total ? start + 1 : 0, end: end, total: total, unit: 'jobs', filteredFrom: rows.length };
+    window.diagPager.status(document.getElementById('jobCount'), opts);
+    window.diagPager.status(document.getElementById('jobCountBottom'), opts);
+    window.diagPager.render(document.getElementById('jobPaginationControls'), { total: total, page: page, pageSize: pageSize, go: function (p) { page = p; render(); } });
+  }
+  // the shared column sort (the next and the last run by their time: the cells' data-sort); the pages follow the new order
+  if (window.diagTables && window.diagTables.sortable) window.diagTables.sortable(table);
+  table.querySelectorAll('thead th[data-key]').forEach(function (th) { th.addEventListener('click', function () { page = 1; render(); }); });
+  var byJob = table.querySelector('thead th[data-key="job"]'); if (byJob) byJob.click();   // on load: by the job's name, the marker on its column
+  var run = function (el) { if (window.diagBusy) window.diagBusy.filter(el, function () { page = 1; render(); }); else { page = 1; render(); } };
+  search.addEventListener('input', function () { run(search); });
+  kindSel.addEventListener('change', function () { run(kindSel); });
+  userSel.addEventListener('change', function () { run(userSel); });
+  sizeSel.addEventListener('change', function () { pageSize = parseInt(sizeSel.value, 10); page = 1; render(); });
+  if (!byJob) render();
+})();
+</script>

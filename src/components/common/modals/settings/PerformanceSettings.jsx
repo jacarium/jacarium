@@ -100,7 +100,7 @@ function DocumentsPerformance() {
       <PerformanceField field={FIELD.largeDocumentLines} value={settings.largeDocumentLines} />
       <Toggle
         label="Use a background thread for large documents" checked={settings.backgroundThread} onChange={(on) => savePerformance({ backgroundThread: on })} testId="performance-background-thread"
-        hint="A long document is read on a background thread when its preview opens, so the window keeps answering. Off: it is read in the window itself, which holds still meanwhile. Applies to previews opened from now on."
+        hint="Reads a long document on a background thread when its preview opens, so the window stays responsive. Applies to previews opened from now on."
       />
       <Collapsible
         id="performance-advanced" title="Advanced" open={advanced} onToggle={setAdvanced} testId="performance-advanced"
@@ -179,7 +179,7 @@ function ParallelProcessing() {
       <Field
         label="Parallel processing"
         htmlFor="parallel-workers"
-        hint="How many processes read large logs at once (Diagnostics: the Log Collection Histogram and the Log Viewer). More is faster on a machine with cores to spare; 1 reads in one process."
+        hint="How many processes read large logs at once in Diagnostics (Log Collection Histogram, Log Viewer). More is faster on a machine with spare cores."
       >
         <Select id="parallel-workers" value={String(view.value)} onChange={(e) => choose(e.target.value)} disabled={!view.canChange || saving} data-testid="parallel-workers">
           <option value="auto">{`Auto (${plural(view.auto, 'process')})`}</option>

@@ -242,11 +242,14 @@ function extractBand(container, selector) {
  * The [[doc:...]] links in a PDF: the linked document's current title as
  * plain text (a PDF has nowhere to open another document; the export is one
  * document per file, so there is no in-file target either). The "not found"
- * / ambiguous spans keep their text. Exported for the tests.
+ * / ambiguous spans keep their text. A [[file:...]] link prints its file's
+ * name the same way (the exporter's resolver does not look into Files: a
+ * PDF cannot open a file, so the name is all there is). Exported for the tests.
  */
 export function flattenDocLinksForPdf(container) {
   let count = 0;
-  for (const link of container.querySelectorAll('a[data-doc-link]')) {
+  // (a link to a file of Files, [[file:...]] - src/utils/fileLinks.js: the file's name, or its custom text)
+  for (const link of container.querySelectorAll('a[data-doc-link], a[data-file-link]')) {
     const span = container.ownerDocument.createElement('span');
     span.className = 'doc-link doc-link-pdf';
     span.textContent = link.textContent;

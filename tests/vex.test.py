@@ -194,7 +194,7 @@ try:
     check('x/net html GO-2026-6860 / GO-2026-6866 (CVE-2026-78661 / 97045): affected before 3.5.2 with the upgrade as the action, fixed from 3.5.2 naming 0.62.0',
           sorted((d['id'], d['status'], tuple(d.get('versions') or [])) for d in xnet) == [('GO-2026-6860', 'affected', ('<3.5.2',)), ('GO-2026-6860', 'fixed', ('>=3.5.2',)), ('GO-2026-6866', 'affected', ('<3.5.2',)), ('GO-2026-6866', 'fixed', ('>=3.5.2',))]
           and all(any(a.startswith('CVE-') for a in d.get('aliases') or []) for d in xnet) and all('0.62.0' in (d.get('notes') or d.get('action') or '') for d in xnet), xnet)
-    check('deploy/Containerfile builds Caddy with x/net 0.62.0 and checks it in caddy build-info', 'ARG XNET_VERSION=v0.62.0' in containerfile and 'dep\\s+golang.org/x/net\\s+${XNET_VERSION}' in containerfile)
+    check('deploy/Containerfile builds Caddy with x/net 0.64.0 (0.62.0 until 2026-12-11) and checks it in caddy build-info', 'ARG XNET_VERSION=v0.64.0' in containerfile and 'dep\\s+golang.org/x/net\\s+${XNET_VERSION}' in containerfile)
     # 4.4.4: OpenTelemetry 1.47.0 and x/crypto v0.59.0 in the Caddy build; krb5-libs and rpm wait for the UBI repositories
     otel = sorted((d['status'], tuple(d.get('versions') or []), d.get('justification')) for d in decisions if d['id'] == 'CVE-2026-128085')
     check('OpenTelemetry GHSA-q7gw-24fr-5p69 / CVE-2026-128085: not_affected before 4.4.4 (no tracing in the Caddyfile), fixed from 4.4.4 with the 1.47.0 set',
@@ -204,19 +204,19 @@ try:
     pgp = sorted((d['status'], tuple(d.get('versions') or []), d.get('justification')) for d in decisions if d['id'] == 'GO-2026-5932')
     check('x/crypto GO-2026-5932 (openpgp): not_affected before 4.4.4 (the package is not linked), fixed from 4.4.4 with v0.59.0',
           pgp == [('fixed', ('>=4.4.4',), None), ('not_affected', ('<4.4.4',), 'vulnerable_code_not_present')], pgp)
-    check('deploy/Containerfile builds Caddy with x/crypto v0.59.0 and the OpenTelemetry 1.47.0 set, both checked in caddy build-info (no openpgp linked, no otel module left behind)',
-          'ARG XCRYPTO_VERSION=v0.59.0' in containerfile and 'go get "golang.org/x/crypto@${XCRYPTO_VERSION}"' in containerfile and 'dep\\s+golang.org/x/crypto\\s+${XCRYPTO_VERSION}' in containerfile
+    check('deploy/Containerfile builds Caddy with x/crypto v0.60.0 (v0.59.0 until 2026-12-11; x/net 0.64.0 requires it) and the OpenTelemetry 1.47.0 set, both checked in caddy build-info (no openpgp linked, no otel module left behind)',
+          'ARG XCRYPTO_VERSION=v0.60.0' in containerfile and 'go get "golang.org/x/crypto@${XCRYPTO_VERSION}"' in containerfile and 'dep\\s+golang.org/x/crypto\\s+${XCRYPTO_VERSION}' in containerfile
           and '! /usr/bin/caddy build-info | grep -q "x/crypto/openpgp"' in containerfile
           and 'ARG OTEL_VERSION=v1.47.0' in containerfile and '"$O/sdk@${OTEL_VERSION}"' in containerfile and '"$O/sdk/log@${OTEL_VERSION}"' in containerfile and '"$O/trace@${OTEL_VERSION}"' in containerfile
           and 'dep\\s+go.opentelemetry.io/otel/sdk\\s+${OTEL_VERSION}' in containerfile and 'grep -cvE' in containerfile)
     krb = [d for d in decisions if any('krb5-libs@' in c for c in d.get('components') or [])]
     rpmd = [d for d in decisions if d['id'] in ('CVE-2026-84837', 'CVE-2026-78367')]
     na = [d for d in krb + rpmd if d['status'] == 'not_affected']; fx = [d for d in krb + rpmd if d['status'] == 'fixed']
-    check('krb5-libs RHSA-2026:99715 (19 CVEs) and rpm RHSA-2026:99593 (2 CVEs): not_affected before 4.4.5 with a reason each, fixed from 4.4.5 with the builds the image is held to (SECURITY_LANE_EVRS while the lane raised them, LANE_BASE_EVRS since the base carries them)',
+    check('krb5-libs RHSA-2026:99715 (19 CVEs) and rpm RHSA-2026:99593 (2 CVEs): not_affected before 4.4.5 with a reason each, fixed from 4.4.5 with the builds the image is held to (SECURITY_LANE_EVRS while the lane raised them, LANE_BASE_EVRS since the base carries them; rpm at 4.16.1.3-45.el9_9 since the 9.9-1796881798 base, the build after the -43 that fixed them)',
           len(na) == 21 and len(fx) == 21 and sorted(d['id'] for d in na) == sorted(d['id'] for d in fx)
           and all(d.get('versions') == ['<4.4.5'] and d['justification'] in ('vulnerable_code_not_in_execute_path', 'vulnerable_code_not_present') and len(d.get('impact') or '') > 80 for d in na)
           and all(d.get('versions') == ['>=4.4.5'] and any(b in ' '.join(d['components']) for b in ('1.21.1-10.el9_9.2', '4.16.1.3-43.el9_9')) for d in fx)
-          and all(b in ((re.search(r'^ARG SECURITY_LANE_EVRS="([^"]*)"$', containerfile, re.M) or [None, ''])[1] + ' ' + (re.search(r'^ARG LANE_BASE_EVRS="([^"]*)"$', containerfile, re.M) or [None, ''])[1]).split() for b in ('krb5-libs-1.21.1-10.el9_9.2', 'rpm-4.16.1.3-43.el9_9', 'rpm-libs-4.16.1.3-43.el9_9')),
+          and all(b in ((re.search(r'^ARG SECURITY_LANE_EVRS="([^"]*)"$', containerfile, re.M) or [None, ''])[1] + ' ' + (re.search(r'^ARG LANE_BASE_EVRS="([^"]*)"$', containerfile, re.M) or [None, ''])[1]).split() for b in ('krb5-libs-1.21.1-10.el9_9.2', 'rpm-4.16.1.3-45.el9_9', 'rpm-libs-4.16.1.3-45.el9_9')),
           [(d['id'], d['status'], d.get('versions')) for d in krb + rpmd][:6])
     caddyfile = open(os.path.join(REPO, 'deploy', 'Caddyfile')).read()
     jose3 = [d for d in decisions if any('go-jose/go-jose/v3@' in c for c in d.get('components') or [])]

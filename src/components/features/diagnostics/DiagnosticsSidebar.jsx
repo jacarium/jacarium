@@ -140,6 +140,7 @@ export default function DiagnosticsSidebar({
                           <div
                             key={subTab.tab_name}
                             onClick={() => onSubTabClick?.(tab.tab_name, subTab.tab_name)}
+                            title={subTab.title || undefined}
                             className={`pl-10 pr-4 py-2.5 cursor-pointer transition-colors flex items-center gap-2 ${
  isSubActive ?'bg-(--status-info-bg) border-l-4 border-os-blue text-os-blue':'border-l-4 border-transparent hover:bg-os-card-secondary text-os-text-primary'
  }`}

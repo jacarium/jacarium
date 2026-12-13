@@ -268,7 +268,7 @@ export default function ThemeEditorPanel() {
           {/* Themes: choosing a scheme applies it to the app at once (no Save: the footer's buttons are for the
               colours); the files and the removal of the user's themes are with the list they change */}
           <Collapsible id="theme-editor-themes" title="Themes" open={unfolded('themes')} onToggle={fold('themes')} summary={draft && source ? source.theme.name.replace(/ \(custom\)$/, '') : null} testId="theme-editor-themes">
-            <p className="text-xs text-os-text-muted">Click a scheme to use it (the arrow keys move between them): it applies at once. Auto follows the system; Your themes are the ones you saved under Colours or imported.</p>
+            <p className="text-xs text-os-text-muted">Click a scheme to use it at once. The arrow keys move between them. Auto follows the system. Your themes are the ones you saved or imported.</p>
             <SchemeGallery theme={theme} customThemes={customThemes} onSelect={selectScheme} systemDark={systemPrefersDark()} compact />
             <ButtonRow align="start">
               <Button size="sm" onClick={() => { setNotice(null); setImportOpen(true); }} disabled={dirty} data-testid="custom-theme-import" title={dirty ? 'save or reset your changes first' : 'a theme file, pasted or chosen'}>Import JSON</Button>
@@ -280,7 +280,7 @@ export default function ThemeEditorPanel() {
               are this device's (with the reading aids, as in Settings > Accessibility: the same component and
               store), not part of the theme: they apply as they move, and Cancel / Save do not touch them. */}
           <Collapsible id="theme-editor-colours" title="Colours" open={unfolded('colours')} onToggle={fold('colours')} summary={dirty ? 'unsaved changes' : null} testId="theme-editor-colours">
-            <p className="text-xs text-os-text-muted">{isCustomSource ? 'The chosen theme of yours' : 'The chosen scheme, as a theme of your own'}: changes show on the app as you make them and are kept with the buttons at the bottom.</p>
+            <p className="text-xs text-os-text-muted">{isCustomSource ? 'The chosen theme of yours' : 'The chosen scheme, as a theme of your own'}: changes show on the app at once. Keep them with the buttons at the bottom.</p>
             <ButtonRow align="start">
               <Button size="sm" onClick={() => setSample((v) => !v)} aria-pressed={sample} data-testid="theme-editor-sample-toggle" title="a dialog with buttons, a field and a menu, over the app">{sample ? 'Hide sample dialog' : 'Show sample dialog'}</Button>
               <Button size="sm" onClick={reset} disabled={!dirty} data-testid="custom-theme-reset" title="back to the scheme's own values">Reset</Button>
@@ -338,7 +338,7 @@ export default function ThemeEditorPanel() {
         isOpen={importOpen}
         onClose={() => setImportOpen(false)}
         title="Import Theme"
-        description={`Upload a theme file (.jacarium-theme.json, as Export JSON writes it) or paste its JSON; several themes come as an array or as a database export's customThemes. The file is checked (at most ${Math.round(MAX_THEME_FILE_BYTES / 1024)} KB, known keys, colours as #rgb / #rrggbb / rgb() / hsl(), structured gradients only) and added to your themes.`}
+        description={`Upload a theme file (.jacarium-theme.json, as Export JSON writes it) or paste its JSON. Several themes can come as an array. The file is checked (at most ${Math.round(MAX_THEME_FILE_BYTES / 1024)} KB) and added to your themes.`}
         importLabel="Import Theme"
         placeholder='{ "format": "jacarium-theme", "formatVersion": 1, "theme": { ... } }'
         parse={parseThemes}

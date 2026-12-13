@@ -32,6 +32,6 @@ export const DOCUMENTS_MERGE_LABEL = 'Keep existing documents and merge newer co
 
 export function documentsMergeHint(checked) {
   return checked
-    ? 'Documents already here (same stableId, or the same title and category) are kept: a newer copy from the file replaces them, otherwise only empty fields are filled in; locked documents are never changed. Everything else is added.'
-    : 'Every document in the file is added as a new document, even when one with the same title already exists. Tick to merge into the existing documents instead.';
+    ? 'Existing documents (same title and category) are kept. A newer copy from the file replaces them, otherwise only empty fields are filled in. Locked documents are never changed. New documents are added.'
+    : 'Every document in the file is added as a new document, even if one with the same title exists. Tick to merge instead.';
 }

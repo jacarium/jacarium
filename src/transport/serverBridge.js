@@ -202,6 +202,8 @@ export function createServerBridge({ backendUrl = '', fetch: apiFetch, connect }
     // (options: { includeHidden } - "Show hidden files"; without it the call is what it always was)
     list: (folder, cursor, options) => (options ? call('fs.list', folder, cursor, options) : call('fs.list', folder, cursor)),
     folders: () => call('fs.folders'),
+    find: (query, options) => call('fs.find', query, options),
+    exists: (paths) => call('fs.exists', paths),
     count: (paths) => call('fs.count', paths),
     usage: () => call('fs.usage'),
     read: (rel) => call('fs.read', rel),

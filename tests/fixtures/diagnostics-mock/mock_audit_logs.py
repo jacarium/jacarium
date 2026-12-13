@@ -276,6 +276,26 @@ def generate(rnd_seed=20261013, collected=None, kube_events_per_master=700, prof
                 add(event(rnd, at, user, [], agent, ip, verb, group, resource, ns, name, rnd.choices([200, 201, 404], weights=[90, 6, 4])[0], "kube-apiserver"), node)
         collected = second[1]
 
+    # what the security checks count (the Audit page's Security section): an exec, an attach and a port-forward into a pod, a read of the
+    # kubeadmin Secret, kube:admin at work, an anonymous read outside health and discovery, a binding to cluster-admin. Its own random
+    # stream, so every other event stays what it was.
+    srnd = random.Random(rnd_seed + 7)
+    alice, bob = HUMANS[0], HUMANS[1]
+    story = [
+        (alice, "create", "", "pods", "demo-app", "demo-web-0", 101, "exec"), (alice, "create", "", "pods", "demo-app", "demo-web-1", 101, "exec"),
+        (bob, "create", "", "pods", "demo-app", "demo-web-0", 101, "attach"), (alice, "create", "", "pods", "demo-app", "demo-db-0", 101, "portforward"),
+        (bob, "get", "", "secrets", "kube-system", "kubeadmin", 200, None),
+        (("kube:admin", ["system:cluster-admins", "system:authenticated"], bob[2], "198.51.100.26"), "list", "", "nodes", None, None, 200, None),
+        (("kube:admin", ["system:cluster-admins", "system:authenticated"], bob[2], "198.51.100.26"), "get", "config.openshift.io", "clusterversions", None, "version", 200, None),
+        (("system:anonymous", ["system:unauthenticated"], "curl/8.6.0", "198.51.100.40"), "list", "", "namespaces", None, None, 200, None),
+        (bob, "create", "rbac.authorization.k8s.io", "clusterrolebindings", None, "demo-cluster-admin", 201, None),
+    ]
+    for i, ((user, groups, agent, ip), verb, group, resource, ns, name, code, sub) in enumerate(story):
+        ev = event(srnd, start + timedelta(minutes=21 + 3 * i, seconds=7), user, groups, agent, ip, verb, group, resource, ns, name, code, "kube-apiserver", subresource=sub, latency_ms=12)
+        if resource == "clusterrolebindings":
+            ev["objectRef"]["name"] = name
+        add(ev, "master-0")
+
     # files: per apiserver and node, the rotated file holds the older events; a few malformed lines in the current kube-apiserver files
     files = {}
     malformed_lines = ['{"kind":"Event","apiVersion":"audit.k8s.io/v1","level":"Metadata","auditID":"truncated', "garbage line, not JSON", "", "[]", '{"kind":"NotAnEvent"}']

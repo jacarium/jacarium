@@ -1869,7 +1869,7 @@ export default function KanbanPage() {
         isOpen={showImportModal}
         onClose={() => setShowImportModal(false)}
         title="Import Boards"
-        description={'Upload a JSON file or paste JSON data: an array of boards, as "Export All (JSON)" writes it. Dry Run checks the data and shows what would be imported without writing anything.'}
+        description={'Upload or paste JSON: an array of boards, as "Export All (JSON)" writes it. Dry Run shows what would be imported without writing anything.'}
         importLabel="Import Boards"
         validateFn={validateBoardsImport}
         onDryRun={(items, { mergeMode }) => runBoardsImport(items, { dryRun: true, mergeMode })}

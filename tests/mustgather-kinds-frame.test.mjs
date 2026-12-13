@@ -148,7 +148,7 @@ const RUN = PAGES.filter((p) => !ONLY || ONLY.has(p.key));
   check('a Route\'s certificate is judged by the TLS Secrets page\'s rule, and its private key is masked by the parser', /tls_secrets\.expiry_status\(/.test(read('backend/parsers/mustgather/route.py')) && /masked = mask_tls\(tls\)/.test(read('backend/parsers/mustgather/route.py'))
     && /status, days_left, days_display = expiry_status\(expiry_time, current_time\)/.test(read('backend/parsers/mustgather/tls_secrets.py')));
   check('the group pages sum the new parsers', /SUBS = \('service', 'route', 'ingress', 'nmstate'\)/.test(read('backend/parsers/mustgather/network.py')) && /SUBS = \('persistentvolume', 'storageclass'\)/.test(read('backend/parsers/mustgather/storage.py'))
-    && /'subscription', 'installplan', 'catalogsource', 'operatorgroup', 'job', 'cronjob', 'persistentvolumeclaim'\)/.test(read('backend/parsers/mustgather/workloads.py')));
+    && /'subscription', 'installplan', 'catalogsource', 'operatorgroup', 'job', 'cronjob', 'persistentvolumeclaim', 'securitycontextconstraints'\)/.test(read('backend/parsers/mustgather/workloads.py')));
 }
 if (process.env.SKIP_BROWSER_TESTS) { console.log(failed ? `\n${failed} check(s) failed` : '\nAll static checks passed (browser part skipped)'); process.exit(failed ? 1 : 0); }
 let pw; try { pw = req('playwright-core'); } catch { console.log('SKIP: playwright-core is not installed'); process.exit(failed ? 1 : 0); }
@@ -330,7 +330,7 @@ try {
     const side = await page.evaluate(() => Array.from(document.querySelectorAll('div.cursor-pointer span')).map((el) => el.textContent.trim()));
     const run = (labels) => labels.every((l, i) => side.indexOf(l) >= 0 && (i === 0 || side.indexOf(l, side.indexOf(labels[i - 1])) === side.indexOf(labels[i - 1]) + 1));
     check(`${theme}: the sidebar lists InstallPlan, CatalogSource, OperatorGroup, Job, CronJob and PersistentVolumeClaim after Subscription under Workloads`, run(['Subscription', 'InstallPlan', 'CatalogSource', 'OperatorGroup', 'Job', 'CronJob', 'PersistentVolumeClaim']) && side.indexOf('Workloads') < side.indexOf('Subscription'), side.join(','));
-    check(`${theme}: Storage is a group after Workloads with PersistentVolume and StorageClass; Network starts with Service, Route, Ingress`, run(['Storage', 'PersistentVolume', 'StorageClass']) && side.indexOf('Storage') === side.indexOf('PersistentVolumeClaim') + 1 && run(['Network', 'Service', 'Route', 'Ingress']), side.join(','));
+    check(`${theme}: Storage is a group after Workloads with PersistentVolume and StorageClass; Network starts with Service, Route, Ingress`, run(['Storage', 'PersistentVolume', 'StorageClass']) && side.indexOf('Storage') === side.indexOf('SCC') + 1 && side.indexOf('SCC') === side.indexOf('PersistentVolumeClaim') + 1 && run(['Network', 'Service', 'Route', 'Ingress']), side.join(','));
 
     for (const p of RUN) {
       const frame = await openTab(page, p.group, p.label, p.key);

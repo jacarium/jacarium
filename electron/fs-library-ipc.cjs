@@ -29,7 +29,7 @@ const { createFsLibrary, checkRoot, previewFolder, displayPath, validName, FsLib
 /** The channels the preload may invoke - tests compare this list with electron/preload.cjs. */
 const CHANNELS = [
   'fs-library:state', 'fs-library:choose-folder', 'fs-library:open', 'fs-library:close', 'fs-library:set-watch',
-  'fs-library:reveal', 'fs-library:list', 'fs-library:folders', 'fs-library:count', 'fs-library:read', 'fs-library:read-image', 'fs-library:read-media', 'fs-library:media-kind', 'fs-library:version', 'fs-library:write',
+  'fs-library:reveal', 'fs-library:list', 'fs-library:folders', 'fs-library:find', 'fs-library:exists', 'fs-library:count', 'fs-library:read', 'fs-library:read-image', 'fs-library:read-media', 'fs-library:media-kind', 'fs-library:version', 'fs-library:write',
   'fs-library:create-file', 'fs-library:create-folder', 'fs-library:rename', 'fs-library:move', 'fs-library:duplicate', 'fs-library:trash', 'fs-library:open-trash',
   'fs-library:read-all',
 ];
@@ -233,6 +233,9 @@ function installFsLibraryIpc({ ipcMain, dialog, shell, windows, windowOf = () =>
   // (options.includeHidden: the Files menu's "Show hidden files" - .git, node_modules and the like are listed too; anything but true is the default)
   handle('fs-library:list', async (_event, folder, cursor, options) => { if (!folder && !cursor) await recheck(); return lib().list(typeof folder === 'string' ? folder : '', cursor && typeof cursor === 'object' ? { token: String(cursor.token), offset: Number(cursor.offset) } : null, { includeHidden: !!options && typeof options === 'object' && options.includeHidden === true }); });
   handle('fs-library:folders', async () => lib().folders());
+  // (the editor's "Link to file" picker and its links' found / not found: names and one lstat a path, nothing read)
+  handle('fs-library:find', async (_event, query, options) => lib().find(typeof query === 'string' ? query : '', { limit: options && typeof options === 'object' && Number.isInteger(options.limit) ? options.limit : 8 }));
+  handle('fs-library:exists', async (_event, paths) => lib().exists(Array.isArray(paths) ? paths.filter((p) => typeof p === 'string') : []));
   handle('fs-library:count', async (_event, paths) => ({ count: await lib().count(Array.isArray(paths) ? paths.filter((p) => typeof p === 'string') : []) }));
   handle('fs-library:read', async (_event, rel) => ({ file: await lib().read(rel) }));
   // (an image for the viewer: its bytes and the type its extension gives it - read-only, the same path checks)

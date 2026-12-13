@@ -668,7 +668,7 @@ export default function WorkflowBuilder() {
         isOpen={showImportModal}
         onClose={closeImportModal}
         title="Import Workflows"
-        description="Upload a JSON file or paste JSON data: an array of workflows, as the JSON exports write it. Dry Run checks the data and shows what would be imported without writing anything."
+        description="Upload or paste JSON: an array of workflows, as the JSON exports write it. Dry Run shows what would be imported without writing anything."
         importLabel="Import Workflows"
         validateFn={validateWorkflowsImport}
         onDryRun={(items, { mergeMode }) => runWorkflowsImport(items, { dryRun: true, mergeMode })}
