@@ -14,10 +14,14 @@ Also guarded here (the follow-ups of the review of that fix):
   - the streaming handler turns the SDK's events into thinking_start /
     thinking / thinking_end / content in order;
   - the Bedrock path (boto3 swapped for a fake) still sends the system prompt
-    as a list, keeps temperature in its raw body (only the SDK dropped it),
-    and joins the text blocks of the raw body;
-  - the fallback model is the API alias on the API-key path and the Vertex
-    "@date" id on Vertex AI;
+    as a list, sends no sampling parameter in its raw body either (the current
+    Claude models answer a non-default one with a 400), and joins the text
+    blocks of the raw body;
+  - the fallback model is claude-sonnet-5-5 on the API-key path and on Vertex
+    AI, and the global inference profile of it on Bedrock;
+  - /api/ai/ask without streaming and without a model leaves the choice to
+    the handler: each path gets its own fallback (it used to name a Vertex id
+    on every path, Bedrock included);
   - OpenAI goes through the v1 client (openai.ChatCompletion was removed in
     openai>=1.0 - every OpenAI chat raised APIRemovedInV1) and sends no
     temperature to the reasoning models (o1/o3..., gpt-5...).
@@ -195,11 +199,11 @@ for mode, values in (
     calls.clear()
     ai_chat.handle_anthropic_chat(MESSAGES, '', 0, 64)
     fallback = calls[0][1].get('model')
-    check(f'{mode}: with no model configured the fallback is the {"Vertex id" if mode == "Vertex AI" else "API alias"}',
-          fallback == ('claude-sonnet-4-5@20250929' if mode == 'Vertex AI' else 'claude-sonnet-4-5'), repr(fallback))
+    check(f'{mode}: with no model configured the fallback is claude-sonnet-5-5',
+          fallback == 'claude-sonnet-5-5', repr(fallback))
     calls.clear()
     list(ai_chat.handle_anthropic_chat_stream(MESSAGES, '', 0, 64))
-    check(f'{mode}: ...streaming too', calls[0][1].get('model') == ('claude-sonnet-4-5@20250929' if mode == 'Vertex AI' else 'claude-sonnet-4-5'), repr(calls[0][1].get('model')))
+    check(f'{mode}: ...streaming too', calls[0][1].get('model') == 'claude-sonnet-5-5', repr(calls[0][1].get('model')))
 
 # (d) Bedrock: a raw invoke_model body through a fake boto3
 import json  # noqa: E402
@@ -229,8 +233,45 @@ settings.clear()
 settings.update({'ANTHROPIC_USE_BEDROCK': 'true', 'AWS_REGION': 'us-east-1'})
 out = ai_chat.handle_anthropic_chat(MESSAGES, 'anthropic.claude-test:0', 0.2, 64)
 body = bedrock_calls[0][1] if bedrock_calls else {}
-check('Bedrock: the raw body keeps temperature (only the SDK dropped it), the system prompt as a list, max_tokens', body.get('temperature') == 0.2 and body.get('system') == [{'type': 'text', 'text': 'be brief'}] and body.get('max_tokens') == 64, repr(body))
+SAMPLING = ('temperature', 'top_p', 'top_k')
+check('Bedrock: the raw body has no sampling parameter, the system prompt as a list, max_tokens, the Bedrock API version',
+      not any(k in body for k in SAMPLING) and body.get('system') == [{'type': 'text', 'text': 'be brief'}] and body.get('max_tokens') == 64
+      and body.get('anthropic_version') == 'bedrock-2023-05-31', repr(body))
+check('Bedrock: a configured model id is the one invoked', bedrock_calls[0][0] == 'anthropic.claude-test:0', repr(bedrock_calls[0][0]))
 check('Bedrock: the text blocks of the raw body are joined, a thinking block skipped', out == 'from bedrock', repr(out))
+bedrock_calls.clear()
+ai_chat.handle_anthropic_chat(MESSAGES, '', 0, 64)
+check('Bedrock: with no model configured the fallback is global.anthropic.claude-sonnet-5-5, still with no temperature',
+      bedrock_calls and bedrock_calls[0][0] == 'global.anthropic.claude-sonnet-5-5' and not any(k in bedrock_calls[0][1] for k in SAMPLING), repr(bedrock_calls))
+
+# (e) /api/ai/ask, not streaming, no model in the request or the settings: the fallback of the path in use
+from flask import Flask  # noqa: E402
+
+app = Flask(__name__)
+app.register_blueprint(ai_chat.ai_chat_bp)
+ask = app.test_client()
+for mode, values, expected in (
+    ('API key', {'ANTHROPIC_API_KEY': 'test-key'}, 'claude-sonnet-5-5'),
+    ('Vertex AI', {'ANTHROPIC_USE_VERTEX': 'true', 'ANTHROPIC_GCP_PROJECT_ID': 'test-project'}, 'claude-sonnet-5-5'),
+    ('Bedrock', {'ANTHROPIC_USE_BEDROCK': 'true', 'AWS_REGION': 'us-east-1'}, 'global.anthropic.claude-sonnet-5-5'),
+):
+    settings.clear()
+    settings.update(values)
+    calls.clear()
+    bedrock_calls.clear()
+    r = ask.post('/api/ai/ask', json={'message': 'hi', 'provider': 'anthropic', 'temperature': 0})
+    if mode == 'Bedrock':
+        sent = bedrock_calls[0][0] if bedrock_calls else None
+        clean = bool(bedrock_calls) and not any(k in bedrock_calls[0][1] for k in SAMPLING) and not calls
+    else:
+        sent = calls[0][1].get('model') if calls else None
+        clean = bool(calls) and not any(k in calls[0][1] for k in SAMPLING) and not bedrock_calls
+    check(f'/api/ai/ask ({mode}), no model: {expected}, no sampling parameter', r.status_code == 200 and sent == expected and clean, repr((r.status_code, sent, calls, bedrock_calls)))
+settings.clear()
+settings.update({'ANTHROPIC_USE_BEDROCK': 'true', 'DEFAULT_AI_MODEL': 'anthropic.claude-chosen:0'})
+bedrock_calls.clear()
+ask.post('/api/ai/ask', json={'message': 'hi', 'provider': 'anthropic'})
+check('/api/ai/ask: a model set in Settings still wins over the fallback', bedrock_calls and bedrock_calls[0][0] == 'anthropic.claude-chosen:0', repr(bedrock_calls))
 
 # OpenAI: the v1 client, no temperature for the reasoning models
 import openai  # noqa: E402

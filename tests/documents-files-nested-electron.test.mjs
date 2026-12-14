@@ -114,9 +114,11 @@ try {
     await sleep(700);
     // a folder row is its icon and its name - no file count - so a long name has the row's whole width
     const longRow = await page.evaluate((name) => {
-      const header = Array.from(document.querySelectorAll('[data-testid="files-folder"]')).find((x) => x.textContent.trim() === name);
-      const label = header.querySelector('span.truncate'); const hr = header.getBoundingClientRect(); const lr = label.getBoundingClientRect();
-      return { counts: document.querySelectorAll('[data-testid="files-folder"] span.text-xs').length, digits: Array.from(document.querySelectorAll('[data-testid="files-folder"]')).filter((x) => /\d$/.test(x.textContent.trim())).length, truncated: label.scrollWidth > label.clientWidth, gap: Math.round(hr.right - lr.right), overflow: header.scrollWidth - header.clientWidth, section: document.querySelector('[data-testid="files-section"]').scrollWidth - document.querySelector('[data-testid="files-section"]').clientWidth };
+      // (the name is a NameText: its tooltip is the full name; shortened in the middle - Settings > Editor, the default -
+      // the part that is cut is its head, and the element still ends at the row's right edge)
+      const header = Array.from(document.querySelectorAll('[data-testid="files-folder"]')).find((x) => x.querySelector('[data-fit-name]')?.getAttribute('title') === name);
+      const label = header.querySelector('[data-fit-name]'); const cut = label.querySelector('[data-fit-part]') || label; const hr = header.getBoundingClientRect(); const lr = label.getBoundingClientRect();
+      return { counts: document.querySelectorAll('[data-testid="files-folder"] span.text-xs').length, digits: Array.from(document.querySelectorAll('[data-testid="files-folder"]')).filter((x) => /\d$/.test(x.textContent.trim())).length, truncated: cut.scrollWidth > cut.clientWidth, gap: Math.round(hr.right - lr.right), overflow: header.scrollWidth - header.clientWidth, section: document.querySelector('[data-testid="files-section"]').scrollWidth - document.querySelector('[data-testid="files-section"]').clientWidth };
     }, LONG);
     check('no folder row shows a file count; a long folder name is truncated at the row\'s right edge (it uses the space the count had), nothing overflows', longRow.counts === 0 && longRow.digits === 0 && longRow.truncated && longRow.gap <= 16 && longRow.overflow <= 0 && longRow.section <= 0, JSON.stringify(longRow));
     const select = page.locator('[data-find-category="true"]');

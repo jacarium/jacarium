@@ -15,7 +15,7 @@ export default function DefaultAISettings({ settings, handleChange }) {
         </Select>
       </Field>
       <Field forKey="DEFAULT_AI_MODEL" hint="Model identifier for the selected provider">
-        <TextInput mono value={settings.DEFAULT_AI_MODEL || ''} onChange={(e) => handleChange('DEFAULT_AI_MODEL', e.target.value)} placeholder="e.g., claude-sonnet-4-5@20250929" />
+        <TextInput mono value={settings.DEFAULT_AI_MODEL || ''} onChange={(e) => handleChange('DEFAULT_AI_MODEL', e.target.value)} placeholder="e.g., claude-sonnet-5-5" />
       </Field>
       <Field forKey="DEFAULT_AI_TEMPERATURE" hint="Creativity (0 = focused, 1 = creative; default 0). Used by OpenAI, Gemini and Ollama. Claude uses its own default.">
         <TextInput value={settings.DEFAULT_AI_TEMPERATURE || ''} onChange={(e) => handleChange('DEFAULT_AI_TEMPERATURE', e.target.value)} placeholder="0" />

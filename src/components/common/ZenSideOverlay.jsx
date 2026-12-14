@@ -36,7 +36,7 @@ export default function ZenSideOverlay({ side = 'left', label, open, onClose, st
     window.addEventListener('keydown', onKey, true);
     if (focus) {
       const root = ref.current;
-      const first = root && root.querySelector('[data-zen-autofocus], input, textarea, [contenteditable="true"], button:not([data-ra-control]), [tabindex="0"]');
+      const first = root && root.querySelector('[data-zen-autofocus], input, textarea, [contenteditable="true"], button:not([data-ra-control]), [tabindex="0"]:not([data-ra-control])');
       const target = first && typeof first.focus === 'function' ? first : root;   // no focusable child: the dialog itself
       if (target) target.focus();
     }

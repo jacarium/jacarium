@@ -11,7 +11,7 @@ import { getBackendUrl, apiFetch } from '../../utils/backendUrl';
 import { useNotifications } from '../../contexts/NotificationContext';
 import AIMessageMarkdown from './AIMessageMarkdown';
 import { newConversationId, parseConversationId } from '../../utils/aiConversations';
-import { resolveModelOption } from '../../utils/aiDefaults';
+import { PLACEHOLDER_MODEL, resolveModelOption } from '../../utils/aiDefaults';
 import AIContextDialog from './AIContextDialog';
 import ConfirmationModal from './modals/ConfirmationModal';
 import { buildContextMessage, newContext, renderContext } from '../../utils/aiContext';
@@ -47,7 +47,7 @@ export default function AIChatSidebar({ isOpen, side = 'left' }) {
   // Default AI settings (from environment)
   const [defaultAISettings, setDefaultAISettings] = useState({
     provider: 'anthropic',
-    model: 'claude-sonnet-4-5@20250929',
+    model: PLACEHOLDER_MODEL,
     temperature: 0,
     maxTokens: AI_DEFAULT_MAX_TOKENS
   });
@@ -63,7 +63,7 @@ export default function AIChatSidebar({ isOpen, side = 'left' }) {
         ...conv,
         settings: conv.settings || {
           provider: 'anthropic',
-          model: 'claude-sonnet-4-5@20250929',
+          model: PLACEHOLDER_MODEL,
           temperature: 0,
           maxTokens: AI_DEFAULT_MAX_TOKENS
         }
@@ -78,7 +78,7 @@ export default function AIChatSidebar({ isOpen, side = 'left' }) {
       createdAt: new Date().toISOString(),
       settings: {
         provider: 'anthropic',
-        model: 'claude-sonnet-4-5@20250929',
+        model: PLACEHOLDER_MODEL,
         temperature: 0,
         maxTokens: AI_DEFAULT_MAX_TOKENS
       }
@@ -139,7 +139,7 @@ export default function AIChatSidebar({ isOpen, side = 'left' }) {
 
   const savedSettings = currentConversation?.settings || {
     provider: 'anthropic',
-    model: 'claude-sonnet-4-5@20250929',
+    model: PLACEHOLDER_MODEL,
     temperature: 0,
     maxTokens: AI_DEFAULT_MAX_TOKENS,
     sshConfig: sshConfig
@@ -235,7 +235,7 @@ export default function AIChatSidebar({ isOpen, side = 'left' }) {
         // Load default AI settings from environment
         const defaults = {
           provider: envVars.DEFAULT_AI_PROVIDER || 'anthropic',
-          model: envVars.DEFAULT_AI_MODEL || 'claude-sonnet-4-5@20250929',
+          model: envVars.DEFAULT_AI_MODEL || PLACEHOLDER_MODEL,
           temperature: parseFloat(envVars.DEFAULT_AI_TEMPERATURE || '0'),
           maxTokens: parseInt(envVars.DEFAULT_AI_MAX_TOKENS || String(AI_DEFAULT_MAX_TOKENS))
         };
@@ -774,7 +774,7 @@ export default function AIChatSidebar({ isOpen, side = 'left' }) {
     <ResizableSidebar
       defaultWidth={450}
       minWidth={350}
-      maxWidth={600}
+      maxWidth={900}   /* a guard: what really stops it is the page's floor (canvasMinWidth) */
       storageKey="aiChatSidebarWidth"
       zenPanelId="aiChat"
       zenPanelLabel="AI Chat"

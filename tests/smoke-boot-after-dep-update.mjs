@@ -12,7 +12,11 @@
  *     server via playwright-core's _electron driver, waits for React to
  *     mount children into #root, lets async init (sockets, IPC, backend
  *     probes) settle, performs one real interaction (clicks the first
- *     visible nav button), and screenshots to /tmp/shots/.
+ *     visible nav button), and screenshots to /tmp/shots/. The app runs
+ *     on a THROWAWAY profile (JACARIUM_USER_DATA_DIR, removed at exit) with
+ *     Chromium's mock keychain (--use-mock-keychain): without the two it
+ *     opened the developer's real profile, read its encrypted settings and
+ *     made macOS ask for Keychain access (2026-12-14).
  *  3. Asserts ZERO uncaught page errors in the renderer, and no console
  *     [error] lines other than known-benign local-config noise (missing
  *     JIRA_PAT credentials - expected on machines without a .env).
@@ -37,7 +41,8 @@
  */
 
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -104,8 +109,14 @@ console.log('PASS: dev server serves index HTML with #root');
 
 // ---------- 2. Electron shell ----------
 
+// Never the developer's own profile or Keychain: a profile made for this run, and the mock keychain.
+const userDataDir = mkdtempSync(path.join(tmpdir(), 'smoke-boot-'));
+let electronPid = null;
 const cleanup = () => {
+  // fail() exits without closing the app: end the Electron this run started (its own child, by pid)
+  if (electronPid) { try { process.kill(electronPid); } catch { /* already gone */ } }
   if (viteProc) { try { process.kill(-viteProc.pid); } catch { /* already gone */ } }
+  try { rmSync(userDataDir, { recursive: true, force: true }); } catch { /* best effort */ }
 };
 process.on('exit', cleanup);
 
@@ -116,11 +127,12 @@ const pageErrors = [];
 console.log('launching Electron shell...');
 const app = await _electron.launch({
   executablePath: electronBin,
-  args: [REPO_ROOT],
+  args: [REPO_ROOT, '--use-mock-keychain'],
   cwd: REPO_ROOT,
-  env: { ...process.env, NODE_ENV: 'development' },
+  env: { ...process.env, JACARIUM_USER_DATA_DIR: userDataDir, NODE_ENV: 'development' },
   timeout: 45_000,
 }).catch((e) => fail('Electron failed to launch: ' + e.message));
+electronPid = app.process().pid;
 
 const page = await app.firstWindow();
 page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });

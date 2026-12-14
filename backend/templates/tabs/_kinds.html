@@ -219,7 +219,7 @@
  function valueNode(v) {
  if (v === undefined || v === null || v === '') return '';
  if (typeof v !== 'object') return String(v);
- if (v.link) return D.link(v.link.text, v.link.tab, v.link.sub_tab, v.link.query, v.link.title);
+ if (v.link) return D.link(v.link.text, v.link.tab, v.link.sub_tab, v.link.query, v.link.title, v.link.aria);
  if (v.badge) return D.badge(v.badge, v.text);
  if (v.labels) return K.labels(v.labels);
  if (v.list) return D.list(v.list.map(valueNode));

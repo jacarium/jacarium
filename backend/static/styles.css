@@ -451,6 +451,11 @@
 #diagnostics-content .ui-pagebar-right { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-left: auto; }
 #diagnostics-content .ui-pagebar-right .ui-rows { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--os-text-secondary); white-space: nowrap; }
 #diagnostics-content .ui-toolbar .ui-status { margin-left: auto; }
+/* the nested table (diagnostics-ui.js: diagTables.nest): the shared filter bar above a table inside a detail and the
+   shared pager under it. Placement only - every piece is the filter bar's and the pager's. */
+#diagnostics-content .ui-nest { min-width: 0; max-width: 100%; }
+#diagnostics-content .ui-nest > .ui-pager { margin-top: 8px; }
+#diagnostics-content .ui-nest-bar[hidden] { display: none; }
 /* a one-line cell (a command line): cut with an ellipsis, the whole text in the title and in the expand row */
 /* a one-line cell (a command, a unit, a namespace): cut with an ellipsis between 16 and 48 characters, the whole value in its title */
 #diagnostics-content table td.ui-cmd { max-width: 48ch; min-width: 16ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono, monospace); font-size: 12px; }
@@ -846,6 +851,16 @@
 #diagnostics-content .ui-xrow-body table.ui-nested td { height: auto; padding: 3px 12px 3px 0; border: 0; vertical-align: top; overflow: visible; line-height: 1.4; }
 #diagnostics-content .ui-xrow-body table.ui-nested td:last-child, #diagnostics-content .ui-xrow-body table.ui-nested th:last-child { padding-right: 0; }
 #diagnostics-content .ui-xrow-body table.ui-nested td.ui-text { width: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* its box (diagTables wraps every table, a nested one too): the shared table box without a border or a card, so a
+   table wider than the row's details scrolls sideways with the shared, always visible scrollbar instead of being cut
+   at the panel's edge. The text column keeps 32 characters of room and
+   wraps in view, as a path does in the other tables: beside many one-line columns it used to shrink to a character
+   a line - a FILENAME path down a tall row, cut at the edge, the other cells empty below their one line. Not in the
+   stacked layout (640 px and under). */
+#diagnostics-content .ui-table-wrap.ui-table-wrap-plain { border: 0; border-radius: 0; background: transparent; }
+@media (min-width: 641px) {
+  #diagnostics-content .ui-xrow-body table.ui-nested td.ui-text { min-width: 32ch; }
+}
 #diagnostics-content .ui-xrow-body table.ui-nested td.ui-num, #diagnostics-content .ui-xrow-body table.ui-nested th.ui-num, #diagnostics-content .ui-xrow-body table.ui-nested td.ui-status, #diagnostics-content .ui-xrow-body table.ui-nested th.ui-status { width: 1%; white-space: nowrap; overflow-wrap: normal; }
 #diagnostics-content .ui-xrow-body table.ui-nested td.ui-num, #diagnostics-content .ui-xrow-body table.ui-nested th.ui-num { text-align: right; font-variant-numeric: tabular-nums; }
 /* the status cells are table cells: .ui-status is also the filter bar's status line (a flex box), and a flex cell

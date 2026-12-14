@@ -34,10 +34,10 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'section-line-'));
 process.once('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } });
 const cm = path.join(REPO, 'src/components/features/documents/codemirror');
 const entry = path.join(dir, 'entry.mjs');
-fs.writeFileSync(entry, `export * from ${JSON.stringify(path.join(cm, 'sectionPath.js'))};\nexport { markdownLanguage } from ${JSON.stringify(path.join(cm, 'markdownLanguage.js'))};\nexport { EditorState } from '@codemirror/state';\nexport { ensureSyntaxTree, syntaxTree } from '@codemirror/language';\nexport * as surface from ${JSON.stringify(path.join(REPO, 'src/utils/editorSurface.js'))};\n`);
+fs.writeFileSync(entry, `export * from ${JSON.stringify(path.join(cm, 'sectionPath.js'))};\nexport { markdownLanguage } from ${JSON.stringify(path.join(cm, 'markdownLanguage.js'))};\nexport { EditorState } from '@codemirror/state';\nexport { ensureSyntaxTree, syntaxTree } from '@codemirror/language';\nexport * as surface from ${JSON.stringify(path.join(REPO, 'src/utils/editorSurface.js'))};\nexport * as preview from ${JSON.stringify(path.join(REPO, 'src/components/features/documents/previewSection.js'))};\n`);
 const out = path.join(dir, 'bundle.cjs');
 await esbuild.build({ entryPoints: [entry], bundle: true, format: 'cjs', platform: 'node', outfile: out, logLevel: 'silent', nodePaths: [path.join(REPO, 'node_modules')], absWorkingDir: REPO });
-const { headingIndex, headingChain, frontMatterEnd, markdownLanguage, EditorState, ensureSyntaxTree, SECTION_PATH_LARGE_CHARS, surface } = req(out);
+const { headingIndex, headingChain, frontMatterEnd, markdownLanguage, EditorState, ensureSyntaxTree, SECTION_PATH_LARGE_CHARS, surface, preview } = req(out);
 
 const stateOf = (text) => EditorState.create({ doc: text, extensions: [markdownLanguage] });
 const headingsOf = (text) => { const state = stateOf(text); const tree = ensureSyntaxTree(state, state.doc.length, 5000); return { state, tree, ...headingIndex(state, tree) }; };
@@ -121,6 +121,87 @@ check('SectionLine: a nav named "Current section", aria-live off, buttons with l
 const plugin = read('src/components/features/documents/codemirror/sectionPath.js');
 check('the plugin measures on scroll and on a change of the text or the tree only - never on every view update - and not at all for a document too tall for CodeMirror (the huge-document scroll fault)', /if \(!\(update\.docChanged \|\| treeChanged\(update\)\)\) return;/.test(plugin) && !/geometryChanged|viewportChanged \|\|/.test(plugin.replace(/\/\/.*$/gm, '')) && /enabled: \(\) => this\._sectionLineOn && !this\._hugeDocument && !this\._code,/.test(read('src/components/features/documents/codemirror/CodeMirrorSurface.js')));
 check('the plugin reads headings from the syntax tree (no pattern over the text for them) and measures through CodeMirror', /tree\.topNode\.firstChild/.test(plugin) && /view\.requestMeasure\(this\.measure\)/.test(plugin) && !/\/\^#/.test(plugin) && !/doc\.toString\(\)|sliceDoc\(0/.test(plugin));
+
+// ---- the preview's line (previewSection.js): the editor's headings, and the chain of the place a preview is scrolled to
+{
+  const FRONT = ['---', 'title: Front matter title', '---', '', 'Intro.', '', DOC].join('\n');
+  for (const [name, text] of [['the document', DOC], ['a document with a front matter block', FRONT]]) {
+    const fromEditor = headingsOf(text).headings.map((h) => [h.from, h.level, h.text]);
+    const fromPreview = preview.previewHeadings(text).headings.map((h) => [h.from, h.level, h.text]);
+    check(`preview: ${name} has the editor's headings - the same parser, the same texts, the same places (${fromPreview.length})`, fromPreview.length > 4 && JSON.stringify(fromPreview) === JSON.stringify(fromEditor), JSON.stringify({ fromPreview, fromEditor }));
+  }
+  check('preview: Windows line ends give the same headings', JSON.stringify(brief(preview.previewHeadings(DOC.replace(/\n/g, '\r\n')).headings)) === JSON.stringify(brief(headingsOf(DOC).headings)));
+  {
+    // a long text is read in stretches: the same headings, handed over later, and it can be stopped
+    const long = Array.from({ length: 400 }, (_, i) => `## Topic ${i + 1}\n\n${'alpha bravo charlie delta echo. '.repeat(40)}\n\n\`\`\`bash\n# not a heading ${i}\n\`\`\`\n`).join('\n');
+    let handed = null;
+    let stretches = 0;
+    const realTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms) => { stretches += 1; return realTimeout(fn, ms); };
+    try {
+      preview.previewHeadingsLater(long, (index) => { handed = index; }, 1);
+      const nothingYet = handed === null;
+      for (let i = 0; i < 4000 && handed === null; i++) await new Promise((r) => realTimeout(r, 1));
+      const whole = preview.previewHeadings(long).headings;
+      check(`preview: a long text (${long.length} characters) is read in stretches (${stretches}), not in one go, and gives the same headings (${whole.length})`, nothingYet && stretches > 2 && !!handed && whole.length === 400 && JSON.stringify(handed.headings) === JSON.stringify(whole) && handed.doc.lines === long.split('\n').length, JSON.stringify({ nothingYet, stretches, got: handed && handed.headings.length }));
+      let late = false;
+      const stop = preview.previewHeadingsLater(long, () => { late = true; }, 1);
+      stop();
+      await new Promise((r) => realTimeout(r, 300));
+      check('preview: ... and a reading that was stopped hands nothing over', late === false);
+    } finally { globalThis.setTimeout = realTimeout; }
+  }
+  check('preview: no text, no headings', preview.previewHeadings('').headings.length === 0 && preview.previewHeadings(null).headings.length === 0);
+
+  // a preview without a browser: every top-level block of the text is a box 40 px high under 16 px of padding,
+  // carrying its source line as the real preview's blocks do (data-source-line)
+  const lines = DOC.split('\n');
+  const starts = [];
+  for (let i = 0, fence = null; i < lines.length; i++) {
+    const text = lines[i];
+    const mark = /^(```|~~~)/.exec(text);
+    if (fence) { if (mark && mark[1] === fence) fence = null; continue; }
+    if (mark) { fence = mark[1]; starts.push(i + 1); continue; }
+    if (text.trim() === '' || /^(=+|-+)$/.test(text)) continue;
+    if (i === 0 || lines[i - 1].trim() === '') starts.push(i + 1);
+  }
+  const BLOCK = 40; const PAD = 16; const BAR = 28;
+  const container = { scrollTop: 0, clientHeight: 200, scrollHeight: PAD + starts.length * BLOCK + PAD };
+  const blocks = starts.map((line, i) => ({
+    getAttribute: () => String(line), hasAttribute: () => true,
+    getBoundingClientRect: () => ({ top: PAD + i * BLOCK - container.scrollTop, bottom: PAD + (i + 1) * BLOCK - container.scrollTop }),
+  }));
+  Object.assign(container, { children: blocks, querySelector: () => blocks[0], querySelectorAll: () => blocks, getBoundingClientRect: () => ({ top: 0 }) });
+  const index = preview.previewHeadings(DOC);
+  const blockOf = (marker) => { const line = DOC.slice(0, DOC.indexOf(marker)).split('\n').length; let at = 0; for (let i = 0; i < starts.length; i++) if (starts[i] <= line) at = i; return at; };
+  // scrolled so that the block holding `marker` is `into` px under the section line
+  const chainFor = (marker, into = 10) => { container.scrollTop = Math.max(0, PAD + blockOf(marker) * BLOCK - BAR + into); return brief(preview.previewSectionChain(container, index, BAR, lines.length)); };
+  container.scrollTop = 0;
+  check('preview: at the top nothing is shown - the title is right there', preview.previewSectionChain(container, index, BAR, lines.length).length === 0);
+  container.scrollTop = PAD - 2;
+  check('preview: ... nor while only the preview\'s padding has scrolled out', preview.previewSectionChain(container, index, BAR, lines.length).length === 0);
+  for (const marker of ['Intro.', 'echo hi', 'key: value', 'RUNTEXT', 'S1TEXT', 'S2TEXT']) {
+    const got = chainFor(marker);
+    const want = chainAt(DOC, marker);
+    check(`preview: scrolled to "${marker}" the chain is the editor's for that place (${want.join(' > ')})`, want.length > 0 && JSON.stringify(got) === JSON.stringify(want), JSON.stringify({ got, want }));
+  }
+  check('preview: a heading that is the first block under the line is not yet in the chain', JSON.stringify(chainFor('## Steps', 0)) === JSON.stringify(['1:Title']), JSON.stringify(chainFor('## Steps', 0)));
+  check('preview: ... and joins it once it has started to slide under the line', JSON.stringify(chainFor('## Steps', 3)) === JSON.stringify(['1:Title', '2:Steps']), JSON.stringify(chainFor('## Steps', 3)));
+  const steps = index.headings.find((h) => h.text === 'Steps');
+  check('preview: a heading\'s source line, and the offset that puts its block right under the line', preview.previewHeadingLine(index, steps) === 5 && preview.previewOffsetForHeading(container, index, steps, BAR, lines.length) === PAD + blockOf('## Steps') * BLOCK - BAR, JSON.stringify([preview.previewHeadingLine(index, steps), preview.previewOffsetForHeading(container, index, steps, BAR, lines.length)]));
+  container.scrollTop = preview.previewOffsetForHeading(container, index, steps, BAR, lines.length);
+  check('preview: ... where the line shows its parent, as after a click in the editor\'s', JSON.stringify(brief(preview.previewSectionChain(container, index, BAR, lines.length))) === JSON.stringify(['1:Title']));
+  check('preview: a preview with no blocks, or a text with no headings, has no chain', preview.previewSectionChain({ ...container, querySelector: () => null, querySelectorAll: () => [] }, index, BAR).length === 0 && preview.previewSectionChain(container, preview.previewHeadings('plain\n\ntext'), BAR).length === 0 && preview.previewSectionChain(null, index, BAR).length === 0);
+
+  const hook = read('src/components/features/documents/usePreviewSection.js');
+  const previewSrc = read('src/components/features/documents/previewSection.js');
+  check('the preview has the SAME line: the shared SectionLine, by the same setting and layouts as the editor\'s, not for a preview still rendering or in large document mode', /const showPreviewSection = showSectionLine && isPreviewActive && !previewPending && !previewSize\.huge;/.test(editor) && /\{showPreviewSection && <SectionLine view="preview" chain=\{previewSection\.chain\} inset=\{previewSection\.inset\} onGo=\{goToPreviewHeading\} \/>\}\s*<div\s+key="markdown-preview"\s+ref=\{previewRef\}/.test(editor) && (editor.match(/<SectionLine /g) || []).length === 2);
+  check('... laid over the preview in a box of its own, so the preview keeps its place and size', /<div key="markdown-preview-box" className="relative h-full overflow-hidden">/.test(editor));
+  check('SectionLine says which view it lies over (data-view) and has no styling of its own per view', /data-view=\{view\}/.test(lineSrc) && !/view === /.test(lineSrc));
+  check('the preview\'s headings come from the editor\'s parser and its reading of the tree, its place from the preview\'s source lines - no pattern over the text, no second heading list', /markdownLanguage\.parser\.parse\(clean\)/.test(previewSrc) && /headingIndex\(\{ doc \}/.test(previewSrc) && /headingChain\(index\.headings/.test(previewSrc) && /previewLineAtOffset\(container, y - 1, totalLines\)/.test(previewSrc) && !/\/\^#/.test(previewSrc) && !/querySelectorAll\('h1/.test(previewSrc));
+  check('the hook reads the headings once per text (a big one in stretches, and after the pause of Settings > Performance while typed in), measures on scroll in a frame, and does nothing while switched off', /indexRef\.current\.text === source/.test(hook) && /if \(source\.length <= tuned\.sectionLineLargeChars\) \{ take\(previewHeadings\(source\)\); return undefined; \}/.test(hook) && /previewHeadingsLater\(source, take\)/.test(hook) && /indexRef\.current === null \? 0 : tuned\.sectionLineDelayMs/.test(hook) && /container\.addEventListener\('scroll', measure, \{ passive: true \}\)/.test(hook) && /requestAnimationFrame/.test(hook) && /if \(!enabled\) \{ indexRef\.current = null; return undefined; \}/.test(hook) && /const container = enabled \? containerRef\.current : null;/.test(hook));
+  check('a click in the preview\'s line scrolls the preview (a long one: its page filled first) and stops the side preview following its editor', /fillVirtualLine\(container, line\)/.test(hook) && /settleScroll\(container/.test(hook) && /if \(onGo\) onGo\(\);/.test(hook) && /const stopFollowingEditor = useCallback\(\(\) => \{ sideScrollRef\.current = null; \}, \[\]\);/.test(editor) && /onGo: stopFollowingEditor/.test(editor));
+}
 
 console.log(`\n${failed ? failed + ' check(s) failed' : 'All checks passed'}`);
 process.exit(failed ? 1 : 0);

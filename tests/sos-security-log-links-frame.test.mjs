@@ -23,6 +23,13 @@
  * to the access logs searched for its address; in a report without var/log/secure the same link opens the journal
  * and a note says so (it goes when the selection is changed by hand). Dark and light.
  *
+ * The Found table of a check's detail has a column "Logs" after "Read from": "Open logs" per log the row was read
+ * from (_seccheck.open_logs), a shared link named by its file for a screen reader ("Open logs: var/log/secure"),
+ * reachable and usable from the keyboard; it opens that file in the Log Viewer, filtered by the term the row's What
+ * names (A6: the address), else by the row's Name when that is exactly one address or account (L1: the address) and
+ * unfiltered where neither names a term (L2: "svcuser from 203.0.113.99"). A row read from a command's output has an
+ * empty cell (A15), a check read from configuration no such column (S1): never a dead link.
+ *
  * Nothing here copies to the clipboard; the only processes started are this test's own Vite, Chromium and the
  * loopback API helper, which it ends itself.
  *
@@ -80,7 +87,7 @@ const BARE = path.join(work, 'nosecure', NAME);
 fs.mkdirSync(path.dirname(BARE), { recursive: true });
 fs.cpSync(FULL, BARE, { recursive: true, verbatimSymlinks: true });
 fs.rmSync(path.join(BARE, 'var', 'log', 'secure'));
-const KEYS = ['security', 'sec_selinux', 'sec_logins', 'sec_web', 'log_collection', 'log_viewer'];
+const KEYS = ['security', 'sec_selinux', 'sec_logins', 'sec_web', 'sec_ssh', 'log_collection', 'log_viewer'];
 const render = (fixture, out) => spawnSync(PYTHON, [path.join(REPO, 'tests', 'helpers', 'diagnostics-render.py'), '--out', out, '--fixture', fixture, '--tabs', ...KEYS], { encoding: 'utf8' });
 const pagesOf = (fixture, name) => {
   const out = path.join(work, name);
@@ -272,6 +279,98 @@ try {
       const w = clicked2 ? (await landed(page)).s : { checked: [], rows: 0 };
       check(`${theme}: W2's "Open the access logs" selects the three access logs and loads them, with nothing in the search (${w.loaded})`,
         JSON.stringify((w.checked || []).slice().sort()) === JSON.stringify(['httpd/access_log', 'httpd/ssl_access_log', 'nginx/access.log']) && w.search === '' && w.rows > 0 && !w.note, JSON.stringify({ checked: w.checked, search: w.search, rows: w.rows }));
+    }
+    // ---- the Found table's Logs column: "Open logs" per log a row was read from
+    {
+      // the Found table of the open detail: its headers, and per row the Read from text and the Logs cell's links
+      const found = (f) => f.evaluate(() => {
+        const t = Array.from(document.querySelectorAll('.ui-detail:not([hidden]) table.ui-table')).find((x) => Array.from(x.querySelectorAll('thead th')).some((th) => th.textContent.trim() === 'Read from'));
+        if (!t) return null;
+        const head = Array.from(t.querySelectorAll('thead th')).map((th) => th.textContent.trim());
+        const at = head.indexOf('Logs'), from = head.indexOf('Read from');
+        const th = at >= 0 ? t.querySelectorAll('thead th')[at] : null, other = t.querySelectorAll('thead th')[from];
+        const style = (el) => { const cs = getComputedStyle(el); return [cs.color, cs.fontSize, cs.fontWeight, cs.textTransform, cs.letterSpacing].join('|'); };
+        return {
+          head, sameHead: th ? style(th) === style(other) && th.className === other.className : null,
+          rows: Array.from(t.querySelectorAll('tbody tr')).map((tr) => ({
+            name: tr.cells[1].textContent.trim(), from: tr.cells[from].textContent.trim(), fromLinks: tr.cells[from].querySelectorAll('button, a').length,
+            logs: at < 0 ? null : Array.from(tr.cells[at].querySelectorAll('button')).map((b) => ({ text: b.textContent.trim(), aria: b.getAttribute('aria-label'), cls: b.className, style: b.getAttribute('style'), type: b.type, tab: b.tabIndex, query: b.getAttribute('data-query'), subTab: b.getAttribute('data-sub-tab'), color: getComputedStyle(b).color })),
+            cell: at < 0 ? null : tr.cells[at].textContent.trim(),
+          })),
+          nameLink: (() => { const b = t.querySelector('tbody td:nth-child(2) button.ui-link'); return b ? getComputedStyle(b).color : ''; })(),
+        };
+      });
+      const back = async (f) => { await f.evaluate(() => { const b = document.querySelector('.ui-detail:not([hidden]) .ui-detail-back'); if (b) b.click(); }); await sleep(150); };
+      const lg = await openTab(page, 'Logins & Accounts', 'sec_logins');
+      await back(lg);
+      // L2: neither What ("logged in (password) at ...") nor Name ("svcuser from 203.0.113.99": words around the address) names a term
+      const l2 = lg && await openDetail(lg, 'L2') ? await found(lg) : null;
+      check(`${theme}: L2 (Name "${l2 && l2.rows[0] && l2.rows[0].name}": free text) opens its log unfiltered - no &q= in any row's link`,
+        !!l2 && l2.rows.length > 0 && l2.rows.every((r) => / from /.test(r.name) && r.logs && r.logs.length === 1 && r.logs[0].query === 'sources=secure%2Celse%3Adefault'), JSON.stringify(l2 && l2.rows.map((r) => [r.name, r.logs && r.logs.map((b) => b.query)])));
+      await back(lg);
+      // L1: one log, What only describes ("240 failed logins"), Name is the address: the filter
+      const l1 = lg && await openDetail(lg, 'L1') ? await found(lg) : null;
+      const b1 = l1 && l1.rows[0] && l1.rows[0].logs ? l1.rows[0].logs[0] : null;
+      check(`${theme}: L1's Found table has a column "Logs" after "Read from", its header drawn as the others; Read from is the text it was (${l1 && l1.rows[0] && l1.rows[0].from}), without a link`,
+        !!l1 && JSON.stringify(l1.head) === JSON.stringify(['Kind', 'Name', 'What', 'Read from', 'Logs']) && l1.sameHead === true && l1.rows[0].from === 'var/log/secure' && l1.rows.every((r) => r.fromLinks === 0), JSON.stringify(l1 && { head: l1.head, same: l1.sameHead, row: l1.rows[0] }));
+      check(`${theme}: the cell is one button "Open logs" - no path in its text -, the shared link (class ui-link, no style of its own), named "Open logs: var/log/secure" for a screen reader, in the tab order`,
+        !!b1 && l1.rows[0].logs.length === 1 && b1.text === 'Open logs' && b1.aria === 'Open logs: var/log/secure' && b1.cls === 'ui-link' && !b1.style && b1.type === 'button' && b1.tab === 0 && b1.subTab === 'log_viewer' && /^\d+\.\d+\.\d+\.\d+$/.test(l1.rows[0].name) && b1.query === 'sources=secure%2Celse%3Adefault&q=' + l1.rows[0].name, JSON.stringify(b1));
+      check(`${theme}: every row of L1 is filtered by its own Name, the address (${l1 ? l1.rows.map((r) => r.name).join(', ') : '-'})`,
+        !!l1 && l1.rows.length > 0 && l1.rows.every((r) => r.logs.length === 1 && r.logs[0].query === 'sources=secure%2Celse%3Adefault&q=' + r.name), JSON.stringify(l1 && l1.rows.map((r) => [r.name, r.logs.map((b) => b.query)])));
+      const byRole = lg ? await lg.getByRole('button', { name: 'Open logs: var/log/secure', exact: true }).count() : 0;
+      check(`${theme}: it is found by that accessible name (${byRole} rows of L1 read from the secure log)`, !!l1 && byRole === l1.rows.length && byRole > 0, String(byRole));
+      await shot(page, `loglink-openlogs-l1-${theme}.png`);
+      // the keyboard: focus and Enter
+      const viaKeys = b1 ? await (async () => { const b = lg.getByRole('button', { name: 'Open logs: var/log/secure', exact: true }).first(); await b.focus(); const focused = await lg.evaluate(() => document.activeElement && document.activeElement.getAttribute('aria-label')); await page.keyboard.press('Enter'); return focused; })() : null;
+      const k = viaKeys ? await landed(page) : { frame: null, s: { checked: [], rows: 0, messages: [] } };
+      check(`${theme}: focused and Enter pressed, it opens the Log Viewer with var/log/secure selected (${k.s.checked.join(', ')}) and the row's Name in the search - What names no term, Name is the address ${l1 && l1.rows[0].name} (${k.s.rows} rows on the page, each with it); no note, no alert`,
+        viaKeys === 'Open logs: var/log/secure' && !!k.frame && k.s.checked.join() === 'secure' && k.s.search === l1.rows[0].name && k.s.rows > 0 && k.s.messages.length > 0 && k.s.messages.every((m) => m.includes(l1.rows[0].name)) && !k.s.note && !k.s.modal, JSON.stringify({ focused: viaKeys, checked: k.s.checked, search: k.s.search, rows: k.s.rows, note: k.s.note }));
+
+      // A6: What names an address - the filter
+      const sel = await openTab(page, 'SELinux & Audit', 'sec_selinux');
+      await back(sel);
+      const a6 = sel && await openDetail(sel, 'A6') ? await found(sel) : null;
+      // (this report holds a rotation beside the live file: the scan read both, the row has a link to each)
+      const r6 = a6 && a6.rows[0] && a6.rows[0].logs ? a6.rows[0] : null;
+      const b6 = r6 ? r6.logs.find((b) => b.aria === 'Open logs: var/log/audit/audit.log') : null;
+      check(`${theme}: A6 ("40 failed authentications from 203.0.113.99", read from ${r6 && r6.from}) links to the audit log and to its rotation, each filtered by that address`,
+        !!b6 && r6.from === 'var/log/audit/audit.log.1, var/log/audit/audit.log' && JSON.stringify(r6.logs.map((b) => [b.text, b.aria, b.query])) === JSON.stringify([['Open logs', 'Open logs: var/log/audit/audit.log.1', 'sources=audit%2Faudit.log.1%2Celse%3Adefault&q=203.0.113.99'], ['Open logs', 'Open logs: var/log/audit/audit.log', 'sources=audit%2Faudit.log%2Celse%3Adefault&q=203.0.113.99']]), JSON.stringify(r6));
+      const went = b6 ? await sel.evaluate(() => { const b = document.querySelector('.ui-detail:not([hidden]) table.ui-table button.ui-link[aria-label="Open logs: var/log/audit/audit.log"]'); b.scrollIntoView({ block: 'center' }); b.click(); return true; }) : false;
+      const a = went ? await landed(page) : { frame: null, s: { checked: [], rows: 0, messages: [] } };
+      check(`${theme}: the click opens the Log Viewer on that file alone (${a.s.checked.join(', ')} - not its rotation), 203.0.113.99 in the search, and the table shows the 40 failed authentications What counts (${a.s.rows} rows, of ${a.s.loaded})`,
+        !!a.frame && a.s.checked.join() === 'audit/audit.log' && a.s.search === '203.0.113.99' && a.s.rows === 40 && a.s.messages.every((m) => m.startsWith('[USER_')) && !a.s.note && !a.s.modal, JSON.stringify({ checked: a.s.checked, search: a.s.search, rows: a.s.rows, first: a.s.messages.slice(0, 2) }));
+      if (a.frame) { await a.frame.evaluate(() => document.getElementById('log-table-body').scrollIntoView({ block: 'center' })); await sleep(300); await shot(page, `loglink-openlogs-a6-viewer-${theme}.png`); }
+
+      // A15: a row read from the audit log and a row read from a command's output in one table
+      const sel2 = await openTab(page, 'SELinux & Audit', 'sec_selinux');
+      await back(sel2);
+      const a15 = sel2 && await openDetail(sel2, 'A15') ? await found(sel2) : null;
+      const cmd = a15 ? a15.rows.find((r) => r.from === 'sos_commands/auditd/auditctl_-s') : null, logRow = a15 ? a15.rows.find((r) => / ?var\/log\/audit\/audit\.log$/.test(r.from)) : null;
+      check(`${theme}: A15: the row read from the audit log has the link, the row read from \`auditctl -s\` an empty Logs cell - no dead link`, !!cmd && !!logRow && cmd.logs.length === 0 && cmd.cell === '' && logRow.logs.length === 2 && logRow.logs.every((b) => b.text === 'Open logs'), JSON.stringify({ cmd, logRow }));
+
+      // L6: several logs, a link each; W1: the link's colour is the Name link's
+      const lg2 = await openTab(page, 'Logins & Accounts', 'sec_logins');
+      await back(lg2);
+      const l6 = lg2 && await openDetail(lg2, 'L6') ? await found(lg2) : null;
+      const two = l6 ? l6.rows.find((r) => r.from === 'var/log/secure, var/log/audit/audit.log.1, var/log/audit/audit.log') : null;
+      check(`${theme}: L6: a row read from the secure log and the audit logs has a link per log, each "Open logs", told apart by their accessible names`,
+        !!two && JSON.stringify(two.logs.map((b) => [b.text, b.aria])) === JSON.stringify([['Open logs', 'Open logs: var/log/secure'], ['Open logs', 'Open logs: var/log/audit/audit.log.1'], ['Open logs', 'Open logs: var/log/audit/audit.log']]), JSON.stringify(l6 && l6.rows.map((r) => r.from)));
+      const wb = await openTab(page, 'Web Access Logs', 'sec_web');
+      await back(wb);
+      const w1 = wb && await openDetail(wb, 'W1') ? await found(wb) : null;
+      const w = w1 && w1.rows[0] ? w1.rows[0] : null;
+      check(`${theme}: W1: the client ${w && w.name} was found in one of the three access logs the scan read: Read from names that log alone (${w && w.from}) and the one link opens it, filtered by the address; in the colour of the table's other link (${w && w.logs[0] && w.logs[0].color})`,
+        !!w && w.name === '203.0.113.50' && w.from === 'var/log/httpd/access_log' && JSON.stringify(w.logs.map((b) => [b.aria, b.query])) === JSON.stringify([['Open logs: var/log/httpd/access_log', 'sources=httpd%2Faccess_log%2Celse%3Adefault&q=203.0.113.50']])
+        && w1.rows.every((r) => r.logs.length >= 1 && r.from.split(', ').length === r.logs.length)
+        && !!w1.nameLink && w.logs.every((b) => b.color === w1.nameLink && b.cls === 'ui-link'), JSON.stringify({ w, name: w1 && w1.nameLink }));
+      await shot(page, `loglink-openlogs-w1-${theme}.png`);
+
+      // S1: read from configuration - no Logs column, no link to the Log Viewer
+      const ssh = await openTab(page, 'SSH & Authentication', 'sec_ssh');
+      const s1 = ssh && await openDetail(ssh, 'S1') ? await found(ssh) : null;
+      const dead = ssh ? await ssh.evaluate(() => document.querySelectorAll('.ui-detail:not([hidden]) table.ui-table button[data-sub-tab="log_viewer"]').length) : -1;
+      check(`${theme}: S1 was read from a configuration file (${s1 && s1.rows[0] && s1.rows[0].from}): no Logs column and no link to the Log Viewer in its table`,
+        !!s1 && JSON.stringify(s1.head) === JSON.stringify(['Kind', 'Name', 'What', 'Read from']) && /^etc\/ssh\//.test(s1.rows[0].from) && dead === 0, JSON.stringify({ head: s1 && s1.head, dead }));
     }
     check(`${theme}: no page error`, errors.length === 0, errors.join(' | '));
     await context.close();

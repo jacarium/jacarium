@@ -538,9 +538,22 @@ try {
   const fills = (m) => m.every((d) => d.width >= Math.min(d.intrinsic, d.out) - 2);
   const allMeasures = Object.values(sizes).flat();
   check('section 10: at every viewport width (1400 -> 640 -> 1400 -> 520 -> 1400) each diagram stays within its pane (no overflow)', allMeasures.every(fits), JSON.stringify(sizes));
+  // The real property, per measurement: a diagram is as wide as its intrinsic width or its pane, whichever is
+  // smaller - so it shrinks exactly when the pane is narrower than the diagram, and is back at the wide size
+  // after every widening. Which viewport width makes the pane that narrow is the layout's business, not this
+  // test's: the Documents sidebar gives way to the editor's 480 px floor (ResizableSidebar canvasMinWidth), so
+  // at 640 the pane may still hold the first diagram at full size. The cycle only has to squeeze it at least
+  // once (520 does), or the scaling is not exercised at all.
+  const first = (width, i = 0) => sizes[width][i][0];
+  const asWideAsAllowed = (d) => Math.abs(d.width - Math.min(d.intrinsic, d.paneInner)) <= 2;
+  const narrowFirst = [first(640), first(520)];
+  const squeezed = narrowFirst.filter((d) => d.paneInner < d.intrinsic - 2);
   check('section 10: diagrams scale DOWN in a narrow pane and back UP when widened (CSS max-width, no rebuild needed)',
-    sizes[640][0][0].width < sizes[1400][0][0].width && sizes[1400][1][0].width === sizes[1400][0][0].width && sizes[520][0][0].width < sizes[640][0][0].width && sizes[1400][2][0].width === sizes[1400][0][0].width && allMeasures.every(fills),
-    JSON.stringify({ wide: sizes[1400].map((m) => m[0].width), narrow640: sizes[640][0][0].width, narrow520: sizes[520][0][0].width }));
+    allMeasures.every((m) => m.every(asWideAsAllowed)) && allMeasures.every(fills)
+      && squeezed.length > 0 && squeezed.every((d) => d.width < first(1400).width)
+      && first(520).paneInner < first(640).paneInner && first(520).width <= first(640).width
+      && first(1400, 1).width === first(1400).width && first(1400, 2).width === first(1400).width,
+    JSON.stringify({ wide: sizes[1400].map((m) => m[0].width), intrinsic: first(1400).intrinsic, narrow640: { width: first(640).width, paneInner: first(640).paneInner }, narrow520: { width: first(520).width, paneInner: first(520).paneInner } }));
   const stable2 = await stability();
   check('section 10: the resize cycle did not rebuild the preview (same <svg>, no mutations)', stable2.connected && stable2.same && stable2.mutations === 0, JSON.stringify(stable2));
 

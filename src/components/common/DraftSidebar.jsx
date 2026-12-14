@@ -250,7 +250,7 @@ export default function DraftSidebar({ isOpen, side = 'left' }) {
     <ResizableSidebar
       defaultWidth={400}
       minWidth={300}
-      maxWidth={600}
+      maxWidth={900}   /* a guard: what really stops it is the page's floor (canvasMinWidth) */
       storageKey="draft-sidebar-width"
       zenPanelId="draft"
       zenPanelLabel="Quick Notes"

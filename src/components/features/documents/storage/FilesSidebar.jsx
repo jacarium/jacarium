@@ -3,6 +3,7 @@ import { FileText, Folder, FolderX } from 'lucide-react';
 import { useLocalStorage } from '../../../../hooks/useLocalStorage';
 import { useTreeSelection } from '../../../../hooks/useTreeSelection';
 import SelectableTree from '../../../common/sidebar/SelectableTree';
+import NameText from '../../../common/NameText';
 import { SELECTED_BAR, SELECTED_ROW } from '../../../common/sidebar/selectionStyle';
 import { useContextMenu, useDropdownMenu } from '../../../../hooks/useContextMenu';
 import SidebarHeader from '../../../common/sidebar/SidebarHeader';
@@ -386,7 +387,7 @@ export default function FilesSidebar({
             <span className="shrink-0 flex" title={FILE_TYPE_NAMES[kind]} data-testid="files-file-icon">
               <TypeIcon size={14} className={tone || 'text-os-text-muted'} aria-hidden="true" />
             </span>
-            <span title={doc.path} className={`text-sm truncate ${tone || hiddenTone(doc.path, isSelected('file', doc.path) || isChecked(`file:${doc.path}`)) || 'text-os-text-primary'}`}>{doc.title}</span>
+            <NameText name={doc.title} title={doc.path} className={`text-sm ${tone || hiddenTone(doc.path, isSelected('file', doc.path) || isChecked(`file:${doc.path}`)) || 'text-os-text-primary'}`} />
           </div>
           {/* ONE marker: "M" = this file changed - it has unsaved edits here, or it was changed outside Jacarium, or
               both (then its Keep mine / Reload theirs notice is up, and the "M" is in the danger colour). The tooltip

@@ -196,11 +196,11 @@ const j = (v) => JSON.stringify(v).slice(0, 1400);
 // what each page shows over the mock, and how its own filter narrows its table
 const PLANTED = {
   packages: async (theme, f, v) => {
-    check(`${theme}: Package Changes: the strip - transaction 4 ended with an error code, 6 changes in the week before the report, a newer kernel not booted`,
-      v.strip.join('|') === 'WARN Transaction 4 ended with an error code|INFO 6 package changes in the 7 days before the report|INFO A newer kernel is installed than the one running', j(v.strip));
+    check(`${theme}: Package Changes: the strip - transaction 60 ended with an error code, 6 changes in the week before the report, a newer kernel not booted`,
+      v.strip.join('|') === 'WARN Transaction 60 ended with an error code|INFO 6 package changes in the 7 days before the report|INFO A newer kernel is installed than the one running', j(v.strip));
     const h = v.tables.pkgHistoryTable, t = v.tables.pkgTable;
-    check(`${theme}: Package Changes: the kernel running and the two installed; the 7 transactions newest first, the failed one badged; the changes newest first with date, action, package and the file read`,
-      v.kv.Running === '5.14.0-427.13.1.el9_4.x86_64' && v.kv.Installed.startsWith('5.14.0-427.40.1.el9_4.x86_64, 5.14.0-427.13.1') && h.rows.length === 7 && h.rows[0][2] === 'upgrade example-worker' && /ENDED WITH AN ERROR CODE/.test(h.rows[3][4])
+    check(`${theme}: Package Changes: the kernel running and the two installed; the 63 transactions newest first, the failed one badged; the changes newest first with date, action, package and the file read`,
+      v.kv.Running === '5.14.0-427.13.1.el9_4.x86_64' && v.kv.Installed.startsWith('5.14.0-427.40.1.el9_4.x86_64, 5.14.0-427.13.1') && h.rows.length === 63 && h.rows[0][2] === 'upgrade example-worker' && /ENDED WITH AN ERROR CODE/.test(h.rows[3][4])
       && t.cols.join() === 'Date,Action,Package,Read from' && t.rows[1].join('|') === '2026-10-12 13:40:11|Upgraded|example-worker-3.2.1-4.example.x86_64|var/log/dnf.rpm.log' && /of 54 changes|54 changes/.test(v.status), j({ kv: v.kv, h: h.rows.slice(0, 4), t: t.rows.slice(0, 2), s: v.status }));
     await setField(f, 'pkgAction', 'Upgraded'); await sleep(500);
     let n = await view(f);
@@ -209,6 +209,79 @@ const PLANTED = {
     n = await view(f);
     check(`${theme}: Package Changes: the search narrows to a package's rows`, n.tables.pkgTable.rows.length === 2 && n.tables.pkgTable.rows.every((r) => r[2].startsWith('kernel-core-')), j(n.tables.pkgTable.rows));
     await setField(f, 'pkgSearch', ''); await sleep(400);
+
+    // the Transactions table: its own search and selects, the rows per page and the shared pager; the counts follow the filters
+    const tx = () => f.evaluate(() => {
+      const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+      const pager = document.getElementById('pkgHistoryPager');
+      return {
+        ids: Array.from(document.querySelectorAll('#pkgHistoryBody tr')).filter((r) => !r.hidden).map((r) => text(r.cells[0])),
+        count: text(document.getElementById('pkgHistoryCount')), bottom: text(document.getElementById('pkgHistoryCountBottom')),
+        pager: pager.hidden ? null : Array.from(pager.querySelectorAll('.ui-pager-page')).map((b) => text(b) + (b.getAttribute('aria-current') ? '*' : '')).join(),
+        changes: Array.from(document.querySelectorAll('#pkgTableBody tr')).filter((r) => !r.hidden).length,
+        labels: ['pkgHistorySearch', 'pkgHistoryAction', 'pkgHistoryPeriod', 'pkgHistoryPageSize'].map((id) => { const c = document.getElementById(id); return c ? c.getAttribute('aria-label') : null; }),
+        actions: Array.from(document.querySelectorAll('#pkgHistoryAction option')).map(text).join(), periods: Array.from(document.querySelectorAll('#pkgHistoryPeriod option')).map(text).join(),
+        sizes: Array.from(document.querySelectorAll('#pkgHistoryPageSize option')).map(text).join() === Array.from(document.querySelectorAll('#pkgPageSize option')).map(text).join(),
+        user: !!document.getElementById('pkgHistoryUser'), marked: Array.from(document.querySelectorAll('[data-ui-search]')).map((e) => e.id).join(),
+        sort: Array.from(document.querySelectorAll('#pkgHistoryTable thead th[aria-sort]')).map((th) => text(th) + ' ' + th.getAttribute('aria-sort')).join(),
+      };
+    });
+    const txClick = (selector) => f.evaluate((selector) => { const b = document.querySelector(selector); if (b) b.click(); return !!b; }, selector);
+    const range = (from, to) => Array.from({ length: from - to + 1 }, (_, i) => String(from - i)).join();
+    let x = await tx();
+    check(`${theme}: Transactions: all 63 on one page of 100, the count above and below, no pager; the filter bar - a labelled search, Action, Date and the rows per page of the other table, no User over dnf; the page's cross-link field stays the changes' search`,
+      x.ids.join() === range(63, 1) && x.count === 'Showing 1–63 of 63 transactions' && x.bottom === x.count && x.pager === null && x.labels.join('|') === 'Search transactions|Transaction action|Date, counted back from the report|Rows per page'
+      && x.actions === 'All,Install,Upgrade,Downgrade,Reinstall,Remove' && x.periods === 'All,Last 7 days,Last 30 days,Last 90 days' && x.sizes && !x.user && x.marked === 'pkgSearch' && x.sort === 'Date descending', j(x));
+    await setField(f, 'pkgHistoryPageSize', '50'); await sleep(400);
+    x = await tx();
+    check(`${theme}: Transactions: 50 rows per page - the first 50 of 63, two pages in the pager`, x.ids.join() === range(63, 14) && x.count === 'Showing 1–50 of 63 transactions' && x.bottom === x.count && x.pager === '1*,2', j(x));
+    await txClick('#pkgHistoryPager [aria-label="Page 2"]'); await sleep(400);
+    x = await tx();
+    check(`${theme}: Transactions: page 2 holds the other 13`, x.ids.join() === range(13, 1) && x.count === 'Showing 51–63 of 63 transactions' && x.pager === '1,2*', j(x));
+    await setField(f, 'pkgHistorySearch', 'example-tmp-03'); await sleep(600);
+    x = await tx();
+    check(`${theme}: Transactions: the search narrows to a package's four transactions, back on the first page; the count says what it is filtered from, the pager is gone; the changes table is not filtered`,
+      x.ids.join() === '13,12,11,10' && x.count === 'Showing 1–4 of 4 transactions (filtered from 63)' && x.bottom === x.count && x.pager === null && x.changes === 54, j(x));
+    await setField(f, 'pkgHistorySearch', '2026-10-1'); await sleep(600);
+    x = await tx();
+    const byDate = x.ids.join();
+    await setField(f, 'pkgHistorySearch', 'ERROR CODE'); await sleep(600);
+    x = await tx();
+    const byMark = x.ids.join();
+    await setField(f, 'pkgHistorySearch', 'upgrade'); await sleep(600);
+    x = await tx();
+    check(`${theme}: Transactions: the search reads the date, the failed mark, the command line and an action's word ("I, U" is found by "upgrade")`, byDate === '63,62' && byMark === '60' && x.ids.join() === '63,62,58', j({ byDate, byMark, x }));
+    await setField(f, 'pkgHistorySearch', ''); await setField(f, 'pkgHistoryAction', 'Downgrade'); await sleep(500);
+    x = await tx();
+    const down = x;
+    await setField(f, 'pkgHistoryAction', 'Install'); await sleep(500);
+    x = await tx();
+    check(`${theme}: Transactions: the Action select narrows - 14 downgrades; 20 installs, the "I, U" rows among them`,
+      down.ids.length === 14 && down.count === 'Showing 1–14 of 14 transactions (filtered from 63)' && x.ids.length === 20 && x.ids.slice(0, 5).join() === '62,61,60,59,58' && x.count === 'Showing 1–20 of 20 transactions (filtered from 63)', j({ down, x }));
+    await setField(f, 'pkgHistoryPeriod', '7'); await sleep(500);
+    x = await tx();
+    const both = x;
+    await setField(f, 'pkgHistoryAction', ''); await sleep(500);
+    x = await tx();
+    check(`${theme}: Transactions: the Date select narrows to the 7 days before the report - 3 transactions, 2 of them installs`,
+      x.ids.join() === '63,62,61' && x.count === 'Showing 1–3 of 3 transactions (filtered from 63)' && both.ids.join() === '62,61' && both.count === 'Showing 1–2 of 2 transactions (filtered from 63)', j({ both, x }));
+    await setField(f, 'pkgHistoryPeriod', '30'); await setField(f, 'pkgHistorySearch', 'no such transaction'); await sleep(600);
+    x = await tx();
+    check(`${theme}: Transactions: 30 days hold every transaction; a search that finds nothing says so`, x.ids.length === 0 && x.count === 'No transactions (filtered from 63)' && x.pager === null, j(x));
+    await setField(f, 'pkgHistorySearch', ''); await setField(f, 'pkgHistoryPeriod', ''); await sleep(600);
+    x = await tx();
+    check(`${theme}: Transactions: cleared filters bring every transaction back, paged as before`, x.ids.join() === range(63, 14) && x.count === 'Showing 1–50 of 63 transactions' && x.pager === '1*,2', j(x));
+    await txClick('#pkgHistoryPager [aria-label="Page 2"]'); await sleep(300);
+    await txClick('#pkgHistoryTable thead th[data-key="id"]'); await sleep(400);
+    x = await tx();
+    check(`${theme}: Transactions: a click on ID sorts every row, not the page's: the oldest 50 from the first page`, x.ids.join() === range(50, 1).split(',').reverse().join() && x.sort === 'ID ascending' && x.pager === '1*,2', j(x));
+    await setField(f, 'pkgHistoryAction', 'Upgrade'); await sleep(500);
+    x = await tx();
+    check(`${theme}: Transactions: a filter keeps the sort`, x.ids.join() === '58,62,63', j(x));
+    await setField(f, 'pkgHistoryAction', ''); await txClick('#pkgHistoryTable thead th[data-key="when"]'); await sleep(300); await txClick('#pkgHistoryTable thead th[data-key="when"]'); await sleep(300);
+    await setField(f, 'pkgHistoryPageSize', '100'); await sleep(400);
+    x = await tx();
+    check(`${theme}: Transactions: back to the newest first on one page`, x.ids.join() === range(63, 1) && x.sort === 'Date descending' && x.pager === null && x.count === 'Showing 1–63 of 63 transactions', j(x));
   },
   subscription: async (theme, f, v) => {
     check(`${theme}: Subscription & Repos: the strip - the status Invalid, Insights not registered, the release pinned to 9.4`,

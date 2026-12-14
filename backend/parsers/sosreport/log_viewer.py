@@ -2190,6 +2190,39 @@ _MAIN_JOURNAL_CANONICAL = 'journalctl_--no-pager'
 _NAMED_LOG_RE = re.compile(r'^(?:secure|auth\.log|maillog|mail\.log|\w*access[_.]log)(?:[-.][\w.-]+)?(?<!\.gz)(?<!\.xz)(?<!\.bz2)(?<!\.zst)$')
 
 
+def _is_listed_log(file):
+    """A file of var/log the viewer lists by its name: *.log, its first two rotations, and the named logs."""
+    return bool(file.endswith('.log') or file.endswith('.log.1') or file.endswith('.log.2') or _NAMED_LOG_RE.match(file))
+
+
+def _journal_name(file):
+    """The name a journal capture other than the main one is listed under: 'journalctl (boot)'."""
+    suffix = file[_JOURNAL_CAPTURE_RE.match(file).end():].strip('_-')
+    return f'journalctl ({suffix})' if suffix else 'journalctl'
+
+
+def listed_name(root, rel):
+    """The name the viewer lists a report file under (`rel`: its path in the report whose root is `root`), '' for a
+    file it does not list: a page links to a log only when this names it. The rules are _parse()'s - a journal
+    capture of sos_commands, a log of var/log by its name - and only a plain readable file inside the report (a
+    link, a pod's container log - listed under its pod's name - and a compressed rotation are not named)."""
+    rel = str(rel or '')
+    full_path = os.path.join(root, rel)
+    if not rel or rel.startswith('/') or '..' in rel.split('/') or os.path.islink(full_path) or _readable_file_size(full_path) is None:
+        return ''
+    real_root, real_path = os.path.realpath(root), os.path.realpath(full_path)
+    if not real_path.startswith(real_root + os.sep):
+        return ''
+    file = rel.rsplit('/', 1)[-1]
+    if rel.startswith('sos_commands/'):
+        if not _JOURNAL_CAPTURE_RE.match(file):
+            return ''
+        return 'journalctl (system)' if full_path == _find_main_journal(root) else _journal_name(file)
+    if rel.startswith('var/log/') and _is_listed_log(file) and not is_pod_log_file(full_path):
+        return rel[len('var/log/'):]
+    return ''
+
+
 def _find_main_journal(directory):
     """Path of the main `journalctl --no-pager` capture, or None.
 
@@ -2318,8 +2351,7 @@ def _parse(directory):
                     if full_path == main_journalctl_path:
                         continue
                     # Extract suffix after 'journalctl_--no-pager'
-                    suffix = file[prefix.end():].strip('_-')
-                    log_name = f'journalctl ({suffix})' if suffix else 'journalctl'
+                    log_name = _journal_name(file)
 
                     file_size = _readable_file_size(full_path)
                     if file_size is None:
@@ -2346,7 +2378,7 @@ def _parse(directory):
         for root, dirs, files in os.walk(var_log_path):
             for file in files:
                 full_path = os.path.join(root, file)
-                if file.endswith('.log') or file.endswith('.log.1') or file.endswith('.log.2') or is_pod_log_file(full_path) or _NAMED_LOG_RE.match(file):
+                if _is_listed_log(file) or is_pod_log_file(full_path):
                     found.append((full_path, os.path.relpath(full_path, var_log_path)))
 
         # A file is listed once. var/log/containers/*.log are symlinks to the pods' files: where the report holds

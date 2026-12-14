@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { BookTemplate, ChevronRight } from 'lucide-react';
 import SidebarHeader from '../../common/sidebar/SidebarHeader';
+import NameText from '../../common/NameText';
 import { useLongPress } from '../../../hooks/useLongPress';
 import { multiSelectClick, visibleOrder } from '../../../utils/multiSelect';
 import { useImportFlow } from '../../../hooks/useImportFlow';
@@ -280,9 +281,7 @@ export default function TemplateSidebar({
                               />
                             )}
                             <div className="flex-1 min-w-0">
-                              <div className="text-sm text-os-text-primary truncate">
-                                {template.name}
-                              </div>
+                              <NameText as="div" name={template.name} className="text-sm text-os-text-primary" />
                               {template.description && (
                                 <div className="text-xs text-os-text-muted truncate mt-0.5">
                                   {template.description}

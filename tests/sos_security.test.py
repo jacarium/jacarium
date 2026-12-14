@@ -650,7 +650,7 @@ try:
     check("11. a row: the source Jacarium, the short reference in its column, the whole reference in the hover text and the detail, the remediation, what was found",
           row["_row"]["source"] == "Jacarium" and row["_row"]["reference"] == "T1110, T1078" and "Based on MITRE ATT&CK T1110 (Brute Force); MITRE ATT&CK T1078 (Valid Accounts)." in row["_state"]["why"] and row["_state"]["kind"] == "bad"
           and dict((k, v) for k, v in row["_detail"]["summary"])["Based on"] == {"list": ["MITRE ATT&CK T1110 (Brute Force)", "MITRE ATT&CK T1078 (Valid Accounts)"]} and dict((k, v) for k, v in row["_detail"]["summary"])["Remediation"].startswith("Treat the account as compromised")
-          and row["_detail"]["tables"][0]["title"] == "Found" and [x["text"] for x in row["_detail"]["tables"][0]["head"]] == ["Kind", "Name", "What", "Read from"], row["_row"])
+          and row["_detail"]["tables"][0]["title"] == "Found" and [x["text"] for x in row["_detail"]["tables"][0]["head"]] == ["Kind", "Name", "What", "Read from", "Logs"], row["_row"])
     f2 = next(f for f in sec_logins.findings(planted) if f["title"].startswith("L2 "))
     check("11. its Findings line: BAD, the severity, the source with the reference, the names, a link to the page searched for the check",
           f2["severity"] == "bad" and f2["detail"].startswith("High, Jacarium (T1110, T1078): svcuser from 203.0.113.99") and f2["link"] == {"tab": "security", "sub_tab": "sec_logins", "query": "L2"}

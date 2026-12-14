@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { isDesktopApp } from '../../../../utils/platform';
 import { isSectionLineEnabled, isSpellcheckEnabled, setSectionLineEnabled, setSpellcheckEnabled } from '../../../../utils/editorSurface';
+import { isNameMiddleEnabled, setNameMiddleEnabled } from '../../../../utils/nameShortening';
 import { downloadBlob } from '../../../../utils/exportHelpers';
 import { CUSTOM_WORDS_FILENAME, customWordsText, formatCustomWordsResult, mergeCustomWords, parseCustomWordsText } from '../../../../utils/customWords';
 import { Button, ButtonRow, Checkbox, Field, Note, Section, Toggle } from './ui';
@@ -8,7 +9,9 @@ import FilesAutoSaveSettings from './FilesAutoSaveSettings';
 import CodeCompletionSettings from './CodeCompletionSettings';
 
 /**
- * Settings > Editor: the Documents editor's spell checking
+ * Settings > Editor: how long names in the Documents sidebar are shortened
+ * (src/utils/nameShortening.js; in the middle unless switched off), the
+ * Documents editor's spell checking
  * (src/utils/editorSurface.js; applies to open editors at once) and, in the
  * desktop app, the languages and the custom words of the checker - listed,
  * removable, exported as a plain text file (one word per line) and imported
@@ -38,6 +41,9 @@ export default function EditorSettings() {
   // the "current section" line above the text (open editors follow at once)
   const [sectionLine, setSectionLine] = useState(() => isSectionLineEnabled());
   const changeSectionLine = (on) => { setSectionLineEnabled(on); setSectionLine(on); };
+  // long names in the Documents sidebar: shortened in the middle, or cut at the end (the open lists follow at once)
+  const [nameMiddle, setNameMiddle] = useState(() => isNameMiddleEnabled());
+  const changeNameMiddle = (on) => { setNameMiddleEnabled(on); setNameMiddle(on); };
   const toggleLanguage = async (code, on) => {
     const next = on ? [...new Set([...(languages.selected || []), code])] : (languages.selected || []).filter((c) => c !== code);
     const result = await api.setLanguages(next).catch((e) => ({ ok: false, reason: e.message }));
@@ -69,6 +75,8 @@ export default function EditorSettings() {
     <Section title="Editor" testId="editor-section">
       <Toggle label="Show current section" checked={sectionLine} onChange={changeSectionLine} testId="editor-section-line-toggle"
         hint="Show the heading path of the section you are in above the text. Click a heading in it to go there." />
+      <Toggle label="Shorten long names in the middle" checked={nameMiddle} onChange={changeNameMiddle} testId="editor-name-middle-toggle"
+        hint="Keeps the end of the name and the file extension visible." />
       <FilesAutoSaveSettings />
       <CodeCompletionSettings />
       <Toggle label="Check spelling" checked={spellcheck} onChange={changeSpellcheck} testId="editor-spellcheck-toggle"

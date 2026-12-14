@@ -1,7 +1,9 @@
 {#
   System > Package Changes (parsers/sosreport/packages.py): the Findings strip, the kernel running against the ones
-  installed, the dnf / yum transactions, then ONE table of every package change, newest first, on the shared design:
-  the filter bar (search, action, the count, rows per page), the shared sort and pager.
+  installed, then two tables on the shared design - the dnf / yum transactions and every package change, newest
+  first - each with its filter bar (search, selects, the count, rows per page), the shared sort and pager. The
+  transactions' filters: the action (a row of "I, U" is an Install and an Upgrade), yum's login user, the days
+  before the report. Only the changes' search is the page's data-ui-search field (a Findings link fills that one).
 #}
 {% import "tabs/_ui.html" as ui %}
 {{ ui.findings(findings) }}
@@ -18,12 +20,19 @@
 {% if data.history %}
 <div class="panel rounded-lg shadow-sm">
   {% call ui.card_title('Transactions', data.history | length) %}<span class="ui-card-sub">{{ data.history_file }}</span>{% endcall %}
+  {% call ui.filter_bar() %}
+    {% call ui.field('search') %}<input type="search" id="pkgHistorySearch" class="ui-input" placeholder="Search transactions" aria-label="Search transactions" autocomplete="off">{% endcall %}
+    {% if data.history_actions %}<label class="ui-rows">Action<span class="ui-select-wrap"><select id="pkgHistoryAction" class="ui-select" aria-label="Transaction action"><option value="">All</option>{% for a in data.history_actions %}<option value="{{ a }}">{{ a }}</option>{% endfor %}</select>{{ ui.icon('chevron') }}</span></label>{% endif %}
+    {% if data.history_users %}<label class="ui-rows">User<span class="ui-select-wrap"><select id="pkgHistoryUser" class="ui-select" aria-label="User"><option value="">All</option>{% for u in data.history_users %}<option value="{{ u }}">{{ u }}</option>{% endfor %}</select>{{ ui.icon('chevron') }}</span></label>{% endif %}
+    {% if data.history_periods %}<label class="ui-rows" title="Counted back from the report">Date<span class="ui-select-wrap"><select id="pkgHistoryPeriod" class="ui-select" aria-label="Date, counted back from the report"><option value="">All</option>{% for n in data.history_periods %}<option value="{{ n }}">Last {{ n }} days</option>{% endfor %}</select>{{ ui.icon('chevron') }}</span></label>{% endif %}
+    {% call ui.end() %}<span class="ui-status" id="pkgHistoryCount" aria-live="polite"></span>{{ ui.rows('pkgHistoryPageSize') }}{% endcall %}
+  {% endcall %}
   <div class="ui-table-wrap">
     <table id="pkgHistoryTable" class="ui-table">
-      <thead><tr><th class="ui-num" data-w="num">ID</th><th data-w="text" data-sorted="descending">Date</th><th data-w="flex">Command line</th><th data-w="text">Actions</th><th data-w="narrow">Altered</th></tr></thead>
-      <tbody>
+      <thead><tr><th class="ui-num" data-key="id" data-w="num">ID</th><th data-key="when" data-w="text" data-sorted="descending">Date</th><th data-key="command" data-w="flex">{{ data.history_second }}</th><th data-key="actions" data-w="text">Actions</th><th data-key="altered" data-w="narrow">Altered</th></tr></thead>
+      <tbody id="pkgHistoryBody">
         {% for t in data.history %}
-        <tr{% if t.problem %} class="ui-row-warn"{% endif %}>
+        <tr{% if t.problem %} class="ui-row-warn"{% endif %} data-kinds="{{ t.kinds | join(' ') }}"{% if data.history_users %} data-user="{{ t.command }}"{% endif %}{% if t.age is not none %} data-age="{{ t.age }}"{% endif %}>
           <td class="ui-num">{{ t.id }}</td>
           <td data-sort="{{ t.sort }}">{{ t.when }}</td>
           <td class="ui-mono">{{ t.command or '-' }}</td>
@@ -34,6 +43,7 @@
       </tbody>
     </table>
   </div>
+  <div class="ui-pagebar"><span class="ui-status" id="pkgHistoryCountBottom" aria-live="polite"></span><div class="ui-pagebar-right"><nav id="pkgHistoryPager" class="ui-pager" aria-label="Transaction pages" hidden></nav></div></div>
 </div>
 {% endif %}
 {% if data.rows %}
@@ -64,40 +74,53 @@
 
 <script>
 (function () {
-  var history = document.getElementById('pkgHistoryTable');
-  if (history && window.diagTables && window.diagTables.sortable) window.diagTables.sortable(history);
-  var tbody = document.getElementById('pkgTableBody');
-  if (!tbody) return;
-  var table = document.getElementById('pkgTable');
-  var search = document.getElementById('pkgSearch');
-  var actionSel = document.getElementById('pkgAction');
-  var sizeSel = document.getElementById('pkgPageSize');
-  var page = 1, pageSize = 100;
-  function rowsNow() { return Array.prototype.slice.call(tbody.querySelectorAll('tr')); }   // in the order the shared sort left them
-  function matches(r) {
-    if (actionSel.value && r.getAttribute('data-action') !== actionSel.value) return false;
-    var q = search.value.trim().toLowerCase();
-    return !q || r.textContent.toLowerCase().indexOf(q) >= 0;
+  var byId = function (id) { return document.getElementById(id); };
+  // one filtered, paged table: the search over a row's text (and its `words`), each select against the row
+  // (`selects`: [the select, does the row match its value]), the two counts, the rows per page and the shared pager
+  function paged(o) {
+    var tbody = byId(o.body);
+    if (!tbody) return;
+    var table = tbody.parentNode, search = byId(o.search), sizeSel = byId(o.size);
+    var selects = o.selects.filter(function (s) { return s[0]; });
+    var page = 1, pageSize = parseInt(sizeSel.value, 10);
+    function rowsNow() { return Array.prototype.slice.call(tbody.querySelectorAll('tr')); }   // in the order the shared sort left them
+    function matches(r) {
+      if (!selects.every(function (s) { return !s[0].value || s[1](r, s[0].value); })) return false;
+      var q = search.value.trim().toLowerCase();
+      return !q || (r.textContent + ' ' + (o.words ? o.words(r) : '')).toLowerCase().indexOf(q) >= 0;
+    }
+    function render() {
+      var rows = rowsNow();
+      var shown = rows.filter(matches);
+      var total = shown.length;
+      var start = pageSize === -1 ? 0 : (page - 1) * pageSize;
+      var end = pageSize === -1 ? total : Math.min(start + pageSize, total);
+      var onPage = shown.slice(start, end);
+      rows.forEach(function (r) { r.hidden = onPage.indexOf(r) === -1; });
+      var opts = { start: total ? start + 1 : 0, end: end, total: total, unit: o.unit, filteredFrom: rows.length };
+      window.diagPager.status(byId(o.count), opts);
+      window.diagPager.status(byId(o.countBottom), opts);
+      window.diagPager.render(byId(o.pager), { total: total, page: page, pageSize: pageSize, go: function (p) { page = p; render(); } });
+    }
+    if (window.diagTables && window.diagTables.sortable) window.diagTables.sortable(table);
+    table.querySelectorAll('thead th[data-key]').forEach(function (th) { th.addEventListener('click', function () { page = 1; render(); }); });
+    var run = function (el) { if (window.diagBusy) window.diagBusy.filter(el, function () { page = 1; render(); }); else { page = 1; render(); } };
+    search.addEventListener('input', function () { run(search); });
+    selects.forEach(function (s) { s[0].addEventListener('change', function () { run(s[0]); }); });
+    sizeSel.addEventListener('change', function () { pageSize = parseInt(sizeSel.value, 10); page = 1; render(); });
+    render();
   }
-  function render() {
-    var rows = rowsNow();
-    var shown = rows.filter(matches);
-    var total = shown.length;
-    var start = pageSize === -1 ? 0 : (page - 1) * pageSize;
-    var end = pageSize === -1 ? total : Math.min(start + pageSize, total);
-    var onPage = shown.slice(start, end);
-    rows.forEach(function (r) { r.hidden = onPage.indexOf(r) === -1; });
-    var opts = { start: total ? start + 1 : 0, end: end, total: total, unit: 'changes', filteredFrom: rows.length };
-    window.diagPager.status(document.getElementById('pkgCount'), opts);
-    window.diagPager.status(document.getElementById('pkgCountBottom'), opts);
-    window.diagPager.render(document.getElementById('pkgPager'), { total: total, page: page, pageSize: pageSize, go: function (p) { page = p; render(); } });
-  }
-  if (window.diagTables && window.diagTables.sortable) window.diagTables.sortable(table);
-  table.querySelectorAll('thead th[data-key]').forEach(function (th) { th.addEventListener('click', function () { page = 1; render(); }); });
-  var run = function (el) { if (window.diagBusy) window.diagBusy.filter(el, function () { page = 1; render(); }); else { page = 1; render(); } };
-  search.addEventListener('input', function () { run(search); });
-  actionSel.addEventListener('change', function () { run(actionSel); });
-  sizeSel.addEventListener('change', function () { pageSize = parseInt(sizeSel.value, 10); page = 1; render(); });
-  render();
+  var attr = function (name) { return function (r, value) { return r.getAttribute(name) === value; }; };
+  // the transactions: an action matches a row that holds it ("I, U": Install and Upgrade; the search finds the words
+  // too), a period the rows that many days back from the report
+  paged({ body: 'pkgHistoryBody', search: 'pkgHistorySearch', size: 'pkgHistoryPageSize', count: 'pkgHistoryCount', countBottom: 'pkgHistoryCountBottom', pager: 'pkgHistoryPager', unit: 'transactions',
+    words: function (r) { return r.getAttribute('data-kinds'); },
+    selects: [
+      [byId('pkgHistoryAction'), function (r, value) { return r.getAttribute('data-kinds').split(' ').indexOf(value) >= 0; }],
+      [byId('pkgHistoryUser'), attr('data-user')],
+      [byId('pkgHistoryPeriod'), function (r, value) { var age = r.getAttribute('data-age'); return age !== null && Number(age) < Number(value); }],
+    ] });
+  paged({ body: 'pkgTableBody', search: 'pkgSearch', size: 'pkgPageSize', count: 'pkgCount', countBottom: 'pkgCountBottom', pager: 'pkgPager', unit: 'changes',
+    selects: [[byId('pkgAction'), attr('data-action')]] });
 })();
 </script>

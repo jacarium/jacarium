@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import NameText from '../../common/NameText';
 import { openAppSettings } from '../../../utils/openSettings';
 import { useCategories } from '../../../hooks/useCategories';
 import { useLocalStorage } from '../../../hooks/useLocalStorage';
@@ -1179,7 +1180,7 @@ export default function DocumentSidebar({
  :'text-os-text-muted'
  }`}
                       />
-                      <span title={doc.title} className={`text-sm truncate ${
+                      <NameText name={doc.title} className={`text-sm ${
  selectionMode && selectedDocuments.includes(doc.id)
  ?'text-os-text-primary'
  : isCloudDoc && (isInLeftPane || isInRightPane || isInBothPanes) && !selectionMode
@@ -1191,9 +1192,7 @@ export default function DocumentSidebar({
  : isInLeftPane && !selectionMode
  ?'text-os-blue'
  :'text-os-text-primary'
- }`}>
-                        {doc.title}
-                      </span>
+ }`} />
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       {doc.inCloud && (

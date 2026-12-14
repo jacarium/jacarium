@@ -444,7 +444,7 @@ export default function ChatSidebar({ isOpen, side = 'left' }) {
     <ResizableSidebar
       defaultWidth={300}
       minWidth={250}
-      maxWidth={500}
+      maxWidth={900}   /* a guard: what really stops it is the page's floor (canvasMinWidth) */
       storageKey="chat-sidebar-width"
       zenPanelId="chat"
       zenPanelLabel="Team Chat"

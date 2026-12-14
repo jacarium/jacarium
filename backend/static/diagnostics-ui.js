@@ -203,9 +203,15 @@
   function wrapTable(table) {
     var legacy = table.parentElement && table.parentElement.classList.contains('overflow-x-auto') ? table.parentElement : null;
     if (legacy && !legacy.classList.contains('ui-table-wrap') && legacy.children.length === 1) legacy.classList.add('ui-table-wrap');   // the older wrapper becomes the table box
-    if (table.closest('.ui-table-wrap, .lc-table-wrap, .au-table-wrap, .kd-table-wrap, .bl-table-wrap')) return;
-    // a legacy wrapper with other children: the table gets its own box inside it
-    var w = el('div', 'ui-table-wrap');
+    // the nearest table box is this table's own - unless it is the box of the table this one sits in (a table in a
+    // row's details): that one scrolls the outer table, and the inner one, wider than its panel, was cut at the
+    // panel's edge with no scrollbar. Every table gets a box of its own, a nested one too.
+    var box = table.closest('.ui-table-wrap, .lc-table-wrap, .au-table-wrap, .kd-table-wrap, .bl-table-wrap');
+    var host = table.parentElement ? table.parentElement.closest('table') : null;
+    if (box && !(host && box.contains(host))) return;
+    // a legacy wrapper with other children: the table gets its own box inside it. A table the fit does not manage
+    // (table.ui-nested) keeps its plain look: the box scrolls, without a border or a card of its own
+    var w = el('div', 'ui-table-wrap' + (table.classList.contains('ui-nested') ? ' ui-table-wrap-plain' : ''));
     table.parentNode.insertBefore(w, table);
     w.appendChild(table);
   }
@@ -357,7 +363,7 @@
   }
   function fitTable(table) {
     var wrap = table.parentElement && table.parentElement.classList.contains('ui-table-wrap') ? table.parentElement : null;
-    if (!wrap || !table.tHead || table.classList.contains('lc-table') || table.closest('.au-diff') || table.hasAttribute('data-nofit')) return;
+    if (!wrap || !table.tHead || table.classList.contains('lc-table') || table.classList.contains('ui-nested') || table.closest('.au-diff') || table.hasAttribute('data-nofit')) return;   // table.ui-nested: sized by its cells' kinds (styles.css), in its own scroll box
     var empty = emptyColumns(table);
     if (table.hasAttribute('data-hide-empty')) markEmpty(table, wrap, empty);
     if (doc.documentElement.clientWidth <= 640) { table.classList.remove('ui-fit', 'ui-wide'); wrap.classList.remove('ui-wide'); table.style.width = ''; if (table.$autoXrows) autoXrows(table, false); return; }   // the stacked layout shows every column
@@ -619,6 +625,7 @@
     var tables = Array.prototype.slice.call((root || doc).querySelectorAll('table'));
     tables.forEach(function (t) { if (t.closest('.au-diff, .lc-table-wrap') || t.classList.contains('lc-table') || t.classList.contains('au-diff')) return; if (!t.classList.contains('ui-table')) t.classList.add('ui-table'); wrapTable(t); labelCells(t); });
     setupXrows(root); defaultSort(root);
+    nestAll(root);
     fitAll(root);
   }
   var pendingLabel = null;
@@ -781,7 +788,207 @@
     e.preventDefault();
     setOpen(t);
   });
-  window.diagTables = { setup: setupTables, label: labelCells, wrap: wrapTable, markSort: markSort, sortable: sortable, defaultSort: defaultSort, sizes: sizeCells, xrows: setupXrows, open: setOpen, xrowCell: xrowCell, xrowPanel: xrowPanel, fit: fitTable, fitAll: fitAll, breakable: breakable, codeBlock: codeBlock, copyButton: copyButton };
+  /* ------------------------------------------------------------------ */
+  /* diagTables.nest: the nested table. A table inside a detail (a row's */
+  /* details panel, a detail page's section, a folded block) or a        */
+  /* section table of a page without a pager of its own                  */
+  /* (<table data-nest="Its name">) gets, by its size:                   */
+  /*   more than NEST_SEARCH (10) rows: a search field (the rows whose   */
+  /*     text holds the words) and a select per column with a small set  */
+  /*     of values (2 to 8, each on several rows: a kind, a state, a     */
+  /*     user, a file; never a number or a cell with a link);            */
+  /*   more than NEST_PAGE (25) rows: the shared pager (diagPager),      */
+  /*     "Rows per page" and the status "Showing 1-25 of N rows".        */
+  /* A table of 10 rows or fewer stays as it is. The pieces are the      */
+  /* filter bar's (ui-filterbar, ui-field, ui-rows, ui-select-wrap,      */
+  /* ui-status) and the pager's; every control is named after the table  */
+  /* ("Search Found", "Kind, Found", "Pages, Found").                    */
+  /* Each table keeps its own page, search and filters, for as long as   */
+  /* its node lives: a row's panel that is closed and opened again keeps */
+  /* them, a detail page that is drawn again starts anew. A row's        */
+  /* details panel follows its row. <table data-nest="off"> opts out; a  */
+  /* header cell with data-nest-filter="off" gets no select.             */
+  /* ------------------------------------------------------------------ */
+  var NEST_SEARCH = 10, NEST_PAGE = 25, NEST_SIZES = [25, 50, 100, -1];
+  var NEST_FILTER_VALUES = 8, NEST_FILTERS = 3, NEST_VALUE_MAX = 48;
+  var NEST_ICON_SEARCH = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
+  var NEST_ICON_CHEVRON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  var NEST_NUMBER = /^[-+]?[\d\s.,:/+-]*\d[\d\s.,:/+-]*(%|[kKMGTP]i?B?|B|ms|s|min|h|d)?$/;
+  function nestText(node) { return node ? node.textContent.replace(/\s+/g, ' ').trim() : ''; }
+  function nestRows(table) {
+    var body = table.tBodies[0];
+    return body ? Array.prototype.filter.call(body.rows, function (r) { return !r.classList.contains('ui-xrow-panel') && !r.classList.contains('ui-nest-none'); }) : [];
+  }
+  // the table's name for its controls: the caller's, the template's (data-nest, aria-label), the title in front of it,
+  // the row its details belong to, its section's, its card's
+  function nestName(table, box, given) {
+    if (given) return given;
+    var own = table.getAttribute('data-nest') || table.getAttribute('aria-label');
+    if (own && own !== 'off') return own;
+    var TITLES = '.ui-kv-title, .ui-card-title, .ui-detail-card-title, h3, h4, h5';
+    var node = box;
+    for (var up = 0; node && up < 3; up++) {
+      for (var p = node.previousElementSibling; p; p = p.previousElementSibling) {
+        var t = p.matches(TITLES) ? p : p.querySelector(TITLES);
+        if (t) { var first = t.querySelector('span') || t; if (nestText(first)) return nestText(first); }
+      }
+      node = node.parentElement;
+      if (!node || node.matches('.ui-xrow-body, details, .panel, .ui-detail, td')) break;
+    }
+    // a row's details without a title: the row's own name (its first cell with text)
+    var panel = table.closest('tr.ui-xrow-panel'), owner = panel && panel.previousElementSibling;
+    if (owner) { for (var c = 0; c < owner.cells.length; c++) { if (!owner.cells[c].classList.contains('ui-xrow-cell') && nestText(owner.cells[c])) return nestText(owner.cells[c]).slice(0, 60); } }
+    var sec = table.closest('details');
+    var sum = sec && sec.querySelector('summary .ui-card-title span, summary');
+    if (nestText(sum)) return nestText(sum);
+    var card = table.closest('.panel, .ui-card');
+    var title = card && card.querySelector('.ui-card-title span');
+    return nestText(title) || 'table';
+  }
+  // the columns worth a select: [{ col, label, values }]
+  function nestColumns(table, rows) {
+    var heads = table.tHead && table.tHead.rows[0] ? table.tHead.rows[0].cells : [];
+    var out = [];
+    for (var i = 0; i < heads.length && out.length < NEST_FILTERS; i++) {
+      var th = heads[i], label = nestText(th);
+      if (!label || th.classList.contains('ui-xrow-th') || th.getAttribute('data-nest-filter') === 'off' || th.getAttribute('data-w') === 'num' || th.classList.contains('ui-num')) continue;
+      var seen = {}, values = [], ok = true, numbers = true;
+      for (var r = 0; r < rows.length && ok; r++) {
+        var td = rows[r].cells[i];
+        if (!td || td.colSpan > 1 || td.querySelector('button, a, input, select')) { ok = false; break; }
+        var v = nestText(td);
+        if (v.length > NEST_VALUE_MAX) { ok = false; break; }
+        if (v && v !== '-' && !NEST_NUMBER.test(v)) numbers = false;
+        if (!seen['$' + v]) { seen['$' + v] = 1; values.push(v); if (values.length > NEST_FILTER_VALUES) ok = false; }
+      }
+      // a small set of values that repeat: a column where nearly every row has its own value is the search's
+      if (!ok || numbers || values.length < 2 || values.length * 2 > rows.length) continue;
+      values.sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }); });
+      out.push({ col: i, label: label, values: values });
+    }
+    return out;
+  }
+  function nest(table, opts) {
+    if (!table) return null;
+    if (table.$nest) { table.$nest.refresh(); return table.$nest; }
+    if (!window.diagPager || table.getAttribute('data-nest') === 'off') return null;
+    opts = opts || {};
+    var rows = nestRows(table);
+    if (rows.length <= NEST_SEARCH) return null;   // a small table stays as it is (asked again when its rows change)
+    var wrap = table.parentElement && table.parentElement.classList.contains('ui-table-wrap') ? table.parentElement : table;
+    var box = el('div', 'ui-nest');
+    if (wrap.parentNode) wrap.parentNode.insertBefore(box, wrap);
+    var bar = el('div', 'ui-filterbar ui-nest-bar');
+    var field = el('label', 'ui-field'); field.innerHTML = NEST_ICON_SEARCH;
+    var input = el('input', 'ui-input'); input.type = 'search'; input.placeholder = 'Search'; input.setAttribute('autocomplete', 'off');
+    field.appendChild(input); bar.appendChild(field);
+    var end = el('span', 'ui-end');
+    var status = el('span', 'ui-status'); status.setAttribute('aria-live', 'polite'); end.appendChild(status);
+    var sizeLabel = el('label', 'ui-rows'); sizeLabel.appendChild(doc.createTextNode('Rows per page'));
+    var sizeWrap = el('span', 'ui-select-wrap ui-narrow'); var size = el('select', 'ui-select'); size.setAttribute('data-nest-size', '');
+    NEST_SIZES.forEach(function (n) { var o = el('option', '', n === -1 ? 'All' : n); o.value = String(n); size.appendChild(o); });
+    sizeWrap.appendChild(size); sizeWrap.insertAdjacentHTML('beforeend', NEST_ICON_CHEVRON); sizeLabel.appendChild(sizeWrap); end.appendChild(sizeLabel);
+    bar.appendChild(end);
+    var pager = el('nav', 'ui-pager ui-nest-pager'); pager.hidden = true;
+    box.appendChild(bar); box.appendChild(wrap); box.appendChild(pager);
+    var none = null;
+    var state = { box: box, table: table, rows: rows, page: 1, size: NEST_PAGE, name: '', selects: [] };
+    function label() {
+      var name = nestName(table, box, opts.name);
+      if (name === state.name) return;
+      state.name = name;
+      box.setAttribute('data-nest-name', name);
+      input.setAttribute('aria-label', 'Search ' + name);
+      size.setAttribute('aria-label', 'Rows per page, ' + name);
+      pager.setAttribute('aria-label', 'Pages, ' + name);
+      state.selects.forEach(function (s) { s.setAttribute('aria-label', s.$label + ', ' + name); });
+    }
+    function buildFilters() {
+      var chosen = {};
+      state.selects.forEach(function (s) { if (s.value) chosen[s.$label] = s.value; var l = s.closest('label'); if (l && l.parentNode) l.parentNode.removeChild(l); });
+      state.selects = [];
+      nestColumns(table, state.rows).forEach(function (c) {
+        var lab = el('label', 'ui-rows'); lab.appendChild(doc.createTextNode(c.label));
+        var sw = el('span', 'ui-select-wrap'); var s = el('select', 'ui-select'); s.setAttribute('data-nest-col', String(c.col)); s.$label = c.label; s.$col = c.col;
+        var all = el('option', '', 'All'); all.value = ''; s.appendChild(all);
+        c.values.forEach(function (v) { var o = el('option', '', v === '' ? '(empty)' : v); o.value = '=' + v; s.appendChild(o); });
+        if (chosen[c.label] && c.values.indexOf(chosen[c.label].slice(1)) !== -1) s.value = chosen[c.label];
+        s.setAttribute('aria-label', c.label + ', ' + (state.name || 'table'));
+        s.addEventListener('change', function () { state.page = 1; draw(); });
+        sw.appendChild(s); sw.insertAdjacentHTML('beforeend', NEST_ICON_CHEVRON); lab.appendChild(sw); bar.insertBefore(lab, end);
+        state.selects.push(s);
+      });
+    }
+    function matched() {
+      var words = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      var picked = state.selects.filter(function (s) { return s.value; });
+      if (!words.length && !picked.length) return state.rows;
+      return state.rows.filter(function (r) {
+        if (picked.some(function (s) { return nestText(r.cells[s.$col]) !== s.value.slice(1); })) return false;
+        if (!words.length) return true;
+        var text = r.textContent.toLowerCase();
+        return words.every(function (w) { return text.indexOf(w) !== -1; });
+      });
+    }
+    function draw() {
+      var paged = state.rows.length > NEST_PAGE;
+      var hits = matched(), total = hits.length, per = paged ? state.size : -1;
+      var pages = per > 0 ? Math.max(1, Math.ceil(total / per)) : 1;
+      state.page = Math.min(Math.max(1, state.page), pages);
+      var start = per > 0 ? (state.page - 1) * per : 0, stop = per > 0 ? Math.min(start + per, total) : total;
+      state.rows.forEach(function (r) { r.$nestOn = false; });
+      hits.slice(start, stop).forEach(function (r) { r.$nestOn = true; });
+      state.rows.forEach(function (r) { r.hidden = !r.$nestOn; var p = panelOf(r); if (p) p.hidden = !r.$nestOn || !r.classList.contains('ui-open'); });
+      // no row left: one line in the table says so (the zero-match row of the other tables)
+      if (!total && !none) { none = el('tr', 'ui-nest-none'); var td = el('td', 'ui-match-none', 'No matching rows'); td.colSpan = Math.max(1, table.tHead && table.tHead.rows[0] ? table.tHead.rows[0].cells.length : 1); td.setAttribute('data-label', ''); none.appendChild(td); }
+      if (none && !total && !none.parentNode && table.tBodies[0]) table.tBodies[0].appendChild(none);
+      if (none && total && none.parentNode) none.parentNode.removeChild(none);
+      sizeLabel.hidden = !paged;
+      bar.hidden = state.rows.length <= NEST_SEARCH;
+      window.diagPager.status(status, { start: total ? start + 1 : 0, end: stop, total: total, unit: 'rows', filteredFrom: state.rows.length });
+      window.diagPager.render(pager, { total: total, page: state.page, pageSize: per, go: function (p) {
+        var held = pager.contains(doc.activeElement);
+        state.page = p; draw();
+        if (held) { var cur = pager.querySelector('[aria-current="page"]'); if (cur) cur.focus(); }   // the pager is drawn anew: the keyboard stays on it
+      } });
+      try { window.dispatchEvent(new Event('resize')); } catch { /* an old frame */ }
+    }
+    // the rows changed (a sort, a page that draws the table again): the same controls over the new rows
+    function refresh() {
+      label();
+      var now = nestRows(table);
+      var same = now.length === state.rows.length && now.every(function (r, i) { return r === state.rows[i]; });
+      if (same) return;
+      var resized = now.length !== state.rows.length;
+      state.rows = now;
+      if (resized) buildFilters();
+      draw();
+    }
+    var timer = null;
+    input.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(function () { state.page = 1; draw(); }, 120); });
+    size.addEventListener('change', function () { state.size = parseInt(size.value, 10) || NEST_PAGE; state.page = 1; draw(); });
+    state.refresh = refresh;
+    table.$nest = state;
+    label(); buildFilters(); draw();
+    return state;
+  }
+  // the tables that are nested without asking: inside a row's details, a detail page or a folded block, unless the
+  // block has a pager of its own; and every <table data-nest>
+  function nestAll(root) {
+    if (!window.diagPager) { setTimeout(function () { if (window.diagPager) nestAll(root); }, 0); return; }
+    Array.prototype.forEach.call((root || doc).querySelectorAll('table'), function (t) {
+      if (t.$nest) { t.$nest.refresh(); return; }
+      var asked = t.getAttribute('data-nest');
+      if (asked === 'off' || t.classList.contains('lc-table') || t.classList.contains('au-diff') || t.closest('.au-diff, .lc-table-wrap')) return;
+      if (asked === null) {
+        if (!t.tBodies[0] || t.tBodies[0].rows.length <= NEST_SEARCH || !t.closest('.ui-xrow-body, details, .ui-detail')) return;
+        var card = t.closest('.ui-xrow-body, details, .panel, .ui-card, section');
+        if (card && Array.prototype.some.call(card.querySelectorAll('.ui-pager, .ui-pagebar'), function (p) { return !p.closest('.ui-nest'); })) return;
+      }
+      try { nest(t); } catch { /* a table mid-rebuild */ }
+    });
+  }
+  window.diagTables = { setup: setupTables, label: labelCells, wrap: wrapTable, markSort: markSort, sortable: sortable, defaultSort: defaultSort, sizes: sizeCells, xrows: setupXrows, open: setOpen, xrowCell: xrowCell, xrowPanel: xrowPanel, fit: fitTable, fitAll: fitAll, breakable: breakable, codeBlock: codeBlock, copyButton: copyButton, nest: nest, NEST_SEARCH: NEST_SEARCH, NEST_PAGE: NEST_PAGE };
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', function () { setupTables(); watchTables(); watchFit(); });
   else { setupTables(); watchTables(); watchFit(); }
 
@@ -1756,6 +1963,7 @@
     var d = el('details', 'panel rounded-lg shadow-sm ui-details ui-detail-section' + (opts.extra ? ' ' + opts.extra : '')); if (opts.open) d.open = true;
     var s = el('summary'); var t = el('span', 'ui-card-title'); t.appendChild(el('span', '', title)); if (opts.count !== undefined && opts.count !== null) { t.appendChild(doc.createTextNode(' ')); t.appendChild(el('span', 'ui-count-text', opts.count)); } s.appendChild(t); d.appendChild(s);
     var b = el('div', 'ui-detail-section-body'); if (typeof content === 'string') b.appendChild(el('p', 'ui-muted', content)); else if (content) b.appendChild(content); d.appendChild(b);
+    Array.prototype.forEach.call(d.querySelectorAll('table'), function (t) { if (t.$nest) t.$nest.refresh(); });   // a nested table's controls take the section's name
     if (opts.onOpen) d.addEventListener('toggle', function () { if (d.open) opts.onOpen(b); });
     return d;
   }
@@ -1786,7 +1994,7 @@
     return grid;
   }
   // a cross-link inside a value (data-tab: diagLinks opens the tab with the query)
-  function link(text, tab, subTab, query, title) { var b = el('button', 'ui-link', text); b.type = 'button'; b.setAttribute('data-tab', tab); if (subTab) b.setAttribute('data-sub-tab', subTab); if (query) b.setAttribute('data-query', query); if (title) b.title = title; return b; }
+  function link(text, tab, subTab, query, title, aria) { var b = el('button', 'ui-link', text); b.type = 'button'; b.setAttribute('data-tab', tab); if (subTab) b.setAttribute('data-sub-tab', subTab); if (query) b.setAttribute('data-query', query); if (title) b.title = title; if (aria) b.setAttribute('aria-label', aria); return b; }
   // a small table: head = ['A', { text: 'B', w: 'num' }], rows = [[a, b], ...] (strings or nodes; a row may be { cells, cls })
   function table(head, rows, opts) {
     var wrap = el('div', 'ui-table-wrap'); var t = el('table', 'ui-table'); var thead = el('thead'); var tr = el('tr');
@@ -1796,7 +2004,10 @@
     rows.forEach(function (r) { var row = el('tr'); if (r.cls) row.className = r.cls; (r.cells || r).forEach(function (c) { var td = el('td'); if (c instanceof Node) td.appendChild(c); else td.textContent = c === undefined || c === null ? '' : String(c); row.appendChild(td); }); tb.appendChild(row); });
     t.appendChild(tb); wrap.appendChild(t);
     if (opts && opts.id) t.id = opts.id;
-    return wrap;
+    // over ten rows: the shared nested table (search, column selects, and pages over 25 rows), named by opts.name or,
+    // once it is in a section, by the section's title
+    var nested = window.diagTables && window.diagTables.nest ? window.diagTables.nest(t, { name: opts && opts.name }) : null;
+    return nested ? nested.box : wrap;
   }
   // a value that may be a secret: masked, with Reveal
   var SECRETISH = /(password|passwd|secret|token|credential|private|cert|cookie|auth|api[-_]?key|access[-_]?key)/i;
@@ -1807,7 +2018,21 @@
     s.appendChild(dots); s.appendChild(real); s.appendChild(b);
     return s;
   }
-  function list(items) { var ul = el('ul', 'ui-detail-list'); (items || []).forEach(function (it) { var li = el('li'); if (it instanceof Node) li.appendChild(it); else li.textContent = String(it); ul.appendChild(li); }); return ul; }
+  // a list of values; over LIST_LIMIT (15) items the first 15 and "Show N more" (the chips' fold: a quiet link button,
+  // aria-expanded), so a long list never makes the page long
+  var LIST_LIMIT = 15;
+  function list(items) {
+    var ul = el('ul', 'ui-detail-list'); var lis = [];
+    (items || []).forEach(function (it) { var li = el('li'); if (it instanceof Node) li.appendChild(it); else li.textContent = String(it); ul.appendChild(li); lis.push(li); });
+    if (lis.length > LIST_LIMIT) {
+      var open = false;
+      var last = el('li', 'ui-list-more-item'); var more = el('button', 'ui-link ui-list-more'); more.type = 'button'; last.appendChild(more); ul.appendChild(last);
+      var show = function () { lis.forEach(function (li, i) { li.hidden = !open && i >= LIST_LIMIT; }); more.textContent = open ? 'Show less' : 'Show ' + (lis.length - LIST_LIMIT) + ' more'; more.setAttribute('aria-expanded', String(open)); more.title = open ? 'Fold the list to its first ' + LIST_LIMIT : 'Show all ' + lis.length; };
+      more.addEventListener('click', function (e) { e.stopPropagation(); open = !open; show(); try { window.dispatchEvent(new Event('resize')); } catch { /* an old frame */ } });
+      show();
+    }
+    return ul;
+  }
 
   doc.addEventListener('keydown', function (e) {
     var r = current(); if (!r) return;

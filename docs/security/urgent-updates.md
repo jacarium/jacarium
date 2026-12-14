@@ -3020,3 +3020,198 @@ container-deploy.test.mjs (123, the arm64 image built from the merged tree and d
 passes. The two scanned images were built before the merge; main's changes are application code and its tests, none in
 deploy/. Not done: tests/run-all.sh was not run, the reproducible-build check (two builds compared) was not
 run, the amd64 image was not started, and nothing was pushed.
+
+## 2026-12-14 - the round for 4.12.0: the five open Dependabot pull requests through the ordinary lane (the npm group with chart.js 4.6.3, setup-node 7.2.0, openai 3.65.0, anthropic 2.17.0, google-genai 3.7.0); tar and glob: no fix inside the parents' ranges, every advisory already decided
+
+Checked from 05:33 UTC (the seven-day line: 2026-12-07 05:33 UTC; the lane's two-day line: 2026-12-12 05:33
+UTC), on branch deps/2026-12-14 from main at 1fdb75ab. Nothing here went through the security lane: every
+version taken is older than seven days, counted to the hour from its publish time on the registry (npm's
+`time`, PyPI's upload time, the GitHub release), not from the pull request's date. `.npmrc` still says
+`min-release-age=7` and the install ran under it; the pip lock was resolved with its seven-day cutoff
+(releases up to 2026-12-07 00:00 UTC), so backend/cooldown-exceptions.txt is unchanged. One commit per
+group. OSV lists no advisory for any version taken, nor for the versions they replace.
+
+| Package | From | To | Published (UTC) | Age at the check | Publisher and provenance |
+|---|---|---|---|---|---|
+| js-yaml | 5.5.0 | 5.5.1 | 2026-12-06 16:53 | 7.5 days | the same account; registry signatures; no provenance, as before |
+| lucide-react | 1.86.0 | 1.88.0 | 2026-12-05 06:11 | 9.0 days | provenance, lucide-icons/lucide `ci.yml`, commit `2f44fd7ca3943a86f73de4416ab316c8261eb232`; digest = the lock's integrity |
+| prettier | 3.10.1 | 3.10.2 | 2026-12-03 08:35 | 10.9 days | the same trusted publisher; registry signatures; no provenance, as before |
+| chart.js | 4.6.1 | 4.6.3 | 2026-12-06 18:12 | 7.5 days | provenance, chartjs/Chart.js `release.yml` at `refs/tags/v4.6.3`, commit `027cc91d6ef936d545bb4eb630aecf298240c02a` (the tag's); digest = the lock's integrity |
+| @kurkle/color (under chart.js) | 0.3.4 | 0.6.6 | 2026-11-19 15:39 | 24.6 days | now GitHub Actions with provenance (kurkle/color `main-ci.yml`); 0.3.4 was the author's account, without |
+| @fontsource/atkinson-hyperlegible, -mono, lexend, opendyslexic, red-hat-mono, red-hat-text, sora | 5.3.0 | 5.3.1 | 2026-12-06 12:57 - 13:23 | 7.7 days | the same account; provenance, fontsource/font-files (`manual-run.yml`; 5.3.0: `bump-minor.yml`), commit `20e09d8a80b9c90cc5cfc93efe7292e44c087645`; digest = the lock's integrity |
+| actions/setup-node | 7.1.0 | 7.2.0 | 2026-12-02 02:48 | 12.1 days | tag `v7.2.0` -> commit `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce`, signature verified, an immutable release |
+| openai | 3.60.0 | 3.65.0 | 2026-12-05 04:19 | 9.1 days | the same author; the same Trusted Publisher (openai/openai-python `create-releases.yml`, environment `publish`) |
+| anthropic | 2.14.0 | 2.17.0 | 2026-12-03 18:31 | 10.5 days | the same author; no provenance, as before |
+| google-genai | 3.6.1 | 3.7.0 | 2026-12-02 23:53 | 11.2 days | the same author; provenance as before |
+
+**npm (#73), one commit.** The registry record of each was compared with the version it replaces: the same
+publisher, the registry signatures, no install script; the tarballs of js-yaml, chart.js, @kurkle/color and
+the seven font packages were diffed.
+
+- **chart.js 4.6.3** replaces the held 4.6.1; **4.6.2 is skipped** - its attestation still answers 404
+  (2026-12-14 05:40 UTC). It is a patch release in name only: besides fixes it carries refactors to
+  TypeScript, a new build (rollup 4, vitest) and changes in what a chart draws - linear and logarithmic
+  tick generation (`stepSize`, the grace range, the first logarithmic tick, a duplicate last tick with
+  `bounds: 'data'`), legend rows as tall as their tallest item, bars cut off by the chart area found
+  through their visible part, a tooltip that ends when the pointer leaves the chart area, a hidden dataset
+  no longer active. Two features added for it were reverted before the release (#12614, #12615). Its one
+  dependency moves from @kurkle/color ^0.3.0 to ^0.6.6, three minors of a 0.x package, with a new publisher
+  (trusted publishing with provenance in place of the author's token): no dependency of its own, no
+  network, storage, eval or environment use in its bundle; its `prepare` script (`git config
+  core.hooksPath`) runs for a git checkout, not for an install from the registry. The app loads
+  `dist/chart.umd.js` alone, inlined into the diagnostics frame (src/components/DiagnosticsPage.jsx) and
+  vendored to backend/static/vendor by scripts/vendor-assets.mjs; that file bundles the colour library,
+  names the same two hosts as 4.6.1's (in its banner) and uses no network or storage API.
+- **js-yaml 5.5.1**: the diff of `dist/js-yaml.mjs` was read. Text after a document end marker on the same
+  line is an error now; properties (`!tag`, `&anchor`) before a block node are parsed more strictly;
+  sequence keys of the v4-style mapping are cut at 20 items / 256 characters and binary keys refused; the
+  v4-compatible `!!timestamp` takes dates that do not exist, as js-yaml 4 did; `sortKeys` keeps an anchor
+  before its aliases; a root block scalar that starts with a space is dumped double-quoted. No advisory
+  names 5.5.0.
+- **lucide-react 1.88.0**: all 266 names the app imports are exported and none renders blank. 23 of the
+  265 icons differ from 1.86.0's markup: **Send was redrawn upstream** (a fuller paper plane) - the one
+  change a user sees; EyeOff, ImageOff and Star differ in a rounded arc radius (10.747 -> 10.8, 1.99 -> 2,
+  2.123 -> 2.12); 19 differ in path notation alone (arc flags written apart). `lucide-react/icons/play` and
+  `/square` (src/utils/runBlockButton.js) are unchanged. 1.89.0 - 1.91.0 are inside their seven days.
+- **prettier 3.10.2**: Flow definite assignment assertions, a missing semicolon after an ignored class
+  property, `.eslintrc` no longer taken for YAML. The app loads `prettier/standalone` and its parsers on
+  demand (the formatter tools). 3.10.3 was published today.
+- **The seven @fontsource packages 5.3.1**: in each tarball `package.json` alone differs from 5.3.0 (the
+  version and `publishHash`); every font file and style sheet is byte-identical, so what a reader sees
+  cannot change. The publishing workflow is `manual-run.yml` this time (`bump-minor.yml` in July), in the
+  same repository, by the same account.
+
+No package is added to the lock and none leaves it. `npm audit signatures` (with the two test-only
+packages installed): 877 packages with verified registry signatures, 181 with verified attestations.
+
+**actions/setup-node 7.2.0 (#72).** The tag was read from the repository's public API: `refs/tags/v7.2.0`
+is commit `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` (signature verified; the release is immutable), and
+build.yml names that commit with `# v7.2.0`, as every step is pinned. `actions/*` is covered by "Allow
+actions created by GitHub" (docs/security/github-settings.md): the allowed-actions setting needs no
+change. The release: the Node manifest fetched without running into API rate limits, prereleases left out
+of the `latest` / `current` / `node` aliases, an `allow-alpha` input, the GitHub token instead of
+`mirror-token` sent to GitHub endpoints, handlebars 4.7.10, undici 6.29.1. The one step that uses the action
+reads an exact version from `.nvmrc` and sets no token, mirror or alias.
+
+**The three AI SDKs (#67, #68, #69), one commit each, no code change.** `backend/lock-requirements.sh` after
+each pin in backend/requirements.txt: the lock moves in that one pin each time (113 pins before and after);
+`pip check` is clean. `scripts/verify-pypi-release.py` for each: no change of author or maintainer, no
+provenance lost, every digest equals the index. Each exits with flags, of the kinds seen before, and the
+flagged files were read:
+
+- **openai 3.65.0** (14 flags): four new resource packages whose `__init__` re-exports count as eval use,
+  two new type modules that name a URL, the optional `realtime` extra's websockets range (<16 -> <18; not
+  installed). The changelog 3.61.0 - 3.65.0: nothing touches the key, the base URL, proxies, chat
+  completions or the model list. 3.64.0's breaking change is a type of the external-storage Admin API.
+- **anthropic 2.17.0** (52 flags): new type modules of the Bedrock managed-agents and analytics APIs that
+  name a URL, and `lib/tools/agent_toolset.py`, whose bash tool now runs its shell in a session of its own
+  with a watchdog (2.16.0's notes say so); the backend imports neither; the dependencies are unchanged. The
+  changelog 2.15.0 - 2.17.0: the API version (2026-10-21), `Authorization: Bearer`, the base URL and the
+  proxy rule of 2.14.0 are unchanged. A connection that drops while a stream is read now raises
+  `anthropic.APIConnectionError` (`APITimeoutError` for a timeout) instead of httpx2's error, an API error's
+  message is the API's own message instead of the whole body, and a connection error names the host, the
+  cause and the timeout: the handlers catch `Exception` and pass the text on, so the wording a user reads
+  can differ and nothing else. **2.15.0 drops `claude-sonnet-4-5` and `claude-sonnet-4-5-20250929` from the
+  SDK's list of known models as retired.** The parameter still takes any string, so the SDK sends them as
+  before - but they are the built-in defaults (`ANTHROPIC_DEFAULT_MODEL_API` / `_VERTEX` in
+  backend/ai_chat.py, `DEFAULT_CLAUDE_MODEL` in src/utils/aiDefaults.js, the fallbacks in the chat
+  components). Not changed here: which model replaces them is the maintainer's to decide, and only a
+  request to the real API shows what it answers for them today. (Decided since: the built-in default is
+  `claude-sonnet-5-5` on the direct API and on Vertex AI alike, and `global.anthropic.claude-sonnet-5-5`
+  on Bedrock, whose raw body no longer carries the temperature - the current models answer a non-default
+  one with a 400; a model set in Settings or saved with a conversation is left as it is.)
+- **google-genai 3.7.0** (7 flags): the new agent templates module and the agents module (the word
+  "requests" in docstrings), two more environment reads in `_api_client.py` (the "both keys are set"
+  warning, now given only when no key is passed), a new optional extra `pillow` (not installed). The API
+  version is still taken from `http_options` first, so the two API-key clients stay on `v1beta`
+  (`GEMINI_API_VERSION`); the default, the key header, the trust store and the proxy rule are unchanged.
+  With a key passed to the client, `GOOGLE_API_KEY` / `GEMINI_API_KEY` in the environment are no longer
+  looked at. The decoding and retry fixes are for the aiohttp and AuthorizedSession transports.
+
+The next versions (openai 3.66.0 of 2026-12-07 20:10 UTC, anthropic 2.18.0 of 2026-12-07 18:37 UTC,
+google-genai 3.8.0 of 2026-12-08 03:14 UTC) are inside their seven days: the versions taken are the newest
+the rule allows and the ones the pull requests name.
+
+**tar and glob (GitHub's Dependabot alerts): nothing to install, nothing new to decide.**
+
+- Where they come from (`npm ls tar glob`): **tar 7.5.24** under electron-builder 26.18.0 >
+  app-builder-lib 26.18.0 (`tar ^7.5.7`) and under @electron/rebuild 4.2.1 > node-gyp 12.4.0 (`tar ^7.5.4`);
+  **glob 7.2.3** under app-builder-lib > @electron/asar 3.4.1 (pinned exactly; `glob ^7.1.6`) and under
+  electron-builder-squirrel-windows > electron-winstaller 5.4.0 > temp 0.9.4 > rimraf 2.6.3 (`glob
+  ^7.1.3`). Checked again today: `npm ls --omit=dev tar glob` is empty, jacarium-central's lock has
+  neither, no file of the app, the Electron main process, the backend or the scripts imports either, and
+  the image copies only jacarium-central's production node_modules.
+- **No fixed tar 7 exists**: 7.5.24 (2026-11-26) is still the newest 7.x; every one of the 22 advisories
+  `npm audit` and OSV list for it is fixed in 8.0.0 (GHSA-7c32-79xj-j3jp in 8.0.2). **No fixed glob 7
+  exists**: GHSA-c6wh-w8c3-cv3g is fixed in 14.0.6 alone.
+- **The parents.** electron-builder / app-builder-lib 26.18.1 (the `v26` tag, 2026-10-26) still asks for
+  `tar ^7.5.7` and @electron/asar 3.4.1. **27.0.0-alpha.17 (2026-12-06 16:27 UTC) is the first
+  app-builder-lib that asks for `tar ^8.0.0`** (and @electron/asar ^4.3.2, whose glob is ^14.0.2) - a
+  prerelease of the next major, outside package.json's `^26.18.0`, not taken. node-gyp 13.2.0 (2026-12-09,
+  inside its seven days) asks for `tar ^8.0.2`, but @electron/rebuild 4.2.1, still the newest, asks for
+  node-gyp ^12.2.0. electron-winstaller 5.4.4 still asks for @electron/asar ^3.2.1 and temp ^0.9.0, and
+  temp 0.9.4 (2020) is the newest. So no fix comes in inside the ranges the parents allow; the maintainer
+  confirmed on 2026-12-14 that tar 8 is not forced and no override is set against electron-builder's range.
+  The way out is electron-builder 27 stable.
+- **Every id is decided already**: the 22 tar advisories and the glob one each have a `not_affected`
+  decision in vex/decisions.yaml (2026-12-02, 2026-12-05, 2026-12-08) and an entry in osv-scanner.toml (24
+  with the minimatch one), and tests/npm-audit-clean.test.mjs passes on this branch - it lets them through
+  only while they are dev-only and the code guard (tests/helpers/audit-exceptions.mjs: the callers of tar,
+  where the archives come from, the reviewed versions) holds over the installed tree. vex/decisions.yaml,
+  the VEX and osv-scanner.toml are unchanged by this round. GitHub's alert list itself was not read here;
+  it was given as 18 alerts for tar and 1 for glob. An alert whose id is not among these 23 would be new
+  and undecided.
+  tar: GHSA-25mm-r35j-6hgm, GHSA-mhqm-9wj8-w7r4, GHSA-jmj2-9c5q-vw73, GHSA-hqgx-p3r3-2cfg,
+  GHSA-gvrf-jx37-rjv5, GHSA-6wwr-g865-f46r, GHSA-4pf9-5fpx-xmr6, GHSA-3wwj-8j6r-q339, GHSA-98v3-7xjr-fg83,
+  GHSA-wpwg-r92p-fjjh, GHSA-rgjp-p5j7-w36x, GHSA-qv2w-fc3h-pm27, GHSA-p96f-8xj2-g85p, GHSA-mpg7-vg3p-wc3m,
+  GHSA-ffhw-4r4q-5cwv, GHSA-7c32-79xj-j3jp, GHSA-72fp-85cc-g945, GHSA-xm6h-2993-3ch9, GHSA-9hmx-4f52-v64x,
+  GHSA-9239-v992-p74f, GHSA-5qxq-cgm8-6j7r, GHSA-343g-5v7x-x325; glob: GHSA-c6wh-w8c3-cv3g.
+
+**Not taken, and why.** lucide-react 1.89.0 - 1.91.0, prettier 3.10.3, js-yaml 5.6.0 (2026-12-09), openai
+3.66.0 and later, anthropic 2.18.0 and later, google-genai 3.8.0 and later, node-gyp 13.2.0: inside their
+seven days. Still held: @codemirror/view at 6.43.15. Still waiting: Electron 45.7.0 (from 2026-12-16 16:50
+UTC), cryptography 51 (a major, the maintainer's), Python 3.14.11.
+
+**Tests**, in the worktree of this branch alone (its own copy of node_modules and of backend/venv, the three
+SDKs installed from the new lock; the host's Node.js is 24.18.0). `npx vite build` and `npm run lint` pass.
+
+- For the npm group, 31 node tests: yaml-text, diagnostics-detail-pages, no-remote-assets, diagnostics-icons,
+  icon-scale, icons-scale-live, reading-aids, reading-aid-profiles, reading-aids-live,
+  reading-aids-diagnostics-live, reading-aids-pages-live, toasts-dialogs-reading-aids-live, font-size-units,
+  diagnostics-frame-fonts, pdf-export-fonts, code-font-live, bundle-code-splitting, about-credits-licences,
+  npm-audit-clean, audit-mitigations, diagnostics-log-histogram, diagnostics-log-view,
+  diagnostics-frame-theme, reduce-motion, sos-open-files-frame, sos-hugepages-memory-frame,
+  mustgather-audit-frame, sos-blame-frame, data-colours-live, diagnostics-nested-tables-frame and
+  **diagnostics-ui-consistency** (every chart of the diagnostics pages through chart.js 4.6.3: 16,487
+  checks, 93 minutes): every check passes. toasts-dialogs-reading-aids-live failed two checks on its first
+  run (the unsaved-changes dialog of the theme editor did not open) and passed three times in a row
+  afterwards.
+- For the SDKs, the lock and the tools: ai_sdk_wire.test.py (53 checks, with openai 3.65.0, anthropic 2.17.0
+  and google-genai 3.7.0), anthropic_sdk_params, ai_chat_gemini (20), ai_chat_timeout (12), ai_chat_tokens,
+  ai_models_defaults (8), verify_pypi_release (34), verify_go_module (14), verify_rpm_update (20),
+  requirements_lock_consistency, cooldown_exceptions (21), github_workflows, vex, apply_vex,
+  sos_tracked_issues, flask_compress_responses (24), markdownify_output (17); and app-version-consistency,
+  urgent-dep-update, whats-new-from-git, release-command, marked-sanitised-html,
+  electron-spellcheck-dictionaries, terminal-native-module: every check passes.
+- **privacy-scan.test.mjs fails, on main as on this branch**: `scripts/privacy-scan.sh --ref 1fdb75ab`
+  reports the same one finding, a "home path" in tests/diagnostics-nested-tables-frame.test.mjs line 132
+  (a synthetic `useradd` log line of the fixture, merged on 2026-12-13). Nothing this round changed is
+  named; it is not fixed here and has to be before the full suite can be green.
+- Not run: tests/run-all.sh; the frozen (PyInstaller) backend and the installers were not built (no
+  electron-builder run, so nothing was signed); no container image was built; no request was made to a real
+  provider. express5-servers.test.mjs needs jacarium-central/node_modules, which this worktree does not
+  have (jacarium-central is untouched by the round).
+
+**A test of this round opened the real profile and made macOS ask for Keychain access.** At 16:05 local
+time tests/smoke-boot-after-dep-update.mjs was run here by mistake - it is the by-hand check for after a
+dependency update, deliberately not part of run-all.sh. It launched the real Electron with the caller's
+environment and no `JACARIUM_USER_DATA_DIR` or `--use-mock-keychain`, so the app (this branch's code, from
+an Electron binary the test had just downloaded into the worktree's node_modules) opened the developer's own
+profile for about 40 seconds: Chromium's profile files, `Preferences` and `profile.json` there carry that
+minute's time, and reading the encrypted settings through safeStorage raised the Keychain prompt, which the
+maintainer denied. The run failed ("React never mounted") and was not repeated. The test now runs on a
+profile made for the run with the mock keychain, and ends the Electron it started when a check fails (its
+own commit on this branch); it was not run again after the change. tests/diagnostics-live-driver.mjs, the
+interactive diagnostics tool, launches Electron the same unprotected way (line 89) and is left as it is.
+Every other test of this round that opens a browser does so through playwright-core's headless Chromium, on
+a temporary profile with the mock keychain.

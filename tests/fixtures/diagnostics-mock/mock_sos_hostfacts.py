@@ -46,13 +46,19 @@ def write_packages(t, quiet):
     t.write("installed-rpms", "\n".join(lines) + "\n")
     head = ("ID     | Command line                             | Date and time    | Action(s)      | Altered\n"
             "-----------------------------------------------------------------------------------------------\n")
-    old = ("     3 | install example-worker example-backup    | 2026-09-22 09:12 | Install        |    2   \n"
-           "     2 | upgrade                                  | 2026-09-20 06:30 | I, U           |   41   \n"
+    # the provisioning of the first day, transactions 2 to 57 (more than one page of the table): 14 temporary
+    # packages, each installed, reinstalled, downgraded and removed again - nothing of them is left in installed-rpms
+    steps = (("install", "Install"), ("reinstall", "Reinstall"), ("downgrade", "Downgrade"), ("remove", "Removed"))
+    setup = "".join(f"{i + 2:6d} | {f'{steps[i % 4][0]} example-tmp-{i // 4 + 1:02d}':<40} | 2026-09-19 {10 + i * 2 // 60:02d}:{i * 2 % 60:02d} | {steps[i % 4][1]:<14} |    1   \n"
+                    for i in reversed(range(56)))
+    old = ("    59 | install example-worker example-backup    | 2026-09-22 09:12 | Install        |    2   \n"
+           "    58 | upgrade                                  | 2026-09-20 06:30 | I, U           |   41   \n"
+           + setup +
            "     1 |                                          | 2026-09-19 09:55 | Install        |  412   \n")
-    new = ("     7 | upgrade example-worker                   | 2026-10-12 13:40 | Upgrade        |    1   \n"
-           "     6 | upgrade --security                       | 2026-10-11 07:15 | I, U           |    4   \n"
-           "     5 | install sysstat                          | 2026-10-09 08:40 | Install        |    1   \n"
-           "     4 | install example-fastpath-kmod            | 2026-09-25 11:02 | Install        |    1 #<\n")
+    new = ("    63 | upgrade example-worker                   | 2026-10-12 13:40 | Upgrade        |    1   \n"
+           "    62 | upgrade --security                       | 2026-10-11 07:15 | I, U           |    4   \n"
+           "    61 | install sysstat                          | 2026-10-09 08:40 | Install        |    1   \n"
+           "    60 | install example-fastpath-kmod            | 2026-09-25 11:02 | Install        |    1 #<\n")
     t.write("sos_commands/dnf/dnf_history", head + ("" if quiet else new) + old)
     log = ["2026-09-22T09:12:40+0000 INFO --- logging initialized ---",
            "2026-09-22T09:12:41+0000 SUBDEBUG Installed: example-worker-3.2.0-2.example.x86_64",

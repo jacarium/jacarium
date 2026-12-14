@@ -37,21 +37,39 @@ RE_YUM_LINE = re.compile(r'^([A-Z][a-z]{2}) +(\d{1,2}) (\d\d:\d\d:\d\d) (\w+): (
 HISTORY_FLAGS = {'*': 'aborted', '#': 'ended with an error code', 'E': 'ended with errors'}
 # a row of dnf5's `dnf history list`: columns without a separator, the Action(s) one often empty
 RE_DNF5_ROW = re.compile(r'^\s*(\d+)\s+(.*?)\s+(\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d)?)\s+(.*?)\s*(\d+)\s*$')
+# the Action(s) column of a transaction, a word or its letters ("I, U"), as the page's filter: dnf's, dnf5's and yum's words
+HISTORY_KINDS = {'install': 'Install', 'i': 'Install', 'upgrade': 'Upgrade', 'update': 'Upgrade', 'u': 'Upgrade', 'downgrade': 'Downgrade', 'd': 'Downgrade', 'reinstall': 'Reinstall', 'r': 'Reinstall',
+                 'removed': 'Remove', 'remove': 'Remove', 'erase': 'Remove', 'e': 'Remove', 'obsoleting': 'Obsolete', 'obsoleted': 'Obsolete', 'o': 'Obsolete'}
+HISTORY_KIND_ORDER = ('Install', 'Upgrade', 'Downgrade', 'Reinstall', 'Remove', 'Obsolete')
+# the page's "Last N days" filter of the transactions, counted back from the report
+HISTORY_PERIODS = (7, 30, 90)
 
 
-def history(report):
-    """The transactions of `dnf history` / `yum history`: ([{'id', 'command', 'when', 'sort', 'actions', 'altered', 'problem'}], the file read or '')."""
+def history_kinds(actions):
+    """The actions of a transaction's Action(s) cell ("Install", "I, U", "Erase"), as the filter's words in their order."""
+    found = {HISTORY_KINDS.get(word.strip().lower()) for word in actions.split(',')}
+    return [k for k in HISTORY_KIND_ORDER if k in found]
+
+
+def history(report, taken=None):
+    """The transactions of `dnf history` / `yum history`: ([{'id', 'command', 'when', 'sort', 'actions', 'kinds', 'age', 'altered', 'problem'}],
+    the file read or '', the second column's heading). 'command' is that column: the command line, or yum's login
+    user. 'age': the whole days from the transaction to the report, None when either time is not known."""
     rel = report.first(*HISTORY)
-    rows = []
+    rows, second = [], 'Command line'
     for line in report.lines(rel) if rel else ():
         m = RE_DNF5_ROW.match(line) if '|' not in line else None
         cells = [c.strip() for c in (m.groups() if m else line.split('|'))]
+        if len(cells) >= 5 and cells[0] == 'ID' and cells[1] == 'Login user':
+            second = 'Login user'
         if len(cells) < 5 or not cells[0].isdigit():
             continue
         when = hf.parse_time(cells[2])
         mark = next((HISTORY_FLAGS[ch] for ch in cells[4] if ch in HISTORY_FLAGS), '')
-        rows.append({'id': cells[0], 'command': sc.text(cells[1], 400), 'when': cells[2], 'sort': hf.sort_key(when), 'actions': cells[3], 'altered': cells[4], 'problem': mark, '_when': when})
-    return rows, rel or ''
+        age = (taken - when).days if taken and when and when <= taken else None
+        rows.append({'id': cells[0], 'command': sc.text(cells[1], 400), 'when': cells[2], 'sort': hf.sort_key(when), 'actions': cells[3], 'kinds': history_kinds(cells[3]), 'age': age,
+                     'altered': cells[4], 'problem': mark, '_when': when})
+    return rows, rel or '', second
 
 
 def log_events(report, year):
@@ -123,8 +141,14 @@ def parse(directory):
                      for p in rpms if p['nvra'] not in logged and p['when']]
     rows.sort(key=lambda r: (r['sort'], r['package']), reverse=True)
     rows = rows[:ROWS_MAX]
-    hist, hist_file = history(report)
-    data = {'rows': rows, 'history': hist, 'history_file': hist_file, 'kernel': kernels(report, rpms), 'installed': len(rpms), 'taken': hf.stamp(taken), '_taken': taken,
+    hist, hist_file, hist_second = history(report, taken)
+    by_user = hist_second == 'Login user'
+    data = {'rows': rows, 'history': hist, 'history_file': hist_file, 'history_second': hist_second,
+            # the transactions' filters: the actions found, yum's login users, the periods when the ages are known
+            'history_actions': [k for k in HISTORY_KIND_ORDER if any(k in t['kinds'] for t in hist)],
+            'history_users': sorted({t['command'] for t in hist if t['command']}) if by_user else [],
+            'history_periods': list(HISTORY_PERIODS) if any(t['age'] is not None for t in hist) else [],
+            'kernel': kernels(report, rpms), 'installed': len(rpms), 'taken': hf.stamp(taken), '_taken': taken,
             'actions': [a for a in ACTION_ORDER if any(r['action'] == a for r in rows)]}
     data['findings'] = findings_for(data, report, files)
     for r in rows + hist:

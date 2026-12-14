@@ -435,7 +435,7 @@ try {
         limits: cells('inotifyLimits').map((r) => r[0] + '=' + r[1] + '@' + r[4]), limitsWhat: cells('inotifyLimits').map((r) => r[2]).join(' | '), users: cells('inotifyUsers'), userRowClass: document.querySelector('#inotifyUsers tbody tr').className.trim(),
         meter: meter ? { role: meter.getAttribute('data-role'), text: meter.querySelector('.ui-meter-value').textContent.trim(), title: meter.title } : null,
         procs: cells('inotifyProcesses'), log: cells('inotifyLog').map((r) => r.slice(0, 4).join(' | ')), logBadges: Array.from(document.querySelectorAll('#inotifyLog .ui-badge')).every((b) => /ui-badge-warn/.test(b.className)),
-        count: document.getElementById('inCount').textContent, code, muted: Array.from(view.querySelectorAll('.ui-muted')).map((m) => m.textContent.replace(/\s+/g, ' ').trim()),
+        count: document.querySelector('#of-inotify-toolbar .ui-count-text').textContent.trim(), controls: view.querySelectorAll('.ui-nest').length, code, muted: Array.from(view.querySelectorAll('.ui-muted')).map((m) => m.textContent.replace(/\s+/g, ' ').trim()),
       };
     });
     check(`${theme}: the third chip shows File watchers (the other two views hidden): the status cards first, then the charts, the limits, the two tables of watchers, the log; no note and no command block`, watch.shown && watch.othersHidden && watch.chips === 'false,false,*true'
@@ -462,7 +462,7 @@ try {
       && watch.muted.some((m) => /^Configured in etc\/sysctl\.d\/90-example\.conf \(fs\.inotify\.max_user_watches = 8192\)\.$/.test(m)) && !watch.muted.some((m) => /An estimate, and not per process or user/.test(m)), JSON.stringify({ limits: watch.limits, muted: watch.muted }));
     check(`${theme}: the users: apache's row marked, its share on the shared meter in the warning role (the same threshold as the Finding)`, watch.users.map((r) => r.join('|')).join('; ') === 'apache|1|105|82.0%|example-cgi (pid 5123); root|4|10|7.8%|systemd (pid 1)' && watch.userRowClass === 'ui-row-warn'
       && watch.meter && watch.meter.role === 'warn' && watch.meter.text === '82.0%' && watch.meter.title === '105 of 128 watchers', JSON.stringify({ users: watch.users, cls: watch.userRowClass, meter: watch.meter }));
-    check(`${theme}: the processes, the most watchers first, and the count`, watch.procs.map((r) => r.join('|')).join('; ') === 'example-cgi|5123|apache|105|82.0%; systemd|1|root|5|3.9%; NetworkManager|901|root|2|1.6%; tuned|6001|root|2|1.6%; crond|7001|root|1|0.8%' && watch.count === 'Showing 5 of 5 processes', JSON.stringify({ procs: watch.procs, count: watch.count }));
+    check(`${theme}: the processes, the most watchers first, and the count`, watch.procs.map((r) => r.join('|')).join('; ') === 'example-cgi|5123|apache|105|82.0%; systemd|1|root|5|3.9%; NetworkManager|901|root|2|1.6%; tuned|6001|root|2|1.6%; crond|7001|root|1|0.8%' && watch.count === '5', JSON.stringify({ procs: watch.procs, count: watch.count }));
     check(`${theme}: the log messages of a limit that was hit, each with its limit badged (the backup's full disk is not one)`, watch.log.length === 3 && watch.logBadges && /^Oct 12 13:05:00 \| example-cgi \| watch limit \(ENOSPC\) \| inotify_add_watch\(\/srv\/example\/spool\/in\) failed: No space left on device$/.test(watch.log[0])
       && /example-worker \| watch limit \(ENOSPC\) \| Error: ENOSPC: System limit for number of file watchers reached/.test(watch.log[1]) && /systemd \| watcher limit \(EMFILE\) \| Failed to allocate directory watch: Too many open files$/.test(watch.log[2]), JSON.stringify(watch.log));
     await shotFrame('open-files-inotify');
@@ -488,10 +488,10 @@ try {
       }
     }
     check(`${theme}: File watchers: every column of its four tables sorts both ways on real values (the counts and the shares as numbers), one marker, by the shared sorter`, watchProblems.length === 0, watchProblems.join('; '));
-    await setField(frame, 'inSearch', 'root'); await sleep(WAIT);
-    const searched = await frame.evaluate(() => ({ rows: Array.from(document.querySelectorAll('#inotifyProcesses tbody tr')).filter((r) => !r.hidden).map((r) => r.cells[2].textContent.trim()), count: document.getElementById('inCount').textContent }));
-    check(`${theme}: File watchers: the search narrows the processes (root's four)`, searched.rows.length === 4 && searched.rows.every((u) => u === 'root') && searched.count === 'Showing 4 of 5 processes', JSON.stringify(searched));
-    await setField(frame, 'inSearch', ''); await sleep(WAIT);
+    // the search, the column selects and the pager of these tables are the shared nested table's (diagTables.nest), which
+    // adds them over ten rows: the mock's tables are smaller, so none has a control (tests/diagnostics-nested-tables-frame.test.mjs
+    // pages and searches them over a larger listing)
+    check(`${theme}: File watchers: no search field of the page's own; the mock's small tables (5 processes) get no control`, watch.controls === 0 && !(await frame.evaluate(() => !!document.getElementById('inSearch'))), JSON.stringify(watch.controls));
     await frame.evaluate(() => document.querySelector('#inotifyProcesses [data-of-pid="5123"]').click()); await sleep(WAIT);
     rows = await tableRows(frame, 'openFilesTable');
     const afterWatcher = await frame.evaluate(() => ({ files: !document.getElementById('of-files-panel').hidden, view: document.getElementById('of-inotify-view').hidden, pid: document.getElementById('ofPid').value, chip: document.querySelector('#of-views .ui-on').getAttribute('data-view') }));

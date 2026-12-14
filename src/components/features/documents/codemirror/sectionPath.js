@@ -97,7 +97,7 @@ export function headingChain(headings, pos, inclusive = true) {
 export const SECTION_PATH_LARGE_CHARS = 300000;
 export const SECTION_PATH_LARGE_DELAY = 150;
 
-const sameChain = (a, b) => a.length === b.length && a.every((h, i) => h.from === b[i].from && h.level === b[i].level && h.text === b[i].text);
+export const sameChain = (a, b) => a.length === b.length && a.every((h, i) => h.from === b[i].from && h.level === b[i].level && h.text === b[i].text);
 
 /**
  * The plugin: reports the chain through `options.onChange(chain)` whenever it changes ([] hides the line).

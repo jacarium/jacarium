@@ -155,13 +155,24 @@ def _bump(counter, key, n=1):
     counter[key] = counter.get(key, 0) + n
 
 
+def _seen(files, more):
+    """Adds the files of `more` that `files` does not hold yet: the access logs a row's requests were read from."""
+    files.extend(f for f in more if f not in files)
+
+
+def client_files(found, files):
+    """The access logs a row's client was found in - the files its counted requests were read from, in the order the
+    scan read them: the row's Read from and its Logs links name these, never a log that holds no line of the client."""
+    return [f for f in files if f in found.get('files', ())] or list(files)
+
+
 def _scan(report, files, haproxy):
     s = {'files': files, 'lines': 0, 'requests': 0, 'unread': 0, 'with_agent': 0, 'first': '', 'last': '', 'agents': {}, 'agents_left': 0, 'bursts': {}, 'bursts_left': 0, 'refused': {}, 'refused_left': 0}
     live = {}               # minute -> {client: [path hashes, requests, 4xx answers, {status: n}]}
     tools = {}              # user agent -> tool: most requests repeat a few user agents
 
     def close(minute):
-        for client, (paths, requests, errors, statuses) in live.pop(minute).items():
+        for client, (paths, requests, errors, statuses, seen) in live.pop(minute).items():
             unauthorized, forbidden = statuses.get('401', 0), statuses.get('403', 0)
             if unauthorized + forbidden >= AUTH_BURST:         # L14: refused logins
                 r = s['refused'].get(client)
@@ -169,7 +180,8 @@ def _scan(report, files, haproxy):
                     s['refused_left'] += 1
                 else:
                     if r is None:
-                        r = s['refused'][client] = {'minutes': 0, 'first': minute, 'last': minute, '401': 0, '403': 0}
+                        r = s['refused'][client] = {'minutes': 0, 'first': minute, 'last': minute, '401': 0, '403': 0, 'files': []}
+                    _seen(r['files'], seen)
                     r['minutes'] += 1
                     r['last'] = minute
                     r['401'] += unauthorized
@@ -181,7 +193,8 @@ def _scan(report, files, haproxy):
                 if len(s['bursts']) >= TRACK_MAX:
                     s['bursts_left'] += 1
                     continue
-                b = s['bursts'][client] = {'minutes': 0, 'first': minute, 'last': minute, 'paths': 0, 'requests': 0, 'errors': 0, 'statuses': {}}
+                b = s['bursts'][client] = {'minutes': 0, 'first': minute, 'last': minute, 'paths': 0, 'requests': 0, 'errors': 0, 'statuses': {}, 'files': []}
+            _seen(b['files'], seen)
             b['minutes'] += 1
             b['last'] = minute
             b['paths'] = max(b['paths'], len(paths))
@@ -223,8 +236,10 @@ def _scan(report, files, haproxy):
                 bucket = live[minute] = {}
             c = bucket.get(client)
             if c is None and len(bucket) < CLIENTS_MAX:
-                c = bucket[client] = [set(), 0, 0, {}]
+                c = bucket[client] = [set(), 0, 0, {}, []]
             if c is not None:
+                if rel not in c[4]:
+                    c[4].append(rel)
                 if len(c[0]) < PATHS_MAX:
                     c[0].add(hash(target.split('?', 1)[0][:400]))      # the path without its query string, hashed: never kept
                 c[1] += 1
@@ -246,7 +261,9 @@ def _scan(report, files, haproxy):
                     if len(s['agents']) >= TRACK_MAX:
                         s['agents_left'] += 1
                         continue
-                    a = s['agents'][(tool, client)] = {'requests': 0, 'first': stamp, 'last': stamp, 'statuses': {}}
+                    a = s['agents'][(tool, client)] = {'requests': 0, 'first': stamp, 'last': stamp, 'statuses': {}, 'files': []}
+                if rel not in a['files']:
+                    a['files'].append(rel)
                 a['requests'] += 1
                 a['last'] = stamp
                 _bump(a['statuses'], status)
@@ -309,7 +326,7 @@ def evaluate(directory):
         ranked = sorted(scan['agents'].items(), key=lambda kv: (kv[0][0] != ARTEX, -kv[1]['requests'], kv[0][1]))
         items = [sc.item(client, f"{human_count(a['requests'])} request{'s' if a['requests'] != 1 else ''} with " + ("ARTEX's default user agent" if tool == ARTEX else f"the user agent of {tool}")
                          + f", {a['first']} to {a['last']}; status {_statuses(a['statuses'])}" + ('; a private address: a scanner of your own?' if is_internal(client) else ''),
-                         kind=tool, where=where, link=_client_link(client, files)) for (tool, client), a in ranked]
+                         kind=tool, where=_where(client_files(a, files)), link=_client_link(client, files), logs=client_files(a, files)) for (tool, client), a in ranked]
         outside = [key for key in scan['agents'] if not is_internal(key[1])]
         severity = 'Medium' if any(tool == ARTEX for tool, _c in outside) else (None if outside or not items else 'Info')
         out.append(sc.judged('W1', items, note + '; a user agent is what the client chose to send' + (f"; {scan['agents_left']} more requests of such tools from clients past the first {TRACK_MAX} are not listed" if scan['agents_left'] else ''),
@@ -320,7 +337,7 @@ def evaluate(directory):
     items = [sc.item(client, f"{b['minutes']} minute{'s' if b['minutes'] != 1 else ''} with {BURST_PATHS} or more distinct paths and {BURST_ERRORS} or more 4xx answers: up to {human_count(b['paths'])} paths a minute, "
                              f"{human_count(b['requests'])} requests, {human_count(b['errors'])} of them 4xx; {b['first']} to {b['last']}; status {_statuses(b['statuses'])}"
                      + ('; a private address: a scanner of your own, or a proxy in front of the server?' if is_internal(client) else ''),
-                     kind='Client', where=where, link=_client_link(client, files)) for client, b in ranked]
+                     kind='Client', where=_where(client_files(b, files)), link=_client_link(client, files), logs=client_files(b, files)) for client, b in ranked]
     severity = None if any(not is_internal(client) for client in scan['bursts']) or not items else 'Low'
     out.append(sc.judged('W2', items, note + (f"; {scan['bursts_left']} more such clients are not listed" if scan['bursts_left'] else ''), severity=severity))
     return out

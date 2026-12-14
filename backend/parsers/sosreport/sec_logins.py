@@ -557,7 +557,7 @@ def other_services(report, scan, log_names):
     for client, r in sorted((web['refused'] if web else {}).items(), key=lambda kv: (-(kv[1]['401'] + kv[1]['403']), kv[0])):
         items.append(sc.item(client, f"{r['minutes']} minute{'s' if r['minutes'] != 1 else ''} with {sec_web.AUTH_BURST} or more refused requests: {human_count(r['401'])} answers 401 and {human_count(r['403'])} answers 403; {r['first'] if r['first'] == r['last'] else r['first'] + ' to ' + r['last']}"
                              + ('; a private address: a proxy in front of the server, or a client of your own?' if sec_web.is_internal(client) else ''),
-                             kind='web server', where=sec_web._where(web_files), link=sec_web._client_link(client, web_files)))
+                             kind='web server', where=sec_web._where(sec_web.client_files(r, web_files)), link=sec_web._client_link(client, web_files), logs=sec_web.client_files(r, web_files)))
     installed, listed = installed_services(report)
     web_servers, web_listed = sec_web.servers(report)
     # which logs can show what: the authentication log shows PAM's lines; a journal or messages shows the mail services' too

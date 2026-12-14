@@ -2,23 +2,24 @@ import { ChevronRight } from 'lucide-react';
 import { SECTION_LINE_REM } from './codemirror/CodeMirrorSurface';
 
 /**
- * The editor's "current section" line: the chain of headings the top of the view is in
- * (`Day 3 - Build a Docker Image > Steps > Run`), from codemirror/sectionPath.js.
+ * The "current section" line of the editor and of the preview: the chain of headings the top of the view is in
+ * (`Day 3 - Build a Docker Image > Steps > Run`), from codemirror/sectionPath.js (the preview: previewSection.js).
  *
  *  - Laid OVER the top of the text (position: absolute in the editor's own box, under the toolbar and under any
  *    notice shown below it), with a fixed height: the text does not move when it appears, changes or goes.
  *    Nothing is rendered while there is no chain (the view is above the first heading, or there is none).
  *  - One line. Every heading may shrink to an ellipsis (the innermost one last), so a long chain is shortened in
  *    its middle parts; the whole chain is the line's tooltip and each heading's own text is its tooltip.
- *  - Each heading is a button that scrolls the editor to it. It is a navigation landmark and is NOT a live
+ *  - Each heading is a button that scrolls its view to it. It is a navigation landmark and is NOT a live
  *    region: it changes with every scroll and must not be announced each time.
  *  - The interface's text size (rem) and the theme's tokens, like the toolbar above it.
  *
  * @param {{ from: number, level: number, text: string }[]} chain  outermost heading first
- * @param {number} [inset]  px kept free at the right (the editor's scrollbar)
+ * @param {number} [inset]  px kept free at the right (the view's scrollbar)
  * @param {(heading) => void} onGo
+ * @param {'editor' | 'preview'} [view]  the view it lies over (the preview has the same line: usePreviewSection.js)
  */
-export default function SectionLine({ chain = [], inset = 0, onGo }) {
+export default function SectionLine({ chain = [], inset = 0, onGo, view = 'editor' }) {
   if (!chain.length) return null;
   const whole = chain.map((h) => h.text).join(' › ');
   return (
@@ -27,6 +28,7 @@ export default function SectionLine({ chain = [], inset = 0, onGo }) {
       aria-live="off"
       title={whole}
       data-testid="editor-section-line"
+      data-view={view}
       className="sc-section-line absolute top-0 left-0 z-10 flex items-center gap-1 px-3 overflow-hidden bg-os-card border-b border-os-border text-xs text-os-text-secondary select-none"
       style={{ height: `${SECTION_LINE_REM}rem`, right: `${inset}px` }}
     >

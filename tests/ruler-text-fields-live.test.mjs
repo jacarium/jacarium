@@ -252,7 +252,7 @@ try {
   }
   // a dropdown: the tab strip's overflow panel at a narrow window (three documents open: the sample notes from the sidebar)
   for (const n of [1, 2]) { const r = page.locator('[data-side="left"] .sc-row', { hasText: new RegExp(`Sample note ${n}$`) }).first(); if (await r.count()) { await r.click(); await sleep(500); } }
-  await page.setViewportSize({ width: 600, height: 900 }); await sleep(800);
+  await page.setViewportSize({ width: 550, height: 900 }); await sleep(800);   // (the Documents sidebar narrows to its 200 px in a window this small: 550 leaves the tab strip the width it had at 600 with a 250 px sidebar)
   const overflow = page.locator('[data-testid="tabs-overflow"]');
   if (await overflow.count()) {
     await overflow.click(); await sleep(400);

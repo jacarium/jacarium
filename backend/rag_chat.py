@@ -504,7 +504,7 @@ def ai_chat_rag():
     {
       "messages": [{role: "user", content: "..."}, ...],
       "provider": "anthropic",
-      "model": "claude-sonnet-4-5@20250929",
+      "model": "claude-sonnet-5-5",
       "temperature": 0,
       "max_tokens": 2000,
       "dataset_ids": [1, 2, 3],  # Documents to search

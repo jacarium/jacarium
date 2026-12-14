@@ -100,8 +100,8 @@ try:
     mock_sosreport.build(quiet, quiet=True)
     P = {k: m.parse(planted) for k, (_g, m, _l, _i) in TABS.items()}
     Q = {k: m.parse(quiet) for k, (_g, m, _l, _i) in TABS.items()}
-    check("2. planted, Package Changes: 6 changes in the week before the report, a newer kernel not booted, transaction 4 ended with an error code",
-          sev(P["packages"]) == [("warn", "Transaction 4 ended with an error code"), ("info", "6 package changes in the 7 days before the report"), ("info", "A newer kernel is installed than the one running")]
+    check("2. planted, Package Changes: 6 changes in the week before the report, a newer kernel not booted, transaction 60 ended with an error code",
+          sev(P["packages"]) == [("warn", "Transaction 60 ended with an error code"), ("info", "6 package changes in the 7 days before the report"), ("info", "A newer kernel is installed than the one running")]
           and P["packages"]["findings"][1]["detail"] == "Last: example-worker-3.2.1-4.example.x86_64 on 2026-10-12 13:40:11.", sev(P["packages"]))
     check("2. planted, Subscription & Repos: the status Invalid, Insights not registered, the release pinned to 9.4 with no extended-support repository enabled",
           sev(P["subscription"]) == [("warn", "Subscription status is Invalid"), ("info", "Not registered with Red Hat Insights"), ("info", "The release is pinned to 9.4")]
@@ -138,8 +138,20 @@ try:
           and rows == sorted(rows, key=lambda r: (r["sort"], r["package"]), reverse=True) and any(r["source"] == "installed-rpms" and r["package"].startswith("glibc-") for r in rows)
           and sum(1 for r in rows if r["package"] == "example-worker-3.2.1-4.example.x86_64") == 1 and P["packages"]["actions"] == ["Installed", "Upgraded", "Replaced"], rows[:3])
     check("3. dnf history: every transaction with its command line, time, actions and the mark of one that did not end cleanly; the kernel running against the installed ones",
-          [t["id"] for t in P["packages"]["history"]] == ["7", "6", "5", "4", "3", "2", "1"] and P["packages"]["history"][3]["problem"] == "ended with an error code" and P["packages"]["history"][0]["command"] == "upgrade example-worker"
+          [t["id"] for t in P["packages"]["history"]] == [str(n) for n in range(63, 0, -1)] and P["packages"]["history"][3]["problem"] == "ended with an error code" and P["packages"]["history"][0]["command"] == "upgrade example-worker"
           and P["packages"]["kernel"] == {"running": "5.14.0-427.13.1.el9_4.x86_64", "installed": ["5.14.0-427.40.1.el9_4.x86_64", "5.14.0-427.13.1.el9_4.x86_64"], "newer": "5.14.0-427.40.1.el9_4.x86_64"}, P["packages"]["history"])
+    H = P["packages"]["history"]
+    by_id = {t["id"]: t for t in H}
+    check("3. the transactions' filters: each row's actions as words (\"I, U\" is an Install and an Upgrade), the actions found for the select, the days back from the report with the three periods; dnf names no user",
+          by_id["62"]["kinds"] == ["Install", "Upgrade"] and by_id["63"]["kinds"] == ["Upgrade"] and by_id["57"]["kinds"] == ["Remove"] and by_id["1"]["kinds"] == ["Install"]
+          and {k: sum(1 for t in H if k in t["kinds"]) for k in P["packages"]["history_actions"]} == {"Install": 20, "Upgrade": 3, "Downgrade": 14, "Reinstall": 14, "Remove": 14}
+          and list(P["packages"]["history_actions"]) == ["Install", "Upgrade", "Downgrade", "Reinstall", "Remove"]
+          and (by_id["63"]["age"], by_id["61"]["age"], by_id["60"]["age"], by_id["1"]["age"]) == (0, 3, 17, 23) and sum(1 for t in H if t["age"] < 7) == 3 and P["packages"]["history_periods"] == [7, 30, 90]
+          and P["packages"]["history_second"] == "Command line" and P["packages"]["history_users"] == [],
+          ({k: v for k, v in P["packages"].items() if k.startswith("history_")}, by_id["62"], by_id["1"]))
+    check("3. a transaction's actions in dnf's, dnf5's and yum's words and letters; a word that is none of them is no action",
+          packages.history_kinds("E, I, O, U") == ["Install", "Upgrade", "Remove", "Obsolete"] and packages.history_kinds("Erase") == ["Remove"] and packages.history_kinds("Update") == ["Upgrade"]
+          and packages.history_kinds("Removed") == ["Remove"] and packages.history_kinds("D, R") == ["Downgrade", "Reinstall"] and packages.history_kinds("") == [] and packages.history_kinds("Rollback") == [])
     el7 = fresh("el7", {
         "date": "Mon Oct 12 14:30:00 UTC 2026\n", "uname": "Linux old-01.example.net 3.10.0-1160.119.1.el7.x86_64 #1 SMP x86_64 GNU/Linux\n",
         "installed-rpms": "kernel-3.10.0-1160.119.1.el7.x86_64".ljust(60) + "Sat Oct 10 09:00:02 2026\n" + "kernel-3.10.0-1160.el7.x86_64".ljust(60) + "Tue Jan  6 10:00:00 2026\n" + "bash-4.2.46-35.el7_9.x86_64".ljust(60) + "Tue Jan  6 10:00:00 2026\n",
@@ -152,6 +164,14 @@ try:
           [(r["when"], r["action"], r["package"]) for r in Y["rows"][:5]] == [("2026-10-10 09:00:03", "Removed", "example-old-1.0-1.x86_64"), ("2026-10-10 09:00:02", "Installed", "kernel-3.10.0-1160.119.1.el7.x86_64"),
                                                                              ("2026-10-10 09:00:01", "Upgraded", "openssl-1.0.2k-26.el7_9.x86_64"), ("2026-10-08 05:00:00", "Reinstalled", "example-tool-2.0-1.noarch"), ("2026-01-06 10:00:00", "Installed", "kernel-3.10.0-1160.el7.x86_64")]
           and Y["kernel"]["newer"] == "" and Y["history_file"] == "sos_commands/yum/yum_history" and sev(Y) == [("warn", "Transaction 9 aborted"), ("info", "4 package changes in the 7 days before the report")], (Y["rows"][:5], sev(Y)))
+    check("3. yum's history names the login user where dnf has the command line: the column's heading, the users of the User filter; a transaction after the report has no age",
+          Y["history_second"] == "Login user" and Y["history_users"] == ["root <root>"] and [(t["id"], t["kinds"], t["age"]) for t in Y["history"]] == [("9", ["Install", "Upgrade"], 2), ("8", ["Install"], 279)]
+          and Y["history_actions"] == ["Install", "Upgrade"] and Y["history_periods"] == [7, 30, 90]
+          and packages.history(sc.Report(el7), hf.parse_time("2026-01-01T00:00:00"))[0][0]["age"] is None, (Y["history"], Y["history_users"]))
+    code, ypage = render(el7, "system", "packages")
+    check("3. yum on the page: the column is headed Login user and the User select lists it; the Action and Date selects are there",
+          code == 200 and ">Login user</th>" in ypage and 'id="pkgHistoryUser"' in ypage and '<option value="root &lt;root&gt;">' in ypage and 'data-user="root &lt;root&gt;"' in ypage
+          and 'id="pkgHistoryAction"' in ypage and 'id="pkgHistoryPeriod"' in ypage)
     lone = packages.parse(fresh("lone", {"installed-rpms": "bash-5.1.8-9.el9.x86_64".ljust(60) + "Thu 01 Oct 2026 08:00:00 AM UTC\n"}))
     check("3. installed-rpms alone: its rows are listed; the history and the log are said to be not collected, and without the report's date nothing is called recent",
           len(lone["rows"]) == 1 and sev(lone) == [("info", "Package log not collected"), ("info", "Transaction history not collected")], sev(lone))
@@ -234,8 +254,12 @@ try:
         check(f"7. {key}: the template is on the shared pieces (findings, card title, filter bar or key/value grid) with no style, colour, Font Awesome, innerHTML or |safe; the parser carries no markup",
               all(s in tpl for s in ("ui.findings(", "ui.card_title(", "ui.filter_bar(" if key != "kernel_kdump" else "ui.kv(")) and not re.search(r"<style|style=\"|#[0-9a-fA-F]{6}\b|innerHTML|\bfa[srb]? fa-|\|\s*safe", tpl) and not re.search(r"<(div|span|table|button)\b", src))
     code, page = render(planted, "system", "packages")
-    check("7. Package Changes on the page: the kernel card, the 7 transactions with the WARN badge on the one that failed, the changes table with its search, Action select, rows per page and pager",
-          code == 200 and page.count("<tr") >= 60 and 'id="pkgHistoryTable"' in page and "ENDED WITH AN ERROR CODE" in page and all(s in page for s in ('id="pkgSearch"', 'id="pkgAction"', 'id="pkgPageSize"', 'id="pkgPager"', "data-ui-search")))
+    check("7. Package Changes on the page: the transactions' own filter bar - a search that is not the page's data-ui-search field, the Action and Date selects, rows per page, the count and the pager; no User select over dnf; each row carries its actions and its age",
+          code == 200 and all(s in page for s in ('id="pkgHistorySearch"', 'id="pkgHistoryAction"', 'id="pkgHistoryPeriod"', 'id="pkgHistoryPageSize"', 'id="pkgHistoryCount"', 'id="pkgHistoryCountBottom"', 'id="pkgHistoryPager"'))
+          and 'id="pkgHistoryUser"' not in page and page.count("data-ui-search") == 1 and page.count('data-kinds="') == 63 and 'data-kinds="Install Upgrade" data-age="1"' in page
+          and '<option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option>' in page and ">Command line</th>" in page)
+    check("7. Package Changes on the page: the kernel card, the 63 transactions with the WARN badge on the one that failed, the changes table with its search, Action select, rows per page and pager",
+          code == 200 and page.count("<tr") >= 110 and 'id="pkgHistoryTable"' in page and "ENDED WITH AN ERROR CODE" in page and all(s in page for s in ('id="pkgSearch"', 'id="pkgAction"', 'id="pkgPageSize"', 'id="pkgPager"', "data-ui-search")))
     code, page = render(planted, "kernel", "kernel_kdump")
     check("7. Kdump on the page: the NOT OPERATIONAL badge, the facts, the dump's row, the crash's last lines in the shared code block, links to Services and the journal",
           code == 200 and "NOT OPERATIONAL" in page and "<dt>Kernel option</dt>" in page and 'id="kdumpPanic"' in page and "256 MiB" in page and 'id="kdumpDumps"' in page and 'data-code-copy="Copy log"' in page and "Fatal exception in interrupt" in page
@@ -270,7 +294,7 @@ try:
     d5 = packages.parse(fresh("dnf5", {"version.txt": "sos report: 4.12.1\n", "sos_commands/dnf/dnf_history_list": "ID Command line                Date and time       Action(s) Altered\n 2 dnf install example-tool    2026-10-10 09:00:00                 1\n 1                             2026-09-19 09:55:00               412\n"}))
     p43 = packages.parse(fresh("p43", {"version.txt": "sosreport: 4.3\n", "installed-rpms": "bash-5.1.8-9.el9.x86_64".ljust(60) + "Thu 01 Oct 2026 08:00:00 AM UTC\n"}))
     check("9. dnf5's `dnf history list` (sos 4.11.2) is read, its columns without a separator; sos before 4.4 runs dnf history only on request, and the page says so",
-          d5["history_file"] == "sos_commands/dnf/dnf_history_list" and [(t["id"], t["command"], t["when"], t["altered"]) for t in d5["history"]] == [("2", "dnf install example-tool", "2026-10-10 09:00:00", "1"), ("1", "", "2026-09-19 09:55:00", "412")]
+          d5["history_file"] == "sos_commands/dnf/dnf_history_list" and d5["history_second"] == "Command line" and d5["history_actions"] == [] and d5["history_users"] == [] and [(t["id"], t["command"], t["when"], t["altered"]) for t in d5["history"]] == [("2", "dnf install example-tool", "2026-10-10 09:00:00", "1"), ("1", "", "2026-09-19 09:55:00", "412")]
           and any(f["title"] == "Transaction history not collected" and f["detail"].endswith("sos before 4.4 runs dnf history only with -k dnf.history") for f in p43["findings"]), (d5["history"], p43["findings"]))
     ctx = "system_u:object_r:kdump_crash_t:s0"
     kz = kernel_kdump.parse(fresh("kz", {"etc/kdump.conf": "xfs /dev/mapper/vg-dumps\npath /crash\n", "sos_commands/kdump/ls_-alZR_.dumps.crash":

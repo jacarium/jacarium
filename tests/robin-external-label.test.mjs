@@ -159,24 +159,24 @@ try {
 
   // ---- 2. a fresh profile, Anthropic only ----
   window.localStorage.clear(); requests.length = 0;
-  MODELS = { anthropic: [{ id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5' }] };
+  MODELS = { anthropic: [{ id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' }] };
   ({ root, seen } = await mountWatching());
   check('2. Anthropic only, fresh profile: no warning before the models are known', !seen.warningWhileLoading);
-  check('   ...the warning once they are (a cloud provider is external)', warning() && /^Anthropic - Claude Sonnet 4.5/.test(headerModel() || ''), headerModel());
+  check('   ...the warning once they are (a cloud provider is external)', warning() && /^Anthropic - Claude Sonnet 5.5/.test(headerModel() || ''), headerModel());
   r = await send('hello');
-  check('   the message goes to Anthropic', r && r.body.provider === 'anthropic' && r.body.model === 'claude-sonnet-4-5', JSON.stringify(r && r.body.provider));
+  check('   the message goes to Anthropic', r && r.body.provider === 'anthropic' && r.body.model === 'claude-sonnet-5-5', JSON.stringify(r && r.body.provider));
   await act(async () => { root.unmount(); });
 
   // ---- 3. existing conversations with a saved provider ----
   window.localStorage.clear(); requests.length = 0;
-  MODELS = { ollama: ['llama3'], anthropic: [{ id: 'claude-sonnet-4-5', label: 'Claude' }] };
+  MODELS = { ollama: ['llama3'], anthropic: [{ id: 'claude-sonnet-5-5', label: 'Claude' }] };
   window.localStorage.setItem('aiChatPageConversations', JSON.stringify([conversation({ provider: 'ollama', model: 'llama3' })]));
   window.localStorage.setItem('aiChatPageCurrentConversation', 'conv-1');
   ({ root, seen } = await mountWatching());
   check('3. a saved Ollama conversation (both providers configured): no warning at any point, header Ollama', !seen.warningWhileLoading && !warning() && /^Ollama - llama3/.test(headerModel() || ''), headerModel());
   await act(async () => { root.unmount(); });
   window.localStorage.clear();
-  window.localStorage.setItem('aiChatPageConversations', JSON.stringify([conversation({ provider: 'anthropic', model: 'claude-sonnet-4-5' })]));
+  window.localStorage.setItem('aiChatPageConversations', JSON.stringify([conversation({ provider: 'anthropic', model: 'claude-sonnet-5-5' })]));
   window.localStorage.setItem('aiChatPageCurrentConversation', 'conv-1');
   ({ root, seen } = await mountWatching());
   check('   a saved Anthropic conversation: the warning (after the list), header Anthropic', !seen.warningWhileLoading && warning() && /^Anthropic - Claude/.test(headerModel() || ''), headerModel());
@@ -185,7 +185,7 @@ try {
   // ---- 4. a saved model that is no longer configured ----
   window.localStorage.clear(); requests.length = 0;
   MODELS = { ollama: ['llama3'] };
-  window.localStorage.setItem('aiChatPageConversations', JSON.stringify([conversation({ provider: 'anthropic', model: 'claude-sonnet-4-5' })]));
+  window.localStorage.setItem('aiChatPageConversations', JSON.stringify([conversation({ provider: 'anthropic', model: 'claude-sonnet-5-5' })]));
   window.localStorage.setItem('aiChatPageCurrentConversation', 'conv-1');
   ({ root, seen } = await mountWatching());
   check('4. a saved Anthropic conversation with only Ollama left: the first configured model is in force, no warning', !warning() && /^Ollama - llama3/.test(headerModel() || ''), headerModel());
@@ -205,7 +205,7 @@ try {
     && resolveModelOption(opts, null, null).model === 'claude'
     && resolveModelOption([], null, { provider: 'ollama', model: 'llama3' }) === null);
   const stored = () => JSON.parse(window.localStorage.getItem('aiChatPageConversations') || '[]');
-  const BOTH = { anthropic: [{ id: 'claude-sonnet-4-5', label: 'Claude' }], ollama: ['llama3', 'qwen3'] };
+  const BOTH = { anthropic: [{ id: 'claude-sonnet-5-5', label: 'Claude' }], ollama: ['llama3', 'qwen3'] };
 
   window.localStorage.clear(); requests.length = 0;
   MODELS = { ...BOTH, defaults: { provider: 'ollama', model: 'llama3' } };
@@ -220,7 +220,7 @@ try {
   await act(async () => { root.unmount(); });
 
   window.localStorage.clear(); requests.length = 0;
-  MODELS = { ...BOTH, defaults: { provider: 'anthropic', model: 'claude-sonnet-4-5' } };
+  MODELS = { ...BOTH, defaults: { provider: 'anthropic', model: 'claude-sonnet-5-5' } };
   ({ root, seen } = await mountWatching());
   check('   both configured, default = anthropic: Claude, with the warning', warning() && /^Anthropic - Claude/.test(headerModel() || ''), headerModel());
   await act(async () => { root.unmount(); });
@@ -238,7 +238,7 @@ try {
   await act(async () => { root.unmount(); });
 
   window.localStorage.clear(); requests.length = 0;
-  MODELS = { ...BOTH, defaults: { provider: 'anthropic', model: 'claude-sonnet-4-5' } };
+  MODELS = { ...BOTH, defaults: { provider: 'anthropic', model: 'claude-sonnet-5-5' } };
   window.localStorage.setItem('aiChatPageConversations', JSON.stringify([conversation({ provider: 'ollama', model: 'qwen3' })]));
   window.localStorage.setItem('aiChatPageCurrentConversation', 'conv-1');
   ({ root, seen } = await mountWatching());

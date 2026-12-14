@@ -4369,7 +4369,8 @@ export default function DocumentsPage({
         <ResizableSidebar
           defaultWidth={250}
           minWidth={200}
-          maxWidth={400}
+          maxWidth={900}
+          canvasMinWidth={480}   /* the list grows until the editor would be narrower than this */
           storageKey="document-sidebar-width"
           testId="document-sidebar"
           zenLabel="Documents"
@@ -4415,6 +4416,7 @@ export default function DocumentsPage({
               <div
                 className="flex flex-col h-full overflow-hidden min-w-0"
                 data-testid="documents-pane-left"
+                data-canvas-pane={leftSidePreview == null ? '' : undefined}   /* an editor pane: the sidebars' floor (ResizableSidebar canvasMinWidth) holds for it, not for a pane showing a side preview */
                 style={{ width: splitActive ? `${splitPosition}%` : '100%' }}
                 onMouseDownCapture={() => setActivePane('left')}
                 onFocusCapture={() => setActivePane('left')}
@@ -4486,6 +4488,7 @@ export default function DocumentsPage({
             <div
               className="flex flex-col h-full overflow-hidden min-w-0"
               data-testid="documents-pane-right"
+              data-canvas-pane={rightSidePreview == null ? '' : undefined}
               style={{ width: splitActive && leftStripTabs.length > 0 ? `${100 - splitPosition}%` : '100%' }}
               onMouseDownCapture={() => setActivePane('right')}
               onFocusCapture={() => setActivePane('right')}

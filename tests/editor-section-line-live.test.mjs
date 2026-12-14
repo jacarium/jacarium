@@ -22,8 +22,12 @@
  *   - a navigation landmark, not a live region; buttons with labels;
  *   - the setting: on by default, off hides it at once in the open editor,
  *     kept across a reload, on again shows it;
- *   - zen mode hides it; the preview has none; a document without headings
- *     has none;
+ *   - zen mode hides it; a document without headings has none;
+ *   - the PREVIEW has the same line (the toolbar's Preview, and the side
+ *     preview next to its editor): the same chain for the same place,
+ *     following the preview's own scroll, a segment scrolls the preview,
+ *     hidden at the top, no layout shift, the same landmark, both themes,
+ *     the one setting and zen; a selection does not move it;
  *   - a narrow desktop window still has it; the phone layout does not;
  *   - a big document (30,000 lines): the chain is right far down the
  *     document and scrolling stays cheap.
@@ -41,7 +45,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { reapOnExit } from './helpers/reap.mjs';
 import { seed } from './helpers/tab-side-preview-scenario.mjs';
-import { HEADINGS, line, openGuide, runScenario, scrollToMarker, settingScenario, settled, sleep, waitLine, zenScenario } from './helpers/editor-section-line-scenario.mjs';
+import { HEADINGS, line, openGuide, runScenario, scrollToMarker, settingScenario, settled, sidePreviewScenario, sleep, waitLine, waitPreviewLine, zenScenario } from './helpers/editor-section-line-scenario.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(path.join(REPO, 'package.json'));
@@ -123,6 +127,13 @@ try {
     check(`${engine}: no page error, no React error`, errors.length === 0, errors.join(' || '));
     await context.close();
 
+    // 3b. the side preview: its own line next to the editor's
+    ({ context, page, errors } = await open(browser, { viewport: { width: 1360, height: 860 } }));
+    ids = await openGuide(page);
+    await sidePreviewScenario(engine, page, check, ids);
+    check(`${engine}, side preview: no page error, no React error`, errors.length === 0, errors.join(' || '));
+    await context.close();
+
     // 4. a big document: the right chain far down, and scrolling costs next to nothing
     ({ context, page, errors } = await open(browser, { viewport: { width: 1360, height: 860 } }));
     const big = Array.from({ length: 150 }, (_, s) => [`# Chapter ${s + 1}`, '', ...Array.from({ length: 4 }, (_, t) => [`## Topic ${s + 1}.${t + 1}`, '', '```bash', '# not a heading', `echo "chapter ${s + 1} topic ${t + 1}"`, '```', '', ...Array.from({ length: 21 }, (_, p) => [`BIG ${s + 1}.${t + 1}.${p + 1} alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo.`, '']).flat()].flat())].flat()).flat().join('\n');
@@ -167,6 +178,18 @@ try {
       return { longest: Math.round(longest), frames, chains: seen.size };
     });
     check(`${engine}: scrolling it through ${cost.frames} frames keeps every frame short (longest ${cost.longest} ms) while the chain follows (${cost.chains} different chains)`, cost.longest < 120 && cost.chains >= 4, JSON.stringify(cost));
+    // ... and its preview (long: read in stretches, shown page by page) has the line for the same place, and a segment goes to its heading
+    await scrollToMarker(page, 'BIG 120.3.10 ');
+    await sleep(600);
+    const inEditor = await waitLine(page, (x) => x.shown && x.chain.length === 2);
+    await page.locator('[data-testid="documents-pane-left"] [data-testid="editor-mode-toggle"]').first().click();
+    let pl = await waitPreviewLine(page, (x) => x.shown && x.chain.join('|') === inEditor.chain.join('|'), 'left', 15000);
+    check(`${engine}: the big document's preview opens at the editor's place with the editor's chain (${inEditor.chain.join(' > ')})`, pl.shown && pl.chain.join('|') === inEditor.chain.join('|'), JSON.stringify({ editor: inEditor.chain, preview: pl.chain }));
+    await page.locator('[data-testid="documents-pane-left"] [data-testid="editor-section-line"][data-view="preview"] [data-testid="editor-section-segment"]').nth(1).click();
+    pl = await waitPreviewLine(page, (x) => x.shown && x.chain[0] === inEditor.chain[0] && x.chain[1] !== inEditor.chain[1], 'left', 8000);
+    await sleep(500);
+    const topicTop = await page.evaluate((text) => { const box = document.querySelector('[data-testid="documents-pane-left"] .markdown-preview'); const h = Array.from(box.querySelectorAll('h2')).find((el) => el.textContent.trim() === text); return h ? Math.round(h.getBoundingClientRect().top - box.getBoundingClientRect().top) : null; }, inEditor.chain[1]);
+    check(`${engine}: ... clicking "${inEditor.chain[1]}" there puts that heading right under the line (${topicTop} px), which shows the section before it (${pl.chain.join(' > ')})`, pl.chain[0] === inEditor.chain[0] && /^Topic /.test(pl.chain[1] || '') && pl.chain[1] !== inEditor.chain[1] && topicTop !== null && Math.abs(topicTop - pl.nav.height) <= 3, JSON.stringify({ chain: pl.chain, topicTop }));
     check(`${engine}, big document: no page error`, errors.length === 0, errors.join(' || '));
     await context.close();
 

@@ -104,7 +104,7 @@ const geometry = (page) => page.evaluate(() => {
 
 try {
   for (const theme of ['dark', 'light']) {
-    const run = await open({ viewport: { width: 700, height: 640 } }, { theme });
+    const run = await open({ viewport: { width: 620, height: 640 } }, { theme });   // (in a window this narrow the Documents sidebar is at its 200 px, for the editor: 620 keeps the panel reaching over it)
     const { page } = run;
     const overflow = page.locator('[data-testid="tabs-overflow"]');
     check(`${theme}: at 700px the two tabs overflow and the "2 open" button shows`, await overflow.count() === 1 && /2 open/.test(await overflow.textContent()));

@@ -98,7 +98,7 @@
             <span class="kd-actions">{{ copy_button('oom-raw-' ~ ev.id) }}</span>
           </div>
           <div class="ui-table-wrap kd-table-wrap">
-          <table class="ui-table kd-table">
+          <table class="ui-table kd-table" data-nest="off">
             <thead><tr><th class="ui-num kd-num">pid</th><th>name</th><th class="ui-num kd-num kd-sorted" data-dir="desc">rss</th><th class="ui-num kd-num">total vm</th><th class="ui-num kd-num">swap</th><th class="ui-num kd-num">adj</th><th class="ui-num kd-num">uid</th></tr></thead>
             <tbody>
             {% for t in ev.tasks %}

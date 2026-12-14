@@ -1,11 +1,23 @@
 /**
  * The Claude model the frontend falls back to when NOTHING is configured
  * (no DEFAULT_AI_MODEL in the settings, no saved chat settings): the direct
- * API's alias, which the backend's own per-path fallback also uses. A
- * configured model always wins - the Vertex "@date" ids, Bedrock ids and
- * other providers' ids all come from the settings.
+ * API's id, which the backend's own per-path fallback also uses (the same
+ * id on Vertex AI). A configured model always wins - Bedrock ids, dated
+ * Vertex ids and other providers' ids all come from the settings.
  */
-export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-5';
+export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-5';
+
+/**
+ * The model of a chat's settings before the configured models are known, and
+ * of a conversation stored without settings: none. It must not be a real
+ * model id - a chat that holds one that is in the configured list counts as
+ * the user's choice and wins over Settings > Default AI (resolveModelOption
+ * below), so a placeholder equal to DEFAULT_CLAUDE_MODEL would turn every
+ * new chat into "the user chose Claude". With no model, resolveModelOption
+ * picks from the list, and a request sent with none gets the backend's
+ * default (the configured one, else its built-in fallback).
+ */
+export const PLACEHOLDER_MODEL = '';
 
 /** The model to send: the configured default, else the alias. */
 export function defaultAiModel(envVars) {

@@ -5,6 +5,7 @@
  * Add new versions at the top of the imports and versions array.
  */
 
+import * as v4_12_0 from './v4.12.0.js';
 import * as v4_11_0 from './v4.11.0.js';
 import * as v4_10_0 from './v4.10.0.js';
 import * as v4_9_0 from './v4.9.0.js';
@@ -98,6 +99,7 @@ import * as v2_4_19 from './v2.4.19.js';
 
 // Export all versions sorted by newest first
 export const versions = [
+  v4_12_0,
   v4_11_0,
   v4_10_0,
   v4_9_0,

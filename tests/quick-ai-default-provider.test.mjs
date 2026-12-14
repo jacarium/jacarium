@@ -165,14 +165,14 @@ const H = window.__harness;
 const $ = (sel) => document.querySelector(sel);
 const setNative = (el, value) => { const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value); el.dispatchEvent(new window.Event('input', { bubbles: true })); };
 const key = (el, k, init = {}) => el.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init }));
-const OLLAMA = { ollama: ['qwen3:30b', 'llama3'], anthropic: [{ id: 'claude-sonnet-4-5', label: 'Claude' }], defaults: { provider: 'ollama', model: 'qwen3:30b' } };
+const OLLAMA = { ollama: ['qwen3:30b', 'llama3'], anthropic: [{ id: 'claude-sonnet-5-5', label: 'Claude' }], defaults: { provider: 'ollama', model: 'qwen3:30b' } };
 const NOTHING = { anthropic: [], openai: [], gemini: [], ollama: [], defaults: { provider: '', model: '' } };
 const { resolveAiRequestSettings, forgetAiModelChoice, NO_AI_PROVIDER_MESSAGE, buildModelOptions } = H.aiRequestSettings;
 
 /* ---------- 1. the resolver ---------- */
 report('\n--- 1. the resolver, desktop and browser ---');
 check('the friendly message names Settings', /No AI provider configured/.test(NO_AI_PROVIDER_MESSAGE) && /Settings/.test(NO_AI_PROVIDER_MESSAGE));
-check('buildModelOptions flattens the /api/ai/models answer like the chat UIs do', buildModelOptions(OLLAMA).map((o) => `${o.provider}:${o.model}`).join() === 'anthropic:claude-sonnet-4-5,ollama:qwen3:30b,ollama:llama3');
+check('buildModelOptions flattens the /api/ai/models answer like the chat UIs do', buildModelOptions(OLLAMA).map((o) => `${o.provider}:${o.model}`).join() === 'anthropic:claude-sonnet-5-5,ollama:qwen3:30b,ollama:llama3');
 // desktop: electronAPI present, the profile's env file says ollama - the backend reads the same file, so /api/ai/models carries it
 window.electronAPI = { platform: 'darwin', readEnvFile: async () => ({ DEFAULT_AI_PROVIDER: 'ollama', DEFAULT_AI_MODEL: 'qwen3:30b', DEFAULT_AI_MAX_TOKENS: '9000' }) };
 MODELS = OLLAMA; forgetAiModelChoice();

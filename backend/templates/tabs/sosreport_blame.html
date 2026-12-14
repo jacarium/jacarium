@@ -195,7 +195,7 @@
           <div class="bl-cmds-note">No individual command recorded: the time went into the plugin's own code and file copies{% if p.files_count %} ({{ p.files_count }} file spec{{ 's' if p.files_count != 1 else '' }}){% endif %}.</div>
           {% else %}
           <div class="bl-cmds-note">{{ p.commands|length }} command{{ 's' if p.commands|length != 1 else '' }} by run time{% if p.commands|length > TOP_CMDS %} &middot; <button type="button" class="bl-link bl-cmds-all" data-all="show all {{ p.commands|length }}" data-top="show the top {{ TOP_CMDS }}">show all {{ p.commands|length }}</button>{% endif %}</div>
-          <table class="ui-nested bl-cmd-table">
+          <table class="ui-nested bl-cmd-table" data-nest="off">
             <thead><tr><th class="ui-num">Time</th><th class="ui-num" title="of the plugin's run time">Share</th><th class="ui-status">Return code</th><th class="ui-text">Command</th></tr></thead>
             <tbody>
             {% for c in p.commands %}

@@ -518,8 +518,7 @@ def ai_ask():
                 model = 'gpt-4'
             response_message = handle_openai_chat(messages, model, temperature, max_tokens)
         elif provider == 'anthropic':
-            if not model:
-                model = 'claude-sonnet-4-5@20250929'
+            # no model: the handler falls back per path (ANTHROPIC_DEFAULT_MODEL_*)
             response_message = handle_anthropic_chat(messages, model, temperature, max_tokens)
         elif provider == 'gemini':
             if not model:
@@ -648,10 +647,14 @@ def ai_chat_stream():
 
 
 
-# The Claude model used when none is configured, per path: the direct API
-# knows the alias, Vertex AI wants the "@date" id.
-ANTHROPIC_DEFAULT_MODEL_API = "claude-sonnet-4-5"
-ANTHROPIC_DEFAULT_MODEL_VERTEX = "claude-sonnet-4-5@20250929"
+# The Claude model used when none is configured, per path. The current
+# models have one id on the direct API and on Vertex AI (no "@date" form);
+# the two names stay so that a path can differ again. Bedrock's
+# bedrock-runtime (InvokeModel) names the model through an inference profile:
+# the global one, which every region with the model answers.
+ANTHROPIC_DEFAULT_MODEL_API = "claude-sonnet-5-5"
+ANTHROPIC_DEFAULT_MODEL_VERTEX = "claude-sonnet-5-5"
+ANTHROPIC_DEFAULT_MODEL_BEDROCK = "global.anthropic.claude-sonnet-5-5"
 
 # OpenAI's reasoning models (o1/o3/o4..., gpt-5...) reject a temperature other
 # than their default with a 400 ("Unsupported value: 'temperature' ...").
@@ -748,13 +751,14 @@ def handle_anthropic_chat(messages, model, temperature, max_tokens):
         )
 
         # Bedrock model ID format
-        bedrock_model_id = model if model else "anthropic.claude-3-5-sonnet-20241022-v2:0"
+        bedrock_model_id = model if model else ANTHROPIC_DEFAULT_MODEL_BEDROCK
 
-        # Build the request body for Bedrock
+        # Build the request body for Bedrock. No sampling parameter
+        # (temperature, top_p, top_k), as on the SDK paths: the current
+        # Claude models answer a non-default one with a 400.
         request_body = {
             "anthropic_version": "bedrock-2023-05-31",
             "max_tokens": max_tokens,
-            "temperature": temperature,  # the raw Bedrock body still takes it (only the SDK dropped it)
             "messages": formatted_messages
         }
 

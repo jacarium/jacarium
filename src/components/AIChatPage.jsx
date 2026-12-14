@@ -20,7 +20,7 @@ import MobilePageHeader from './mobile/MobilePageHeader';
 import RowMenuButton from './mobile/RowMenuButton';
 import { useCloseDrawerOn } from '../hooks/useCloseDrawerOn';
 import { newConversationId, parseConversationId } from '../utils/aiConversations';
-import { resolveModelOption } from '../utils/aiDefaults';
+import { PLACEHOLDER_MODEL, resolveModelOption } from '../utils/aiDefaults';
 import { SubTabs } from './ui/primitives';
 import { indexDatasetDocuments } from '../utils/ragIndex';
 
@@ -53,7 +53,7 @@ export default function AIChatPage() {
   // only Ollama configured never runs - or warns - as Anthropic.
   const [defaultAISettings] = useState({
     provider: 'anthropic',
-    model: 'claude-sonnet-4-5@20250929',
+    model: PLACEHOLDER_MODEL,
     temperature: 0,
     maxTokens: AI_DEFAULT_MAX_TOKENS
   });

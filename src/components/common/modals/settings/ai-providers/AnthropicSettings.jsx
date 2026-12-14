@@ -26,7 +26,7 @@ export default function AnthropicSettings({ settings, handleChange }) {
           <TextInput mono value={settings.ANTHROPIC_GCP_LOCATION || ''} onChange={(e) => handleChange('ANTHROPIC_GCP_LOCATION', e.target.value)} placeholder="e.g., us-east5" />
         </Field>
         <Field forKey="ANTHROPIC_VERTEX_MODELS" hint={<>Comma-separated list. Format: <Code>model-id:Display Name</Code> or just <Code>model-id</Code>. Requires: <Code>gcloud auth application-default login</Code></>}>
-          <TextArea value={settings.ANTHROPIC_VERTEX_MODELS || ''} onChange={(e) => handleChange('ANTHROPIC_VERTEX_MODELS', e.target.value)} placeholder="claude-sonnet-4-5@20250929:Claude Sonnet 4.5" />
+          <TextArea value={settings.ANTHROPIC_VERTEX_MODELS || ''} onChange={(e) => handleChange('ANTHROPIC_VERTEX_MODELS', e.target.value)} placeholder="claude-sonnet-5-5:Claude Sonnet 5.5,claude-opus-5-5:Claude Opus 5.5,claude-haiku-5-5:Claude Haiku 5.5" />
         </Field>
       </Group>
     </Section>

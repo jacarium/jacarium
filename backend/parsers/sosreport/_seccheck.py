@@ -34,7 +34,9 @@ Cost: a page evaluates its own checks only, when it is opened - nothing runs whe
 read as a stream, a line at a time, into counters of bounded size; the scan of a log is kept per file (path, size,
 mtime), so the Security Checks page and the group page do not read it again."""
 import glob
+import ipaddress
 import os
+import re
 from urllib.parse import quote
 
 from parsers.findings import finding, no_data, recall, remember, sort_findings
@@ -659,9 +661,80 @@ def log_action(label, sources, term, what):
             'title': f"Log Collection > Log Viewer: {what}" + (f", searched for {term}" if term else '')}
 
 
-def log_link(label, sources, term, what):
+def log_link(label, sources, term, what, aria=''):
     """The same as an item's link."""
-    return _kinds.link(label, 'log_viewer', tab='log_collection', query=log_query(sources, term), title=f"Log Collection > Log Viewer: {what}" + (f", searched for {term}" if term else ''))
+    return _kinds.link(label, 'log_viewer', tab='log_collection', query=log_query(sources, term), title=f"Log Collection > Log Viewer: {what}" + (f", searched for {term}" if term else ''), aria=aria)
+
+
+# The Found table's Logs column: "Open logs" per log the item was read from, when the Log Viewer lists that file -
+# never a link to a file it cannot open (a configuration file, a command's output, var/log/cron, a compressed
+# rotation). The link searches for what the item's What names, when that is a term every line the item counts holds;
+# where What names none, for the item's Name when that is one address or one account's or group's name and nothing else.
+OPEN_LOGS = 'Open logs'
+_MORE = re.compile(r'(?: …| and \d+ more)$')
+_ADDRESS = re.compile(r'[0-9A-Fa-f:.]{3,}')
+_ACCOUNT = re.compile(r'[a-z_][a-z0-9_.-]{0,30}\$?')        # a user name as useradd takes it, a machine account's $ too
+# What's wordings that name such a term: (the pattern, how the log writes it)
+_TERMS = ((re.compile(r'\(the program ([\w.+@/-]+)\)'), '{}'),                   # A2, A5: comm= of the counted records
+          (re.compile(r'^[\d,]+ failed logins to ([\w.+@-]+)$'), '{}'),            # L14: the service, in PAM's and the mail services' lines
+          (re.compile(r'^by the login uid (\d+)$'), 'auid={}'))                    # A7, A8: the record's own field
+
+
+def log_term(what):
+    """The term a Log Viewer link searches for, from an item's What: the one address it names, the program or service
+    it names, the login uid of the one record it is. '' when What only describes (a count, a time, a judgement):
+    the log then opens unfiltered - a guessed term would hide lines. The viewer's search is plain text, not a
+    pattern, and a comma separates alternatives there: a term with one is not used."""
+    what = str(what or '')
+    found = set()
+    for token in _ADDRESS.findall(what):
+        token = token.strip('.:')
+        try:
+            ipaddress.ip_address(token)
+        except ValueError:
+            continue
+        found.add(token)
+    terms = [form.format(m.group(1)) for rx, form in _TERMS for m in [rx.search(what)] if m]
+    term = next(iter(found)) if len(found) == 1 else (terms[0] if not found and terms else '')
+    return term if term and ',' not in term and len(term) >= 3 else ''
+
+
+def name_term(item):
+    """The term from an item's Name, for when its What names none (log_term): the Name itself when it is exactly one
+    address (IPv4 or IPv6), or exactly one account's or group's name - the item's kind is 'Account' or 'Group' and
+    the Name one token such a name can be. The checks take them from the lines they count (an address after 'from',
+    a client of an access log; an account after 'for', 'user=', 'name=' or in acct="..."; a group after 'new group:
+    name=' or in grp="..."), so every such line holds it. '' for anything else - 'root from 203.0.113.9', 'UID 1001',
+    'GID 1001', a path, a program, a rule key, a record type: the log opens unfiltered."""
+    name = str(item.get('name') or '')
+    try:
+        ipaddress.ip_address(name)
+        return name
+    except ValueError:
+        pass
+    return name if item.get('kind') in ('Account', 'Group') and len(name) >= 3 and _ACCOUNT.fullmatch(name) else ''
+
+
+def sources_of(where):
+    """The files an item's Read from names: 'var/log/secure, var/log/audit/audit.log' (the '…' or 'and 2 more' of a
+    long list names none)."""
+    return [rel.strip() for rel in _MORE.sub('', str(where or '')).split(', ') if rel.strip()]
+
+
+def open_logs(item, root):
+    """An item's Logs cell: a link per log it was read from that the Log Viewer of this report (root) lists, each
+    named by its file for a screen reader and searched for What's term, else Name's (log_term, name_term); '' when it
+    was read from no such log."""
+    if not root:
+        return ''
+    from parsers.sosreport import log_viewer
+    term = log_term(item['what']) or name_term(item)
+    links = []
+    for rel in dict.fromkeys(item.get('logs') or sources_of(item['where'])):
+        name = log_viewer.listed_name(root, rel)
+        if name and ',' not in name and '*' not in name:
+            links.append(log_link(OPEN_LOGS, [name], term, rel, aria=f"{OPEN_LOGS}: {rel}"))
+    return _kinds.lines(links)
 
 
 # ---------------------------------------------------------------- a check's result
@@ -671,10 +744,11 @@ def text(value, limit=300):
     return value if len(value) <= limit else value[:limit - 1] + '…'
 
 
-def item(name, what='', kind='', where='', link=None):
+def item(name, what='', kind='', where='', link=None, logs=None):
     """One thing a check found: a name (an account, a process, an option, a file), what is wrong with it and where
-    it was read - never a secret. link: _kinds.link() to the page that shows more."""
-    return {'kind': text(kind, 40), 'name': text(name, 200), 'what': text(what), 'where': text(where, 200), 'link': link}
+    it was read - never a secret. link: _kinds.link() to the page that shows more. logs: every file it was read from,
+    where `where` shortens the list ('and 1 more')."""
+    return {'kind': text(kind, 40), 'name': text(name, 200), 'what': text(what), 'where': text(where, 200), 'link': link, 'logs': list(logs or [])}
 
 
 def violation(cid, items, note='', severity=None, total=None):
@@ -758,9 +832,9 @@ def checks_page(sub_tab, plural, area_column=False):
                        filters=(('severity', 'Severity', [(s, s) for s in SEVERITIES]), ('result', 'Result', [(r, r) for r in RESULTS])))
 
 
-def as_object(res, actions=None):
+def as_object(res, actions=None, root=None):
     """The check's result as an object of the shared kinds page: `_row`, `_state`, `_facets`, `_detail`. The JSON of
-    the detail is this object - the catalogue's words and the names found."""
+    the detail is this object - the catalogue's words and the names found. root: the report's, for the Logs column."""
     cid = res['id']
     c = CHECKS[cid]
     kind, label, why = state_of(res)
@@ -781,7 +855,11 @@ def as_object(res, actions=None):
                     ['Looked for', ', '.join(res.get('looked') or [])], ['Why not judged', res.get('reason') if res['verdict'] == 'missing' else ''],
                     ['Note', res.get('note') or ''], ['About', c['more']], ['Remediation', c['fix']]]
     rows = [[i['kind'], i['link'] or i['name'], i['what'], i['where']] for i in res['items']]
-    d['tables'] = [_kinds.table('Found', [('Kind', 'narrow'), ('Name', 'text'), ('What', 'wrap'), ('Read from', 'text')], rows, total=res['total'])] if rows else []
+    logs = [open_logs(i, root) for i in res['items']]
+    head = [('Kind', 'narrow'), ('Name', 'text'), ('What', 'wrap'), ('Read from', 'text')]
+    if any(logs):      # the column only where a row has a log to open: a check that reads configuration has none
+        head, rows = head + [('Logs', 'narrow')], [row + [cell] for row, cell in zip(rows, logs)]
+    d['tables'] = [_kinds.table('Found', head, rows, total=res['total'])] if rows else []
     d['actions'] = actions or []
     return obj
 
@@ -854,7 +932,7 @@ def page_result(results, the_page, directory, actions=None):
     # a report that holds nothing the page reads: no list of unjudged checks, the Findings strip says it once
     out = {'_page': the_page}
     if not nothing_judged(results):
-        out[''] = {res['id']: as_object(res, (actions or {}).get(res['id'])) for res in results}
+        out[''] = {res['id']: as_object(res, (actions or {}).get(res['id']), report_root(directory)) for res in results}
     remember((TAB, the_page['sub_tab'], report_root(directory)), findings_of(results, the_page['sub_tab']))
     return out
 

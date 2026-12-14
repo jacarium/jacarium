@@ -21,6 +21,15 @@ and a term the viewer's search matches (a bare record type).
     the answer's.
  5. An audit log written with log_format = ENRICHED (the interpreted fields after \\x1d) gives the same results as
     the RAW one: every A check and L6.
+ 6. A check's detail, the Found table: the column "Logs" after "Read from" holds "Open logs" per log the row was
+    read from - only a file the viewer lists (no link for a configuration file or a command's output), named by its
+    file for a screen reader, filtered by the term the row's What names (an address, a program, a service, a login
+    uid); where What names none, by the row's Name when that is exactly one address or one account's name (L1's
+    address, L11's account) - What's term first where both have one; unfiltered for any other Name (free text, a
+    path, a program); a group's row (L6) by the group's name, as an account's. Every such filter finds the lines the
+    row counts in the planted mock. A row of W1, W2 and of L14's web server names - Read from and Logs - only the
+    access logs its client was found in: no link opens a log without a line of the client.
+ 7. log_viewer.listed_name - what decides that - names exactly the files the viewer lists.
 
 Needs the backend venv (the parsers import Flask's siblings); run-all.sh picks it up as a .test.py. Every name and
 address is made up.
@@ -216,6 +225,197 @@ try:
           marked > 100 and len(a) == 16 and not differ, [(cid, a[cid][:300], b.get(cid, "")[:300]) for cid in differ[:2]])
     check("5. the viewer reads the ENRICHED log too: the same number of entries; EXECVE finds the EXECVE records and, with them, the system calls the log now names (SYSCALL=execve)",
           hits(enriched, [audit_log], "EXECVE")[0] > hits(planted, audit_path, "EXECVE")[0] > 0 and hits(enriched, [audit_log], "")[1] == hits(planted, audit_path, "")[1], hits(enriched, [audit_log], "EXECVE"))
+
+    print("6. the Found table's Logs column: 'Open logs' per log an item was read from")
+    root = sc.report_root(planted)
+    by_id = {r["id"]: r for r in sec_checks.evaluate(planted)}
+    links_of = lambda v: [c["link"] for c in ((v.get("list") or [v]) if v else [])]   # noqa: E731
+    cells = lambda item: links_of(sc.open_logs(item, root))   # noqa: E731
+    every = [(cid, i, cells(i)) for cid, r in by_id.items() for i in r["items"]]
+    linked = [(cid, i, ls) for cid, i, ls in every if ls]
+    check("6. a link is 'Open logs' - no path in its text -, to the Log Viewer, named for a screen reader by the file ('Open logs: var/log/secure'), the file in its title too",
+          linked and all(k["text"] == "Open logs" and k["tab"] == "log_collection" and k["sub_tab"] == "log_viewer" and k["aria"].startswith("Open logs: ") and k["aria"][len("Open logs: "):] in k["title"] for _c, _i, ls in linked for k in ls)
+          and [k["aria"] for k in cells(by_id["L1"]["items"][0])] == ["Open logs: var/log/secure"], [ls for _c, _i, ls in linked][:2])
+    check("6. each link names one file the viewer lists, by the viewer's own name of it (never a pattern), and that is the file the accessible name tells",
+          all(len(split(k["query"])[0]) == 1 and split(k["query"])[0][0] in paths and "*" not in split(k["query"])[0][0] and k["aria"] == "Open logs: var/log/" + split(k["query"])[0][0] for _c, _i, ls in linked for k in ls),
+          [(c, k["query"]) for c, _i, ls in linked for k in ls][:4])
+    with_logs = sorted({cid for cid, _i, _ls in linked}, key=lambda c: (c[0], int(c[1:])))
+    check("6. the checks that read a log have it: L1-L3, L6, L9-L12, L14, A2, A5-A9, A11-A15, W1, W2 - and no check of the other pages (SSH, persistence, jobs, firewall, TLS)",
+          with_logs == ["A2", "A5", "A6", "A7", "A8", "A9", "A11", "A12", "A13", "A14", "A15", "L1", "L2", "L3", "L6", "L9", "L10", "L11", "L12", "L14", "W1", "W2"], with_logs)
+    none = {(cid, i["where"]) for cid, i, ls in every if not ls}
+    check("6. no link for what is no log of the viewer: a configuration file, a command's output (ss, rpm -Va, sysctl -a, faillock, auditctl), a file of proc, the cron log the viewer does not list",
+          all(k in none for k in (("S1", "etc/ssh/sshd_config.d/01-permitrootlogin.conf"), ("L4", "etc/passwd"), ("P3", "sos_commands/networking/ss_-peaonmi"), ("P11", "sos_commands/rpm/rpm_-Va"), ("P13", "sos_commands/kernel/sysctl_-a"),
+                                  ("L13", "sos_commands/pam/faillock"), ("A3", "sos_commands/auditd/auditctl_-s"), ("A15", "sos_commands/auditd/auditctl_-s"), ("S9", "proc/sys/crypto/fips_enabled"), ("J1", "var/log/cron")))
+          and not any(w.startswith("var/log/") and w != "var/log/cron" for _c, w in none), sorted(none)[:6])
+    both = [k["aria"] for i in by_id["L6"]["items"] if i["where"] == "var/log/secure, var/log/audit/audit.log" for k in cells(i)][:2]
+    web = [k["aria"] for k in cells(by_id["W1"]["items"][0])]
+    check("6. an item read from several logs has a link per log: L6 the secure log and the audit log",
+          both == ["Open logs: var/log/secure", "Open logs: var/log/audit/audit.log"], both)
+    w_rows = [(cid, i) for cid in ("W1", "W2", "L14") for i in by_id[cid]["items"] if cid != "L14" or i["kind"] == "web server"]
+    check("6. a client's row of W1, W2 and of L14's web server names only the access logs the client was found in - Read from and the links alike: 203.0.113.50 (W1, W2) only var/log/httpd/access_log, L14's client only the TLS log; "
+          "the check's note still names every log the scan read",
+          web == ["Open logs: var/log/httpd/access_log"] and len(w_rows) >= 5 and all(i["where"] == ", ".join(i["logs"]) and [k["aria"] for k in cells(i)] == ["Open logs: " + f for f in i["logs"]] for _c, i in w_rows)
+          and all(i["logs"] == ["var/log/httpd/access_log"] for _c, i in w_rows if i["name"] == "203.0.113.50") and sum(1 for _c, i in w_rows if i["name"] == "203.0.113.50") == 2
+          and [i["logs"] for c, i in w_rows if c == "L14"] == [["var/log/httpd/ssl_access_log"]] and all(" and 1 more" in by_id[c]["note"] for c in ("W1", "W2")), [(c, i["name"], i["where"], i["logs"]) for c, i in w_rows])
+    w_hits = [(cid, i["name"], split(k["query"])[0][0], split(k["query"])[2], hits(planted, [paths[split(k["query"])[0][0]]], split(k["query"])[2])[0]) for cid, i in w_rows for k in cells(i)]
+    check("6. every such link is filtered by the client's address and opens a view with lines: none leads to a log the client made no request to",
+          len(w_hits) >= 5 and all(term == name and n > 0 for _c, name, _s, term, n in w_hits), w_hits)
+
+    # a client found in two access logs, a third log it is not in
+    two = os.path.join(WORK, "two-logs")
+    req = lambda addr, sec, status, agent: f'{addr} - - [12/Oct/2026:03:05:{sec:02d} +0000] "GET /login?n={sec} HTTP/1.1" {status} 12 "-" "{agent}"\n'   # noqa: E731
+    for rel, body in (("version.txt", "sosreport: 4.7.0\n"),
+                      ("var/log/httpd/access_log", "".join(req("203.0.113.70", n, 401, "sqlmap/1.8#stable (https://sqlmap.example)") for n in range(14))),
+                      ("var/log/httpd/ssl_access_log", "".join(req("203.0.113.70", 20 + n, 401, "sqlmap/1.8#stable (https://sqlmap.example)") for n in range(14)) + req("198.51.100.80", 50, 200, "example-client/1.0")),
+                      ("var/log/nginx/access.log", "".join(req("198.51.100.80", n, 200, "example-client/1.0") for n in range(5)) + req("198.51.100.81", 9, 200, "sqlmap/1.8#stable (https://sqlmap.example)"))):
+        os.makedirs(os.path.dirname(os.path.join(two, rel)), exist_ok=True)
+        with open(os.path.join(two, rel), "w") as f:
+            f.write(body)
+    two_root, two_paths = sc.report_root(two), {log["name"]: log["path"] for log in lv.parse(two)["available_logs"]}
+    w1_two = {i["name"]: i for r in sec_web.evaluate(two) if r["id"] == "W1" for i in r["items"]}
+    l14_two = [i for r in sec_logins.evaluate(two) if r["id"] == "L14" for i in r["items"] if i["kind"] == "web server"]
+    links_two = lambda item: [(k["aria"], split(k["query"])[2], hits(two, [two_paths[split(k["query"])[0][0]]], split(k["query"])[2])[0]) for k in links_of(sc.open_logs(item, two_root))]   # noqa: E731
+    check("6. a client found in two access logs has two links, each filtered by its address and each with its lines (14 and 14), and Read from names the two; the third log of the scan, which it is not in, has none",
+          sorted(w1_two) == ["198.51.100.81", "203.0.113.70"] and w1_two["203.0.113.70"]["where"] == "var/log/httpd/access_log, var/log/httpd/ssl_access_log"
+          and links_two(w1_two["203.0.113.70"]) == [("Open logs: var/log/httpd/access_log", "203.0.113.70", 14), ("Open logs: var/log/httpd/ssl_access_log", "203.0.113.70", 14)]
+          and links_two(w1_two["198.51.100.81"]) == [("Open logs: var/log/nginx/access.log", "198.51.100.81", 1)], {n: (i["where"], links_two(i)) for n, i in w1_two.items()})
+    check("6. L14's web row of that client (28 answers 401 in one minute, over the two logs) has the same two links",
+          [i["name"] for i in l14_two] == ["203.0.113.70"] and l14_two[0]["where"] == "var/log/httpd/access_log, var/log/httpd/ssl_access_log"
+          and [a for a, _t, _n in links_two(l14_two[0])] == ["Open logs: var/log/httpd/access_log", "Open logs: var/log/httpd/ssl_access_log"] and all(t == "203.0.113.70" and n == 14 for _a, t, n in links_two(l14_two[0])),
+          [(i["name"], i["where"], links_two(i)) for i in l14_two])
+    check("6. client_files: the scan's files the row's requests were read from, in the scan's order; every file of the scan for a result that recorded none (never an empty list: the row keeps its links)",
+          sec_web.client_files({"files": ["b", "a"]}, ["a", "b", "c"]) == ["a", "b"] and sec_web.client_files({}, ["a", "b"]) == ["a", "b"] and sec_web.client_files({"files": []}, ["a"]) == ["a"])
+
+    term_of = lambda cid: sorted({split(k["query"])[2] for i in by_id[cid]["items"] for k in cells(i)})   # noqa: E731
+    check("6. the filter is What's term: A6 the address ('40 failed authentications from 203.0.113.99'), A2 and A5 the program ('(the program httpd)'), A7 and A8 the record's login uid ('by the login uid 990' -> auid=990), L14 the service ('40 failed logins to postfix')",
+          term_of("A6") == ["203.0.113.99"] and term_of("A2") == ["httpd"] and "example-cgi" in term_of("A5") and term_of("A7") == ["auid=990"] and term_of("A8") == ["auid=990"]
+          and [t for t in term_of("L14") if t != "203.0.113.34"] == ["cockpit", "dovecot", "postfix", "vsftpd"], {c: term_of(c) for c in ("A6", "A2", "A5", "A7", "A8", "L14")})
+    plain = ("L2", "L3", "L9", "A9", "A11", "A12", "A13", "A14", "A15")
+    check("6. no filter where neither What nor Name names a term - What a count, a time, a judgement; Name 'root from 203.0.113.99' (L2, L3, L9), a path (A9, A13), a command (A11), a module (A12), a rule key (A14), a record type (A15): the link has no &q=",
+          all(term_of(cid) == [""] for cid in plain) and all("&q=" not in k["query"] for cid, _i, ls in linked if cid in plain for k in ls), {c: term_of(c) for c in plain if term_of(c) != [""]})
+
+    # Name's term, where What names none
+    it = lambda name, what="", kind="": sc.item(name, what, kind=kind, where="var/log/secure")   # noqa: E731
+    check("6. name_term: a Name that is exactly one address is the term, IPv4 or IPv6, whatever the kind",
+          sc.name_term(it("203.0.113.9", kind="Address")) == "203.0.113.9" and sc.name_term(it("2001:db8::7", kind="Client")) == "2001:db8::7" and sc.name_term(it("198.51.100.4")) == "198.51.100.4")
+    check("6. name_term: a Name that is exactly one account's name is the term - the kind is Account and the Name one token a user name can be (a machine account's $ too)",
+          sc.name_term(it("deploy", kind="Account")) == "deploy" and sc.name_term(it("svc_backup-2.x", kind="Account")) == "svc_backup-2.x" and sc.name_term(it("web-01$", kind="Account")) == "web-01$" and sc.name_term(it("_chrony", kind="Account")) == "_chrony")
+    free = [("root from 203.0.113.99", "Login"), ("203.0.113.9 and 198.51.100.4", "Address"), ("203.0.113.9, 198.51.100.4", "Address"), ("203.0.113.9:22", "Address"), ("203.0.113.0/24", "Address"), ("UID 1001", "Account"), ("?", "Account"),
+            ("deploy, admin", "Account"), ("deploy admin", "Account"), ("Admin", "Account"), ("ab", "Account"), ("/usr/bin/cat", "Account"), ("9lives", "Account"), ("a$b", "Account"), ("x" * 40, "Account"), ("", "Account"),
+            ("GID 1001", "Group"), ("Domain Users", "Group"), ("?", "Group"), ("sh", "Command"), ("bash", "Command"), ("agent.py", "Command"), ("example_hide", "Kernel module"), ("exec", "Rule key"), ("time-change", "Rule key"), ("httpd_t", "Domain"), ("/usr/bin/date", "Program"),
+            ("ANOM_PROMISCUOUS", "Audit record"), ("setenforce 0", "Audit record"), ("an audit rule removed", "Audit record"), ("deploy", ""), ("deploy", "Login")]
+    check("6. name_term: none for anything else - words around an address, two addresses, a port, a network, 'UID 1001', several names, a capital, two letters, a path, 'GID 1001', a name of another kind (a command, a module, a rule key, a domain, a record type): free text is never a filter",
+          not [(n, k) for n, k in free if sc.name_term(it(n, kind=k))], [(n, k) for n, k in free if sc.name_term(it(n, kind=k))])
+    q_of = lambda item: sorted({split(k["query"])[2] for k in cells(item)})   # noqa: E731
+    check("6. open_logs: What's term first where both have one (an account that failed from an address: the address; an address that failed at a service: the service), Name's where What has none, none where neither has",
+          q_of(it("svcuser", "40 failed authentications from 203.0.113.99", "Account")) == ["203.0.113.99"] and q_of(it("203.0.113.33", "40 failed logins to postfix", "postfix")) == ["postfix"]
+          and q_of(it("svcuser", "3 records (the program sshd)", "Account")) == ["sshd"] and q_of(it("203.0.113.99", "240 failed logins", "Address")) == ["203.0.113.99"] and q_of(it("deploy", "33 failed logins from 9 addresses", "Account")) == ["deploy"]
+          and q_of(it("deploy", "failed from 203.0.113.9 and 198.51.100.4", "Account")) == ["deploy"] and q_of(it("root from 203.0.113.99", "logged in (password) at Oct 12 03:05:02", "Login")) == [""]
+          and "&q=" not in cells(it("several accounts", "33 failed logins", "Account"))[0]["query"], q_of(it("deploy", "33 failed logins from 9 addresses", "Account")))
+    named = {cid: sorted({(i["kind"], i["name"], split(k["query"])[2]) for i in by_id[cid]["items"] for k in cells(i) if not sc.log_term(i["what"])}) for cid in with_logs}
+    named = {cid: rows for cid, rows in named.items() if any(term for _k, _n, term in rows)}
+    check("6. the mock, the checks filtered by Name: an address in L1, L12, W1, W2 and L14's web row; an account in L6, L10, L11 - each row's term is its Name, to the letter",
+          sorted(named) == ["L1", "L10", "L11", "L12", "L14", "L6", "W1", "W2"] and all(term in ("", name) for rows in named.values() for _k, name, term in rows)
+          and [t for _k, _n, t in named["L1"]] == ["198.51.100.23", "203.0.113.99"] and named["L11"] == [("Account", "deploy", "deploy")] and named["L10"] == [("Account", "apache", "apache")] and named["L12"] == [("Address", "198.51.100.150", "198.51.100.150")]
+          and named["L14"] == [("web server", "203.0.113.34", "203.0.113.34")] and sorted(t for _k, _n, t in named["W1"]) == ["10.0.0.9", "198.51.100.61", "203.0.113.50"] and named["W2"] == [("Client", "203.0.113.50", "203.0.113.50")], named)
+    check("6. L6: an account's rows are filtered by its name in the secure log and in the audit log (acct=\"toor\"), a group's rows by the group's name (grp=\"olduser\")",
+          named["L6"] == [("Account", "backup", "backup"), ("Account", "olduser", "olduser"), ("Account", "toor", "toor"), ("Group", "backup", "backup"), ("Group", "olduser", "olduser")], named["L6"])
+    check("6. name_term: a Name that is exactly one group's name is the term, by the rule of an account's (the kind is Group, one token)",
+          sc.name_term(it("wheel", kind="Group")) == "wheel" and sc.name_term(it("backup", kind="Group")) == "backup" and q_of(it("backup", "group created at Oct 12 03:04:15", "Group")) == ["backup"])
+    groups = []
+    for i in by_id["L6"]["items"]:
+        if i["kind"] != "Group":
+            continue
+        for k in cells(i):
+            src, _e, term = split(k["query"])
+            with open(paths[src[0]], errors="replace") as f:
+                raw = f.read().splitlines()
+            # the lines the row counts: the secure log's groupadd line of this group, the audit log's group records of this group (grp= first, else acct=)
+            counted_lines = ([line for line in raw if re.search(r"groupadd\[\d+\]: new group: name=" + re.escape(i["name"]) + r"\b", line)] if src[0] == "secure"
+                             else [line for line in raw if re.match(r"type=(?:ADD_GROUP|DEL_GROUP|GRP_MGMT) ", line) and re.search(r'\b(?:grp|acct)="?' + re.escape(i["name"]) + r'"?(?:\s|$|\')', line)])
+            groups.append((i["name"], src[0], term, len(counted_lines), sum(1 for line in counted_lines if term in line), hits(planted, [paths[src[0]]], term)[0]))
+    check("6. L6's group rows on the mock: in each log a row links to, the group's own lines are there (the groupadd line of the secure log, the group records of the audit log), every one of them holds the name, and the filtered view shows at least as many",
+          sorted({(n, s_) for n, s_, *_x in groups}) == [("backup", "audit/audit.log"), ("backup", "secure"), ("olduser", "audit/audit.log")] and all(term == name and own > 0 and held == own and shown >= own for name, _s, term, own, held, shown in groups), groups)
+    check("6. What's term stays where What has one, whatever Name is: A6 the address (Name the account svcuser), L14's services (Name the client's address), A2 and A5 the program, A7 and A8 the login uid",
+          term_of("A6") == ["203.0.113.99"] and term_of("A2") == ["httpd"] and term_of("A7") == ["auid=990"] and term_of("A8") == ["auid=990"]
+          and sorted({(i["kind"], split(k["query"])[2]) for i in by_id["L14"]["items"] for k in cells(i) if i["kind"] != "web server"}) == [("cockpit", "cockpit"), ("dovecot", "dovecot"), ("postfix", "postfix"), ("vsftpd", "vsftpd")])
+    check("6. log_term: one address (IPv4 or IPv6) is the term, two are none; a time is no address; a login uid among other words is none (the event's other records lack it); a term with a comma is none",
+          sc.log_term("12 failed authentications from 2001:db8::7") == "2001:db8::7" and sc.log_term("from 203.0.113.9 and 198.51.100.4") == "" and sc.log_term("logged in (password) at Oct 12 03:05:02") == ""
+          and sc.log_term("15 requests, 12/Oct/2026:03:09:00 +0000 to 12/Oct/2026:03:09:53 +0000") == "" and sc.log_term("loaded once with insmod (finit_module), login uid 990 (svcuser)") == ""
+          and sc.log_term("1,240 failed logins to dovecot") == "dovecot" and sc.log_term("") == "" and sc.log_term(None) == "" and sc.log_term("3 records (the program a,b)") == "")
+    counted, by_name, empty = [], [], []
+    for cid, i, ls in linked:
+        m = re.match(r"^([\d,]+) (?:denials?|records?|failed authentications|failed logins|requests?)\b", i["what"])
+        want = int(m.group(1).replace(",", "")) if m else 1
+        if not sc.log_term(i["what"]):          # Name's term, or none: the lines of every log the row was read from, together
+            found = [(split(k["query"])[0][0], split(k["query"])[2]) for k in ls]
+            if any(term for _s, term in found):
+                per = [(src, hits(planted, [paths[src]], term)[0]) for src, term in found]
+                by_name.append((cid, i["name"], sum(n for _s, n in per), want))
+                for src, n in per:
+                    if not n:
+                        with open(paths[src], errors="replace") as f:
+                            empty.append((cid, src, i["name"] in f.read()))
+            continue
+        for k in ls:
+            src, _e, term = split(k["query"])
+            if cid != "L14":
+                n, _all = hits(planted, [paths[src[0]]], term)
+                counted.append((cid, term, n, want))
+            else:           # a line of a service may stand for several failures ("3 attempts", "2 more authentication failures"): every failure line of the item's address holds the service
+                with open(paths[src[0]], errors="replace") as f:
+                    failures = [line for line in f if i["name"] in line and re.search(r"authentication failure|auth failed|authentication failed", line)]
+                counted.append((cid, term, sum(1 for line in failures if term in line.lower()), len(failures) or 10 ** 9))
+    check("6. a filter hides no line the item counts: in its file the term finds at least as many lines as What says (A2 10 denials, A5 10 records, A6 40 failures), and every failure line of a service's client names the service (L14)",
+          len(counted) >= 9 and all(n >= want for _c, _t, n, want in counted), counted)
+    check("6. Name's filter hides no line the row counts either, and its view is never empty: in the logs the row was read from the term finds at least as many lines as What says (L1 240 and 56 failed logins, L11 33, W1 15, 40 and 25 requests), "
+          "at least one where What gives no number (L6, L10, L12, L14's web row, W2)",
+          len(by_name) >= 15 and all(n >= want > 0 for _c, _n, n, want in by_name) and {c for c, *_x in by_name} == {"L1", "L6", "L10", "L11", "L12", "L14", "W1", "W2"}
+          and dict((n, w) for c, n, _f, w in by_name if c == "L1") == {"203.0.113.99": 240, "198.51.100.23": 56} and [w for c, _n, _f, w in by_name if c == "L11"] == [33], by_name)
+    check("6. no link of a Name filter opens an empty view: every one finds lines in its own file - the secure log, the audit log, and each access log of a client's row (it names only the logs the client was found in)",
+          not empty, empty)
+    check("6. the term goes into the query as text, URI-encoded (the viewer's search is plain text, not a pattern: nothing to escape but the URL)",
+          split(sc.log_query(["audit/audit.log"], "auid=990"))[2] == "auid=990" and "q=auid%3D990" in sc.log_query(["audit/audit.log"], "auid=990") and sc.log_term("3 records (the program c++filt)") == "c++filt"
+          and "q=c%2B%2Bfilt" in sc.log_query(["audit/audit.log"], "c++filt"))
+
+    objects = sec_checks.parse(planted)[""]
+    heads = {cid: [h["text"] for h in o["_detail"]["tables"][0]["head"]] for cid, o in objects.items() if o["_detail"]["tables"]}
+    check("6. the detail: 'Read from' stays, a column 'Logs' follows it where a row has a log (L1, A11, W1); a check read from configuration or a command has no such column (S1, P1, T1, F5)",
+          all(heads[c] == ["Kind", "Name", "What", "Read from", "Logs"] for c in ("L1", "A11", "W1", "L6", "L14")) and all(heads[c] == ["Kind", "Name", "What", "Read from"] for c in ("S1", "P1", "T1", "F5", "L4", "L13", "J1"))
+          and sorted(c for c, h in heads.items() if "Logs" in h) == sorted(with_logs), {c: h for c, h in heads.items() if "Logs" in h and c not in with_logs})
+    a15 = {r[3]: r[4] for r in objects["A15"]["_detail"]["tables"][0]["rows"]}
+    check("6. in one table a row read from a log has the link and a row read from a command an empty cell (A15: the audit log, `auditctl -s`); 'Read from' is the text it was",
+          a15["var/log/audit/audit.log"]["link"]["text"] == "Open logs" and a15["sos_commands/auditd/auditctl_-s"] == "" and objects["L1"]["_detail"]["tables"][0]["rows"][0][3] == "var/log/secure", a15)
+    l6 = [r[4] for r in objects["L6"]["_detail"]["tables"][0]["rows"] if r[3] == "var/log/secure, var/log/audit/audit.log"]
+    check("6. two logs are the shared list of two links", l6 and [k["link"]["aria"] for k in l6[0]["list"]] == ["Open logs: var/log/secure", "Open logs: var/log/audit/audit.log"], l6[:1])
+
+    print("7. listed_name is the viewer's own listing")
+    for label, tree, listing_of in (("the planted mock", planted, listing), ("the rotations", rot, lv.parse(rot))):
+        base = sc.report_root(tree)
+        named, files = {}, []
+        for dirpath, _dirs, names in os.walk(base):
+            for name in names:
+                rel = os.path.relpath(os.path.join(dirpath, name), base)
+                files.append(rel)
+                if lv.listed_name(base, rel):
+                    named[lv.listed_name(base, rel)] = rel
+        want = {log["name"]: os.path.relpath(log["path"], base) for log in listing_of["available_logs"]}
+        check(f"7. {label}: listed_name names exactly the files the viewer lists, each by the name the viewer gives it ({len(want)} of {len(files)} files)", named == want and len(want) >= 9, (sorted(set(named.items()) ^ set(want.items()))[:6]))
+    check("7. the journal by its listed name; a compressed rotation, messages, a path outside the report, a missing file: no name",
+          lv.listed_name(root, "sos_commands/logs/journalctl_--no-pager") == "journalctl (system)" and lv.listed_name(rot, "var/log/secure-20260928.gz") == "" and lv.listed_name(rot, "var/log/messages") == ""
+          and lv.listed_name(rot, "var/log/secure.1") == "secure.1" and lv.listed_name(rot, "../planted/var/log/secure") == "" and lv.listed_name(rot, "var/log/nothing.log") == "" and lv.listed_name(rot, "") == "")
+    out_link = os.path.join(rot, "var/log/linked.log")
+    os.symlink(os.path.join(planted, "var/log/secure"), out_link)
+    check("7. a link is not named (the viewer lists one that leads out of the report as unavailable)", lv.listed_name(rot, "var/log/linked.log") == "")
+    os.remove(out_link)
+    bare = os.path.join(WORK, "bare")
+    shutil.copytree(planted, bare, symlinks=True)
+    os.remove(os.path.join(bare, "var/log/secure"))
+    l1 = [i for r in sec_logins.evaluate(bare) if r["id"] == "L1" for i in r["items"]][:1]
+    k = links_of(sc.open_logs(l1[0], sc.report_root(bare))) if l1 else []
+    check("7. a report without var/log/secure: L1 was read from the journal, and its link opens the journal ('journalctl (system)'), named 'Open logs: sos_commands/logs/journalctl_--no-pager'",
+          l1 and l1[0]["where"].startswith("sos_commands/logs/journalctl_--no-pager") and k and split(k[0]["query"])[0] == ["journalctl (system)"] and k[0]["aria"] == "Open logs: sos_commands/logs/journalctl_--no-pager", (l1, k))
+    check("7. without the report's root there is no link (nothing says the viewer lists the file)", sc.open_logs(by_id["L1"]["items"][0], None) == "" and "Logs" not in [h["text"] for h in sc.as_object(by_id["L1"])["_detail"]["tables"][0]["head"]])
 finally:
     shutil.rmtree(WORK, ignore_errors=True)
 

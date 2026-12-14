@@ -45,10 +45,14 @@ def facet_options(the_page, key, options):
     return out
 
 
-def link(label, sub_tab, key=None, tab='workloads', query=None, title=''):
+def link(label, sub_tab, key=None, tab='workloads', query=None, title='', aria=''):
     """A cross-link: to the detail of `key` ("namespace/name", or the name of a cluster-scoped object) on another
-    page, or to that page searched for `query`."""
-    return {'link': {'text': text(label), 'tab': tab, 'sub_tab': sub_tab, 'query': ('detail=' + key) if key else text(query), 'title': title}}
+    page, or to that page searched for `query`. aria: the link's accessible name where its text alone does not tell
+    it from the next one ("Open logs: var/log/secure" for "Open logs"); it begins with the text."""
+    out = {'text': text(label), 'tab': tab, 'sub_tab': sub_tab, 'query': ('detail=' + key) if key else text(query), 'title': title}
+    if aria:
+        out['aria'] = text(aria)
+    return {'link': out}
 
 
 def badge(kind, label):

@@ -29,7 +29,10 @@
                     listing; a watcher can hold many watches, and the page
                     says so above the tables),
                     the log messages of a limit that was hit. Its tables sort by the
-                    shared sorter (diagTables.sortable); a click on a
+                    shared sorter (diagTables.sortable) and, over ten
+                    rows, get the shared nested table's search, column
+                    selects and pager (data-nest: diagTables.nest), none
+                    of their own; a click on a
                     process shows its files in the first view. A report
                     without a listing shows this view alone when it has
                     the limits or such log messages.
@@ -108,7 +111,7 @@
   <div class="panel rounded-lg shadow-sm">
     {% call ui.filter_bar() %}{{ ui.card_title('Limits') }}{% endcall %}
     <div class="ui-table-wrap">
-      <table id="inotifyLimits" class="ui-table">
+      <table id="inotifyLimits" class="ui-table" data-nest="Limits">
         <thead><tr><th data-key="name" data-sorted="ascending" data-w="text">Setting</th><th data-key="value" class="ui-num" data-w="num">Value</th><th data-key="what" data-w="flex">Limits</th><th data-key="default" data-w="text" data-p="3">Kernel default</th><th data-key="source" data-w="text" data-p="2">Read from</th></tr></thead>
         <tbody>
         {% for l in ino.limits %}
@@ -126,7 +129,7 @@
     <div class="ui-muted" id="of-inotify-instances-line">A watcher can hold many watches; only watchers are counted per process.</div>
     {% call ui.filter_bar() %}{{ ui.card_title('Watchers by user', ino.users | length) }}{% endcall %}
     <div class="ui-table-wrap">
-      <table id="inotifyUsers" class="ui-table">
+      <table id="inotifyUsers" class="ui-table" data-nest="Watchers by user">
         <thead><tr><th data-key="user" data-w="text">User</th><th data-key="processes" class="ui-num" data-w="num">Processes</th><th data-key="instances" class="ui-num" data-w="num" data-sorted="descending">Watchers</th><th data-key="pct" data-w="status" title="the user's watchers (inotify instances) against fs.inotify.max_user_instances; a descriptor inherited across fork counts once in the kernel and once per process here">Of the limit{% if ino.max_user_instances %} ({{ ino.max_user_instances }}){% endif %}</th><th data-key="top" data-w="flex" data-p="2">Most in</th></tr></thead>
         <tbody>
         {% for u in ino.users %}
@@ -143,11 +146,9 @@
   <div class="panel rounded-lg shadow-sm">
     {% call ui.filter_bar(id='of-inotify-toolbar') %}
       {{ ui.card_title('Watchers by process', ino.process_count) }}
-      {% call ui.field('search') %}<input type="search" id="inSearch" class="ui-input" placeholder="Search processes and users" aria-label="Search processes and users" autocomplete="off">{% endcall %}
-      {% call ui.end() %}<span class="ui-status" id="inCount" aria-live="polite"></span>{% endcall %}
     {% endcall %}
     <div class="ui-table-wrap">
-      <table id="inotifyProcesses" class="ui-table">
+      <table id="inotifyProcesses" class="ui-table" data-nest="Watchers by process">
         <thead><tr><th data-key="command" data-w="flex">Command</th><th data-key="pid" class="ui-num" data-w="num">PID</th><th data-key="user" data-w="text">User</th><th data-key="instances" class="ui-num" data-w="num" data-sorted="descending">Watchers</th><th data-key="user_pct" class="ui-num" data-w="num" data-p="2" title="this process's watchers (inotify instances) against fs.inotify.max_user_instances (the limit counts the user's processes together)">Of the user's limit{% if ino.max_user_instances %} ({{ ino.max_user_instances }}){% endif %}</th></tr></thead>
         <tbody>
         {% for p in ino.processes %}
@@ -168,7 +169,7 @@
   <div class="panel rounded-lg shadow-sm">
     {% call ui.filter_bar() %}{{ ui.card_title('Log messages of a limit that was hit', ino.log.total) }}{% endcall %}
     <div class="ui-table-wrap">
-      <table id="inotifyLog" class="ui-table">
+      <table id="inotifyLog" class="ui-table" data-nest="Log messages">
         <thead><tr><th data-key="time" data-w="text" data-sorted="ascending">Time</th><th data-key="program" data-w="text">Program</th><th data-key="kind" data-w="status">Limit</th><th data-key="message" data-w="flex">Message</th><th data-key="source" data-w="text" data-p="3">Source</th></tr></thead>
         <tbody>
         {% for e in ino.log.events %}
@@ -472,7 +473,8 @@
 {% if show_watchers %}
 <script>
 (function () {
-  // File watchers (inotify): the tables are the template's, sorted by the shared sorter; the charts are drawn the
+  // File watchers (inotify): the tables are the template's, sorted by the shared sorter and - over ten rows - searched,
+  // filtered and paged by the shared nested table (data-nest: diagTables.nest); the charts are drawn the
   // first time the view shows (a hidden canvas has no size)
   var ino = {{ data.inotify | tojson }};
   var view = document.getElementById('of-inotify-view');
@@ -481,13 +483,6 @@
   ['inotifyLimits', 'inotifyUsers', 'inotifyProcesses', 'inotifyLog'].forEach(function (id) { var t = document.getElementById(id); if (t && window.diagTables && window.diagTables.sortable) window.diagTables.sortable(t); });
   // a process's open files: the first view, filtered to its PID
   view.addEventListener('click', function (e) { var b = e.target.closest ? e.target.closest('[data-of-pid]') : null; if (b && window.openFilesOfPid) window.openFilesOfPid(b.getAttribute('data-of-pid')); });
-  var search = document.getElementById('inSearch'), count = document.getElementById('inCount'), table = document.getElementById('inotifyProcesses');
-  function filter() {
-    var q = search.value.trim().toLowerCase(), shown = 0, rows = table.tBodies[0].rows;
-    Array.prototype.forEach.call(rows, function (r) { var ok = !q || r.textContent.toLowerCase().indexOf(q) >= 0; r.hidden = !ok; if (ok) shown += 1; });
-    count.textContent = 'Showing ' + shown + ' of ' + rows.length + ' processes';
-  }
-  if (search && table) { search.addEventListener('input', function () { if (window.diagBusy) window.diagBusy.filter(search, filter); else filter(); }); filter(); }
   var drawn = false;
   function draw() {
     if (drawn || !window.diagChart || !document.getElementById('inUserChart')) return;

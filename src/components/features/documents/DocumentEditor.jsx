@@ -171,6 +171,7 @@ import { RunToolbarButton } from '../run/RunControls';
 import { useRunBlocks } from './useRunBlocks';
 import { noteLocalEdit } from '../../../utils/runBlocks';
 import SectionLine from './SectionLine';
+import { usePreviewSection } from './usePreviewSection';
 import { useZenMode } from '../../common/ReadingAidsSurface';
 import { wordAtPointer } from '../../../utils/editorWords';
 import NoticeBanner, { NoticeBannerAction } from '../../common/NoticeBanner';
@@ -3261,6 +3262,14 @@ export default function DocumentEditor({
   // short glide, and it gives way at once when the reader scrolls the preview themselves (a wheel, a touch, a
   // key). One direction only - this view never moves the editor - so nothing can loop.
   const sideScrollRef = useRef(null);
+  // The "current section" line over the preview (the toolbar's Preview and the side preview): the editor's line,
+  // by the same setting and in the same layouts, for the place the preview is scrolled to (usePreviewSection.js).
+  // Not for a document in large document mode: its headings would be read from the whole text at once.
+  const showPreviewSection = showSectionLine && isPreviewActive && !previewPending && !previewSize.huge;
+  const stopFollowingEditor = useCallback(() => { sideScrollRef.current = null; }, []);   // (a click in the line: the reader takes over, as with a wheel)
+  const { section: previewSection, goToHeading: goToPreviewHeading } = usePreviewSection({
+    enabled: showPreviewSection, containerRef: previewRef, source: previewSource, lines: previewSize.lines, rendered: previewInnerHtml, onGo: stopFollowingEditor,
+  });
   useEffect(() => {
     if (!sidePreview) return undefined;
     let frame = null;
@@ -3720,17 +3729,22 @@ export default function DocumentEditor({
         ) : isPreviewActive ? (
           // key: this element's children are put in by patchPreview, not by React - React must never reuse it
           // for the indicator above or the editor below (it would keep the preview's blocks inside them)
-          <div
-            key="markdown-preview"
-            ref={previewRef}
-            onClick={handlePreviewClick}
-            onKeyDown={handlePreviewKeyDown}
-            onCopy={handlePreviewCopy}
-            onContextMenu={handlePreviewContextMenu}
-            onScroll={handlePreviewScroll}
-            className="markdown-preview h-full px-6 py-4 overflow-y-auto bg-os-card"
-            tabIndex={0}
-          />
+          // (the box around it holds the "current section" line, laid over the preview's top as over the editor's;
+          // keyed like the preview itself: a new box, and a new preview element in it, whenever the preview shows)
+          <div key="markdown-preview-box" className="relative h-full overflow-hidden">
+            {showPreviewSection && <SectionLine view="preview" chain={previewSection.chain} inset={previewSection.inset} onGo={goToPreviewHeading} />}
+            <div
+              key="markdown-preview"
+              ref={previewRef}
+              onClick={handlePreviewClick}
+              onKeyDown={handlePreviewKeyDown}
+              onCopy={handlePreviewCopy}
+              onContextMenu={handlePreviewContextMenu}
+              onScroll={handlePreviewScroll}
+              className="markdown-preview h-full px-6 py-4 overflow-y-auto bg-os-card"
+              tabIndex={0}
+            />
+          </div>
         ) : (
           <div className="h-full overflow-hidden flex">
             <div className="relative flex-1 h-full overflow-hidden">

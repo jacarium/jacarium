@@ -290,7 +290,8 @@ def main():
     res = client.post("/load_tab", json=payload)
     html = (res.get_json() or {}).get("html", "")
     check("/load_tab: the third chip with the instance count, the view hidden behind it, its charts and its tables", res.status_code == 200 and re.search(r'data-view="inotify" aria-pressed="false">File watchers \(inotify\) <span class="ui-chip-count">115</span>', html) is not None
-          and re.search(r'<div id="of-inotify-view" class="ui-stack" hidden>', html) is not None and all(f'id="{i}"' in html for i in ("inUserChart", "inTopChart", "inProgramChart", "inotifyLimits", "inotifyUsers", "inotifyProcesses", "inotifyLog", "inSearch")), res.status_code)
+          and re.search(r'<div id="of-inotify-view" class="ui-stack" hidden>', html) is not None and all(f'id="{i}"' in html for i in ("inUserChart", "inTopChart", "inProgramChart", "inotifyLimits", "inotifyUsers", "inotifyProcesses", "inotifyLog"))
+          and 'id="inSearch"' not in html and 'data-nest="Watchers by process"' in html, res.status_code)   # the search is the shared nested table's (over ten rows)
     summary = html[html.index('id="of-inotify-summary"'):html.index('id="inUserChart"')]
 
     def card(key):

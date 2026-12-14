@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { ChevronRight, Cloud, Folder, CheckSquare, Square } from 'lucide-react';
 import InlineEdit from '../inputs/InlineEdit';
+import NameText from '../NameText';
 import ItemList from './ItemList';
 import { getCategoryIcon } from '../../../utils/categoryIcons';
 import { SELECTED_BAR, SELECTED_TINT } from './selectionStyle';
@@ -192,9 +193,7 @@ export default function CategorySection({
                   <Cloud size={12} className="text-(--brand-accent) shrink-0" />
                 )}
                 {folder && <Folder size={14} className="text-os-text-secondary shrink-0" aria-hidden="true" />}
-                <span className={`text-sm font-medium truncate ${isCloudCategory ? 'text-(--status-brand-fg)' : muted ? (isSelected || isChecked ? 'text-os-text-secondary' : 'text-os-text-muted') : 'text-os-text-primary'}`}>
-                  {shownName}
-                </span>
+                <NameText name={shownName} className={`text-sm font-medium ${isCloudCategory ? 'text-(--status-brand-fg)' : muted ? (isSelected || isChecked ? 'text-os-text-secondary' : 'text-os-text-muted') : 'text-os-text-primary'}`} />
               </div>
 {showCount && (<>
                             {/* (on the selected row's tint the count takes the secondary text colour: muted is too faint there) */}
@@ -285,9 +284,7 @@ export function CategorySectionHeader({
             onClick={handleCategoryClick}
             className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left"
           >
-            <span className="text-sm text-os-text-primary font-medium truncate">
-              {categoryName}
-            </span>
+            <NameText name={categoryName} className="text-sm text-os-text-primary font-medium" />
             <span className="text-xs text-os-text-muted shrink-0">{itemCount}</span>
           </button>
         )}

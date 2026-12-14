@@ -159,9 +159,9 @@ def verify_sosreport(client, directory):
 
     sev = lambda key: [(f["severity"], f["title"]) for f in (d.get(key) or {}).get("findings", [])]   # noqa: E731
     pk = d.get("packages") or {}
-    check("System > Package Changes: example-worker upgraded 50 minutes before the report, a newer kernel installed and not booted, transaction 4 ended with an error code (planted)",
-          sev("packages") == [("warn", "Transaction 4 ended with an error code"), ("info", "6 package changes in the 7 days before the report"), ("info", "A newer kernel is installed than the one running")]
-          and pk["rows"][1]["package"] == "example-worker-3.2.1-4.example.x86_64" and pk["rows"][1]["action"] == "Upgraded" and len(pk["history"]) == 7, str(sev("packages")))
+    check("System > Package Changes: example-worker upgraded 50 minutes before the report, a newer kernel installed and not booted, transaction 60 ended with an error code (planted)",
+          sev("packages") == [("warn", "Transaction 60 ended with an error code"), ("info", "6 package changes in the 7 days before the report"), ("info", "A newer kernel is installed than the one running")]
+          and pk["rows"][1]["package"] == "example-worker-3.2.1-4.example.x86_64" and pk["rows"][1]["action"] == "Upgraded" and len(pk["history"]) == 63, str(sev("packages")))
     check("System > Subscription & Repos: registered, the status Invalid, the release pinned to 9.4, Insights not registered, 3 of 5 repositories enabled (planted)",
           sev("subscription") == [("warn", "Subscription status is Invalid"), ("info", "Not registered with Red Hat Insights"), ("info", "The release is pinned to 9.4")]
           and (d["subscription"]["enabled"], len(d["subscription"]["repos"])) == (3, 5), str(sev("subscription")))

@@ -61,6 +61,7 @@
 import { execFileSync } from 'node:child_process';
 import * as readline from 'node:readline';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -83,15 +84,29 @@ const electronBin = process.platform === 'darwin'
   ? path.join(APP_DIR, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron')
   : path.join(APP_DIR, 'node_modules/electron/dist/electron');
 
+// Never the developer's own profile or Keychain: the app runs on a profile made for this session
+// (JACARIUM_USER_DATA_DIR, which electron/main.cjs refuses to ignore) with Chromium's mock keychain, as
+// tests/helpers/electron-app.mjs and tests/smoke-boot-after-dep-update.mjs do. Launched without the two it
+// opens the real profile and its safeStorage read makes macOS ask for Keychain access. At exit the profile
+// is removed and the Electron this session started - its own child, by pid - is ended if it is still there.
+let userDataDir = null;
+let electronPid = null;
+process.on('exit', () => {
+  if (electronPid) { try { process.kill(electronPid); } catch { /* already gone */ } }
+  if (userDataDir) { try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch { /* best effort */ } }
+});
+
 const COMMANDS = {
   async launch() {
     if (app) return console.log('already launched');
+    if (!userDataDir) userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'diag-live-driver-'));
     app = await electron.launch({
       executablePath: electronBin,
-      args: [APP_DIR],
-      env: { ...process.env, PORT: process.env.PORT || '8080' },
+      args: [APP_DIR, '--use-mock-keychain'],
+      env: { ...process.env, PORT: process.env.PORT || '8080', JACARIUM_USER_DATA_DIR: userDataDir },
       timeout: 45000,
     });
+    electronPid = app.process().pid;
     // Wait for the real UI window (the vite URL), not the devtools window
     // that dev mode auto-opens.
     for (let i = 0; i < 60; i++) {
@@ -219,7 +234,7 @@ const COMMANDS = {
       sel || null));
   },
 
-  async quit() { if (app) await app.close().catch(() => {}); app = null; page = null; },
+  async quit() { if (app) await app.close().catch(() => {}); app = null; page = null; electronPid = null; },
   help() { console.log('commands:', Object.keys(COMMANDS).join(', ')); },
 };
 
