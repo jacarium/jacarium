@@ -48,6 +48,9 @@ const req = createRequire(path.join(REPO, 'package.json'));
 let failed = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}: ${name}${!ok && detail ? ' | ' + String(detail).slice(0, 1500) : ''}`); if (!ok) failed += 1; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// a link's literal term as the viewer puts it in its search: in quotes when the search grammar would read more into it
+// (a space, a comma, an operator), else as it is (diagLogQuery.quote)
+const asQuery = (t) => (/^[^\s,"'()|\\-][^\s,"'()|\\]*$/.test(t) && !/^(OR|AND|NOT)$/.test(t) ? t : '"' + t + '"');
 const read = (p) => fs.readFileSync(path.join(REPO, p), 'utf8');
 
 const GROUP = 'Security';
@@ -251,7 +254,7 @@ try {
       const clicked = shown ? await clickAction(f, 'Open the secure log') : false;
       const { frame: v, s } = clicked ? await landed(page) : { frame: null, s: { checked: [], rows: 0, messages: [] } };
       check(`${theme}: L11's "Open the secure log" opens the Log Viewer with var/log/secure selected (${s.checked.join(', ')}), "Failed password" in the search and such lines in the table (${s.rows} rows on the page)`,
-        !!v && s.checked.join() === 'secure' && s.search === 'Failed password' && s.rows > 0 && s.messages.every((m) => /Failed password/.test(m)) && !s.note && !s.modal, JSON.stringify({ checked: s.checked, search: s.search, rows: s.rows, first: s.messages.slice(0, 2) }));
+        !!v && s.checked.join() === 'secure' && s.search === '"Failed password"' && s.rows > 0 && s.messages.every((m) => /Failed password/.test(m)) && !s.note && !s.modal, JSON.stringify({ checked: s.checked, search: s.search, rows: s.rows, first: s.messages.slice(0, 2) }));
       if (v) { await v.evaluate(() => document.getElementById('log-table-body').scrollIntoView({ block: 'center' })); await sleep(300); await shot(page, `loglink-l11-secure-${theme}.png`); }
       // L14's mail log
       const f2 = await openTab(page, 'Logins & Accounts', 'sec_logins');
@@ -270,7 +273,7 @@ try {
       const clicked = client ? await f.evaluate(() => { const b = document.querySelector('.ui-detail:not([hidden]) table.ui-table button.ui-link[data-sub-tab="log_viewer"]'); b.scrollIntoView({ block: 'center' }); b.click(); return true; }) : false;
       const { frame: v, s } = clicked ? await landed(page) : { frame: null, s: { checked: [], rows: 0, messages: [] } };
       check(`${theme}: a client W1 found (${client && client.text}) is a link to the access logs the scan read (${s.checked.join(', ')}), searched for its address: its requests are in the table (${s.rows} rows on the page)`,
-        !!v && !!client && JSON.stringify(s.checked.slice().sort()) === JSON.stringify(['httpd/access_log', 'httpd/ssl_access_log', 'nginx/access.log']) && s.search === client.text && s.rows > 0 && s.messages.every((m) => m.includes(client.text) && /" \d{3} /.test(m)) && !s.note && !s.modal,
+        !!v && !!client && JSON.stringify(s.checked.slice().sort()) === JSON.stringify(['httpd/access_log', 'httpd/ssl_access_log', 'nginx/access.log']) && s.search === asQuery(client.text) && s.rows > 0 && s.messages.every((m) => m.includes(client.text) && /" \d{3} /.test(m)) && !s.note && !s.modal,
         JSON.stringify({ client, checked: s.checked, search: s.search, rows: s.rows, first: s.messages.slice(0, 2) }));
       if (v) { await v.evaluate(() => document.getElementById('log-table-body').scrollIntoView({ block: 'center' })); await sleep(300); await shot(page, `loglink-w1-access-${theme}.png`); }
       const f2 = await openTab(page, 'Web Access Logs', 'sec_web');
@@ -324,7 +327,7 @@ try {
       const viaKeys = b1 ? await (async () => { const b = lg.getByRole('button', { name: 'Open logs: var/log/secure', exact: true }).first(); await b.focus(); const focused = await lg.evaluate(() => document.activeElement && document.activeElement.getAttribute('aria-label')); await page.keyboard.press('Enter'); return focused; })() : null;
       const k = viaKeys ? await landed(page) : { frame: null, s: { checked: [], rows: 0, messages: [] } };
       check(`${theme}: focused and Enter pressed, it opens the Log Viewer with var/log/secure selected (${k.s.checked.join(', ')}) and the row's Name in the search - What names no term, Name is the address ${l1 && l1.rows[0].name} (${k.s.rows} rows on the page, each with it); no note, no alert`,
-        viaKeys === 'Open logs: var/log/secure' && !!k.frame && k.s.checked.join() === 'secure' && k.s.search === l1.rows[0].name && k.s.rows > 0 && k.s.messages.length > 0 && k.s.messages.every((m) => m.includes(l1.rows[0].name)) && !k.s.note && !k.s.modal, JSON.stringify({ focused: viaKeys, checked: k.s.checked, search: k.s.search, rows: k.s.rows, note: k.s.note }));
+        viaKeys === 'Open logs: var/log/secure' && !!k.frame && k.s.checked.join() === 'secure' && k.s.search === asQuery(l1.rows[0].name) && k.s.rows > 0 && k.s.messages.length > 0 && k.s.messages.every((m) => m.includes(l1.rows[0].name)) && !k.s.note && !k.s.modal, JSON.stringify({ focused: viaKeys, checked: k.s.checked, search: k.s.search, rows: k.s.rows, note: k.s.note }));
 
       // A6: What names an address - the filter
       const sel = await openTab(page, 'SELinux & Audit', 'sec_selinux');
@@ -383,7 +386,7 @@ try {
       const clicked = shown ? await clickAction(f, 'Open the secure log') : false;
       const { frame: v, s } = clicked ? await landed(b.page) : { frame: null, s: { checked: [], rows: 0, messages: [] } };
       check(`${theme}: without var/log/secure the link opens the viewer's default - the journal (${s.checked.join(', ')}) - searched for "Failed password" (${s.rows} rows on the page), and a note says so: "${s.note}"`,
-        !!v && s.checked.join() === 'journalctl (system)' && s.search === 'Failed password' && s.rows > 0 && s.messages.every((m) => /Failed password/.test(m)) && !s.modal
+        !!v && s.checked.join() === 'journalctl (system)' && s.search === '"Failed password"' && s.rows > 0 && s.messages.every((m) => /Failed password/.test(m)) && !s.modal
         && s.note === "This report's Log Viewer lists no secure*, auth.log*: the link opened the log selected by default instead.", JSON.stringify({ checked: s.checked, search: s.search, rows: s.rows, note: s.note }));
       const visible = v ? await v.evaluate(() => { const n = document.getElementById('log-link-note'); const r = n.getBoundingClientRect(); const cs = getComputedStyle(n); return { h: r.height, w: r.width, color: cs.color, bg: getComputedStyle(document.body).backgroundColor, role: n.getAttribute('role') }; }) : {};
       check(`${theme}: the note is drawn (a status line in the secondary text colour, ${visible.color})`, visible.h > 8 && visible.w > 200 && visible.role === 'status' && visible.color !== visible.bg, JSON.stringify(visible));

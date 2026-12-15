@@ -161,8 +161,8 @@ try:
     check("3. every action's term finds lines in those files with the viewer's own filter (A11: EXECVE in audit/audit.log)",
           all(n > 0 for *_x, n, _all in report) and [(files, n > 0) for cid, _l, files, _t, n, _all in report if cid == "A11"] == [(["audit/audit.log"], True)], [(r[0], r[1], r[3], r[4], r[5]) for r in report])
     audit_path = [paths["audit/audit.log"]]
-    check("3. the old terms find nothing where the new ones do: 'type=EXECVE' 0 lines, 'EXECVE' some; in the journal neither",
-          hits(planted, audit_path, "type=EXECVE")[0] == 0 and hits(planted, audit_path, "EXECVE")[0] > 0 and hits(planted, [paths[default[0]]], "EXECVE")[0] == 0,
+    check("3. the old terms find nothing where the new ones do: 'type=EXECVE' 0 lines, 'EXECVE' some; the journal holds none of the audit log's records (its one EXECVE is journald's own, of System > Command Line)",
+          hits(planted, audit_path, "type=EXECVE")[0] == 0 and hits(planted, audit_path, "EXECVE")[0] > 1 and hits(planted, [paths[default[0]]], "EXECVE")[0] == 1,
           (hits(planted, audit_path, "type=EXECVE"), hits(planted, audit_path, "EXECVE"), hits(planted, [paths[default[0]]], "EXECVE")))
     items = {cid: r for cid, r in ((r["id"], r) for r in sec_web.evaluate(planted))}
     w_links = [i["link"]["link"] for cid in ("W1", "W2") for i in items[cid]["items"]]

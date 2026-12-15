@@ -33,6 +33,12 @@ def _read(t, rel):
         return ""
 
 
+HISTORY_COLUMN = 25      # what an 80-character row of `dnf history` leaves the command line
+# transaction 59's command line: far longer than that
+LONG_COMMAND = ("install example-worker example-backup --setopt=install_weak_deps=False --setopt=tsflags=nodocs --enablerepo=example-tools "
+                "--disablerepo=example-debug --nogpgcheck")
+
+
 def write_packages(t, quiet):
     """installed-rpms: every package installed in September, then what the planted transactions changed; dnf history and dnf.rpm.log."""
     changed = {} if quiet else {"example-worker": "Mon 12 Oct 2026 01:40:11 PM UTC", "openssl": "Sun 11 Oct 2026 07:15:04 AM UTC", "sysstat": "Fri 09 Oct 2026 08:40:10 AM UTC"}
@@ -44,22 +50,34 @@ def write_packages(t, quiet):
     if not quiet:
         lines += [f"{name}-{NEW_KERNEL}.x86_64".ljust(70) + "Sun 11 Oct 2026 07:15:03 AM UTC" for name in ("kernel", "kernel-core", "kernel-modules")]
     t.write("installed-rpms", "\n".join(lines) + "\n")
-    head = ("ID     | Command line                             | Date and time    | Action(s)      | Altered\n"
-            "-----------------------------------------------------------------------------------------------\n")
+    # `dnf history` as sos collects it (no terminal): every line exactly 80 characters, the command line in the 25 the
+    # other columns leave - what is longer is cut there, with no mark
+    def row(tid, command, when, actions, altered, flags=""):
+        line = f"{tid:>6} | {command[:HISTORY_COLUMN]:<{HISTORY_COLUMN}} | {when:<16} | {actions:<14} | {altered:>4} {flags:<2}"
+        assert len(line) == 80, (len(line), line)
+        return line + "\n"
+
+    head = f"{'ID':<6} | {'Command line':<{HISTORY_COLUMN}} | {'Date and time':<16} | {'Action(s)':<14} | Altered\n" + "-" * 80 + "\n"
+    assert all(len(line) == 80 for line in head.splitlines())
     # the provisioning of the first day, transactions 2 to 57 (more than one page of the table): 14 temporary
     # packages, each installed, reinstalled, downgraded and removed again - nothing of them is left in installed-rpms
     steps = (("install", "Install"), ("reinstall", "Reinstall"), ("downgrade", "Downgrade"), ("remove", "Removed"))
-    setup = "".join(f"{i + 2:6d} | {f'{steps[i % 4][0]} example-tmp-{i // 4 + 1:02d}':<40} | 2026-09-19 {10 + i * 2 // 60:02d}:{i * 2 % 60:02d} | {steps[i % 4][1]:<14} |    1   \n"
-                    for i in reversed(range(56)))
-    old = ("    59 | install example-worker example-backup    | 2026-09-22 09:12 | Install        |    2   \n"
-           "    58 | upgrade                                  | 2026-09-20 06:30 | I, U           |   41   \n"
-           + setup +
-           "     1 |                                          | 2026-09-19 09:55 | Install        |  412   \n")
-    new = ("    63 | upgrade example-worker                   | 2026-10-12 13:40 | Upgrade        |    1   \n"
-           "    62 | upgrade --security                       | 2026-10-11 07:15 | I, U           |    4   \n"
-           "    61 | install sysstat                          | 2026-10-09 08:40 | Install        |    1   \n"
-           "    60 | install example-fastpath-kmod            | 2026-09-25 11:02 | Install        |    1 #<\n")
-    t.write("sos_commands/dnf/dnf_history", head + ("" if quiet else new) + old)
+    commands = {59: LONG_COMMAND, 58: "upgrade", 1: "", 63: "upgrade example-worker", 62: "upgrade --security", 61: "install sysstat", 60: "install example-fastpath-kmod"}
+    commands.update({i + 2: f"{steps[i % 4][0]} example-tmp-{i // 4 + 1:02d}" for i in range(56)})
+    setup = "".join(row(i + 2, commands[i + 2], f"2026-09-19 {10 + i * 2 // 60:02d}:{i * 2 % 60:02d}", steps[i % 4][1], 1) for i in reversed(range(56)))
+    old = row(59, commands[59], "2026-09-22 09:12", "Install", 2) + row(58, commands[58], "2026-09-20 06:30", "I, U", 41) + setup + row(1, commands[1], "2026-09-19 09:55", "Install", 412)
+    new = (row(63, commands[63], "2026-10-12 13:40", "Upgrade", 1) + row(62, commands[62], "2026-10-11 07:15", "I, U", 4) + row(61, commands[61], "2026-10-09 08:40", "Install", 1)
+           + row(60, commands[60], "2026-09-25 11:02", "Install", 1, "#<"))
+    table = head + ("" if quiet else new) + old
+    t.write("sos_commands/dnf/dnf_history", table)
+    # `dnf history info <id>` of every transaction (sos -k dnf.history-info): the whole command line, where the list's
+    # 25-character column cut the ones of transactions 59 and 60
+    for line in table.splitlines():
+        cells = [c.strip() for c in line.split("|")]
+        if len(cells) == 5 and cells[0].isdigit():
+            command = commands[int(cells[0])]
+            t.write(f"sos_commands/dnf/dnf_history_info_{cells[0]}", f"Transaction ID : {cells[0]}\nBegin time     : {cells[2]}\nUser           : System <unset>\nReturn-Code    : Success\nReleasever     : 9\n"
+                                                                    f"Command Line   : {command}\nComment        :\n")
     log = ["2026-09-22T09:12:40+0000 INFO --- logging initialized ---",
            "2026-09-22T09:12:41+0000 SUBDEBUG Installed: example-worker-3.2.0-2.example.x86_64",
            "2026-09-22T09:12:42+0000 SUBDEBUG Installed: example-backup-1.0.5-1.example.x86_64"]

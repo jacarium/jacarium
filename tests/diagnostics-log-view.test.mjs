@@ -11,7 +11,9 @@
  * Browser (the app in Vite, playwright-core): for each adapter - the shared layout (the picker, the date range, the
  * actions, the status, the filter row, the table with the adapter's column labels, the pager); the sources listed
  * (a must-gather's grouped by namespace, with the host services); Load Logs fills the table and the status; the
- * charts appear; the search, Filter out, the level and the process selects filter the rows with the right counts;
+ * charts appear; the search (its operators: a space is AND, OR / | / the comma, -term / NOT term, quoted phrases, the
+ * timestamp as shown, the terms marked in the rows, an error under the field for a search that does not parse, the
+ * "?" guide opened and closed by pointer and keyboard), the level and the process selects filter the rows with the right counts;
  * a click on a severity bar sets the level filter; the pager pages; the Level header sorts; Export CSV downloads
  * the filtered rows with the adapter's file name; a slow load shows Abort and the busy pill, Abort stops it (the
  * must-gather one calls the cancel route); a cross-link query fills the search; no horizontal overflow at 1920,
@@ -40,6 +42,14 @@ const read = (p) => fs.readFileSync(path.join(REPO, p), 'utf8');
   const ui = read('backend/static/diagnostics-ui.js');
   check('diagnostics-ui.js defines diagLogView (mount, the sosreport and must-gather adapters, the SSE reader, the shared source picker and date range)', /window\.diagLogView = \{ mount: mount, adapters: adapters, sseReader: sseReader, applyQuery: applyQueryWhenMounted, sourceRange: sourceRange, QUERY: QUERY, alerter: alerter \};/.test(ui) && /mustgather\(opts\) \{/.test(ui) && /sosreport\(opts\) \{/.test(ui) && /'\/mustgather_log_search'/.test(ui) && /'\/parse_log_viewer_stream'/.test(ui));
   check('the viewer macro and the modal live in tabs/_log_view.html; the lv-* rules in the shared stylesheet', /macro viewer\(sources, unavailable=\[\], date_range=None, source_noun='log file', columns=/.test(read('backend/templates/tabs/_log_view.html')) && /macro alert_modal\(\)/.test(read('backend/templates/tabs/_log_view.html')) && /#diagnostics-content \.lv-slider-track/.test(read('backend/static/styles.css')) && /#diagnostics-content \.ui-logview-group/.test(read('backend/static/styles.css')));
+  // a link's terms are literal: the viewer quotes them for its search grammar; what a caller handed to the former
+  // Filter out field (x=) becomes negated terms; the adapters send the search as the any-of list or as its tree
+  const QUERY = new RegExp(ui.match(/const QUERY = \/(.+)\/;/)[1]);
+  const mx = QUERY.exec('sources=a%2Cb&level=error&x=warning%2Cedge%20case&q=Failed%20password');
+  check('a cross-link\'s q goes through diagLogQuery.fromTerms and its x (the former Filter out) through withExclude; a plain term is taken the same way; the adapters send `query` or `expr`, never `exclude`',
+    !!mx && mx[2] === '&level=error&x=warning%2Cedge%20case' && mx[3] === 'Failed%20password' && !!QUERY.exec('sources=a&q=b') && !!QUERY.exec('sources=a')
+    && ui.includes("searchInput.value = Q.withExclude(m[3] ? Q.fromTerms(decodeURIComponent(m[3])) : '', opt.x || '');") && ui.includes('searchInput.value = Q.fromTerms(String(q));')
+    && (ui.match(/if \(params\.search && params\.search\.length\) body\.query = params\.search;\s*else if \(params\.expr\) body\.expr = params\.expr;/g) || []).length === 2 && !/body\.exclude/.test(ui) && !/log-exclude/.test(ui) && !/log-exclude/.test(read('backend/templates/tabs/_log_view.html')));
   for (const [file, adapter] of [['sosreport_log_viewer.html', 'sosreport'], ['mustgather_log_viewer.html', 'mustgather']]) {
     const t = read('backend/templates/tabs/' + file);
     check(`${file} only picks the ${adapter} adapter: the shared include, the viewer macro, the modal and the mount call; no markup, script function, table or style of its own`,
@@ -89,7 +99,12 @@ for (const type of ['sosreport', 'mustgather']) {
 
 // the sosreport adapter's rows: canned SSE over 420 rows (7 processes, the levels in a known mix, two days)
 const SEV = ['info', 'warning', 'error', 'debug', 'info', 'other', 'critical'];
-const ROWS = Array.from({ length: 420 }, (_, i) => ({ timestamp: `Oct ${13 + (i % 2)} ${String(10 + Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00`, timestamp_obj: `2026-10-${13 + (i % 2)}T${String(10 + Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00`, severity: SEV[i % 7], hostname: 'web-01', process: ['systemd', 'kernel', 'sshd', 'crond', 'NetworkManager', 'example-app', 'dnf'][i % 7], pid: String(1000 + i), message: `synthetic line ${i} (${SEV[i % 7]})${i % 10 === 0 ? ' edge case' : ''}` }));
+const ROWS = Array.from({ length: 420 }, (_, i) => ({ timestamp: `Oct ${13 + (i % 2)} ${String(10 + Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00`, timestamp_obj: `2026-10-${13 + (i % 2)}T${String(10 + Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00`, severity: SEV[i % 7], hostname: 'web-01', process: ['systemd', 'kernel', 'sshd', 'crond', 'NetworkManager', 'example-app', 'dnf'][i % 7], pid: String(1000 + i), message: `synthetic line ${i} (${SEV[i % 7]})${i % 10 === 0 ? ' edge case' : ''}${i % 15 === 7 ? ' connection refused' : ''}${i % 21 === 9 ? ' request timeout' : ''}${i % 33 === 11 ? ' access denied' : ''}${i % 40 === 13 ? ' foo' : ''}` }));
+// the page's own search grammar (diagLogQuery, the pure block of diagnostics-ui.js): the canned stream below answers a
+// load's `expr` with it, as the real server does with parsers/log_query.py
+const LQ = (() => { const ui = read('backend/static/diagnostics-ui.js'); const a = ui.indexOf('(function () {\n  var MAX_TERM'); const w = {}; new Function('window', ui.slice(a, ui.indexOf('\n})();', a) + 6))(w); return w.diagLogQuery; })();
+const textOf = (r) => `${r.timestamp} ${r.timestamp_obj} ${r.severity} ${r.hostname} ${r.process} ${r.pid} ${r.message}`.toLowerCase();
+const countWhere = (pred) => ROWS.filter((r) => pred(textOf(r), r)).length;
 const expectRows = ({ search = [], exclude = [], severity = '', process = '' } = {}) => ROWS.filter((r) => { const t = `${r.timestamp} ${r.severity} ${r.hostname} ${r.process} ${r.pid} ${r.message}`.toLowerCase(); return (!severity || r.severity === severity) && (!process || r.process === process) && (!search.length || search.some((s) => t.includes(s))) && !(exclude.length && exclude.some((s) => t.includes(s))); });
 
 const PORT = Number(process.env.SMOKE_PORT || 5341);
@@ -133,7 +148,7 @@ async function open(theme) {
   await context.route('http://localhost:8080/get_tab_data', (r) => r.fulfill({ json: {} }));
   await context.route('http://localhost:8080/static/styles.css', (r) => r.fulfill({ status: 200, contentType: 'text/css', body: read('backend/static/styles.css') }));
   await context.route('http://localhost:8080/load_tab', async (r) => { let body = {}; try { body = r.request().postDataJSON() || {}; } catch { /* no body */ } const rep = Object.values(reports).find((x) => x.path === body.directory); const key = body.sub_tab || body.tab; r.fulfill({ json: { html: (rep && rep.html[key]) || `<div class="panel rounded-lg shadow-sm"><p>${key} (not rendered)</p></div>` } }); });
-  await context.route('http://localhost:8080/parse_log_viewer_stream', async (r) => { calls.stream += 1; let body = {}; try { body = r.request().postDataJSON() || {}; } catch { /* no body */ } calls.lastStream = body; if (delay) await sleep(delay); const q = (body.query || []).map((t) => String(t).toLowerCase()), ex = (body.exclude || []).map((t) => String(t).toLowerCase()); const keep = (e) => { const text = `${e.hostname} ${e.process} ${e.message}`.toLowerCase(); return (!body.level || e.severity === body.level) && (!body.process || e.process === body.process) && (!q.length || q.some((t) => text.includes(t))) && (!ex.length || !ex.some((t) => text.includes(t))); }; const rows = (q.length || ex.length || body.level || body.process) ? ROWS.filter(keep) : ROWS; if (rows !== ROWS) { r.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: ' + JSON.stringify({ entries: rows, total_count: rows.length, scanned: ROWS.length, file: 1, files: 1, done: false }) + '\n\ndata: ' + JSON.stringify({ done: true }) + '\n\n' }); return; } r.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: ' + JSON.stringify({ entries: ROWS.slice(0, 200), total_count: ROWS.length, file: 1, files: 1 }) + '\n\n' + 'data: ' + JSON.stringify({ entries: ROWS.slice(200), total_count: ROWS.length, file: 1, files: 1 }) + '\n\n' + 'data: {"done": true}\n\n' }); });
+  await context.route('http://localhost:8080/parse_log_viewer_stream', async (r) => { calls.stream += 1; let body = {}; try { body = r.request().postDataJSON() || {}; } catch { /* no body */ } calls.lastStream = body; if (delay) await sleep(delay); const q = (body.query || []).map((t) => String(t).toLowerCase()), ex = (body.exclude || []).map((t) => String(t).toLowerCase()); const tree = body.expr ? LQ.matcher(body.expr) : null; const keep = (e) => { const text = LQ.rowText(e); return (!body.level || e.severity === body.level) && (!body.process || e.process === body.process) && (!q.length || q.some((t) => text.includes(t))) && (!ex.length || !ex.some((t) => text.includes(t))) && (!tree || tree(text)); }; const rows = (q.length || ex.length || tree || body.level || body.process) ? ROWS.filter(keep) : ROWS; if (rows !== ROWS) { r.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: ' + JSON.stringify({ entries: rows, total_count: rows.length, scanned: ROWS.length, file: 1, files: 1, done: false }) + '\n\ndata: ' + JSON.stringify({ done: true }) + '\n\n' }); return; } r.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: ' + JSON.stringify({ entries: ROWS.slice(0, 200), total_count: ROWS.length, file: 1, files: 1 }) + '\n\n' + 'data: ' + JSON.stringify({ entries: ROWS.slice(200), total_count: ROWS.length, file: 1, files: 1 }) + '\n\n' + 'data: {"done": true}\n\n' }); });
   await context.route('http://localhost:8080/get_log_date_range', async (r) => { calls.range += 1; let body = {}; try { body = r.request().postDataJSON() || {}; } catch { /* no body */ } if (body.directory === reports.mustgather.path) { const a = backend('/get_log_date_range', body); r.fulfill({ status: a.status, json: a.json }); } else r.fulfill({ json: { date_range: { start: '2026-10-13T00:00:00', end: '2026-10-14T23:59:00' } } }); });
   await context.route('http://localhost:8080/mustgather_log_search', async (r) => { calls.search += 1; let body = {}; try { body = r.request().postDataJSON() || {}; } catch { /* no body */ } if (delay) await sleep(delay); const a = backend('/mustgather_log_search', body); r.fulfill({ status: a.status, json: a.json }); });
   await context.route('http://localhost:8080/mustgather_log_date_range', async (r) => { calls.range += 1; let body = {}; try { body = r.request().postDataJSON() || {}; } catch { /* no body */ } const a = backend('/mustgather_log_date_range', body); r.fulfill({ status: a.status, json: a.json }); });
@@ -172,7 +187,7 @@ const overflow = (frame) => frame.evaluate(() => {
     const r = el.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) return;
     if (el.closest('svg') && el.tagName !== 'svg') return;
-    if (el.closest('#log-file-dropdown-panel, #date-calendar, #alert-modal')) return;   // the pop-overs are fixed boxes
+    if (el.closest('#log-file-dropdown-panel, #date-calendar, #alert-modal, #log-search-help')) return;   // the pop-overs are fixed boxes
     if (r.right > w + 1) {
       let clip = null;
       for (let p = el.parentElement; p; p = p.parentElement) { const cs = getComputedStyle(p); if (/(auto|scroll|hidden|clip)/.test(cs.overflowX)) { clip = p; break; } }
@@ -205,7 +220,7 @@ async function exercise(page, frame, type, theme, errors) {
   const MG = type === 'mustgather';
   // the layout: the shared markup with the adapter's column labels, the picker with the sources
   const layout = await frame.evaluate(() => ({
-    ids: ['log-view', 'single-date-button', 'date-slider-container', 'date-slider-start', 'date-slider-end', 'log-file-dropdown-btn', 'log-file-list', 'get-range-btn', 'load-logs-btn', 'export-csv-btn', 'log-search', 'log-exclude', 'severity-filter', 'process-filter', 'log-table-body', 'pagination-controls', 'alert-modal'].filter((id) => !document.getElementById(id)),
+    ids: ['log-view', 'single-date-button', 'date-slider-container', 'date-slider-start', 'date-slider-end', 'log-file-dropdown-btn', 'log-file-list', 'get-range-btn', 'load-logs-btn', 'export-csv-btn', 'log-search', 'log-search-help-btn', 'log-search-help', 'log-search-error', 'severity-filter', 'process-filter', 'log-table-body', 'pagination-controls', 'alert-modal'].filter((id) => !document.getElementById(id)),
     heads: Array.from(document.querySelectorAll('#log-view thead th')).map((h) => h.textContent.trim().split(/\s/)[0] + (h.textContent.includes('/') ? h.textContent.trim().replace(/\s+/g, ' ').split(' ').slice(0, 3).join(' ') : '')),
     headText: Array.from(document.querySelectorAll('#log-view thead th')).map((h) => h.textContent.trim().replace(/\s+/g, ' ')),
     sources: Array.from(document.querySelectorAll('.log-file-item')).map((l) => l.getAttribute('data-log-name')),
@@ -287,7 +302,7 @@ async function exercise(page, frame, type, theme, errors) {
     let ls = await waitLoaded(frame);
     const dl = await frame.evaluate(() => ({ checked: Array.from(document.querySelectorAll('.log-file-checkbox:checked')).map((c) => c.getAttribute('data-name')), search: document.getElementById('log-search').value, display: document.getElementById('log-file-selection-display').textContent.trim() }));
     check(`${tag}: the deep link "${decodeURIComponent(link)}" is routed to the viewer: ${dl.checked.length} source(s) checked (${dl.checked.join(', ')}), the range read, the logs loaded (${ls.loaded}), the term in the search (${dl.search})`,
-      routed && calls.range > r0 && /^Loaded/.test(ls.loaded) && (MG ? dl.checked.length === 3 && dl.checked.every((n) => /payments-worker-7b8c9d0e1-efghi\/worker \((current|previous|previous\.insecure)\)$/.test(n)) && dl.search === 'ConfigError' : dl.checked.length === 1 && /journalctl \(system\)/.test(dl.checked[0]) && dl.search === 'edge case'), JSON.stringify({ routed, dl, loaded: ls.loaded }));
+      routed && calls.range > r0 && /^Loaded/.test(ls.loaded) && (MG ? dl.checked.length === 3 && dl.checked.every((n) => /payments-worker-7b8c9d0e1-efghi\/worker \((current|previous|previous\.insecure)\)$/.test(n)) && dl.search === 'ConfigError' : dl.checked.length === 1 && /journalctl \(system\)/.test(dl.checked[0]) && dl.search === '"edge case"'), JSON.stringify({ routed, dl, loaded: ls.loaded }));
     if (MG) {
       await frame.evaluate(() => window.diagLinks.applyQuery('sources=host:masters')); ls = await waitLoaded(frame);
       const hosts = await frame.evaluate(() => Array.from(document.querySelectorAll('.log-file-checkbox:checked')).map((c) => c.getAttribute('data-name')));
@@ -366,16 +381,81 @@ async function exercise(page, frame, type, theme, errors) {
     const row = await frame.evaluate(() => { const rows = Array.from(document.querySelectorAll('#log-table-body tr')); const prev = rows.find((r) => /payments-worker/.test(r.cells[2].textContent)); return prev ? { host: prev.cells[2].textContent.trim(), proc: prev.cells[3].textContent.trim(), badges: Array.from(prev.cells[1].querySelectorAll('.ui-badge')).map((b) => b.textContent.trim()) } : null; });
     check(`${tag}: a must-gather row shows the pod as the host, the container as the process and the previous badge after the level`, row && row.host === 'payments-demo/payments-worker-7b8c9d0e1-efghi' && row.proc === 'worker' && row.badges.includes('previous'), JSON.stringify(row));
   }
-  // the filters: the search, Filter out, the level and the process selects, with the counts
+  // the filters: the search, the level and the process selects, with the counts
   const setField = async (id, value) => { await frame.evaluate(({ id, value }) => { const f = document.getElementById(id); f.value = value; f.dispatchEvent(new Event('input', { bubbles: true })); }, { id, value }); await sleep(400); };
   const setSelect = async (id, value) => { await frame.evaluate(({ id, value }) => { const f = document.getElementById(id); f.value = value; f.dispatchEvent(new Event('change', { bubbles: true })); }, { id, value }); await sleep(300); };
   const countOf = (st) => Number((st.top.match(/of ([\d,]+)/) || [0, '0'])[1].replace(/,/g, ''));
   if (!MG) {
     await setField('log-search', 'edge case, critical'); s = await state(frame);
     check(`${tag}: the search with two terms (any of them) keeps ${expectRows({ search: ['edge case', 'critical'] }).length} rows and says "in the loaded"`, countOf(s) === expectRows({ search: ['edge case', 'critical'] }).length && /in the loaded 420/.test(s.top), s.top);
-    await setField('log-exclude', 'warning'); s = await state(frame);
-    check(`${tag}: Filter out drops the rows matching its term (${expectRows({ search: ['edge case', 'critical'], exclude: ['warning'] }).length} left)`, countOf(s) === expectRows({ search: ['edge case', 'critical'], exclude: ['warning'] }).length, s.top);
-    await setField('log-search', ''); await setField('log-exclude', '');
+    await setField('log-search', '(edge case, critical) -warning'); s = await state(frame);
+    check(`${tag}: a negated term (what Filter out did) drops the rows with it (${expectRows({ search: ['edge case', 'critical'], exclude: ['warning'] }).length} left)`, countOf(s) === expectRows({ search: ['edge case', 'critical'], exclude: ['warning'] }).length, s.top);
+    // the operators, each against a count worked out here from the canned rows
+    const has = (t, ...terms) => terms.every((x) => t.includes(x));
+    const marks = () => frame.evaluate(() => ({ all: Array.from(document.querySelectorAll('#log-table-body mark.ui-mark')).map((m) => m.textContent), time: Array.from(document.querySelectorAll('#log-table-body tr td:first-child mark.ui-mark')).map((m) => m.textContent), bg: (() => { const m = document.querySelector('#log-table-body mark.ui-mark'); return m ? getComputedStyle(m).backgroundColor : ''; })() }));
+    const error = () => frame.evaluate(() => { const e = document.getElementById('log-search-error'); return { shown: !e.hidden && e.getBoundingClientRect().height > 0, text: e.textContent, invalid: document.getElementById('log-search').getAttribute('aria-invalid') }; });
+    const cases = [
+      ['error -timeout', countWhere((t) => has(t, 'error') && !has(t, 'timeout')), 'a space is AND, -term is NOT'],
+      ['error NOT timeout', countWhere((t) => has(t, 'error') && !has(t, 'timeout')), 'NOT term is the same'],
+      ['"connection refused" OR denied', countWhere((t) => has(t, 'connection refused') || has(t, 'denied')), 'a quoted phrase OR a word'],
+      ['"connection refused" | denied', countWhere((t) => has(t, 'connection refused') || has(t, 'denied')), 'the bar is OR'],
+      ['foo, xxxxxxxx', countWhere((t) => has(t, 'foo')), 'the comma is any-of: a second term that is nowhere leaves the first term\'s rows'],
+      ['foo xxxxxxxx', 0, 'a space is all-of: a second term that is nowhere leaves no row'],
+      ['xxxxxxxx', 0, 'a term that is nowhere: no row'],
+      ['-"connection refused"', countWhere((t) => !has(t, 'connection refused')), 'a negated quoted phrase'],
+      ['NOT "connection refused"', countWhere((t) => !has(t, 'connection refused')), 'NOT with a quoted phrase'],
+      ['(refused OR denied) -sshd', countWhere((t) => (has(t, 'refused') || has(t, 'denied')) && !has(t, 'sshd')), 'a group and a negated word'],
+      ['"Oct 13 10:0"', countWhere((t, r) => r.timestamp.startsWith('Oct 13 10:0')), 'the timestamp as shown, one phrase: ten minutes of Oct 13'],
+      ['"Oct  13   10:0"', countWhere((t, r) => r.timestamp.startsWith('Oct 13 10:0')), 'a run of spaces in a phrase is one space'],
+      ['Oct 13 10:05', countWhere((t) => has(t, 'oct', '13', '10:05')), 'unquoted: three terms, all on the line'],
+      ['"Oct 14" -sshd', countWhere((t, r) => r.timestamp.startsWith('Oct 14') && !has(t, 'sshd')), 'a day without a process'],
+      ['11:59', countWhere((t) => has(t, '11:59')), 'a time alone'],
+      ['2026-10-14', countWhere((t, r) => r.timestamp_obj.startsWith('2026-10-14')), 'the ISO date of the same timestamp'],
+    ];
+    for (const [typed, want, why] of cases) {
+      await setField('log-search', typed); s = await state(frame);
+      const got = /^No entries/.test(s.top) ? 0 : countOf(s);
+      check(`${tag}: search ${JSON.stringify(typed)}: ${why} -> ${want} rows${want === 0 ? ' ("No entries in the loaded 420")' : ''}`, got === want && (want > 0 ? /in the loaded 420/.test(s.top) || want === 420 : /^No entries in the loaded 420/.test(s.top) && s.noResults) && !(await error()).shown, JSON.stringify({ top: s.top, want }));
+    }
+    check(`${tag}: the counts above are not trivial (the fixture has rows for each operator)`, cases.filter(([, n]) => n > 0 && n < 420).length >= 12, cases.map(([q, n]) => `${q}=${n}`).join(' '));
+    await setField('log-search', 'error -timeout'); let mk = await marks();
+    check(`${tag}: the terms a line shows are marked in the rows (${mk.all.length} marks of "error"), a negated term never, with the shared mark colour`, mk.all.length > 0 && mk.all.every((m) => /^error$/i.test(m)) && mk.bg && mk.bg !== 'rgba(0, 0, 0, 0)', JSON.stringify({ n: mk.all.length, sample: mk.all.slice(0, 3), bg: mk.bg }));
+    await setField('log-search', '"Oct 13 10:0" line'); mk = await marks();
+    check(`${tag}: a timestamp match is marked inside the Timestamp cell ("${mk.time[0]}"), the other term in the message`, mk.time.length > 0 && mk.time.every((m) => m === 'Oct 13 10:0') && mk.all.some((m) => m === 'line'), JSON.stringify({ time: mk.time.slice(0, 3), all: mk.all.slice(0, 4) }));
+    // a search that does not parse: the reason under the field, the rows of the last one that did
+    await setField('log-search', 'foo'); const before = countOf(await state(frame));
+    await setField('log-search', 'foo OR OR bar'); s = await state(frame); let er = await error();
+    check(`${tag}: "foo OR OR bar" does not parse: the reason shows under the field ("${er.text}"), the field is aria-invalid, the rows stay those of the last search`, er.shown && /OR needs a term/.test(er.text) && er.invalid === 'true' && countOf(s) === before, JSON.stringify({ er, top: s.top }));
+    await setField('log-search', 'foo OR'); er = await error();
+    check(`${tag}: an operator still being typed at the end ("foo OR") is not an error`, !er.shown && er.invalid === null && countOf(await state(frame)) === before, JSON.stringify(er));
+    // the "?" guide: a popover of the shared kind, by pointer and by keyboard
+    const help = () => frame.evaluate(() => { const b = document.getElementById('log-search-help-btn'), p = document.getElementById('log-search-help'); const r = p.getBoundingClientRect(); const cs = getComputedStyle(p); const lum = (c) => { const m = c.match(/[\d.]+/g).map(Number); const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(m[0]) + 0.7152 * f(m[1]) + 0.0722 * f(m[2]); }; const muted = p.querySelector('.ui-muted'); const ratio = (fg) => { const a = lum(fg), c = lum(cs.backgroundColor); return (Math.max(a, c) + 0.05) / (Math.min(a, c) + 0.05); }; return { open: !p.classList.contains('hidden') && r.height > 0, expanded: b.getAttribute('aria-expanded'), controls: b.getAttribute('aria-controls'), role: p.getAttribute('role'), label: b.getAttribute('aria-label'), text: p.textContent.replace(/\s+/g, ' '), inside: r.left >= 0 && r.right <= document.documentElement.clientWidth + 1, contrast: Math.round(ratio(cs.color) * 10) / 10, mutedContrast: Math.round(ratio(getComputedStyle(muted).color) * 10) / 10, focused: document.activeElement === b, tab: b.tabIndex }; });
+    let h = await help();
+    check(`${tag}: the "?" button is a focusable button named "Search syntax" that controls the guide, closed at first`, !h.open && h.expanded === 'false' && h.controls === 'log-search-help' && h.label === 'Search syntax' && h.tab === 0 && h.role === 'dialog', JSON.stringify(h).slice(0, 300));
+    await frame.click('#log-search-help-btn'); await sleep(300); h = await help();
+    check(`${tag}: a click opens the guide (aria-expanded=true) inside the frame, with an example of each operator - AND, OR, the comma, -term, NOT, negated phrases, a phrase, a group, the timestamp - readable in ${theme} (text ${h.contrast}:1, notes ${h.mutedContrast}:1)`,
+      h.open && h.expanded === 'true' && h.inside && ['error timeout', 'error OR denied', 'error | denied', 'error, denied', 'error -timeout', 'NOT timeout', '-"connection refused"', 'NOT "connection refused"', '"connection refused"', '(failed OR denied) -sshd', '"Oct 20 15:4"', '"Oct 20" -sshd', '"Oct 5"', '2026-10-20', 'Oct 20 15:46'].every((x) => h.text.includes(x)) && h.contrast >= 7 && h.mutedContrast >= 4.5, JSON.stringify(h).slice(0, 900));
+    await page.screenshot({ path: path.join(OUT, `logview-search-guide-${theme}.png`), fullPage: false });
+    await page.keyboard.press('Escape'); await sleep(200); h = await help();
+    check(`${tag}: Escape closes the guide and the focus is back on the button`, !h.open && h.expanded === 'false' && h.focused, JSON.stringify({ open: h.open, expanded: h.expanded, focused: h.focused }));
+    await page.keyboard.press('Enter'); await sleep(300); h = await help();
+    check(`${tag}: Enter on the focused button opens it again`, h.open && h.expanded === 'true');
+    await frame.click('#entry-count-top'); await sleep(200); h = await help();
+    check(`${tag}: a click outside closes it`, !h.open && h.expanded === 'false');
+    // the search goes with a load as its tree: the canned stream answers it, and the count is the one the field showed
+    {
+      await setField('log-search', 'error -timeout'); const typedCount = countOf(await state(frame));
+      await frame.evaluate(() => document.getElementById('load-logs-btn').click()); s = await waitLoaded(frame);
+      const sent = calls.lastStream || {};
+      check(`${tag}: Load Logs with "error -timeout" sends the search as a tree (and: error, not timeout) and loads the same ${typedCount} rows the field showed ("${s.top}")`,
+        JSON.stringify(sent.expr) === JSON.stringify({ op: 'and', args: [{ op: 'term', v: 'error' }, { op: 'not', arg: { op: 'term', v: 'timeout' } }] }) && !sent.query && !sent.exclude && new RegExp(`of ${typedCount} — ${typedCount} matches across all 1 file$`).test(s.top), JSON.stringify({ sent: sent.expr, top: s.top }));
+      await setField('log-search', 'foo, xxxxxxxx');
+      await frame.evaluate(() => document.getElementById('load-logs-btn').click()); s = await waitLoaded(frame);
+      check(`${tag}: Load Logs with "foo, xxxxxxxx" sends the two terms as the any-of list and loads the rows of "foo" (${s.top})`, JSON.stringify((calls.lastStream || {}).query) === JSON.stringify(['foo', 'xxxxxxxx']) && !(calls.lastStream || {}).expr && countOf(s) === countWhere((t) => has(t, 'foo')), JSON.stringify({ sent: calls.lastStream && calls.lastStream.query, top: s.top }));
+      await setField('log-search', '');
+      await frame.evaluate(() => document.getElementById('load-logs-btn').click()); s = await waitLoaded(frame);
+    }
+    await setField('log-search', '');
     await setSelect('severity-filter', 'error'); s = await state(frame);
     check(`${tag}: the level select keeps that level (${expectRows({ severity: 'error' }).length} error rows); the process list follows the level`, countOf(s) === expectRows({ severity: 'error' }).length && s.levels.every((l) => l === 'error') && s.processes.length === 1, JSON.stringify({ top: s.top, processes: s.processes }));
     await setSelect('severity-filter', '');
@@ -385,9 +465,12 @@ async function exercise(page, frame, type, theme, errors) {
   } else {
     await setField('log-search', 'DATABASE_URL'); s = await state(frame);
     check(`${tag}: the search keeps the rows naming DATABASE_URL (the crash pod's traceback) and says "in the loaded"`, countOf(s) >= 2 && countOf(s) < total && /in the loaded/.test(s.top) && s.first && /payments-worker/.test(s.first[2]), s.top);
-    await setField('log-exclude', 'ConfigError'); const s2 = await state(frame);
-    check(`${tag}: Filter out drops the rows matching its term`, countOf(s2) < countOf(s) && countOf(s2) >= 1, s2.top);
-    await setField('log-search', ''); await setField('log-exclude', '');
+    await setField('log-search', 'DATABASE_URL -ConfigError'); const s2 = await state(frame);
+    check(`${tag}: a negated term (what Filter out did) drops the rows with it`, countOf(s2) < countOf(s) && countOf(s2) >= 1, s2.top);
+    await setField('log-search', 'DATABASE_URL, xxxxxxxx'); const s3 = await state(frame);
+    await setField('log-search', 'DATABASE_URL xxxxxxxx'); const s4 = await state(frame);
+    check(`${tag}: "DATABASE_URL, xxxxxxxx" (any of them) keeps the rows of the first term; "DATABASE_URL xxxxxxxx" (all of them) keeps none`, countOf(s3) === countOf(s) && /^No entries in the loaded/.test(s4.top), JSON.stringify({ any: s3.top, all: s4.top }));
+    await setField('log-search', '');
     const srcs = await frame.evaluate(() => Array.from(document.querySelectorAll('#process-filter option')).map((o) => [o.value, o.textContent.trim()].join('=')));
     check(`${tag}: the source select groups by what wrote the rows: "All Sources", the container ns/pod/container, the host service by its name`, srcs[0] === '=All Sources' && srcs.includes('payments-demo/payments-worker-7b8c9d0e1-efghi/worker=payments-demo/payments-worker-7b8c9d0e1-efghi/worker') && srcs.includes('host:kubelet=kubelet'), JSON.stringify(srcs));
     await setSelect('process-filter', 'payments-demo/payments-worker-7b8c9d0e1-efghi/worker'); s = await state(frame);
@@ -445,7 +528,7 @@ async function exercise(page, frame, type, theme, errors) {
   // the filters go with the load: a term in the search at Load Logs is applied server-side (plain substrings, the
   // comma / quoted OR), the rows that arrive are the matches across every selected file, and the status says so
   {
-    const term = MG ? 'DATABASE_URL, "ConfigError"' : 'edge case, critical';
+    const term = MG ? 'DATABASE_URL, "ConfigError"' : '"edge case", critical';
     await setField('log-search', term);
     const searchesBefore = calls.search;
     await frame.evaluate(() => document.getElementById('load-logs-btn').click()); s = await waitLoaded(frame);
@@ -456,9 +539,18 @@ async function exercise(page, frame, type, theme, errors) {
     check(`${tag}: Load Logs with "${term}" in the search loads the matches only (${scope.loaded.trim()}) and the status says "${scope.top}"`,
       /^Loaded [\d,]+ entries$/.test(scope.loaded.trim()) && new RegExp(`^Showing 1-\\d+ of ${n.toLocaleString()} — ${n.toLocaleString()} match(es)? across all ${MG ? 3 : 1} files?$`).test(scope.top) && n > 0 && (MG ? calls.search > searchesBefore && n < 910 : n === want && sent && JSON.stringify(sent.query) === JSON.stringify(['edge case', 'critical'])), JSON.stringify({ scope, n, want, sent: sent && sent.query }));
     await page.screenshot({ path: path.join(OUT, `logview-serverfilter-${type}-${theme}.png`), fullPage: false });
-    await setField('log-exclude', MG ? 'ConfigError' : 'critical'); s = await state(frame);
-    check(`${tag}: a filter typed since narrows the loaded matches client-side and the status says so (${s.top})`, /after the filters typed since\)$/.test(s.top) && countOf(s) < n, s.top);
-    await setField('log-search', ''); await setField('log-exclude', '');
+    await setField('log-search', `(${term}) -${MG ? 'ConfigError' : 'critical'}`); s = await state(frame);
+    check(`${tag}: a term typed since narrows the loaded matches client-side and the status says so (${s.top})`, /after the filters typed since\)$/.test(s.top) && countOf(s) < n, s.top);
+    // the narrowed search loaded: its tree goes to the adapter's server, which keeps the same rows the field kept
+    {
+      const narrowed = countOf(s);
+      await frame.evaluate(() => document.getElementById('load-logs-btn').click()); s = await waitLoaded(frame);
+      // (the must-gather search matches a row by its first line - a traceback's later lines join the row after the
+      // filter - so its count is its own: some rows, fewer than the load before the NOT)
+      const m = Number((s.top.match(/— ([\d,]+) match/) || [0, '0'])[1].replace(/,/g, ''));
+      check(`${tag}: Load Logs with the narrowed search (an AND with a NOT: the search's tree, evaluated by the ${MG ? 'must-gather search for real' : 'stream'}) loads ${MG ? 'fewer rows than before the NOT' : `the same ${narrowed} rows`} (${s.top})`, new RegExp(`match(es)? across all ${MG ? 3 : 1} files?( \\(.*\\))?$`).test(s.top) && narrowed > 0 && m > 0 && (MG ? m < n : m === narrowed && countOf(s) === narrowed), s.top);
+    }
+    await setField('log-search', '');
     await frame.evaluate(() => document.getElementById('load-logs-btn').click()); s = await waitLoaded(frame);
     check(`${tag}: a plain load again: every row back (${s.loaded}), the status without a scope (${s.top})`, /^Loaded [\d,]+ entries$/.test(s.loaded) && /^Showing 1-\d+ of [\d,]+$/.test(s.top), s.top);
   }
@@ -485,7 +577,7 @@ async function exercise(page, frame, type, theme, errors) {
   await frame.evaluate(() => document.getElementById('load-logs-btn').click()); await waitLoaded(frame);
   await frame.evaluate(() => window.diagLinks.applyQuery(window.MG_QUERY));
   await sleep(500); s = await state(frame);
-  check(`${tag}: a cross-link query fills the search field and filters the rows`, (await frame.evaluate(() => document.getElementById('log-search').value)) === (MG ? 'ConfigError' : 'edge case') && /in the loaded/.test(s.top), s.top);
+  check(`${tag}: a cross-link query fills the search field and filters the rows`, (await frame.evaluate(() => document.getElementById('log-search').value)) === (MG ? 'ConfigError' : '"edge case"') && /in the loaded/.test(s.top), s.top);
   await setField('log-search', '');
   if (MG) {
     // Get Date Range over the container logs real gathers carry: a raw RFC3339 log (no CRI prefix) and one without timestamps

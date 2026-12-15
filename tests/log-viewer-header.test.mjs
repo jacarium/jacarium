@@ -70,19 +70,20 @@ const ui = fs.readFileSync(path.join(REPO, 'backend', 'static', 'diagnostics-ui.
   const header = view.slice(view.indexOf('<!-- Date Range Filter -->'), view.indexOf('<!-- Log Table -->')) + macro('range_picker') + macro('source_picker');
   check('the viewer renders the date range and the picker through the shared macros', /\{\{ range_picker\(date_range\) \}\}/.test(view) && /\{\{ source_picker\(/.test(view) && macro('range_picker').length > 0 && macro('source_picker').length > 0);
   check('the slider track, highlight and inputs are styled by the shared lv-* rules (backend/static/styles.css), not by utility classes the frame lacks', /class="lv-slider-track"/.test(header) && /id="date-range-highlight" class="lv-slider-highlight"/.test(header) && !/class="[^"]*(?:h-1\.5|top-1\/2|-translate-y-1\/2|bg-blue-500|bg-gray-300|dark:bg-gray-600)/.test(header));
-  const ids = ['single-date-button', 'single-date-display', 'date-calendar', 'cal-prev-month', 'cal-next-month', 'cal-month-year', 'cal-grid', 'cal-today', 'cal-clear', 'date-start-label', 'date-end-label', 'date-slider-container', 'date-range-highlight', 'date-slider-start', 'date-slider-end', 'log-file-dropdown-btn', 'log-file-selection-display', 'log-file-dropdown-panel', 'log-file-search', 'log-file-list', 'select-all-logs', 'clear-all-logs', 'get-range-btn', 'load-logs-btn', 'export-csv-btn', 'loading-indicator', 'logs-loaded-info', 'loaded-count', 'filter-panel', 'log-search', 'log-exclude', 'severity-filter', 'process-filter'];
+  const ids = ['single-date-button', 'single-date-display', 'date-calendar', 'cal-prev-month', 'cal-next-month', 'cal-month-year', 'cal-grid', 'cal-today', 'cal-clear', 'date-start-label', 'date-end-label', 'date-slider-container', 'date-range-highlight', 'date-slider-start', 'date-slider-end', 'log-file-dropdown-btn', 'log-file-selection-display', 'log-file-dropdown-panel', 'log-file-search', 'log-file-list', 'select-all-logs', 'clear-all-logs', 'get-range-btn', 'load-logs-btn', 'export-csv-btn', 'loading-indicator', 'logs-loaded-info', 'loaded-count', 'filter-panel', 'log-search', 'log-search-help-btn', 'log-search-help', 'log-search-error', 'severity-filter', 'process-filter'];
   const missing = ids.filter((id) => (view.match(new RegExp(`id="${id}"`, 'g')) || []).length !== 1);
   check('every element id the script, the driver scripts and the tests rely on is present exactly once', missing.length === 0, missing.join(','));
   const placeholders = [...header.matchAll(/placeholder="([^"]*)"/g)].map((m) => m[1]).filter((p) => !/log files|source_noun/i.test(p));   // the picker's own search ("Search log files...", a macro argument) is not a filter field
-  check('the two filter fields have short placeholders ("Search logs", "Filter out"); each one\'s tooltip explains the comma, quotes and escape syntax; there is no hint button', placeholders.join('|') === 'Search logs|Filter out' && ['log-search', 'log-exclude'].every((id) => new RegExp(`id="${id}"[^>]*title="[^"]*commas[^"]*quotes[^"]*backslash`).test(header.replace(/\s+/g, ' '))) && !/filter-syntax-hint|lv-hint/.test(ui), placeholders.join('|'));
+  check('the search field has a short placeholder ("Search logs") and its tooltip explains the operators, the comma, quotes and escape syntax; the "?" button beside it names the guide it opens (aria-controls, aria-expanded); the separate "Filter out" field is gone (a negated term does it)', placeholders.join('|') === 'Search logs' && /id="log-search"[^>]*title="[^"]*OR[^"]*commas[^"]*NOT[^"]*quotes[^"]*backslash[^"]*timestamp/.test(header.replace(/\s+/g, ' ')) && /<button type="button" id="log-search-help-btn" class="ui-icon-btn"[^>]*aria-expanded="false" aria-controls="log-search-help"/.test(header) && /id="log-search-help" class="hidden ui-popover /.test(header) && !/log-exclude/.test(view) && !/log-exclude/.test(ui), placeholders.join('|'));
   check('the driver script still finds the search field by its placeholder', fs.readFileSync(path.join(REPO, 'tests', 'helpers', 'diagnostics-driver', 'logviewer_filter.js'), 'utf8').includes("startsWith('Search logs')"));
   check('Load Logs is the accent button, the actions are grouped, the status sits in the toolbar', /id="load-logs-btn"[^>]*lv-primary/.test(header) && /class="lv-actions">[\s\S]*id="get-range-btn"[\s\S]*id="load-logs-btn"[\s\S]*id="export-csv-btn"[\s\S]*<\/div>\s*<!-- Status Indicators -->\s*<div class="lv-status">/.test(header) && !/&nbsp;/.test(header));
   check('the export says what it exports (the rows the filters show) and exports filteredEntries', /id="export-csv-btn"[^>]*title="[^"]*rows the filters currently show/.test(header) && /exportCsvBtn\?\.addEventListener\('click'[\s\S]{0,600}filteredEntries\.forEach/.test(ui));
-  check('typing is debounced, the selects apply at once', /const applyFiltersSoon = debounce\(applyFilters, 150\);\s*searchInput\?\.addEventListener\('input', applyFiltersSoon\);\s*document\.getElementById\('log-exclude'\)\?\.addEventListener\('input', applyFiltersSoon\);\s*severityFilter\?\.addEventListener\('change', applyFilters\);/.test(ui));
+  check('typing is debounced, the selects apply at once', /const applyFiltersSoon = debounce\(applyFilters, 150\);\s*searchInput\?\.addEventListener\('input', applyFiltersSoon\);\s*severityFilter\?\.addEventListener\('change', applyFilters\);/.test(ui));
   check('a load re-applies the filters as set (no "only when every field is empty")', !/if \(!searchInput\.value && !severityFilter\.value && !processFilter\.value/.test(ui));
 
-  // the field parser, as the template defines it
-  const start = ui.indexOf('  function parseCommaSeparated(input) {');
+  // the comma-only list (a cross-link's terms, what Filter out took), as diagLogQuery defines it; the search grammar
+  // itself has its own test (tests/log-viewer-query.test.mjs)
+  const start = ui.indexOf('  function parseCommaSeparated(input, keepCase) {');
   const end = ui.indexOf('\n  }\n', start) + 4;
   const parse = new Function(ui.slice(start, end) + '\nreturn parseCommaSeparated;')();
   const P = (s) => parse(s).join('|');
@@ -178,17 +179,18 @@ try {
       toolbar: [...document.querySelectorAll('.lv-toolbar .lv-control')].map(box),
       status: box(q('.lv-status')),
       filters: [...document.querySelectorAll('.lv-filters .lv-control')].map(box),
-      hint: !!document.querySelector('#filter-syntax-hint, .lv-hint'),
-      titles: ['#log-search', '#log-exclude'].map((sel) => q(sel).title),
+      help: (() => { const b = q('#log-search-help-btn'); return b ? { expanded: b.getAttribute('aria-expanded'), controls: b.getAttribute('aria-controls'), panelHidden: q('#log-search-help').classList.contains('hidden'), w: Math.round(r(b).width), cy: Math.round(r(b).top + r(b).height / 2), fieldCy: Math.round(r(q('#log-search')).top + r(q('#log-search')).height / 2) } : null; })(),
+      exclude: !!q('#log-exclude'),
+      titles: ['#log-search'].map((sel) => q(sel).title),
       filtersRight: Math.round(r(q('.lv-filters')).right),
-      placeholders: [q('#log-search').placeholder, q('#log-exclude').placeholder],
+      placeholders: [q('#log-search').placeholder],
       icons: [...document.querySelectorAll('.lv-filters .lv-field:not(.lv-select-wrap) > svg')].map((s) => Math.round(r(s).width)),
       iconClear: [...document.querySelectorAll('.lv-filters .lv-field:not(.lv-select-wrap)')].map((f) => { const i = f.querySelector('input'); const s = f.querySelector('svg'); return Math.round(r(i).left + parseFloat(cs(i).paddingLeft) - r(s).right); }),
       loadBg: cs(q('#load-logs-btn')).backgroundColor,
       // the three rows' edges: the Date Range row, the toolbar, the filter row
       edges: { left: [r(q('.lv-header label')).left, r(q('#log-file-dropdown-btn')).left, r(q('.lv-filters .lv-field')).left].map(Math.round), right: [r(q('#single-date-button')).right, r(q('.lv-status')).right, r(q('#process-filter')).right].map(Math.round) },
       // where each control's text sits: the centre of its content box (a single line centred in it), and its line-height
-      textCentre: ['#log-search', '#log-exclude', '#severity-filter', '#process-filter'].map((sel) => { const el = q(sel); const b = r(el); const c = cs(el); return { sel, centre: Math.round((b.top + parseFloat(c.borderTopWidth) + parseFloat(c.paddingTop) + (b.bottom - parseFloat(c.borderBottomWidth) - parseFloat(c.paddingBottom))) / 2 * 2) / 2, lineHeight: c.lineHeight, appearance: c.appearance }; }),
+      textCentre: ['#log-search', '#severity-filter', '#process-filter'].map((sel) => { const el = q(sel); const b = r(el); const c = cs(el); return { sel, centre: Math.round((b.top + parseFloat(c.borderTopWidth) + parseFloat(c.paddingTop) + (b.bottom - parseFloat(c.borderBottomWidth) - parseFloat(c.paddingBottom))) / 2 * 2) / 2, lineHeight: c.lineHeight, appearance: c.appearance }; }),
       blue: rgb('--os-blue'), primary: rgb('--btn-primary-bg'), border: rgb('--os-border'),
     };
     probe.remove(); return out;
@@ -208,9 +210,9 @@ try {
     const tops = new Set(g.toolbar.map((b) => b.top)); const heights = new Set(g.toolbar.map((b) => b.height));
     check(`${name}: the toolbar's controls share one height (30px, the shared field height) and one baseline, the status too`, g.toolbar.length === 4 && heights.size === 1 && [...heights][0] === 30 && tops.size === 1 && Math.abs(g.status.top + g.status.height / 2 - ([...tops][0] + 15)) <= 2, JSON.stringify({ toolbar: g.toolbar, status: g.status }));
     const ftops = new Set(g.filters.map((b) => b.top)); const fheights = new Set(g.filters.map((b) => b.height));
-    check(`${name}: no hint button; both fields' tooltips carry the syntax`, !g.hint && g.titles.every((t) => /commas/.test(t) && /quotes/.test(t) && /backslash/.test(t)), JSON.stringify({ hint: g.hint, titles: g.titles }));
-    check(`${name}: the filter row's fields and selects share one height and one baseline, with leading icons the text clears`, g.filters.length === 4 && fheights.size === 1 && [...fheights][0] === 30 && ftops.size === 1 && g.icons.length === 2 && g.icons.every((w) => w >= 12) && g.iconClear.every((gap) => gap >= 4), JSON.stringify({ filters: g.filters, icons: g.icons, iconClear: g.iconClear }));
-    check(`${name}: the placeholders are short and the fields are not cut off`, g.placeholders.join('|') === 'Search logs|Filter out' && g.filters.every((b) => b.right <= g.filtersRight + 1));
+    check(`${name}: the "?" button sits beside the search on its line, closed (aria-expanded=false, aria-controls its panel); no Filter out field; the search's tooltip carries the syntax`, g.help && g.help.expanded === 'false' && g.help.controls === 'log-search-help' && g.help.panelHidden && g.help.w >= 24 && Math.abs(g.help.cy - g.help.fieldCy) <= 1 && !g.exclude && g.titles.every((t) => /commas/.test(t) && /quotes/.test(t) && /backslash/.test(t)), JSON.stringify({ help: g.help, exclude: g.exclude, titles: g.titles }));
+    check(`${name}: the filter row's fields and selects share one height and one baseline, with a leading icon the text clears`, g.filters.length === 3 && fheights.size === 1 && [...fheights][0] === 30 && ftops.size === 1 && g.icons.length === 1 && g.icons.every((w) => w >= 12) && g.iconClear.every((gap) => gap >= 4), JSON.stringify({ filters: g.filters, icons: g.icons, iconClear: g.iconClear }));
+    check(`${name}: the placeholders are short and the fields are not cut off`, g.placeholders.join('|') === 'Search logs' && g.filters.every((b) => b.right <= g.filtersRight + 1));
     check(`${name}: Load Logs is the primary button (--btn-primary-bg)`, g.loadBg === g.primary, `${g.loadBg} vs ${g.primary}`);
     check(`${name}: the Date Range row, the toolbar and the filter row share one left edge and one right edge (the date picker, the status, the All Processes select)`, new Set(g.edges.left).size === 1 && new Set(g.edges.right).size === 1, JSON.stringify(g.edges));
     const centres = g.textCentre.map((t) => t.centre);
@@ -265,13 +267,24 @@ try {
   }
   await setText('log-search', '');
   check('clearing the search brings every row back', (await shown()).count === 3400);
-  await setText('log-exclude', 'edge-');
-  check(`filter out "edge-" (every row of the edge capture, by its process name) leaves the main capture: ${expect({ exclude: ['edge-'] })}`, (await shown()).count === expect({ exclude: ['edge-'] }));
+  // what the Filter out field did, a negated term does: -term, NOT term, a negated phrase, with and without a search
+  await setText('log-search', '-edge-');
+  check(`"-edge-" (without every row of the edge capture, by its process name) leaves the main capture: ${expect({ exclude: ['edge-'] })}`, (await shown()).count === expect({ exclude: ['edge-'] }));
+  await setText('log-search', 'NOT edge-');
+  check('"NOT edge-" is the same', (await shown()).count === expect({ exclude: ['edge-'] }));
+  await setText('log-search', 'edge -failed');
+  check(`"edge -failed": the rows with "edge" and without "failed": ${expect({ search: ['edge'], exclude: ['failed'] })}`, (await shown()).count === expect({ search: ['edge'], exclude: ['failed'] }));
+  await setText('log-search', 'edge -"sync failed"');
+  check(`'edge -"sync failed"' (a negated phrase): ${expect({ search: ['edge'], exclude: ['sync failed'] })}`, (await shown()).count === expect({ search: ['edge'], exclude: ['sync failed'] }) && expect({ search: ['edge'], exclude: ['sync failed'] }) < expect({ search: ['edge'] }));
+  await setText('log-search', 'edge NOT "sync failed"');
+  check('\'edge NOT "sync failed"\' is the same', (await shown()).count === expect({ search: ['edge'], exclude: ['sync failed'] }));
   await setText('log-search', 'edge');
-  await setText('log-exclude', 'failed');
-  check(`search "edge" with "failed" filtered out: ${expect({ search: ['edge'], exclude: ['failed'] })}`, (await shown()).count === expect({ search: ['edge'], exclude: ['failed'] }));
-  await setText('log-exclude', '');
-  check('clearing the exclude field brings its rows back', (await shown()).count === expect({ search: ['edge'] }));
+  check('without the negated term its rows are back', (await shown()).count === expect({ search: ['edge'] }));
+  // "term1, nonexistent": the comma is any-of, so the first term's rows stay; a space is all-of, so nothing does
+  await setText('log-search', 'edge-sync, xxxxxxxx');
+  check(`"edge-sync, xxxxxxxx" (any of them) keeps the ${expect({ search: ['edge-sync'] })} rows of the first term`, (await shown()).count === expect({ search: ['edge-sync'] }));
+  await setText('log-search', 'edge-sync xxxxxxxx');
+  { const none = await shown(); check('"edge-sync xxxxxxxx" (all of them) keeps no row', none.count === 0 && /^No entries in the loaded 3,400/.test(none.text), JSON.stringify(none)); }
   await setText('log-search', '');
 
   // the levels: every level is offered and can be picked directly after another
@@ -293,11 +306,10 @@ try {
   await setSelect('severity-filter', 'error');
   const procsOfErrors = await fev(`[...document.getElementById('process-filter').options].map((o) => o.value).filter(Boolean)`);
   check('with a level chosen the process list is the processes of that level (the 3 edge processes and the daemons with errors), the chosen process kept', procsOfErrors.length === 3 + new Set(rows.filter((r) => r.severity === 'error' && r.process.startsWith('example')).map((r) => r.process)).size && procsOfErrors.includes('edge-a') && (await fev(`document.getElementById('process-filter').value`)) === 'edge-a', procsOfErrors.join(','));
-  await setText('log-search', 'watch');
-  await setText('log-exclude', 'reconnecting, nothing');
+  await setText('log-search', 'watch -reconnecting -nothing');
   const all = await shown();
-  check(`all filters together: level error + process edge-a + search "watch" with "reconnecting" filtered out -> ${expect({ severity: 'error', process: 'edge-a', search: ['watch'], exclude: ['reconnecting', 'nothing'] })} (no entries, says in the loaded 3,400)`, all.count === 0 && /in the loaded 3,400/.test(all.text), JSON.stringify(all));
-  await setText('log-exclude', '');
+  check(`all filters together: level error + process edge-a + search "watch" without "reconnecting" -> ${expect({ severity: 'error', process: 'edge-a', search: ['watch'], exclude: ['reconnecting', 'nothing'] })} (no entries, says in the loaded 3,400)`, all.count === 0 && /in the loaded 3,400/.test(all.text), JSON.stringify(all));
+  await setText('log-search', 'watch');
   const combo = await shown();
   const wantCombo = expect({ severity: 'error', process: 'edge-a', search: ['watch'] });
   check(`level error + process edge-a + search "watch": ${wantCombo} rows, the count says "of ${wantCombo} in the loaded 3,400", Export CSV enabled`, combo.count === wantCombo && new RegExp(`of ${wantCombo.toLocaleString()} in the loaded 3,400`).test(combo.text) && (await fev(`!document.getElementById('export-csv-btn').disabled`)), JSON.stringify(combo));

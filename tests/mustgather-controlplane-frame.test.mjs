@@ -320,11 +320,11 @@ try {
         const toLogs = await follow(page, frame, 'details.ui-detail-section button.ui-link[data-query="sources=openshift-etcd%2Fetcd-master-1%2Fetcd&q=slow%20fdatasync"]', 'log_viewer');
         let lv = null;
         if (toLogs.landed) {
-          await toLogs.frame.waitForFunction(() => { const s = document.querySelector('#log-search-input, [data-ui-search]'); return !!s && s.value === 'slow fdatasync'; }, null, { timeout: 15000 }).catch(() => {});
+          await toLogs.frame.waitForFunction(() => { const s = document.querySelector('#log-search-input, [data-ui-search]'); return !!s && s.value === '"slow fdatasync"'; }, null, { timeout: 15000 }).catch(() => {});
           lv = await toLogs.frame.evaluate(() => ({ checked: Array.from(document.querySelectorAll('.log-file-checkbox:checked')).map((c) => c.getAttribute('data-name')), search: Array.from(document.querySelectorAll('input[type="search"], input[type="text"]')).map((i) => i.value).filter(Boolean) }));
         }
         check(`${theme}: detail: a log row's link opens the Log Viewer with that member's etcd log and its rotated files checked and the message as the search`,
-          toLogs.clicked && toLogs.landed && !!lv && lv.checked.join() === 'openshift-etcd/etcd-master-1/etcd (current),openshift-etcd/etcd-master-1/etcd (rotated 20261012-114012),openshift-etcd/etcd-master-1/etcd (rotated 20261012-124012)' && lv.search.includes('slow fdatasync'), JSON.stringify(lv || toLogs));
+          toLogs.clicked && toLogs.landed && !!lv && lv.checked.join() === 'openshift-etcd/etcd-master-1/etcd (current),openshift-etcd/etcd-master-1/etcd (rotated 20261012-114012),openshift-etcd/etcd-master-1/etcd (rotated 20261012-124012)' && lv.search.includes('"slow fdatasync"'), JSON.stringify(lv || toLogs));
       }
     }
     await context.close();

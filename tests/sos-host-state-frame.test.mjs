@@ -33,8 +33,8 @@ const read = (p) => fs.readFileSync(path.join(REPO, p), 'utf8');
 
 // the tabs: key, group, label, the sidebar entry before it, the icon, the area of its screenshots, the shared pieces of its template
 const TABS = [
-  { key: 'packages', group: 'System', label: 'Package Changes', after: 'Scheduled Jobs', icon: 'fas fa-cubes', area: 'packages', pieces: ['ui.card_title(', 'ui.kv(', 'ui.filter_bar(', 'ui.search(', 'ui.rows(', 'ui.badge(', 'diagPager.render(', 'diagPager.status(', 'diagTables.sortable('] },
-  { key: 'subscription', group: 'System', label: 'Subscription & Repos', after: 'Package Changes', icon: 'fas fa-certificate', area: 'subscription', pieces: ['ui.card_title(', 'ui.kv(', 'ui.filter_bar(', 'ui.search(', 'ui.check(', 'ui.badge(', 'ui.fold(', 'ui.code(', 'diagPager.status(', 'diagTables.sortable('] },
+  { key: 'packages', group: 'System', label: 'Package Changes', after: 'Scheduled Jobs', icon: 'fas fa-cubes', area: 'packages', pieces: ['ui.card_title(', 'ui.kv(', 'ui.filter_bar(', 'ui.search(', 'ui.rows(', 'ui.badge(', 'window.diagPager.paged'] },
+  { key: 'subscription', group: 'System', label: 'Subscription & Repos', after: 'Command Line', icon: 'fas fa-certificate', area: 'subscription', pieces: ['ui.card_title(', 'ui.kv(', 'ui.filter_bar(', 'ui.search(', 'ui.check(', 'ui.badge(', 'ui.fold(', 'ui.code(', 'diagPager.status(', 'diagTables.sortable('] },
   { key: 'kernel_kdump', group: 'Kernel', label: 'Kdump', after: 'OOM Killer', icon: 'fas fa-box-archive', area: 'kdump', pieces: ['ui.card_title(', 'ui.kv(', 'ui.badge(', 'ui.fold(', 'ui.code(', 'ui.open_tab('] },
   { key: 'disk_multipath', group: 'Disk', label: 'Multipath', after: 'Disk Usage', icon: 'fas fa-route', area: 'multipath', pieces: ['ui.card_title(', 'ui.filter_bar(', 'ui.search(', 'ui.check(', 'ui.badge(', 'ui.fold(', 'ui.code(', 'diagPager.status(', 'diagTables.sortable('] },
 ];
@@ -202,6 +202,14 @@ const PLANTED = {
     check(`${theme}: Package Changes: the kernel running and the two installed; the 63 transactions newest first, the failed one badged; the changes newest first with date, action, package and the file read`,
       v.kv.Running === '5.14.0-427.13.1.el9_4.x86_64' && v.kv.Installed.startsWith('5.14.0-427.40.1.el9_4.x86_64, 5.14.0-427.13.1') && h.rows.length === 63 && h.rows[0][2] === 'upgrade example-worker' && /ENDED WITH AN ERROR CODE/.test(h.rows[3][4])
       && t.cols.join() === 'Date,Action,Package,Read from' && t.rows[1].join('|') === '2026-10-12 13:40:11|Upgraded|example-worker-3.2.1-4.example.x86_64|var/log/dnf.rpm.log' && /of 54 changes|54 changes/.test(v.status), j({ kv: v.kv, h: h.rows.slice(0, 4), t: t.rows.slice(0, 2), s: v.status }));
+    // a transaction's command line cut at the 25 characters an 80-character row of `dnf history` leaves it: whole, from `dnf history info 59`, wrapped in its cell
+    const longCommand = 'install example-worker example-backup --setopt=install_weak_deps=False --setopt=tsflags=nodocs --enablerepo=example-tools --disablerepo=example-debug --nogpgcheck';
+    const cell = await f.evaluate(() => { const td = Array.from(document.querySelectorAll('#pkgHistoryBody tr')).find((r) => r.cells[0].textContent.trim() === '59').cells[2]; const cs = getComputedStyle(td); return { text: td.textContent.replace(/\s+/g, ' ').trim(), overflow: cs.textOverflow, clipped: td.scrollWidth > td.clientWidth + 1, lines: Math.round(td.getBoundingClientRect().height / parseFloat(cs.lineHeight)) }; });
+    check(`${theme}: Transactions: a command line of ${longCommand.length} characters is shown whole - no ellipsis, nothing clipped, not marked as cut`,
+      longCommand.length > 100 && cell.text === longCommand && cell.overflow !== 'ellipsis' && !cell.clipped && !/cut by/.test(v.page), j(cell));
+    const head = await f.evaluate(() => { const panel = document.getElementById('pkgHistoryTable').closest('.panel'); const t = panel.querySelector('.ui-card-title'), b = panel.querySelector('.ui-filterbar'); return { text: t.textContent.replace(/\s+/g, ' ').trim(), parts: t.children.length, gap: Math.round(b.getBoundingClientRect().top - t.getBoundingClientRect().bottom) }; });
+    check(`${theme}: Transactions: the card's header is the title and the count alone - no path of the file read - and the filter bar stands its own gap (8 px or more) under it`,
+      head.text === 'Transactions63' && head.parts === 2 && !/sos_commands|dnf_history/.test(v.cards.join(' ')) && head.gap >= 8, j(head));
     await setField(f, 'pkgAction', 'Upgraded'); await sleep(500);
     let n = await view(f);
     check(`${theme}: Package Changes: the Action select narrows to the upgrades`, n.tables.pkgTable.rows.map((r) => r[2]).join() === 'example-worker-3.2.1-4.example.x86_64,openssl-3.0.7-27.el9_4.x86_64', j(n.tables.pkgTable.rows));

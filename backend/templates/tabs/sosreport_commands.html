@@ -1,0 +1,76 @@
+{#
+  System > Command Line (parsers/sosreport/commands.py): the Findings strip (how many commands of each source, the
+  ones sudo ran as root, the refused ones), then ONE table of every command the logs recorded - sudo, su, pkexec, cron,
+  the journal's audit records, transient units - newest first, on the shared design: the filter bar (search over every
+  column, the source, who ran it, as whom, the days before the report, the count, rows per page), the shared sort,
+  the shared filtered-and-paged table (diagPager.paged, as System > Package Changes) and the pager.
+  A list, not a judgement: no check, no verdict, no severity.
+  The command is cut to the cell as on System > Scheduled Jobs (td.ui-cmd: a click opens the whole value). A secret on
+  a command line is masked by the parser: the page never holds it. "Open logs" opens the Log Viewer on the file the
+  line was read from, the minute of the line, searched for its process tag; a file the viewer does not list is named
+  instead.
+#}
+{% import "tabs/_ui.html" as ui %}
+{{ ui.findings(findings) }}
+{% if data.rows %}
+<div class="panel rounded-lg shadow-sm">
+  {{ ui.card_title('Commands', data.rows | length) }}
+  {% call ui.filter_bar() %}
+    {{ ui.search('cmdSearch', 'Search commands, users, terminals, directories') }}
+    <label class="ui-rows">Source<span class="ui-select-wrap"><select id="cmdSource" class="ui-select" aria-label="Source"><option value="">All</option>{% for s, n in data.by_source %}<option value="{{ s }}">{{ s }} ({{ n }})</option>{% endfor %}</select>{{ ui.icon('chevron') }}</span></label>
+    {% if data.users %}<label class="ui-rows">User<span class="ui-select-wrap"><select id="cmdUser" class="ui-select" aria-label="User"><option value="">All</option>{% for u in data.users %}<option value="{{ u }}">{{ u }}</option>{% endfor %}</select>{{ ui.icon('chevron') }}</span></label>{% endif %}
+    {% if data.targets %}<label class="ui-rows">As<span class="ui-select-wrap"><select id="cmdTarget" class="ui-select" aria-label="As (the account the command ran as)"><option value="">All</option>{% for u in data.targets %}<option value="{{ u }}">{{ u }}</option>{% endfor %}</select>{{ ui.icon('chevron') }}</span></label>{% endif %}
+    {% if data.periods %}<label class="ui-rows" title="Counted back from the report">Date<span class="ui-select-wrap"><select id="cmdPeriod" class="ui-select" aria-label="Date, counted back from the report"><option value="">All</option>{% for n in data.periods %}<option value="{{ n }}">Last {{ n }} days</option>{% endfor %}</select>{{ ui.icon('chevron') }}</span></label>{% endif %}
+    {% call ui.end() %}<span class="ui-status" id="cmdCount" aria-live="polite"></span>{{ ui.rows('cmdPageSize', sizes=(25, 50, 100, 250, 500), selected=50) }}{% endcall %}
+  {% endcall %}
+  <div class="ui-table-wrap">
+    <table id="cmdTable" class="ui-table" data-hide-empty>
+      <thead>
+        <tr>
+          <th data-key="when" data-w="text" data-sorted="descending">Time</th>
+          <th data-key="user" data-w="narrow">User</th>
+          <th data-key="target" data-w="narrow">As</th>
+          <th data-key="source" data-w="narrow">Source</th>
+          <th data-key="command" data-w="flex">Command</th>
+          <th data-key="result" data-w="text">Result</th>
+          <th data-key="tty" data-w="narrow">TTY</th>
+          <th data-key="pwd" data-w="text">PWD</th>
+          <th data-key="host" data-w="narrow">Host</th>
+          <th data-w="narrow">Logs</th>
+        </tr>
+      </thead>
+      <tbody id="cmdTableBody">
+        {% for r in data.rows %}
+        <tr data-source="{{ r.source }}" data-user="{{ r.user }}" data-target="{{ r.target }}"{% if r.age is not none %} data-age="{{ r.age }}"{% endif %}>
+          <td class="ui-nowrap" data-sort="{{ r.sort }}">{{ r.when }}</td>
+          <td>{{ r.user }}</td>
+          <td>{{ r.target }}</td>
+          <td>{{ r.source }}</td>
+          <td class="ui-cmd" title="{{ r.command }}">{{ r.command }}</td>
+          <td>{{ r.result }}</td>
+          <td class="ui-mono">{{ r.tty }}</td>
+          <td class="ui-mono">{{ r.pwd }}</td>
+          <td>{{ r.host }}</td>
+          <td>{% if r.logs %}<button type="button" class="ui-link" data-tab="log_collection" data-sub-tab="log_viewer" data-query="{{ r.logs }}" title="Log Collection > Log Viewer: {{ r.file }}, the minute of this line" aria-label="Open logs: {{ r.source }} at {{ r.when }}">Open logs</button>{% else %}<span class="ui-muted" title="The Log Viewer does not list this file">{{ r.file }}</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="ui-pagebar"><span class="ui-status" id="cmdCountBottom" aria-live="polite"></span><div class="ui-pagebar-right"><nav id="cmdPager" class="ui-pager" aria-label="Command pages" hidden></nav></div></div>
+</div>
+{% endif %}
+
+<script>
+(function () {
+  var byId = function (id) { return document.getElementById(id); };
+  var paged = window.diagPager.paged;    // the shared filtered, paged table (diagnostics-ui.js)
+  paged({ body: 'cmdTableBody', search: 'cmdSearch', size: 'cmdPageSize', count: 'cmdCount', countBottom: 'cmdCountBottom', pager: 'cmdPager', unit: 'commands',
+    selects: [
+      [byId('cmdSource'), paged.attr('data-source')],
+      [byId('cmdUser'), paged.attr('data-user')],
+      [byId('cmdTarget'), paged.attr('data-target')],
+      [byId('cmdPeriod'), paged.below('data-age')],
+    ] });
+})();
+</script>

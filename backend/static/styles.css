@@ -193,6 +193,7 @@
 #diagnostics-content .ui-card-title, #diagnostics-content .ui-section-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--os-text-secondary); }
 #diagnostics-content .ui-card-title .ui-count-text { color: var(--os-text-primary); font-weight: 600; text-transform: none; letter-spacing: 0; font-size: 13px; }
 #diagnostics-content .ui-card-title .ui-actions, #diagnostics-content .ui-section-title .ui-actions { margin-left: auto; display: flex; gap: 6px; }
+#diagnostics-content .ui-card-title + .ui-filterbar { margin-top: var(--ui-gap); }   /* a card's filter bar under its title (Package Changes > Transactions, Command Line): the bar's own gap above it */
 #diagnostics-content .ui-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; min-width: 0; }
 #diagnostics-content .ui-grid.ui-grid-4 { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }   /* a row of four status cards (a figure and a line each), wrapping on a narrow pane */
 #diagnostics-content .ui-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; }
@@ -682,7 +683,7 @@
 #diagnostics-content .ui-code-view .hljs-type { color: var(--chart-cat-4, var(--os-text-primary)); }
 #diagnostics-content .ui-code-revealed { color: var(--os-text-primary); }
 #diagnostics-content .ui-code-hit { background: color-mix(in srgb, var(--chart-warn) 8%, transparent); }
-#diagnostics-content .ui-code-mark { background: color-mix(in srgb, var(--chart-warn) 40%, transparent); color: inherit; border-radius: 2px; }
+#diagnostics-content .ui-code-mark, #diagnostics-content .ui-mark { background: color-mix(in srgb, var(--chart-warn) 40%, transparent); color: inherit; border-radius: 2px; }
 #diagnostics-content .ui-code-mark.ui-code-current { background: color-mix(in srgb, var(--chart-warn) 70%, transparent); outline: 1px solid var(--chart-warn); }
 @media (max-width: 640px) {
   #diagnostics-content .ui-detail-actions { margin-left: 0; }
@@ -798,6 +799,12 @@
 #diagnostics-content .ui-popover-foot-actions { display: flex; gap: 8px; padding: 8px; }
 #diagnostics-content .ui-popover-foot-note { padding: 6px 12px; font-size: 12px; color: var(--os-text-secondary); border-bottom: 1px solid var(--os-border); }
 #diagnostics-content .lv-files-panel { width: 320px; max-width: calc(100vw - 16px); }
+/* the guide to the Log Viewer's search (the "?" beside the field): the same popover, its pairs one per row */
+#diagnostics-content .lv-help-panel { width: 440px; max-width: calc(100vw - 16px); }
+#diagnostics-content .lv-help-panel .ui-popover-body { padding: 10px 12px; }
+#diagnostics-content .lv-help-panel .ui-kv { grid-template-columns: 1fr; }
+/* a note under the filter row (a search that does not parse): the row's left and right edges */
+#diagnostics-content .lv-filter-note { margin: 0 12px 12px; }
 #diagnostics-content .lv-files-panel .log-file-item { display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; }
 #diagnostics-content .lv-files-panel .log-file-item:hover { background: var(--os-card-secondary); }
 #diagnostics-content .lv-files-panel .log-file-item > div { flex: 1 1 auto; min-width: 0; }

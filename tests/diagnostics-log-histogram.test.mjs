@@ -56,7 +56,7 @@ for (const t of ['sosreport', 'mustgather']) {
 const ctl = ui.slice(ui.indexOf('diagLogHistogram: Log Collection > Histogram'));
 check('the controller sets text only: no innerHTML / insertAdjacentHTML / outerHTML in diagLogHistogram; the shared sourceRange drives the controls', ctl.length > 1000 && !/innerHTML|insertAdjacentHTML|outerHTML/.test(ctl) && /window\.diagLogView\.sourceRange\(/.test(ctl) && /window\.diagLogView\.alerter\(\)/.test(ctl));
 check('the Log Viewer mounts the same shared controls (sourceRange) and reads its window from it', /const sr = sourceRange\(adapter, showAlert\);/.test(ui) && /const range = sr\.window\(\);/.test(ui));
-check('the cross-link grammar carries a minute window and a level: sources=..[&from=..][&to=..][&level=..][&q=..]', ui.includes("const QUERY = /^sources=([^&]*)((?:&(?:from|to|level)=[^&]*)*)(?:&q=(.*))?$/;") && /sr\.setWindow\(opt\.from, opt\.to\)/.test(ui));
+check('the cross-link grammar carries a minute window and a level: sources=..[&from=..][&to=..][&level=..][&q=..]', ui.includes("const QUERY = /^sources=([^&]*)((?:&(?:from|to|level|x)=[^&]*)*)(?:&q=(.*))?$/;") && /sr\.setWindow\(opt\.from, opt\.to\)/.test(ui));
 check('diagChart.timeSeries takes bands (the shaded anomaly windows)', /bands: \[\{ from, to, role, id \}\]/.test(ui) && /chart\.\$diagBands = spec\.bands \|\| \[\]/.test(ui));
 
 if (process.env.SKIP_BROWSER_TESTS) { console.log(failed ? `\n${failed} check(s) failed` : '\nAll static checks passed (browser part skipped)'); process.exit(failed ? 1 : 0); }

@@ -1134,6 +1134,61 @@ def kernel_memcg_oom_block(dt):
     ]
 
 
+# --------------------------------------------------------------------------
+# System > Command Line: the journal lines that hold a command (parsers/sosreport/commands.py)
+# --------------------------------------------------------------------------
+COMMAND_SECRET = "EXAMPLE-not-a-real-password-91c2"       # on two sudo command lines: the page must never show it
+
+
+def command_line_events():
+    """[(datetime, journal line)]: one administrator's morning, a line (or more) of every source the Command Line page
+    reads - sudo (as root and as another account, two with a secret, a long one in two lines, a refused one), su,
+    pkexec (run and refused), the audit records journald holds (sudo's USER_CMD of a command its own line gives, one
+    with no such line, an EXECVE with its SYSCALL and CWD records, the kernel's printk form) and two transient units
+    of systemd-run (the unit-name form of systemd 254 and the older one). Made-up accounts and paths only."""
+    day = datetime(2026, 10, 12, 10, 0, 0)
+    out = []
+
+    def add(minute, second, tag, text):
+        dt = day + timedelta(minutes=minute, seconds=second, microseconds=len(out))
+        out.append((dt, f"{syslog_ts(dt)} {HOST} {tag}: {text}"))
+
+    def sudo(minute, second, pid, user, command, target="root", tty="pts/1", pwd=None, refused=""):
+        add(minute, second, f"sudo[{pid}]", f" {user} : {refused + ' ; ' if refused else ''}TTY={tty} ; PWD={pwd or '/srv/' + user} ; USER={target} ; COMMAND={command}")
+
+    hexed = lambda text: text.encode().hex().upper()       # noqa: E731
+    sudo(15, 2, 4801, "exuser01", "/usr/bin/systemctl status example-worker")
+    add(15, 2, "audit[4801]", f"USER_CMD pid=4801 uid=1101 auid=1101 ses=7 subj=unconfined_u:unconfined_r:unconfined_t:s0 msg='cwd=\"/srv/exuser01\" cmd={hexed('/usr/bin/systemctl status example-worker')} "
+                              "exe=\"/usr/bin/sudo\" terminal=pts/1 res=success'")
+    sudo(15, 40, 4803, "exuser01", "/usr/bin/journalctl -u example-worker --since today")
+    sudo(16, 11, 4805, "exuser01", "/usr/bin/systemctl restart example-worker")
+    sudo(17, 5, 4807, "exuser01", f"/usr/bin/mysql -u exampleapp -p{COMMAND_SECRET} exampledb -e select 1")
+    sudo(18, 30, 4809, "exuser01", f"/usr/bin/curl -s -u exuser01:{COMMAND_SECRET} https://repo.example.com/api/v1/packages?token={COMMAND_SECRET}&arch=x86_64")
+    sudo(19, 1, 4811, "exuser01", "/usr/bin/psql -d exampledb -c select count(*) from example_jobs", target="exuser03")
+    sudo(20, 14, 4813, "exuser01", "/usr/bin/rsync -a --delete /srv/example/releases/2026-10-12/ /srv/example/current/ --exclude cache --exclude tmp --exclude spool --exclude log --exclude run --exclude lock")
+    add(20, 14, "sudo[4813]", " exuser01 : (command continued) --exclude queue --exclude sessions --exclude uploads")
+    sudo(21, 0, 4815, "exuser02", "/usr/sbin/visudo", pwd="/srv/exuser02", tty="pts/2", refused="command not allowed")
+    sudo(22, 9, 4817, "exuser02", "/usr/bin/dnf -y upgrade example-worker", pwd="/srv/exuser02", tty="pts/2")
+    sudo(23, 45, 4819, "exuser02", "/usr/bin/tail -n 200 /var/log/example/worker.log", pwd="/srv/exuser02", tty="pts/2")
+    add(24, 3, "su[4821]", "(to root) exuser01 on pts/1")
+    add(24, 3, "su[4821]", "pam_unix(su-l:session): session opened for user root(uid=0) by exuser01(uid=1101)")
+    add(25, 20, "su[4823]", "FAILED SU (to exuser03) exuser02 on pts/2")
+    add(26, 0, "pkexec[4825]", "exuser01: Executing command [USER=root] [TTY=/dev/pts/1] [CWD=/srv/exuser01] [COMMAND=/usr/bin/example-ctl reload]")
+    add(26, 31, "pkexec[4827]", "exuser02: Error executing command as another user: Not authorized [USER=root] [TTY=/dev/pts/2] [CWD=/srv/exuser02] [COMMAND=/usr/bin/example-ctl stop]")
+    add(27, 12, "audit[4829]", f"USER_CMD pid=4829 uid=1000 auid=1000 ses=9 subj=unconfined_u:unconfined_r:unconfined_t:s0 msg='cwd=\"/home/user\" cmd={hexed('/usr/bin/example-ctl status')} "
+                               "exe=\"/usr/bin/sudo\" terminal=pts/0 res=success'")
+    add(28, 2, "audit[4831]", "SYSCALL arch=c000003e syscall=59 success=yes exit=0 a0=55d0c8a1e2f0 a1=55d0c8a1e350 a2=55d0c8a1d010 a3=8 items=2 ppid=4790 pid=4831 auid=1000 uid=0 gid=0 euid=0 suid=0 fsuid=0 "
+                              "egid=0 sgid=0 fsgid=0 tty=pts0 ses=9 comm=\"cat\" exe=\"/usr/bin/cat\" subj=unconfined_u:unconfined_r:unconfined_t:s0 key=\"example-exec\"")
+    add(28, 2, "audit[4831]", "EXECVE argc=2 a0=\"cat\" a1=\"/etc/example/app.conf\"")
+    add(28, 2, "audit[4831]", "CWD cwd=\"/home/user\"")
+    add(29, 40, "kernel", "audit: type=1300 audit(1760264980.412:8841): arch=c000003e syscall=59 success=yes exit=0 items=2 ppid=4790 pid=4833 auid=1101 uid=1101 gid=1101 tty=pts1 ses=7 "
+                          "comm=\"example-probe\" exe=\"/usr/bin/example-probe\" key=\"example-exec\"")
+    add(29, 40, "kernel", f"audit: type=1309 audit(1760264980.412:8841): argc=3 a0=\"example-probe\" a1=\"--target\" a2={hexed('198.51.100.20 port 8443')}")
+    add(30, 5, "systemd[1]", "Started run-r4c1d2e3f5a6b.service - /usr/bin/example-reindex --all --batch 500.")
+    add(31, 50, "systemd[1]", "Started /usr/bin/example-probe --once --target www.example.com.")
+    return out
+
+
 def write_journal(t, rnd, n_lines, var_log_lines):
     """One chronological journal from JOURNAL_START to COLLECTED with the planted
     incidents dropped in at fixed moments. Returns the kernel-only lines for dmesg."""
@@ -1206,6 +1261,9 @@ def write_journal(t, rnd, n_lines, var_log_lines):
                            (datetime(2026, 10, 12, 13, 6, 40), "systemd[1]", "Failed to allocate directory watch: Too many open files")):
         put(when, [f"{syslog_ts(when)} {HOST} {tag}: {msg}"])
     put(datetime(2026, 10, 12, 14, 28, 10), [f"{syslog_ts(datetime(2026, 10, 12, 14, 28, 10))} {HOST} sos[7812]: sos report --batch started by user (uid=1000)"])
+    # the commands of System > Command Line: sudo, su, pkexec, audit records and transient units, each at its own moment
+    for when, line in command_line_events():
+        put(when, [line])
 
     events.sort(key=lambda e: e[0])
     header = "-- Logs begin at Sat 2026-09-19 10:17:55 UTC, end at Mon 2026-10-12 14:29:58 UTC. --"

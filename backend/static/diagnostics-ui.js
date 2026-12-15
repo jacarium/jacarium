@@ -1715,7 +1715,50 @@
     if (opts.extra) text += ' ' + opts.extra;
     el.textContent = text;
   }
-  window.diagPager = { render: render, status: status, windowOf: windowOf };
+  // One filtered, paged table of rows the server rendered (System > Package Changes, System > Command Line):
+  // paged({ body, search, size, count, countBottom, pager: element ids; unit: 'rows'; selects: [[select, (row, value)
+  // => does the row match]]; words: (row) => more text the search finds }). The search is over a row's text (and its
+  // `words`), each select against the row; the two counts follow the filters, with the rows per page, the shared
+  // column sort (the rows page in the order it left them) and the pager. A select that is not on the page is skipped.
+  function paged(o) {
+    var byId = function (id) { return doc.getElementById(id); };
+    var tbody = byId(o.body);
+    if (!tbody) return;
+    var table = tbody.parentNode, search = byId(o.search), sizeSel = byId(o.size);
+    var selects = (o.selects || []).filter(function (s) { return s[0]; });
+    var page = 1, pageSize = parseInt(sizeSel.value, 10);
+    function rowsNow() { return Array.prototype.slice.call(tbody.querySelectorAll('tr')); }   // in the order the shared sort left them
+    function matches(r) {
+      if (!selects.every(function (s) { return !s[0].value || s[1](r, s[0].value); })) return false;
+      var q = search.value.trim().toLowerCase();
+      return !q || (r.textContent + ' ' + (o.words ? o.words(r) : '')).toLowerCase().indexOf(q) >= 0;
+    }
+    function draw() {
+      var rows = rowsNow();
+      var shown = rows.filter(matches);
+      var total = shown.length;
+      var start = pageSize === -1 ? 0 : (page - 1) * pageSize;
+      var end = pageSize === -1 ? total : Math.min(start + pageSize, total);
+      var onPage = shown.slice(start, end);
+      rows.forEach(function (r) { r.hidden = onPage.indexOf(r) === -1; });
+      var opts = { start: total ? start + 1 : 0, end: end, total: total, unit: o.unit, filteredFrom: rows.length };
+      status(byId(o.count), opts);
+      status(byId(o.countBottom), opts);
+      render(byId(o.pager), { total: total, page: page, pageSize: pageSize, go: function (p) { page = p; draw(); } });
+    }
+    if (window.diagTables && window.diagTables.sortable) window.diagTables.sortable(table);
+    table.querySelectorAll('thead th[data-key]').forEach(function (th) { th.addEventListener('click', function () { page = 1; draw(); }); });
+    var run = function (el) { if (window.diagBusy) window.diagBusy.filter(el, function () { page = 1; draw(); }); else { page = 1; draw(); } };
+    search.addEventListener('input', function () { run(search); });
+    selects.forEach(function (s) { s[0].addEventListener('change', function () { run(s[0]); }); });
+    sizeSel.addEventListener('change', function () { pageSize = parseInt(sizeSel.value, 10); page = 1; draw(); });
+    draw();
+  }
+  // a select's test of a row: the row's attribute is the value / holds it among its words / is a number below it
+  paged.attr = function (name) { return function (r, value) { return r.getAttribute(name) === value; }; };
+  paged.word = function (name) { return function (r, value) { return (r.getAttribute(name) || '').split(' ').indexOf(value) >= 0; }; };
+  paged.below = function (name) { return function (r, value) { var v = r.getAttribute(name); return v !== null && v !== '' && Number(v) < Number(value); }; };
+  window.diagPager = { render: render, status: status, windowOf: windowOf, paged: paged };
 })();
 
 /*
@@ -2471,6 +2514,318 @@
 })();
 
 /*
+  diagLogQuery: the Log Viewer's search grammar - pure functions, no DOM (tests/log-viewer-query.test.mjs runs this
+  block by itself). The server evaluates the same tree (backend/parsers/log_query.py).
+    error timeout            both words on the line (a space is AND; the word AND works too)
+    error OR denied          either (also: error | denied, and the comma of before: error, denied)
+    -timeout   NOT timeout   the line must not contain it (-"connection refused", NOT "a phrase", -(a OR b) too)
+    "connection refused"     an exact phrase - spaces, commas and operators inside quotes are text
+    (a OR b) -c              parentheses group
+  NOT binds tightest, then AND, then OR / |, then the comma. OR, AND and NOT are operators only in capitals; a "-"
+  negates only at the start of a word (foo-bar is one word); a quote counts only at the start of a word (can't is
+  text); a backslash escapes a quote, a comma, a backslash, a bar, a parenthesis, a dash or a space and is text
+  before anything else (C:\temp). Matching is plain text (no patterns), case-insensitive, over every column; a run of
+  whitespace - in a term or on the line - counts as one space ("Oct 5" finds a syslog "Oct  5").
+  Lenient where the meaning is clear: empty comma terms are dropped, a quote or a parenthesis left open runs to the
+  end, an operator at the very end (still being typed) is ignored. An operator without its term anywhere else, empty
+  parentheses and a query past the limits are errors: parse() then returns { ast: null, error: '...' }.
+    parse(input)   -> { ast, error, terms }   ast: null (no filter) | { op: 'term', v } | { op: 'and' | 'or', args } |
+                                              { op: 'not', arg }; terms: the terms a matching line shows (not the
+                                              negated ones), longest first - what the table highlights
+    matcher(ast)   -> (text) => bool          text: rowText(row), or normalize(anything)
+    rowText(row)   the text a row is matched against: the timestamp as shown ("Oct 05 15:46:03") and with the day
+                   unpadded ("Oct 5 15:46:03"), then the level, host, process, pid and message - lower-cased,
+                   whitespace runs collapsed - and, after a NUL, the timestamp as ISO ("2026-10-05T15:46:03", also
+                   with a space): only a term that starts like a date (2026-10...) is looked for there, so the
+                   year's digits never answer a loose "20"
+    anyOf(ast)     the terms when the tree is only "any of these terms" (the list the older servers take), else null
+    quote(text)    a literal as a query (in quotes when it would read as more than one term or an operator)
+    fromTerms(q)   a comma-separated literal list (a cross-link's q, the grammar of before) as a query: each term
+                   quoted when needed, so a link's "edge case" stays one phrase
+    fromExclude(x) the comma-separated list of the former Filter out field as negated terms: a, b -> -"a" -"b"
+    withExclude(q, x)  a query with such a list appended (a link or a caller that still names the two apart)
+    marker(terms, { padded })  -> (text) => html   the text escaped, every term wrapped in <mark class="ui-mark">
+    parseCommaSeparated(input, keepCase)      the comma-only list (the grammar of before)
+*/
+(function () {
+  var MAX_TERM = 200, MAX_NODES = 200, MAX_DEPTH = 32;
+  var DATE_TERM = /^\d{4}-\d\d/;   // a term that starts like an ISO date: the only kind matched against a row's ISO timestamp
+  function normalize(s) { return String(s == null ? '' : s).toLowerCase().replace(/[\s\0]+/g, ' ').trim(); }
+  function escapeHtml(value) {
+    return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+  }
+
+  // The terms of a comma-only list (a cross-link's q, the former Filter out): comma-separated.
+  // A phrase with commas or spaces goes in quotes - the quote counts only at
+  // the START of a term, so an apostrophe inside a word ("can't reach") is
+  // text, not a quote. A backslash escapes a quote, a comma or a backslash;
+  // before anything else it is text (C:\temp stays C:\temp). Terms are
+  // trimmed, empty ones (a trailing comma) dropped, and lower-cased: the
+  // matching is case-insensitive.
+  function parseCommaSeparated(input, keepCase) {
+    if (!input || !input.trim()) return [];
+
+    const terms = [];
+    let current = '';
+    let atTermStart = true;
+    let quoteChar = null;
+
+    for (let i = 0; i < input.length; i++) {
+      const char = input[i];
+      const next = input[i + 1];
+
+      if (char === '\\' && (next === '"' || next === "'" || next === ',' || next === '\\')) {
+        current += next;
+        i++;
+        atTermStart = false;
+      } else if (quoteChar) {
+        if (char === quoteChar) quoteChar = null;
+        else current += char;
+      } else if ((char === '"' || char === "'") && atTermStart) {
+        quoteChar = char;
+        atTermStart = false;
+      } else if (char === ',') {
+        const term = current.trim();
+        if (term) terms.push(term);
+        current = '';
+        atTermStart = true;
+      } else {
+        current += char;
+        if (!/\s/.test(char)) atTermStart = false;
+      }
+    }
+
+    const term = current.trim();
+    if (term) terms.push(term);
+
+    return keepCase ? terms : terms.map(t => t.toLowerCase());
+  }
+
+  function QueryError(message) { this.message = message; }
+
+  // the tokens: { k: 'term', v } | { k: 'or' | 'and' | 'not' | '(' | ')' | ',' }
+  function tokenize(input) {
+    var tokens = [], i = 0, n = input.length, depth = 0;
+    var ESC = '"\',\\|()- ';
+    while (i < n) {
+      var c = input[i];
+      if (/\s/.test(c)) { i++; continue; }
+      if (c === ',') { tokens.push({ k: ',' }); i++; continue; }
+      if (c === '|') { tokens.push({ k: 'or' }); i++; continue; }
+      if (c === '(') { tokens.push({ k: '(' }); depth++; i++; continue; }
+      if (c === ')' && depth > 0) { tokens.push({ k: ')' }); depth--; i++; continue; }
+      if (c === ')' && (i + 1 >= n || /[\s,|]/.test(input[i + 1]))) { tokens.push({ k: ')' }); i++; continue; }   // one that closes nothing, by itself: out of place (the parser says so)
+      if (c === '-') {
+        var after = input[i + 1];
+        if (after === undefined || /\s/.test(after) || after === ',' || after === '|' || (after === ')' && depth > 0)) { i++; continue; }   // a dash by itself: nothing to negate (yet)
+        tokens.push({ k: 'not' }); i++; continue;
+      }
+      var text = '', plain = true;
+      if (c === '"' || c === "'") {
+        // a phrase: to the closing quote, or to the end when it is left open
+        plain = false; i++;
+        while (i < n && input[i] !== c) {
+          if (input[i] === '\\' && i + 1 < n && '"\',\\'.indexOf(input[i + 1]) >= 0) { text += input[i + 1]; i += 2; } else { text += input[i]; i++; }
+        }
+        i++;
+      } else {
+        // a word: to the next space, comma or bar, or the parenthesis that closes a group (func(arg) is one word)
+        var inner = 0;
+        while (i < n) {
+          var d = input[i];
+          if (d === '\\' && i + 1 < n && ESC.indexOf(input[i + 1]) >= 0) { text += input[i + 1]; i += 2; plain = false; continue; }
+          if (/\s/.test(d) || d === ',' || d === '|') break;
+          if (d === '(') inner++;
+          else if (d === ')') { if (inner > 0) inner--; else if (depth > 0) break; }
+          text += d; i++;
+        }
+      }
+      if (plain && (text === 'OR' || text === 'AND' || text === 'NOT')) { tokens.push({ k: text.toLowerCase() }); continue; }
+      var v = normalize(text);
+      if (!v) continue;   // "" or blanks in quotes: no term
+      if (v.length > MAX_TERM) throw new QueryError('A search term is longer than ' + MAX_TERM + ' characters.');
+      tokens.push({ k: 'term', v: v });
+    }
+    return tokens;
+  }
+
+  function join(op, args) {
+    var flat = [];
+    args.forEach(function (a) { if (a.op === op) flat.push.apply(flat, a.args); else flat.push(a); });
+    return flat.length === 1 ? flat[0] : { op: op, args: flat };
+  }
+
+  function build(tokens) {
+    var p = 0, nodes = 0;
+    var peek = function () { return p < tokens.length ? tokens[p].k : null; };
+    var starts = function (k) { return k === 'term' || k === 'not' || k === '('; };
+    function list(depth) {
+      // the comma: any of the terms between them; an empty one (",," or a trailing comma) is dropped
+      var args = [];
+      for (;;) {
+        var node = either(depth);
+        if (node) args.push(node);
+        if (peek() === ',') { p++; continue; }
+        break;
+      }
+      return args.length ? join('or', args) : null;
+    }
+    function either(depth) {
+      var left = all(depth), args = left ? [left] : [];
+      while (peek() === 'or') {
+        p++;
+        if (!args.length) throw new QueryError('OR needs a term on both sides.');
+        if (peek() === null) break;   // "error OR" at the end: still being typed
+        var right = all(depth);
+        if (!right) throw new QueryError('OR needs a term on both sides.');
+        args.push(right);
+      }
+      return args.length ? join('or', args) : null;
+    }
+    function all(depth) {
+      var args = [];
+      for (;;) {
+        var k = peek();
+        if (k === 'and') {
+          p++;
+          if (!args.length) throw new QueryError('AND needs a term on both sides.');
+          if (peek() === null) break;   // "error AND" at the end: still being typed
+          if (!starts(peek())) throw new QueryError('AND needs a term on both sides.');
+          continue;
+        }
+        if (!starts(k)) break;
+        var node = unary(depth);
+        if (node) args.push(node);
+      }
+      return args.length ? join('and', args) : null;
+    }
+    function unary(depth) {
+      if (++nodes > MAX_NODES) throw new QueryError('The search has more than ' + MAX_NODES + ' terms.');
+      if (depth > MAX_DEPTH) throw new QueryError('The search is nested too deeply.');
+      var t = tokens[p++];
+      if (t.k === 'term') return { op: 'term', v: t.v };
+      if (t.k === 'not') {
+        var k = peek();
+        if (k === null) return null;   // "error NOT" at the end: still being typed
+        if (!starts(k)) throw new QueryError('NOT needs a term after it.');
+        var arg = unary(depth + 1);
+        if (!arg) return null;
+        return arg.op === 'not' ? arg.arg : { op: 'not', arg: arg };
+      }
+      // a group: to its closing parenthesis, or to the end when it is left open
+      var inner = list(depth + 1);
+      var closed = peek() === ')';
+      if (closed) p++;
+      if (!inner && closed) throw new QueryError('The parentheses are empty.');
+      return inner;
+    }
+    var ast = list(0);
+    if (p < tokens.length) throw new QueryError(tokens[p].k === ')' ? 'A closing parenthesis is out of place.' : tokens[p].k.toUpperCase() + ' is out of place.');
+    return ast;
+  }
+
+  function positives(ast) {
+    var seen = {}, out = [];
+    (function walk(node, negated) {
+      if (!node) return;
+      if (node.op === 'term') { if (!negated && !seen[node.v]) { seen[node.v] = true; out.push(node.v); } return; }
+      if (node.op === 'not') { walk(node.arg, !negated); return; }
+      node.args.forEach(function (a) { walk(a, negated); });
+    })(ast, false);
+    return out.sort(function (a, b) { return b.length - a.length; });
+  }
+
+  function parse(input) {
+    try {
+      var ast = build(tokenize(String(input == null ? '' : input)));
+      return { ast: ast, error: null, terms: positives(ast) };
+    } catch (e) {
+      if (e instanceof QueryError) return { ast: null, error: e.message, terms: [] };
+      throw e;
+    }
+  }
+
+  function matcher(ast) {
+    if (!ast) return function () { return true; };
+    if (ast.op === 'term') {
+      var v = ast.v, dated = DATE_TERM.test(v);
+      // the row's text, then (after a NUL) its ISO timestamp: there only for a date-like term
+      return function (text) { var i = text.indexOf(v); if (i < 0) return false; if (dated) return true; var cut = text.indexOf('\0'); return cut < 0 || i < cut; };
+    }
+    if (ast.op === 'not') { var inner = matcher(ast.arg); return function (text) { return !inner(text); }; }
+    var parts = ast.args.map(matcher);
+    if (ast.op === 'and') return function (text) { for (var i = 0; i < parts.length; i++) if (!parts[i](text)) return false; return true; };
+    return function (text) { for (var i = 0; i < parts.length; i++) if (parts[i](text)) return true; return false; };
+  }
+
+  function anyOf(ast) {
+    if (!ast) return [];
+    if (ast.op === 'term') return [ast.v];
+    if (ast.op === 'or' && ast.args.every(function (a) { return a.op === 'term'; })) return ast.args.map(function (a) { return a.v; });
+    return null;
+  }
+
+  function rowText(e) {
+    var ts = String(e.timestamp || ''), iso = String(e.timestamp_obj || '');
+    var parts = [ts];
+    var unpadded = ts.replace(/^([A-Za-z]{3}) 0(\d)\b/, '$1 $2');
+    if (unpadded !== ts) parts.push(unpadded);
+    parts.push(e.severity || '', e.hostname || '', e.process || '', e.pid || '', e.message || '');
+    var text = normalize(parts.join(' '));
+    if (!iso) return text;
+    return text + '\0' + normalize(iso) + (iso.indexOf('T') > 0 ? ' ' + normalize(iso.replace('T', ' ')) : '');
+  }
+
+  function quoted(s) {
+    var out = '';
+    for (var i = 0; i < s.length; i++) {
+      var c = s[i], next = s[i + 1];
+      if (c === '"') out += '\\"';
+      else if (c === '\\' && (next === undefined || '"\',\\'.indexOf(next) >= 0)) out += '\\\\';
+      else out += c;
+    }
+    return '"' + out + '"';
+  }
+  function quote(text) {
+    var s = String(text == null ? '' : text).trim();
+    if (!s) return '';
+    if (/^[^\s,"'()|\\-][^\s,"'()|\\]*$/.test(s) && s !== 'OR' && s !== 'AND' && s !== 'NOT') return s;
+    return quoted(s);
+  }
+  function fromTerms(q) { return parseCommaSeparated(String(q == null ? '' : q), true).map(quote).filter(Boolean).join(', '); }
+  function fromExclude(x) { return parseCommaSeparated(String(x == null ? '' : x), true).map(function (t) { return '-' + quoted(t); }).join(' '); }
+  function withExclude(q, x) {
+    var query = String(q == null ? '' : q).trim(), not = fromExclude(x);
+    if (!not) return query;
+    if (!query) return not;
+    // the negated terms apply to the whole query: one that is "any of" (a comma, OR, a bar) goes in parentheses
+    var parsed = parse(query);
+    return (parsed.ast && parsed.ast.op === 'or' ? '(' + query + ')' : query) + ' ' + not;
+  }
+
+  function marker(terms, opts) {
+    var list = (terms || []).filter(Boolean);
+    if (!list.length) return escapeHtml;
+    // a space in a term is any run of whitespace; in the timestamp cell (opts.padded) also the day's leading zero,
+    // so "oct 5" marks the "Oct 05" the column shows
+    var gap = opts && opts.padded ? '\\s+0?' : '\\s+';
+    var re = new RegExp(list.map(function (t) { return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, gap); }).join('|'), 'gi');
+    return function (text) {
+      var s = String(text == null ? '' : text), out = '', last = 0, m;
+      re.lastIndex = 0;
+      while ((m = re.exec(s))) {
+        if (!m[0]) { re.lastIndex++; continue; }
+        out += escapeHtml(s.slice(last, m.index)) + '<mark class="ui-mark">' + escapeHtml(m[0]) + '</mark>';
+        last = m.index + m[0].length;
+      }
+      return out + escapeHtml(s.slice(last));
+    };
+  }
+
+  window.diagLogQuery = { parse: parse, matcher: matcher, anyOf: anyOf, rowText: rowText, normalize: normalize, quote: quote, fromTerms: fromTerms, fromExclude: fromExclude, withExclude: withExclude, marker: marker, parseCommaSeparated: parseCommaSeparated, escapeHtml: escapeHtml, MAX_TERM: MAX_TERM, MAX_NODES: MAX_NODES };
+})();
+
+/*
   diagDateRange: the date-range picker (the Log Viewer's calendar; a shared component for any range control). Mounted on
   the calendar markup of tabs/_log_view.html: the month title (.ui-dr-title), the previous / next buttons (.ui-dr-prev,
   .ui-dr-next), the day grid (.ui-dr-grid), Today (.ui-dr-today) and Clear (.ui-dr-clear). The days are plain buttons
@@ -2600,12 +2955,17 @@
     adapter = {
       dateRange: { start, end } | null,          // the initial slider bounds (ISO strings)
       getRange(paths) -> Promise<{ start, end }>, // the earliest / latest timestamps of the selected sources
-      load({ paths, start, end, search, exclude, level, source }, onEntries(entries, totalCount), onProgress({ entries, filesDone, filesTotal })) -> { done: Promise, cancel() },
-        search / exclude: the terms of the filter fields at Load Logs (plain substrings, any-of / none-of), level
+      load({ paths, start, end, search, expr, level, source }, onEntries(entries, totalCount), onProgress({ entries, filesDone, filesTotal })) -> { done: Promise, cancel() },
+        the search field at Load Logs - search: its terms when it is only "any of these" (plain substrings), else
+        expr: its tree (diagLogQuery.parse: and / or / not over plain terms) - level
         and source (the group key) likewise: the adapter applies them server-side, so the rows that arrive are
         the matches across every selected file; the fields keep filtering what is loaded afterwards
     A cross-link "sources=<a>,<b>[&q=<term>]" (diagLogView.applyQuery, via diagLinks) checks the sources it names
-    and nothing else, reads their date range, loads them and puts the term in the search: <ns>/<pod> is every
+    and nothing else, reads their date range, loads them and puts the term in the search - literal text, several
+    terms separated by commas being any-of: each goes in quotes when the search grammar (diagLogQuery) would read
+    more into it, so "Failed password" stays one phrase. A link without sources (a plain term) is taken the same
+    way. "&x=<a,b>" before q - what a caller once handed to the Filter out field, which a negated term replaced -
+    is appended as -"a" -"b". In the source list <ns>/<pod> is every
     container log of the pod (current and previous), <ns>/<pod>/<container> one container's, node:<node> the node's
     journals, host:<role> the role's host service logs, host:<role>/<file> one of them, any other value a source's
     listed name (a sosreport's file), where * stands for any run of characters ("audit/audit.log*": the log and its
@@ -2623,7 +2983,7 @@
   diagLogView.adapters.sosreport({ directory, dateRange }): the journal / syslog files through the streamed parse
   (/parse_log_viewer_stream) and /get_log_date_range. diagLogView.adapters.mustgather({ directory, dateRange }): the
   container / host service / node logs page by page through /mustgather_log_search (cancel: /mustgather_log_cancel). Every element id is the contract with the markup, the driver
-  scripts and the tests (log-search, log-exclude, severity-filter, process-filter, load-logs-btn, date-slider-* ...).
+  scripts and the tests (log-search, severity-filter, process-filter, load-logs-btn, date-slider-* ...).
 */
 (function () {
   // the SSE text the parent forwards ("data: {...}\n\n" messages), reassembled chunk by chunk
@@ -2683,7 +3043,7 @@
               if (params.start) body.start = params.start;
               if (params.end) body.end = params.end;
               if (params.search && params.search.length) body.query = params.search;
-              if (params.exclude && params.exclude.length) body.exclude = params.exclude;
+              else if (params.expr) body.expr = params.expr;
               if (params.level) body.level = params.level;
               if (params.source) body.source = params.source;
               if (cursor) body.cursor = cursor;
@@ -2731,7 +3091,7 @@
           });
           const body = { directory: opts.directory, start_date: params.start, end_date: params.end, log_paths: params.paths };
           if (params.search && params.search.length) body.query = params.search;
-          if (params.exclude && params.exclude.length) body.exclude = params.exclude;
+          else if (params.expr) body.expr = params.expr;
           if (params.level) body.level = params.level;
           if (params.source) body.process = params.source;
           const stream = window.diagnosticsApiStream('/parse_log_viewer_stream', body, read);
@@ -2797,7 +3157,7 @@ function alerter() {
 
 // the cross-link grammar of a Log Collection page: sources=<a>,<b>[&from=<ISO minute>][&to=<ISO minute>][&level=<l>][&q=<term>]
 // (the values URI-encoded, the term last)
-const QUERY = /^sources=([^&]*)((?:&(?:from|to|level)=[^&]*)*)(?:&q=(.*))?$/;
+const QUERY = /^sources=([^&]*)((?:&(?:from|to|level|x)=[^&]*)*)(?:&q=(.*))?$/;
 
 // a source name of a cross-link with * in it, as a pattern over the whole listed name (every other character literal)
 const glob = (w) => new RegExp('^' + w.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
@@ -3324,6 +3684,9 @@ function mount(root, adapter) {
   const logTableBody = document.getElementById('log-table-body');
   const noResults = document.getElementById('no-results');
   const searchInput = document.getElementById('log-search');
+  const Q = window.diagLogQuery;   // the search grammar
+  const searchError = document.getElementById('log-search-error');
+  let query = { ast: null, terms: [] };   // the search as last parsed without an error (readQuery)
   const severityFilter = document.getElementById('severity-filter');
   const processFilter = document.getElementById('process-filter');
   const entryCount = document.getElementById('entry-count');
@@ -3514,7 +3877,14 @@ function mount(root, adapter) {
   // its select, the logs loaded, the term in the search; false when the query is not a source list
   function applyQuery(q) {
     const m = QUERY.exec(String(q || ''));
-    if (!m) return false;
+    if (!m) {
+      // a plain term from another page (a failed unit's name, a resource): literal text, several separated by commas -
+      // quoted where the search grammar would read more into it
+      if (!q || /^(sources|filters|detail)=/.test(String(q)) || !searchInput) return false;
+      searchInput.value = Q.fromTerms(String(q));
+      applyFilters();
+      return true;
+    }
     const named = decodeURIComponent(m[1]).split(',').map((s) => s.trim()).filter(Boolean);
     const wanted = named.filter((w) => !w.startsWith('else:')), orDefault = named.includes('else:default');
     const opt = {};
@@ -3525,7 +3895,9 @@ function mount(root, adapter) {
       n = sr.checkDefaults();
       if (n) sr.linkNote(`This report's Log Viewer lists no ${wanted.join(', ')}: the link opened ${n === 1 ? 'the log' : 'the logs'} selected by default instead.`);
     }
-    if (searchInput) { searchInput.value = m[3] ? decodeURIComponent(m[3]) : ''; }
+    // the term is literal text (several, separated by commas: any of them): each goes in quotes when the search
+    // grammar would read it as more than one term; x - what a link used to hand to Filter out - becomes negated terms
+    if (searchInput) { searchInput.value = Q.withExclude(m[3] ? Q.fromTerms(decodeURIComponent(m[3])) : '', opt.x || ''); }
     if (severityFilter) severityFilter.value = SEVERITY_LEVELS.includes(opt.level) ? opt.level : '';
     if (!n) { showAlert('No Matching Logs', `None of the listed logs is ${wanted.join(', ')}.`, 'warning'); return true; }
     (async () => { await getRange(); if (opt.from && opt.to) sr.setWindow(opt.from, opt.to); if (!isLoading) await loadLogs(); })();
@@ -3582,11 +3954,12 @@ function mount(root, adapter) {
       };
       // the filters as set go with the load: the adapter applies them while scanning, so what arrives is the matches
       // across every selected file (the fields keep refining the loaded rows afterwards)
+      const ast = readQuery().ast, anyOf = Q.anyOf(ast);
       const filters = {
-        search: parseCommaSeparated(searchInput?.value?.trim() || ''), exclude: parseCommaSeparated(document.getElementById('log-exclude')?.value?.trim() || ''),
+        search: anyOf || [], expr: anyOf ? null : ast,
         level: severityFilter?.value || '', source: processFilter?.value || '',
       };
-      loadScope = { filtered: !!(filters.search.length || filters.exclude.length || filters.level || filters.source), files: selectedPaths.length };
+      loadScope = { filtered: !!(ast || filters.level || filters.source), files: selectedPaths.length };
       const stream = adapter.load({ paths: selectedPaths, start: startDateStr, end: endDateStr, ...filters }, (entries, totalCount) => {
         if (!entries || !entries.length) return;
         allEntries.push(...entries);
@@ -3640,77 +4013,31 @@ function mount(root, adapter) {
     }
   }
 
-  // Helper function to parse comma-separated values with quote support
-  // The terms of a filter field: comma-separated, a row matches ANY of them.
-  // A phrase with commas or spaces goes in quotes - the quote counts only at
-  // the START of a term, so an apostrophe inside a word ("can't reach") is
-  // text, not a quote. A backslash escapes a quote, a comma or a backslash;
-  // before anything else it is text (C:\temp stays C:\temp). Terms are
-  // trimmed, empty ones (a trailing comma) dropped, and lower-cased: the
-  // matching is case-insensitive.
-  function parseCommaSeparated(input) {
-    if (!input || !input.trim()) return [];
-
-    const terms = [];
-    let current = '';
-    let atTermStart = true;
-    let quoteChar = null;
-
-    for (let i = 0; i < input.length; i++) {
-      const char = input[i];
-      const next = input[i + 1];
-
-      if (char === '\\' && (next === '"' || next === "'" || next === ',' || next === '\\')) {
-        current += next;
-        i++;
-        atTermStart = false;
-      } else if (quoteChar) {
-        if (char === quoteChar) quoteChar = null;
-        else current += char;
-      } else if ((char === '"' || char === "'") && atTermStart) {
-        quoteChar = char;
-        atTermStart = false;
-      } else if (char === ',') {
-        const term = current.trim();
-        if (term) terms.push(term);
-        current = '';
-        atTermStart = true;
-      } else {
-        current += char;
-        if (!/\s/.test(char)) atTermStart = false;
-      }
-    }
-
-    const term = current.trim();
-    if (term) terms.push(term);
-
-    return terms.map(t => t.toLowerCase());
-  }
-
   function escapeHtml(value) {
     return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
   }
 
-  // The text a row is matched against: every column, lower-cased, computed
-  // once per entry (not once per term per keystroke).
   // the group a row belongs to (the adapter's, else its process): the source chart's bars and the select's options
   function groupOf(entry) {
     if (!entry._g) entry._g = adapter.group ? adapter.group(entry) : { key: entry.process || '', label: entry.process || '', title: entry.process || '' };
     return entry._g;
   }
 
+  // The text a row is matched against (diagLogQuery.rowText: every column, the timestamp in the forms it is shown
+  // and read), computed once per entry (not once per term per keystroke).
   function searchableText(entry) {
-    if (entry._text === undefined) {
-      entry._text = [
-        entry.timestamp || '',
-        entry.severity || '',
-        entry.hostname || '',
-        entry.process || '',
-        entry.pid || '',
-        entry.message || ''
-      ].join(' ').toLowerCase();
-    }
+    if (entry._text === undefined) entry._text = Q.rowText(entry);
     return entry._text;
+  }
+
+  // The search as parsed (diagLogQuery): a query that does not parse says why under the field and leaves the last
+  // one that did in force, so the rows do not jump while an operator is being typed.
+  function readQuery() {
+    const parsed = Q.parse(searchInput?.value || '');
+    if (!parsed.error) query = parsed;
+    if (searchError) { searchError.textContent = parsed.error || ''; searchError.hidden = !parsed.error; }
+    if (searchInput) { if (parsed.error) searchInput.setAttribute('aria-invalid', 'true'); else searchInput.removeAttribute('aria-invalid'); }
+    return query;
   }
 
   // Typing is debounced: the filter runs once the keys pause, not per key.
@@ -3724,35 +4051,25 @@ function mount(root, adapter) {
   const SEVERITY_LEVELS = ['critical', 'error', 'warning', 'info', 'debug', 'other'];
 
   function applyFilters() {
-    const searchQuery = searchInput?.value?.trim() || '';
-    const excludeQuery = document.getElementById('log-exclude')?.value?.trim() || '';
+    const matches = Q.matcher(readQuery().ast);
     const severity = severityFilter?.value || '';
     const process = processFilter?.value || '';
-
-    // Parse search filters (comma-separated list with quote support - OR matching)
-    const searchTerms = parseCommaSeparated(searchQuery);
-    // Parse exclusion filters (comma-separated list with quote support)
-    const excludeTerms = parseCommaSeparated(excludeQuery);
 
     // Stage 1: the level (the process list below follows it)
     const byLevel = severity ? allEntries.filter(entry => entry.severity === severity) : allEntries;
 
-    // Stage 2: the process, then the text filters
+    // Stage 2: the process, then the search
     filteredEntries = byLevel.filter(entry => {
       if (process && groupOf(entry).key !== process) return false;
-      if (searchTerms.length === 0 && excludeTerms.length === 0) return true;
-      const text = searchableText(entry);
-      // Search across all columns (inclusion) - match ANY search term (OR logic)
-      if (searchTerms.length > 0 && !searchTerms.some(term => text.includes(term))) return false;
-      // Exclusion filter - if any exclude term matches, exclude this entry
-      if (excludeTerms.length > 0 && excludeTerms.some(term => text.includes(term))) return false;
+      // the search (and / or / not over plain terms) across all columns
+      if (query.ast && !matches(searchableText(entry))) return false;
       return true;
     });
 
     // The selects: every level is always offered (a level with no rows shows
     // "No entries", and can be left again directly); the processes are those
     // of the rows of the chosen level, so changing the level keeps the list
-    // honest. Typing in the text filters does not touch the lists.
+    // honest. Typing in the search does not touch the lists.
     if (severityFilter && severityFilter.options.length !== SEVERITY_LEVELS.length + 1) {
       severityFilter.innerHTML = '<option value="">All Levels</option>' +
         SEVERITY_LEVELS.map(sev => `<option value="${sev}">${sev === 'info' ? 'Information' : sev.charAt(0).toUpperCase() + sev.slice(1)}</option>`).join('');
@@ -3812,26 +4129,20 @@ function mount(root, adapter) {
 
     noResults?.classList.add('hidden');
 
+    // the terms of the search a line shows (never the negated ones), marked in the cells the search reads
+    const mark = Q.marker(query.terms), markTime = Q.marker(query.terms, { padded: true });
     logTableBody.innerHTML = pageEntries.map((entry) => {
-      // Escape HTML to prevent injection
-      const escapedMessage = entry.message
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-
       const processDisplay = entry.pid ? `${entry.process}[${entry.pid}]` : entry.process;
 
       return `
         <tr data-severity="${entry.severity}">
-          <td class="ui-mono align-top">${entry.timestamp}</td>
+          <td class="ui-mono align-top">${markTime(entry.timestamp || '')}</td>
           <td class="align-top">
             <span class="ui-badge ui-badge-${({critical: 'bad', error: 'bad', warning: 'warn', notice: 'info', info: 'info'})[entry.severity] || 'muted'} severity-badge severity-${entry.severity}">${entry.severity}</span>${(entry.badges || []).map((b) => ` <span class="ui-badge ui-badge-${b.kind || 'muted'}"${b.title ? ` title="${escapeHtml(b.title)}"` : ''}>${escapeHtml(b.text)}</span>`).join('')}
           </td>
-          <td class="align-top opacity-70">${entry.hostname || ''}</td>
-          <td class="align-top opacity-70 ui-mono">${processDisplay || ''}</td>
-          <td class="ui-mono whitespace-pre-wrap" style="word-break: break-word;">${escapedMessage}</td>
+          <td class="align-top opacity-70">${mark(entry.hostname || '')}</td>
+          <td class="align-top opacity-70 ui-mono">${mark(processDisplay || '')}</td>
+          <td class="ui-mono whitespace-pre-wrap" style="word-break: break-word;">${mark(entry.message || '')}</td>
         </tr>
       `;
     }).join('');
@@ -3970,20 +4281,39 @@ function mount(root, adapter) {
 
   const applyFiltersSoon = debounce(applyFilters, 150);
   searchInput?.addEventListener('input', applyFiltersSoon);
-  document.getElementById('log-exclude')?.addEventListener('input', applyFiltersSoon);
   severityFilter?.addEventListener('change', applyFilters);
   processFilter?.addEventListener('change', applyFilters);
+
+  // the "?" beside the search: the guide to its operators, a popover (diagPopover) - a click or Enter / Space on the
+  // button opens and closes it, Escape and a click outside close it, the focus goes back to the button
+  const helpBtn = document.getElementById('log-search-help-btn');
+  const helpPanel = document.getElementById('log-search-help');
+  if (helpBtn && helpPanel) {
+    const setHelp = (open, refocus) => {
+      if (open) window.diagPopover.open(helpPanel, helpBtn, { maxHeight: 600, minHeight: 'natural', align: 'right' });
+      else if (window.diagPopover.isOpen(helpPanel)) window.diagPopover.close(helpPanel);
+      helpBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (!open && refocus) helpBtn.focus();
+    };
+    helpBtn.addEventListener('click', (e) => { e.stopPropagation(); setHelp(!window.diagPopover.isOpen(helpPanel)); });
+    helpPanel.addEventListener('click', (e) => e.stopPropagation());
+    document.addEventListener('click', () => { if (window.diagPopover.isOpen(helpPanel)) setHelp(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && window.diagPopover.isOpen(helpPanel)) { e.stopPropagation(); setHelp(false, true); } });
+  }
+
   const handle = { applyFilters, loadLogs, abortLoading, applyQuery, entries: () => allEntries, filtered: () => filteredEntries, root: root0 };
   mounted = handle;
   return handle;
 }
 let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hands a cross-link to it)
 
-  // a cross-link's source list for the page's viewer; it can arrive with the frame's first height report, before the
-  // template's mount call ran, so it waits for the viewer (up to two seconds) rather than falling through to the
-  // page's search field
+  // a cross-link's source list - or its plain term - for the page's viewer; it can arrive with the frame's first
+  // height report, before the template's mount call ran, so it waits for the viewer (up to two seconds) rather than
+  // falling through to the page's search field (which would take the term as typed, not as literal text)
   function applyQueryWhenMounted(q) {
-    if (!/^sources=/.test(String(q || ''))) return false;
+    q = String(q || '');
+    var plain = !!q && !/^(sources|filters|detail)=/.test(q) && !!document.getElementById('log-search') && !!document.getElementById('log-view');
+    if (!/^sources=/.test(q) && !plain) return false;
     var tries = 0;
     (function go() { if (mounted) { mounted.applyQuery(q); return; } if (tries++ < 40) setTimeout(go, 50); })();
     return true;

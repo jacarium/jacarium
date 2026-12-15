@@ -59,6 +59,13 @@ PARSERS = {
                     'icon': 'fas fa-cubes',
                     'label': 'Package Changes'
                 },
+                # every command the logs recorded - sudo, su, pkexec, cron, audit records, transient units - with who
+                # ran it, as whom and when; secrets masked (parsers/sosreport/commands.py)
+                'commands': {
+                    'module': 'parsers.sosreport.commands',
+                    'icon': 'fas fa-terminal',
+                    'label': 'Command Line'
+                },
                 # registration, the pinned release, the repositories, Insights (parsers/sosreport/subscription.py)
                 'subscription': {
                     'module': 'parsers.sosreport.subscription',
@@ -1263,23 +1270,22 @@ def parse_log_viewer_stream():
     start_date = request.json.get("start_date")
     end_date = request.json.get("end_date")
     log_paths = request.json.get("log_paths", [])
-    # the filters applied while streaming (the viewer sends what its fields hold at Load Logs): plain substrings,
-    # any of query / none of exclude over "host process message", a level, a process - never a pattern
-    def terms(key):
-        v = request.json.get(key) or []
-        if isinstance(v, str):
-            v = [v]
-        if not isinstance(v, list) or any(not isinstance(t, str) for t in v):
-            return None
-        return [t.lower()[:200] for t in v if t.strip()][:20]
-    query, exclude = terms("query"), terms("exclude")
+    # the filters applied while streaming (the viewer sends what its fields hold at Load Logs): plain substrings
+    # over the row's text (parsers/log_query.row_text: every column, the timestamp as shown and as ISO) - `expr`,
+    # the search field's tree (and / or / not), or the older lists: any of `query`, none of `exclude` - a level,
+    # a process; never a pattern
+    from parsers import log_query
+    query, exclude = log_query.terms(request.json.get("query")), log_query.terms(request.json.get("exclude"))
+    expr, expr_error = log_query.validate(request.json.get("expr"))
+    if expr_error:
+        return jsonify({"error": expr_error}), 400
     level = request.json.get("level") or ""
     process = request.json.get("process") or ""
     if query is None or exclude is None or not isinstance(level, str) or not isinstance(process, str) or len(process) > 300:
         return jsonify({"error": "a search term is not a string"}), 400
     if level and level not in ("critical", "error", "warning", "info", "debug", "other"):
         return jsonify({"error": "the level is not one of critical, error, warning, info, debug, other"}), 400
-    filtered = bool(query or exclude or level or process)
+    filtered = bool(query or exclude or expr or level or process)
 
     uploaded_dir, refusal = _report_directory(uploaded_dir)
     if refusal:
@@ -1296,12 +1302,8 @@ def parse_log_viewer_stream():
             return False
         if process and e.get("process") != process:
             return False
-        if query or exclude:
-            text = f"{e.get('hostname', '')} {e.get('process', '')} {e.get('message', '')}".lower()
-            if query and not any(t in text for t in query):
-                return False
-            if exclude and any(t in text for t in exclude):
-                return False
+        if (query or exclude or expr) and not log_query.keep(log_query.row_text(e), query, exclude, expr):
+            return False
         return True
 
     # a newer load of the same report stops this one's worker processes (the page's Abort closes the stream too)

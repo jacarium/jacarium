@@ -40,6 +40,7 @@ import threading
 import time
 from datetime import datetime
 
+from parsers import log_query
 from parsers.findings import finding, no_data, recall, remember, sort_findings
 from parsers.mustgather._common import resolve_data_dir, collection_time
 from parsers.sosreport.log_viewer import classify_severity, parse_journal_line
@@ -462,15 +463,12 @@ def validate(params, directory):
             return None, 'the cursor is not one this search answered'
         if cursor['file'] >= len(chosen):
             return None, 'the cursor points past the selected logs'
-    def terms(key):
-        # plain substrings (no pattern), lower-cased, at most 20 of at most 200 characters; None when not strings
-        v = params.get(key) or []
-        if isinstance(v, str):
-            v = [v]
-        if not isinstance(v, list) or any(not isinstance(t, str) for t in v):
-            return None
-        return [t.lower()[:200] for t in v if t.strip()][:20]
-    query, exclude = terms('query'), terms('exclude')
+    # plain substrings (no pattern) over the row's text (parsers/log_query.row_text): `expr`, the search field's
+    # tree (and / or / not), or the older lists - any of `query`, none of `exclude` (at most 20 of 200 characters)
+    query, exclude = log_query.terms(params.get('query')), log_query.terms(params.get('exclude'))
+    expr, expr_error = log_query.validate(params.get('expr'))
+    if expr_error:
+        return None, expr_error
     if query is None or exclude is None:
         return None, 'a search term is not a string'
     level = params.get('level') or ''
@@ -479,7 +477,7 @@ def validate(params, directory):
     source = params.get('source') or ''
     if not isinstance(source, str) or len(source) > 300:
         return None, 'the source is not a name'
-    return {'sources': chosen, 'start': start, 'end': end, 'limit': limit, 'cursor': cursor or {'file': 0, 'offset': 0}, 'query': query, 'exclude': exclude, 'level': level, 'source': source}, None
+    return {'sources': chosen, 'start': start, 'end': end, 'limit': limit, 'cursor': cursor or {'file': 0, 'offset': 0}, 'query': query, 'exclude': exclude, 'expr': expr, 'level': level, 'source': source}, None
 
 
 def source_key(row):
@@ -495,7 +493,7 @@ def source_key(row):
 
 def _filtered(q):
     """Whether the search keeps only some rows (a scan reads far more lines than it returns)."""
-    return bool(q['query'] or q['exclude'] or q['level'] or q['source'])
+    return bool(q['query'] or q['exclude'] or q.get('expr') or q['level'] or q['source'])
 
 
 def search_chunk(item):
@@ -544,12 +542,8 @@ def search_chunk(item):
                 continue
             if q['source'] and source_key(row) != q['source']:
                 continue
-            if q['query'] or q['exclude']:
-                text = (row['hostname'] + ' ' + row['process'] + ' ' + row['message']).lower()
-                if q['query'] and not any(t in text for t in q['query']):
-                    continue
-                if q['exclude'] and any(t in text for t in q['exclude']):
-                    continue
+            if (q['query'] or q['exclude'] or q.get('expr')) and not log_query.keep(log_query.row_text(row), q['query'], q['exclude'], q.get('expr')):
+                continue
             last = [row, offset, [], lines, truncated]   # the counts at its line: a page that ends on it counts no further
             rows.append(last)
     return {'rows': rows, 'lead': lead, 'seen_row': last is not None, 'last_kept': bool(last), 'lines': lines, 'truncated': truncated, 'end': offset}
@@ -565,7 +559,7 @@ def _search_chunked(root, mine, source, path, offset, q, year, ref, untimestampe
     from parsers.sosreport.log_viewer import _line_bounds, LOG_CHUNK_BYTES
     size = os.path.getsize(path)
     bounds = _line_bounds(path, offset, size, LOG_CHUNK_BYTES)
-    qq = {k: q[k] for k in ('query', 'exclude', 'level', 'source')}
+    qq = {k: q[k] for k in ('query', 'exclude', 'expr', 'level', 'source')}
     qq['start'] = q['start'].isoformat() if q['start'] else None
     qq['end'] = q['end'].isoformat() if q['end'] else None
     items = [{'path': path, 'start': a, 'end': b, 'source': source, 'q': qq, 'year': year, 'ref': ref.isoformat() if ref else None,
@@ -686,12 +680,8 @@ def search(directory, q, budget_seconds=BUDGET_SECONDS, workers=None):
                             continue
                         if q['source'] and source_key(row) != q['source']:
                             continue
-                        if q['query'] or q['exclude']:
-                            text = (row['hostname'] + ' ' + row['process'] + ' ' + row['message']).lower()
-                            if q['query'] and not any(t in text for t in q['query']):
-                                continue
-                            if q['exclude'] and any(t in text for t in q['exclude']):
-                                continue
+                        if (q['query'] or q['exclude'] or q.get('expr')) and not log_query.keep(log_query.row_text(row), q['query'], q['exclude'], q.get('expr')):
+                            continue
                         entries.append(row)
                         if len(entries) >= q['limit']:
                             stop_here = True

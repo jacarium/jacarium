@@ -165,6 +165,15 @@ def verify_sosreport(client, directory):
     check("System > Subscription & Repos: registered, the status Invalid, the release pinned to 9.4, Insights not registered, 3 of 5 repositories enabled (planted)",
           sev("subscription") == [("warn", "Subscription status is Invalid"), ("info", "Not registered with Red Hat Insights"), ("info", "The release is pinned to 9.4")]
           and (d["subscription"]["enabled"], len(d["subscription"]["repos"])) == (3, 5), str(sev("subscription")))
+    cl = d.get("commands") or {}
+    cl_rows = cl.get("rows") or []
+    check("System > Command Line: 138 commands - sudo 13, su 3, pkexec 2, cron 115, audit 3, systemd-run 2 - newest first, 9 run as root through sudo, 6 refused or failed, "
+          "2 command lines masked and the planted password nowhere in the data (planted)",
+          [tuple(x) for x in cl.get("by_source", [])] == [("sudo", 13), ("su", 3), ("pkexec", 2), ("cron", 115), ("audit", 3), ("systemd-run", 2)] and len(cl_rows) == cl.get("total") == 138
+          and cl_rows == sorted(cl_rows, key=lambda r: r["sort"], reverse=True)
+          and sev("commands") == [("info", "138 commands in the logs"), ("info", "9 commands run as root through sudo"), ("info", "6 commands refused or failed")]
+          and [r["command"] for r in cl_rows if r["masked"]] == ["/usr/bin/curl -s -u exuser01:<redacted> https://repo.example.com/api/v1/packages?token=<redacted>&arch=x86_64", "/usr/bin/mysql -u exampleapp -p<redacted> exampledb -e select 1"]
+          and "EXAMPLE-not-a-real-password" not in json.dumps(cl), str((cl.get("by_source"), sev("commands"))))
     kd = d.get("kernel_kdump") or {}
     check("Kernel > Kdump: not operational (the service inactive, no crash kernel loaded), one dump of the crash before the last boot with its panic line (planted)",
           sev("kernel_kdump") == [("warn", "1 crash dump in /var/crash"), ("warn", "kdump is not operational")] and kd["reservation"]["size"] == "256 MiB"

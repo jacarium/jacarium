@@ -70,7 +70,7 @@
     </div>
   </div>
 
-  <!-- Filter Controls: the two text filters (a leading icon each, the syntax in their tooltips), the two selects -->
+  <!-- Filter Controls: the search (a leading icon, the syntax in its tooltip and in the guide the "?" opens), the two selects -->
   <div id="filter-panel" class="lv-filters mb-3">
     <label class="ui-field lv-field lv-grow">
       <svg class="lv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
@@ -79,22 +79,29 @@
         id="log-search"
         data-ui-search
         placeholder="Search logs"
-        title="Show rows matching any of these terms. Several terms: separate them with commas - a row matches any of them. An exact phrase: put it in quotes, e.g. &quot;connection refused&quot;. A literal quote or comma: escape it with a backslash (\&quot;). Matching ignores case and covers every column."
+        title="Show the rows the search matches. Words separated by spaces must all be on the line; OR, | or commas between terms: any of them; -term or NOT term: lines without it. An exact phrase: put it in quotes, e.g. &quot;connection refused&quot;. A literal quote or comma: escape it with a backslash (\&quot;). Matching ignores case and covers every column, the timestamp included."
         class="ui-input lv-control lv-input"
         autocomplete="off"
+        aria-describedby="log-search-error"
       />
     </label>
-    <label class="ui-field lv-field lv-grow">
-      <svg class="lv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"></path></svg>
-      <input
-        type="text"
-        id="log-exclude"
-        placeholder="Filter out"
-        title="Hide rows matching any of these terms. Several terms: separate them with commas - a row matches any of them. An exact phrase: put it in quotes, e.g. &quot;connection refused&quot;. A literal quote or comma: escape it with a backslash (\&quot;). Matching ignores case and covers every column."
-        class="ui-input lv-control lv-input"
-        autocomplete="off"
-      />
-    </label>
+    <button type="button" id="log-search-help-btn" class="ui-icon-btn" aria-label="Search syntax" title="Search syntax" aria-haspopup="dialog" aria-expanded="false" aria-controls="log-search-help"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><path d="M12 17h.01"></path></svg></button>
+    {# the guide to the search (diagLogQuery's grammar): a popover of the shared kind, opened by the "?" #}
+    <div id="log-search-help" class="hidden ui-popover lv-help-panel" role="dialog" aria-label="Search syntax">
+      <div class="ui-popover-head"><span class="ui-kv-title">Search syntax</span></div>
+      <div class="ui-popover-body">
+        <dl class="ui-kv">
+          <div><dt>All words</dt><dd><code class="ui-mono">error timeout</code><div class="ui-muted">both on the line (a space is AND)</div></dd></div>
+          <div><dt>Any of</dt><dd><code class="ui-mono">error OR denied</code><div class="ui-muted">either; also <code class="ui-mono">error | denied</code> and <code class="ui-mono">error, denied</code></div></dd></div>
+          <div><dt>Without</dt><dd><code class="ui-mono">error -timeout</code><div class="ui-muted">not on the line; also <code class="ui-mono">NOT timeout</code>, <code class="ui-mono">-&quot;connection refused&quot;</code>, <code class="ui-mono">NOT &quot;connection refused&quot;</code></div></dd></div>
+          <div><dt>Phrase</dt><dd><code class="ui-mono">&quot;connection refused&quot;</code><div class="ui-muted">exactly this text; spaces, commas and operators inside quotes are text</div></dd></div>
+          <div><dt>Group</dt><dd><code class="ui-mono">(failed OR denied) -sshd</code><div class="ui-muted">parentheses group; NOT binds first, then AND, then OR and the comma</div></dd></div>
+          <div><dt>Time</dt><dd><code class="ui-mono">&quot;Oct 20 15:4&quot;</code><div class="ui-muted">the Timestamp column as shown, in quotes: here ten minutes; also <code class="ui-mono">&quot;Oct 20&quot; -sshd</code>, <code class="ui-mono">15:46</code>, <code class="ui-mono">&quot;Oct 5&quot;</code>, <code class="ui-mono">2026-10-20</code>. Without quotes <code class="ui-mono">Oct 20 15:46</code> is three words anywhere on the line</div></dd></div>
+          <div><dt>Literal</dt><dd><code class="ui-mono">&quot;OR&quot;</code> <code class="ui-mono">\-v</code><div class="ui-muted">quotes or a backslash make an operator plain text; OR, AND and NOT count only in capitals</div></dd></div>
+          <div><dt>Matching</dt><dd><div class="ui-muted">plain text, no patterns; case is ignored, every column is searched, the terms found are marked in the rows</div></dd></div>
+        </dl>
+      </div>
+    </div>
     <span class="ui-select-wrap lv-field lv-select-wrap">
       <select id="severity-filter" class="ui-select lv-control lv-select" title="Only rows of this level">
         <option value="">All Levels</option>
@@ -114,6 +121,8 @@
       <svg class="lv-icon lv-icon-sm lv-select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
     </span>
   </div>
+
+  <p id="log-search-error" class="ui-note ui-note-bad lv-filter-note" role="alert" hidden></p>
 
   <!-- Log Table -->
   <div id="log-table-container" class="">

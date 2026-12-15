@@ -40,6 +40,7 @@ sys.path.insert(0, MOCK)
 from flask import Flask  # noqa: E402
 
 import log_viewer as lv  # noqa: E402
+import mock_sos_hostfacts  # noqa: E402
 import mock_sosreport  # noqa: E402
 from parsers.sosreport import _hostfacts as hf, _seccheck as sc, disk, disk_multipath, kernel_kdump, packages, subscription  # noqa: E402
 from parsers.sosreport import log_viewer as lv_sos  # noqa: E402
@@ -91,8 +92,8 @@ try:
           all(reg[g]["sub_tabs"].get(k) == {"module": m.__name__, "icon": icon, "label": label} and f"'{icon}':" in jsx for k, (g, m, label, icon) in TABS.items()),
           {k: reg[g]["sub_tabs"].get(k) for k, (g, *_r) in TABS.items()})
     system, kernel, dsk = list(reg["system"]["sub_tabs"]), list(reg["kernel"]["sub_tabs"]), list(reg["disk"]["sub_tabs"])
-    check("1. the order: System ... Scheduled Jobs, Package Changes, Subscription & Repos, C States; Kernel ends with Kdump; Disk ends with Multipath",
-          system[system.index("scheduled_jobs"):] == ["scheduled_jobs", "packages", "subscription", "cstates"] and kernel[-1] == "kernel_kdump" and dsk == ["disk_lvm", "disk_usage", "disk_multipath"], (system, kernel, dsk))
+    check("1. the order: System ... Scheduled Jobs, Package Changes, Command Line, Subscription & Repos, C States; Kernel ends with Kdump; Disk ends with Multipath",
+          system[system.index("scheduled_jobs"):] == ["scheduled_jobs", "packages", "commands", "subscription", "cstates"] and kernel[-1] == "kernel_kdump" and dsk == ["disk_lvm", "disk_usage", "disk_multipath"], (system, kernel, dsk))
 
     print("the mock")
     planted, quiet = os.path.join(WORK, "planted"), os.path.join(WORK, "quiet")
@@ -142,6 +143,85 @@ try:
           and P["packages"]["kernel"] == {"running": "5.14.0-427.13.1.el9_4.x86_64", "installed": ["5.14.0-427.40.1.el9_4.x86_64", "5.14.0-427.13.1.el9_4.x86_64"], "newer": "5.14.0-427.40.1.el9_4.x86_64"}, P["packages"]["history"])
     H = P["packages"]["history"]
     by_id = {t["id"]: t for t in H}
+    # a transaction's command line: sos runs `dnf history` without a terminal, the table is 80 characters wide and the
+    # command line is cut to what the other columns leave; `dnf history info <id>` has the whole line
+    long_command = mock_sos_hostfacts.LONG_COMMAND
+    table = open(os.path.join(planted, "sos_commands/dnf/dnf_history")).read().splitlines()
+    listed = next(line for line in table if line.startswith("    59 |"))
+    _st, pk_page = render(planted, "system", "packages")
+    check("3. the mock's `dnf history` is as sos collects it: every line exactly 80 characters, the header's separators where the rows' are, the command line cut at the 25 characters that leaves",
+          len(table) == 65 and all(len(line) == 80 for line in table) and table[0] == "ID     | Command line              | Date and time    | Action(s)      | Altered"
+          and all([i for i, ch in enumerate(line) if ch == "|"] == [7, 35, 54, 71] for line in table if "|" in line)
+          and listed == "    59 | install example-worker ex | 2026-09-22 09:12 | Install        |    2   " and long_command not in "\n".join(table), (len(table), listed))
+    check("3. a command line cut at the 80-character width (transaction 59: over 100 characters; 60: 29) is shown whole, from `dnf history info <id>` - in the data and on the page, not marked as cut",
+          len(long_command) > 100 and by_id["59"]["command"] == long_command and by_id["60"]["command"] == "install example-fastpath-kmod" and not by_id["59"]["cut"] and not by_id["60"]["cut"]
+          and f'<td class="ui-mono">{long_command}</td>' in pk_page and "cut by" not in pk_page and not any(t["cut"] for t in H) and not any("cut by" in f["title"] for f in P["packages"]["findings"]), by_id["59"])
+    pk_tpl = open(os.path.join(BACKEND, "templates/tabs/sosreport_packages.html")).read()
+    check("3. the Transactions card's header is the title and the count alone: the file read is not shown there (the parser still says which one it read)",
+          '<div class="ui-card-title"><span>Transactions</span><span class="ui-count-text">63</span></div>' in pk_page and "ui-card-sub" not in pk_page and "sos_commands/dnf/dnf_history" not in pk_page
+          and "data.history_file" not in pk_tpl and "ui-card-sub" not in pk_tpl and P["packages"]["history_file"] == "sos_commands/dnf/dnf_history", P["packages"]["history_file"])
+    bare_list = os.path.join(WORK, "planted-list-only")
+    shutil.copytree(planted, bare_list)
+    for name in os.listdir(os.path.join(bare_list, "sos_commands/dnf")):
+        if name.startswith("dnf_history_info"):
+            os.remove(os.path.join(bare_list, "sos_commands/dnf", name))
+    L = packages.parse(bare_list)
+    check("3. the same list without `dnf history info`: the two cells that reach the column's last character are marked as cut, the 61 shorter ones are not; the strip counts them and gives the column's width",
+          [(t["id"], t["command"]) for t in L["history"] if t["cut"]] == [("60", "install example-fastpath-"), ("59", "install example-worker ex")] and sum(1 for t in L["history"] if not t["cut"]) == 61
+          and L["history_width"] == 25 and ("info", "2 transactions with a command line cut by dnf history") in sev(L) and "25 characters wide" in next(f["detail"] for f in L["findings"] if "cut by" in f["title"]),
+          ([(t["id"], t["command"]) for t in L["history"] if t["cut"]], sev(L)))
+
+    def table80(second, rows, column=25):
+        """`dnf history` / `yum history` as printed without a terminal: the header, the rule, the rows - each `column` wide in its second cell (25: lines of 80 characters)."""
+        head = f"{'ID':<6} | {second:<{column}} | {'Date and time':<16} | {'Action(s)':<14} | Altered\n" + "-" * (55 + column) + "\n"
+        return head + "".join(f"{tid:>6} | {cell[:column]:<{column}} | {when:<16} | {actions:<14} | {altered:>4}   \n" for tid, cell, when, actions, altered in rows)
+
+    rows80 = [(4, "install example-worker example-backup", "2026-10-11 09:00", "Install", 2), (3, "install example-tool-0001", "2026-10-10 09:00", "Install", 1),
+              (2, "install example-tool-001", "2026-10-09 09:00", "Install", 1), (1, "", "2026-09-19 09:55", "Install", 412)]
+    text80 = table80("Command line", rows80)
+    only_list = packages.parse(fresh("cut-list", {"sos_commands/dnf/dnf_history": text80}))
+    _st, cut_page = render(os.path.join(WORK, "cut-list"), "system", "packages")
+    check("3. with the list alone (lines of 80 characters): a cell cut at the column's end is marked, and so is one that fits it to the last character (the list cannot tell them apart); "
+          "one a character shorter and an empty one are not - in the data, in the cell and in the Findings strip",
+          all(len(line) == 80 for line in text80.splitlines())
+          and [(t["id"], t["command"], t["cut"]) for t in only_list["history"]] == [("4", "install example-worker ex", True), ("3", "install example-tool-0001", True), ("2", "install example-tool-001", False), ("1", "", False)]
+          and only_list["history_width"] == 25 and ("info", "2 transactions with a command line cut by dnf history") in sev(only_list)
+          and "-k dnf.history-info" in next(f["detail"] for f in only_list["findings"] if "cut by" in f["title"])
+          and 'install example-worker ex <span class="ui-muted">(cut by dnf history)</span>' in cut_page and cut_page.count("(cut by dnf history)") == 2 and "dnf history cut this to 25 characters" in cut_page,
+          (only_list["history"], sev(only_list)))
+    with_info = packages.parse(fresh("cut-info", {"sos_commands/dnf/dnf_history": text80,
+                                                  "sos_commands/dnf/dnf_history_info_4": "Transaction ID : 4\nBegin time     : Sun 11 Oct 2026 09:00:11 AM UTC\nUser           : System <unset>\nReturn-Code    : Success\n"
+                                                                                         "Command Line   : install example-worker example-backup --enablerepo=example-tools\nComment        :\n"}))
+    check("3. `dnf history info <id>` in the report gives the whole line of the transaction cut at 80; the one without it stays marked, the shorter ones as the list has them",
+          [(t["id"], t["command"], t["cut"]) for t in with_info["history"]]
+          == [("4", "install example-worker example-backup --enablerepo=example-tools", False), ("3", "install example-tool-0001", True), ("2", "install example-tool-001", False), ("1", "", False)]
+          and ("info", "1 transaction with a command line cut by dnf history") in sev(with_info), with_info["history"])
+    narrow = packages.parse(fresh("cut-79", {"sos_commands/dnf/dnf_history": table80("Command line", rows80, column=24)}))
+    check("3. the column is where the header's separators put it, not a width the parser assumes: in a table of 79 characters (a 24-character column) the cells that fill 24 are marked, the empty one is not",
+          [(t["id"], t["command"], t["cut"]) for t in narrow["history"]] == [("4", "install example-worker e", True), ("3", "install example-tool-0001"[:24], True), ("2", "install example-tool-001", True), ("1", "", False)]
+          and narrow["history_width"] == 24, narrow["history"])
+    yum80 = "Loaded plugins: product-id\n" + table80("Login user", [(9, "exuser01 <exuser01-admin-account>", "2026-10-10 09:00", "I, U", 3), (8, "root <root>", "2026-01-06 10:00", "Install", 320)]) + "history list\n"
+    yum_cmd = table80("Command line", [(9, "update --security --exclude=example-worker", "2026-10-10 09:00", "I, U", 3), (8, "install example-tool", "2026-01-06 10:00", "Install", 320)])
+    yl = packages.parse(fresh("yum-cut", {"sos_commands/yum/yum_history": yum80}))
+    yc = packages.parse(fresh("yum-cut-cmd", {"sos_commands/yum/yum_history": yum_cmd}))
+    _st, yum_page = render(os.path.join(WORK, "yum-cut-cmd"), "system", "packages")
+    check("3. yum's two layouts, 80 characters a line: a login user and a command line cut at the column's end are marked as cut by yum history, the shorter ones are not",
+          [(t["id"], t["command"], t["cut"]) for t in yl["history"]] == [("9", "exuser01 <exuser01-admin-", True), ("8", "root <root>", False)] and yl["history_second"] == "Login user"
+          and ("info", "1 transaction with a login user cut by yum history") in sev(yl)
+          and [(t["id"], t["command"], t["cut"]) for t in yc["history"]] == [("9", "update --security --exclu", True), ("8", "install example-tool", False)] and yc["history_second"] == "Command line"
+          and yum_page.count("(cut by yum history)") == 1, (yl["history"], yc["history"], sev(yl)))
+    ended = "\n".join(text80.splitlines()[:2]) + "\n" + f"{5:>6} | " + ("install " + "example-package-with-a-long-name " * 3)[:71] + "\n" + f"{4:>6} | install example-tool\n" + "".join(line + "\n" for line in text80.splitlines()[4:])
+    E80 = packages.parse(fresh("cut-line", {"sos_commands/dnf/dnf_history": ended}))
+    check("3. a row that ends at the 80th character inside the command line (no closing separator) is listed and marked as cut; a shorter line that ends there is not a row",
+          len(ended.splitlines()[2]) == 80 and [(t["id"], t["cut"]) for t in E80["history"]] == [("5", True), ("2", False), ("1", False)] and E80["history"][0]["command"].startswith("install example-package-with-a-long-name")
+          and E80["history"][0]["when"] == "", E80["history"])
+    short = packages.parse(fresh("short-lines", {"sos_commands/dnf/dnf_history": "ID     | Command line     | Date and time    | Action(s)      | Altered\n" + "-" * 71 + "\n"
+                                                                              "     2 | install a-tool   | 2026-10-10 09:00 | Install        |    1   \n     1 | upgrade          | 2026-10-09 09:00 | Upgrade        |    4   \n"}))
+    check("3. lines shorter than 80 whose cells end before their column does are not marked, and the strip has no line about a cut",
+          [(t["command"], t["cut"]) for t in short["history"]] == [("install a-tool", False), ("upgrade", False)] and not any("cut by" in f["title"] for f in short["findings"]), short["history"])
+    wide = "upgrade " + " ".join(f"example-package-{n:02d}" for n in range(60))
+    uncut = packages.parse(fresh("wide", {"sos_commands/dnf/dnf_history_list": f"ID Command line                Date and time       Action(s) Altered\n 2 {wide}    2026-10-10 09:00:00                 1\n"}))
+    check("3. the parser cuts nothing itself: a line of over 1,000 characters comes through whole", len(wide) > 1000 and uncut["history"][0]["command"] == wide and not uncut["history"][0]["cut"], len(uncut["history"][0]["command"]))
     check("3. the transactions' filters: each row's actions as words (\"I, U\" is an Install and an Upgrade), the actions found for the select, the days back from the report with the three periods; dnf names no user",
           by_id["62"]["kinds"] == ["Install", "Upgrade"] and by_id["63"]["kinds"] == ["Upgrade"] and by_id["57"]["kinds"] == ["Remove"] and by_id["1"]["kinds"] == ["Install"]
           and {k: sum(1 for t in H if k in t["kinds"]) for k in P["packages"]["history_actions"]} == {"Install": 20, "Upgrade": 3, "Downgrade": 14, "Reinstall": 14, "Remove": 14}
