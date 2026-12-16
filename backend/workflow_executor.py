@@ -3,6 +3,7 @@ Workflow Executor Module
 Executes workflow definitions with nodes and edges
 """
 from flask import Blueprint, request, jsonify
+from client_errors import PublicError, client_error, public_text
 import json
 import re
 import requests as http_requests
@@ -11,6 +12,23 @@ import sys
 import tempfile
 import threading
 import os
+
+class WorkflowError(PublicError):
+    """
+    A failure the workflow's author is told as it is: the engine's own
+    messages (no BeginPlay node, a depth limit) and what the author's own
+    step produced (the stderr of their script, a refused URL).
+    """
+
+
+def _error_text(exc):
+    """
+    What a wrapping WorkflowError says about `exc`: its text when the
+    engine wrote it, else a sentence with the id of the log entry - the
+    text of an unexpected exception stays in the backend log.
+    """
+    return public_text(exc, 'Unexpected failure', 'Workflow')
+
 
 workflow_executor = Blueprint('workflow_executor', __name__)
 
@@ -218,7 +236,7 @@ def execute_javascript(code, context, timeout=5):
             )
 
             if result.returncode != 0:
-                raise Exception(f"JavaScript execution failed: {result.stderr.strip()}")
+                raise WorkflowError(f"JavaScript execution failed: {result.stderr.strip()}")
 
             # Parse JSON output
             output = result.stdout.strip()
@@ -231,9 +249,9 @@ def execute_javascript(code, context, timeout=5):
             os.unlink(temp_file)
 
     except subprocess.TimeoutExpired:
-        raise Exception(f"JavaScript execution timeout ({timeout}s limit)")
+        raise WorkflowError(f"JavaScript execution timeout ({timeout}s limit)")
     except Exception as e:
-        raise Exception(f"JavaScript execution error: {str(e)}")
+        raise WorkflowError(f"JavaScript execution error: {_error_text(e)}")
 
 
 def build_execution_graph(nodes, edges):
@@ -463,8 +481,7 @@ def execute_node(node, inputs_data, node_outputs, edges, nodes_by_id, env_vars=N
                 return result
             except Exception as e:
                 print(f"[Transform] Error executing code: {code}")
-                print(f"[Transform] Error: {str(e)}")
-                raise Exception(f"Transform execution error: {str(e)}")
+                raise WorkflowError(f"Transform execution error: {_error_text(e)}")
 
         # REST API node (supports both 'restapi' and 'http' for compatibility)
         elif node_type in ['restapi', 'http']:
@@ -488,7 +505,7 @@ def execute_node(node, inputs_data, node_outputs, edges, nodes_by_id, env_vars=N
             # capped at 10 MB.
             try:
                 if method not in ('GET', 'POST', 'PUT', 'DELETE', 'PATCH'):
-                    raise Exception(f"Unsupported HTTP method: {method}")
+                    raise WorkflowError(f"Unsupported HTTP method: {method}")
                 from safe_url import safe_request, workflow_private_urls_allowed
                 response = safe_request(
                     method, url, headers=headers,
@@ -500,8 +517,11 @@ def execute_node(node, inputs_data, node_outputs, edges, nodes_by_id, env_vars=N
                     return response.json()
                 except Exception:
                     return response.text
+            except ValueError as e:
+                # safe_url's refusals (a blocked address, too many redirects, a body over the cap) and an invalid URL
+                raise WorkflowError(f"REST API error: {e}")
             except Exception as e:
-                raise Exception(f"REST API error: {str(e)}")
+                raise WorkflowError(f"REST API error: {_error_text(e)}")
 
         # Result node - return the input data
         elif node_type == 'result':
@@ -653,7 +673,7 @@ def execute_node(node, inputs_data, node_outputs, edges, nodes_by_id, env_vars=N
             return None
 
     except Exception as e:
-        raise Exception(f"Error executing {node_type} node: {str(e)}")
+        raise WorkflowError(f"Error executing {node_type} node: {_error_text(e)}")
 
 
 def find_data_dependencies(node_id, edges):
@@ -681,12 +701,32 @@ def replace_env_variables(text, env_vars):
     if not isinstance(text, str):
         return text
 
-    import re
-    def replacer(match):
-        var_name = match.group(1).strip()
-        return env_vars.get(var_name, match.group(0))
-
-    return re.sub(r'\{\{([^}]+)\}\}', replacer, text)
+    # One pass that replaces what re.sub(r'\{\{([^}]+)\}\}', ...) replaced:
+    # a "{{", then one or more characters that are not "}", then "}}". That
+    # pattern read on to the next "}" from every "{{", so a text of many "{{"
+    # took time quadratic in its length; here that "}" is looked up once.
+    out = []
+    pos = 0       # where the next placeholder may start
+    last = 0      # end of the text already copied to out
+    close = -1    # the first "}" at or after the last start + 2 that was looked at
+    while True:
+        start = text.find('{{', pos)
+        if start == -1:
+            break
+        if close < start + 2:
+            close = text.find('}', start + 2)
+            if close == -1:
+                break   # no "}" is left, so no placeholder is either
+        if close == start + 2 or not text.startswith('}}', close):
+            pos = start + 1   # "{{}" or "{{name}x": no placeholder starts here
+            continue
+        out.append(text[last:start])
+        out.append(env_vars.get(text[start + 2:close].strip(), text[start:close + 2]))
+        last = pos = close + 2
+    if not out:
+        return text
+    out.append(text[last:])
+    return ''.join(out)
 
 
 def execute_workflow(workflow, inputs, env_vars=None):
@@ -710,7 +750,7 @@ def execute_workflow(workflow, inputs, env_vars=None):
     edges = workflow.get('edges', [])
 
     if not nodes:
-        raise Exception("Workflow has no nodes")
+        raise WorkflowError("Workflow has no nodes")
 
     # Build execution graph
     exec_graph, data_graph = build_execution_graph(nodes, edges)
@@ -728,10 +768,10 @@ def execute_workflow(workflow, inputs, env_vars=None):
             result_node = node
 
     if not begin_node:
-        raise Exception("Workflow must have a BeginPlay node")
+        raise WorkflowError("Workflow must have a BeginPlay node")
 
     if not result_node:
-        raise Exception("Workflow must have a Result node")
+        raise WorkflowError("Workflow must have a Result node")
 
     # Track node outputs
     node_outputs = {}
@@ -740,7 +780,7 @@ def execute_workflow(workflow, inputs, env_vars=None):
     def execute_from_node(node_id, depth=0, loop_item_data=None):
         """Recursively execute nodes following execution flow"""
         if depth > 100:  # Prevent infinite loops
-            raise Exception("Execution depth limit exceeded - possible infinite loop")
+            raise WorkflowError("Execution depth limit exceeded - possible infinite loop")
 
         node = nodes_by_id.get(node_id)
         if not node:
@@ -800,7 +840,7 @@ def execute_workflow(workflow, inputs, env_vars=None):
     def execute_loop_body(node_id, item_data, depth=0):
         """Execute a loop body chain with the current loop item"""
         if depth > 100:
-            raise Exception("Execution depth limit exceeded - possible infinite loop")
+            raise WorkflowError("Execution depth limit exceeded - possible infinite loop")
 
         node = nodes_by_id.get(node_id)
         if not node:
@@ -908,11 +948,7 @@ def execute_workflow_endpoint():
         })
 
     except Exception as e:
-        import traceback
-        error_trace = traceback.format_exc()
-        print(f"[Workflow Error] {error_trace}")
-
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': public_text(e, 'The workflow failed', 'Workflow')
         }), 500

@@ -35,7 +35,6 @@ configured bond port missing at runtime, a profile MTU that differs from the
 interface's, a profile's bridge membership not seen at runtime - each a
 marker on the row and a Finding.
 """
-import glob
 import os
 import re
 import urllib.parse
@@ -44,6 +43,7 @@ from parsers.findings import finding, no_data, sort_findings
 
 from ._common import first_existing, read_text, report_root
 from .network_stats import parse_bonding, parse_ip_address
+from parsers import reportfs
 
 RE_IFACE = re.compile(r'^\d+: (\S+?)(?:@(\S+))?:')
 SECRET_KEY = re.compile(r'(psk|password|secret|passphrase|private-key|pin\b|token)', re.I)
@@ -146,7 +146,7 @@ def parse_routes(raw):
 def parse_ethtool(root, iface):
     """{'speed', 'duplex', 'link', 'port', 'auto_negotiation'} from sos_commands/networking/ethtool_<iface>."""
     p = os.path.join(root, 'sos_commands', 'networking', f'ethtool_{iface}')
-    if not os.path.isfile(p):
+    if not reportfs.isfile(p):
         return {}
     out = {}
     for line in read_text(p, 20000).splitlines():
@@ -604,11 +604,12 @@ def _nm_captures(root):
     --active list carries), 'active_known'}. Every capture masked."""
     d = os.path.join(root, 'sos_commands', 'networkmanager')
     out = {'general': [], 'devices': [], 'device_show': {}, 'connections': [], 'connections_all': [], 'connection_show': {}, 'files': [], 'captures': [], 'other': [], 'active': set(), 'active_known': False}
-    if not os.path.isdir(d):
+    if not reportfs.isdir(d):
+        out['active'] = []
         return out
-    for name in sorted(os.listdir(d)):
+    for name in sorted(reportfs.listdir(d)):
         p = os.path.join(d, name)
-        if not os.path.isfile(p):
+        if not reportfs.isfile(p):
             continue
         txt = read_text(p, 400000)
         out['files'].append(name)
@@ -657,8 +658,8 @@ def collect_profiles(root, nm):
         profiles.append(p)
         seen.add(p['name'])
     kf_dir = os.path.join(root, 'etc', 'NetworkManager', 'system-connections')
-    if os.path.isdir(kf_dir):
-        for name in sorted(os.listdir(kf_dir)):
+    if reportfs.isdir(kf_dir):
+        for name in sorted(reportfs.listdir(kf_dir)):
             if not name.endswith('.nmconnection'):
                 continue
             p = profile_from_keyfile(parse_keyfile(read_text(os.path.join(kf_dir, name), 200000)), name[:-len('.nmconnection')])
@@ -670,7 +671,7 @@ def collect_profiles(root, nm):
                 continue
             profiles.append(p)
             seen.add(p['name'])
-    for path in sorted(glob.glob(os.path.join(root, 'etc', 'sysconfig', 'network-scripts', 'ifcfg-*'))):
+    for path in sorted(reportfs.glob(os.path.join(root, 'etc', 'sysconfig', 'network-scripts', 'ifcfg-*'))):
         base = os.path.basename(path)
         if base in ('ifcfg-lo',):
             continue
@@ -706,7 +707,7 @@ def parse(directory):
     addr_raw = _read(root, 'sos_commands/networking/ip_-d_address', 'sos_commands/networking/ip_address', 'sos_commands/networking/ip_-o_addr')
     addresses = parse_ip_address(addr_raw) if addr_raw else {}
     out['routes'] = parse_routes(_read(root, 'sos_commands/networking/ip_route_show_table_all', 'sos_commands/networking/ip_route', 'sos_commands/networking/ip_route_show'))
-    out['dns'] = [l.split()[1] for l in read_text(os.path.join(root, 'etc', 'resolv.conf')).splitlines() if l.startswith('nameserver ') and len(l.split()) > 1] if os.path.isfile(os.path.join(root, 'etc', 'resolv.conf')) else []
+    out['dns'] = [l.split()[1] for l in read_text(os.path.join(root, 'etc', 'resolv.conf')).splitlines() if l.startswith('nameserver ') and len(l.split()) > 1] if reportfs.isfile(os.path.join(root, 'etc', 'resolv.conf')) else []
     bonds = parse_bonding(root)
     out['bonds'] = bonds
     bridge_link = parse_bridge_link(_read(root, 'sos_commands/networking/bridge_link', 'sos_commands/networking/bridge_-d_link', 'sos_commands/networking/bridge_link_show'))

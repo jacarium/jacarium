@@ -4,6 +4,7 @@
  */
 
 const { tilesGames, getIoInstance } = require('./state');
+const { emptyStore, logValue } = require('./untrusted');
 const { updateGameStatus } = require('./game-registry');
 
 // ============================================================================
@@ -30,7 +31,7 @@ function createTilesGame(lobbyId, gridSize, players, isSinglePlayer) {
   };
 
   // Create a unique grid and move counter for each player
-  const playerStates = {};
+  const playerStates = emptyStore();   // keyed by player ids clients chose
   players.forEach(player => {
     playerStates[player.id] = {
       grid: initGrid(),
@@ -127,7 +128,7 @@ function broadcastTilesGameState(lobbyId) {
         timestamp: Date.now()
       });
     } else {
-      console.warn(`[Tiles] Cannot broadcast to ${player.id} - no socketId`);
+      console.warn(`[Tiles] Cannot broadcast to ${logValue(player.id)} - no socketId`);
     }
   });
 }

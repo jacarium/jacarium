@@ -10,25 +10,26 @@ Viewer does the parsing when it is opened.
 import os
 
 from parsers.findings import finding, sort_findings
+from parsers import reportfs
 
 MAX_FILES = 400
 
 
 def _report_root(directory):
     try:
-        entries = os.listdir(directory)
+        entries = reportfs.listdir(directory)
     except OSError:
         return directory
     if len(entries) == 1:
         inner = os.path.join(directory, entries[0])
-        if os.path.isdir(inner):
+        if reportfs.isdir(inner):
             return inner
     return directory
 
 
 def _size(path):
     try:
-        return os.path.getsize(path)
+        return reportfs.getsize(path)
     except OSError:
         return None
 
@@ -70,18 +71,18 @@ def parse(directory):
         count += 1
 
     logs_dir = os.path.join(root, 'sos_commands', 'logs')
-    if os.path.isdir(logs_dir):
-        for name in sorted(os.listdir(logs_dir)):
+    if reportfs.isdir(logs_dir):
+        for name in sorted(reportfs.listdir(logs_dir)):
             if name.startswith('journalctl'):
                 add('journal', name, os.path.join(logs_dir, name))
     kernel_dir = os.path.join(root, 'sos_commands', 'kernel')
-    if os.path.isdir(kernel_dir):
-        for name in sorted(os.listdir(kernel_dir)):
+    if reportfs.isdir(kernel_dir):
+        for name in sorted(reportfs.listdir(kernel_dir)):
             if name.startswith('dmesg'):
                 add('kernel', name, os.path.join(kernel_dir, name))
     var_log = os.path.join(root, 'var', 'log')
-    if os.path.isdir(var_log):
-        for dirpath, dirnames, filenames in os.walk(var_log):
+    if reportfs.isdir(var_log):
+        for dirpath, dirnames, filenames in reportfs.walk(var_log):
             dirnames.sort()
             rel_dir = os.path.relpath(dirpath, var_log)
             for name in sorted(filenames):

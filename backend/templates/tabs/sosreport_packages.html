@@ -3,8 +3,8 @@
   installed, then two tables on the shared design - the dnf / yum transactions and every package change, newest
   first - each with its filter bar (search, selects, the count, rows per page), the shared sort and pager. The
   transactions' filters: the action (a row of "I, U" is an Install and an Upgrade), yum's login user, the days
-  before the report. A transaction's command line is shown whole and wraps (the flexible column); one the list cut
-  to its column's width, with no whole line in the report, is marked "(cut by dnf history)". Only the changes' search is the page's data-ui-search field (a Findings link fills that one).
+  before the report. A transaction's command line is shown as the history file has it and wraps (the flexible column).
+  Only the changes' search is the page's data-ui-search field (a Findings link fills that one).
 #}
 {% import "tabs/_ui.html" as ui %}
 {{ ui.findings(findings) }}
@@ -36,7 +36,7 @@
         <tr{% if t.problem %} class="ui-row-warn"{% endif %} data-kinds="{{ t.kinds | join(' ') }}"{% if data.history_users %} data-user="{{ t.command }}"{% endif %}{% if t.age is not none %} data-age="{{ t.age }}"{% endif %}>
           <td class="ui-num">{{ t.id }}</td>
           <td data-sort="{{ t.sort }}">{{ t.when }}</td>
-          <td class="ui-mono"{% if t.cut %} title="{{ data.history_tool }} cut this to {{ data.history_width }} characters; the whole line is not in this report (sos collects dnf history info with -k dnf.history-info)"{% endif %}>{{ t.command or '-' }}{% if t.cut %} <span class="ui-muted">(cut by {{ data.history_tool }})</span>{% endif %}</td>
+          <td class="ui-mono">{{ t.command or '-' }}</td>
           <td>{{ t.actions }}</td>
           <td>{{ t.altered }}{% if t.problem %} {{ ui.badge('warn', t.problem | upper) }}{% endif %}</td>
         </tr>

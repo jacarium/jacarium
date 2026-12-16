@@ -27,6 +27,7 @@ import re
 from parsers.findings import finding, human_count, no_data, sort_findings
 
 from ._common import open_text, report_root
+from parsers import reportfs
 
 SS_FIRST = 'sos_commands/networking/ss_-peaonmi'
 NETSTAT_SOURCES = ('sos_commands/networking/netstat_-W_-neopa', 'sos_commands/networking/netstat_-neopa', 'netstat')
@@ -221,7 +222,7 @@ def passwd_users(root):
     """{uid: name} of etc/passwd (names only: the file holds no secret, and no other field is read)."""
     out = {}
     try:
-        with open(os.path.join(root, 'etc', 'passwd'), 'r', encoding='utf-8', errors='replace') as f:
+        with reportfs.open(os.path.join(root, 'etc', 'passwd'), 'r', encoding='utf-8', errors='replace') as f:
             for line in f:
                 p = line.split(':')
                 if len(p) > 2 and p[2].isdigit():
@@ -235,18 +236,18 @@ def source_of(root):
     """(path, 'ss' or 'netstat') of the capture to read, or (None, None)."""
     candidates = [SS_FIRST]
     try:
-        candidates += sorted('sos_commands/networking/' + n for n in os.listdir(os.path.join(root, 'sos_commands', 'networking')) if n.startswith('ss_') and 'sos_commands/networking/' + n != SS_FIRST)
+        candidates += sorted('sos_commands/networking/' + n for n in reportfs.listdir(os.path.join(root, 'sos_commands', 'networking')) if n.startswith('ss_') and 'sos_commands/networking/' + n != SS_FIRST)
     except OSError:
         pass
     for rel in candidates:
         p = os.path.join(root, rel)
-        if os.path.isfile(p) and os.path.getsize(p) > 0:
+        if reportfs.isfile(p) and reportfs.getsize(p) > 0:
             with open_text(p) as f:
                 if f.readline().startswith('Netid'):
                     return rel, 'ss'
     for rel in NETSTAT_SOURCES:
         p = os.path.join(root, rel)
-        if os.path.isfile(p) and os.path.getsize(p) > 0:
+        if reportfs.isfile(p) and reportfs.getsize(p) > 0:
             return rel, 'netstat'
     return None, None
 

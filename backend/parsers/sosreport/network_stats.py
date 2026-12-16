@@ -15,6 +15,7 @@ import re
 from parsers.findings import finding, human_count, sort_findings
 
 from ._common import first_existing, read_text, report_root
+from parsers import reportfs
 
 RE_IFACE = re.compile(r'^\d+: (\S+?)(?:@\S+)?:')
 
@@ -87,9 +88,9 @@ def parse_bonding(root):
     per slave 'duplex', 'hw_addr' (Permanent HW addr), 'aggregator_id', 'queue_id'."""
     bonds = {}
     d = os.path.join(root, 'proc', 'net', 'bonding')
-    if not os.path.isdir(d):
+    if not reportfs.isdir(d):
         return bonds
-    for name in sorted(os.listdir(d)):
+    for name in sorted(reportfs.listdir(d)):
         txt = read_text(os.path.join(d, name), 200000)
         if not txt:
             continue
@@ -165,7 +166,7 @@ def _int(value):
 
 def parse_ethtool_i(root, iface):
     p = os.path.join(root, 'sos_commands', 'networking', f'ethtool_-i_{iface}')
-    if not os.path.isfile(p):
+    if not reportfs.isfile(p):
         return {}
     out = {}
     for line in read_text(p, 4000).splitlines():

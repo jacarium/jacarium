@@ -6,6 +6,7 @@ from datetime import datetime
 from parsers.findings import finding, sort_findings, no_data
 
 from parsers.mustgather._common import resolve_data_dir
+from parsers import reportfs
 
 def parse(directory):
     result = {
@@ -18,9 +19,9 @@ def parse(directory):
     timestamp_file = os.path.join(original_directory, "timestamp")
     collection_time = None
 
-    if os.path.exists(timestamp_file):
+    if reportfs.exists(timestamp_file):
         try:
-            with open(timestamp_file, 'r') as f:
+            with reportfs.open(timestamp_file, 'r') as f:
                 lines = f.readlines()
                 if len(lines) >= 1:
                     # Parse first line: "2026-04-13 14:02:58.640004158 -0700 PDT m=+0.146292020"
@@ -53,12 +54,12 @@ def parse(directory):
     # Look for monitoring/prometheus/rules.json
     rules_path = os.path.join(directory, "monitoring", "prometheus", "rules.json")
 
-    if not os.path.exists(rules_path):
+    if not reportfs.exists(rules_path):
         result['findings'] = [no_data('No alert rules in this must-gather', ['monitoring/prometheus/rules.json'], 'trimmed gather (the monitoring stack was not collected)')]
         return result
 
     try:
-        with open(rules_path, "r") as f:
+        with reportfs.open(rules_path, "r") as f:
             rules_data = json.load(f)
 
         if rules_data.get("status") != "success":

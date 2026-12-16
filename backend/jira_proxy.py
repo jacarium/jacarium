@@ -33,7 +33,22 @@ _SUBPATH_RE = re.compile(r'^[A-Za-z0-9_\-./]+$')
 _ALLOWED_METHODS = ('GET', 'POST', 'PUT', 'DELETE')
 _TIMEOUT_SECONDS = 30
 _MAX_BODY_BYTES = 2 * 1024 * 1024
-_FORWARDED_RESPONSE_HEADERS = ('content-type', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'retry-after')
+_FORWARDED_RESPONSE_HEADERS = ('x-ratelimit-limit', 'x-ratelimit-remaining', 'retry-after')
+
+
+def response_content_type(upstream_type):
+    """
+    The Content-Type of the proxy's answer. The body is the Jira host's and
+    is served on the app's own origin, so its type is never the upstream's
+    word: JSON stays JSON (the REST API's only type), anything else - an
+    HTML error page of a gateway, say - is plain text, which no browser
+    runs. With X-Content-Type-Options: nosniff the type cannot be guessed
+    differently either.
+    """
+    media_type = (upstream_type or '').split(';', 1)[0].strip().lower()
+    if media_type == 'application/json':
+        return 'application/json'
+    return 'text/plain; charset=utf-8'
 
 
 class JiraNotConfigured(Exception):
@@ -104,7 +119,9 @@ def proxy(subpath):
         )
     except requests.RequestException as exc:
         return jsonify({'error': f'Jira request failed: {exc.__class__.__name__}'}), 502
-    out = Response(upstream.content, status=upstream.status_code)
+    out = Response(upstream.content, status=upstream.status_code,
+                   content_type=response_content_type(upstream.headers.get('content-type')))
+    out.headers['X-Content-Type-Options'] = 'nosniff'
     for name in _FORWARDED_RESPONSE_HEADERS:
         if name in upstream.headers:
             out.headers[name] = upstream.headers[name]

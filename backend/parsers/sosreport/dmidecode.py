@@ -2,6 +2,7 @@ import os
 import re
 
 from parsers.findings import finding, no_data
+from parsers import reportfs
 
 def structure_details(lines):
     """The 'Key: Value' lines of a DMI entry as fields, the 'Key:' lines with indented items as groups (Characteristics,
@@ -163,7 +164,7 @@ def parse_dmidecode(path):
 
     skip_summaries = {"end of table", "oem-specific type", "oem strings", "unknown type"}
 
-    with open(path, 'r') as f:
+    with reportfs.open(path, 'r') as f:
         for line in f:
             line = line.rstrip()
             if not line.strip():
@@ -218,10 +219,10 @@ def parse_dmidecode(path):
 def parse(directory):
     result = {}
 
-    entries = os.listdir(directory)
+    entries = reportfs.listdir(directory)
     if len(entries) == 1:
         inner = os.path.join(directory, entries[0])
-        if os.path.isdir(inner):
+        if reportfs.isdir(inner):
             directory = inner
 
     dmidecode_paths = [
@@ -229,7 +230,7 @@ def parse(directory):
         os.path.join(directory, 'dmidecode'),
     ]
     for path in dmidecode_paths:
-        if os.path.isfile(path):
+        if reportfs.isfile(path):
             result['dmidecode'] = parse_dmidecode(path)
             break
     entries = result.get('dmidecode') or []

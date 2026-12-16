@@ -26,6 +26,7 @@ import os
 import re
 from collections import Counter
 from datetime import datetime
+from parsers import reportfs
 
 MAX_PLUGINS = 400
 MAX_COMMANDS_PER_PLUGIN = 3000
@@ -82,12 +83,12 @@ def parse_time(value):
 
 def _report_root(directory):
     try:
-        entries = os.listdir(directory)
+        entries = reportfs.listdir(directory)
     except OSError:
         return directory
     if len(entries) == 1:
         inner = os.path.join(directory, entries[0])
-        if os.path.isdir(inner):
+        if reportfs.isdir(inner):
             return inner
     return directory
 
@@ -95,12 +96,12 @@ def _report_root(directory):
 def load_manifest(directory):
     """(manifest dict | None, reason). The reason names what is missing."""
     path = os.path.join(directory, 'sos_reports', 'manifest.json')
-    if not os.path.isfile(path):
+    if not reportfs.isfile(path):
         return None, 'This report has no sos_reports/manifest.json (sos 4.0 and later write one).'
     try:
-        if os.path.getsize(path) > MAX_MANIFEST_BYTES:
+        if reportfs.getsize(path) > MAX_MANIFEST_BYTES:
             return None, 'The manifest is too large to read here.'
-        with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        with reportfs.open(path, 'r', encoding='utf-8', errors='replace') as f:
             manifest = json.load(f)
     except (OSError, ValueError) as exc:
         return None, f'The manifest could not be read: {exc.__class__.__name__}.'

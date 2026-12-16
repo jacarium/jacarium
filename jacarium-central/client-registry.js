@@ -46,17 +46,26 @@ const crypto = require('crypto');
 // or let the file reload on next write.
 
 const { isAccountAuthEnabled, verifyAccountTicket, ticketFailuresExceeded, recordTicketFailure } = require('./account-tickets');
+const { emptyStore, storeFrom, clearStore, validIdentity, logValue } = require('./untrusted');
 
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CLIENTS_FILE = path.join(DATA_DIR, 'clients.json');
 
 // machine_id -> { secretHash (sha256 hex), createdAt, lastSeen }
-let clientRegistry = {};
+// The keys are strings clients chose: the store has no prototype (untrusted.js),
+// so "__proto__", "constructor" or "toString" are unknown machine_ids like any
+// other, never Object.prototype's members. One object for the life of the
+// process: the other modules hold this reference.
+const clientRegistry = emptyStore();
 
 function loadClientRegistry() {
   try {
+    clearStore(clientRegistry);
     if (fs.existsSync(CLIENTS_FILE)) {
-      clientRegistry = JSON.parse(fs.readFileSync(CLIENTS_FILE, 'utf8'));
+      // own entries only, and only entries that are records
+      const loaded = storeFrom(JSON.parse(fs.readFileSync(CLIENTS_FILE, 'utf8')),
+        (entry) => (entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : undefined));
+      for (const key of Object.keys(loaded)) clientRegistry[key] = loaded[key];
       console.log(`[Auth] Loaded ${Object.keys(clientRegistry).length} registered client(s) from ${CLIENTS_FILE}`);
     } else {
       console.log(`[Auth] No client registry found at ${CLIENTS_FILE} - starting empty`);
@@ -88,8 +97,8 @@ function hashSecret(secret) {
  * for a machine_id. Returns false for unknown machine_id or missing secret.
  */
 function verifyClientSecret(machineId, secret) {
-  const entry = clientRegistry[machineId];
-  if (!entry || !entry.secretHash || !secret || typeof secret !== 'string') {
+  const entry = typeof machineId === 'string' ? clientRegistry[machineId] : undefined;
+  if (!entry || typeof entry.secretHash !== 'string' || !entry.secretHash || !secret || typeof secret !== 'string') {
     return false;
   }
   const expected = Buffer.from(entry.secretHash, 'hex');
@@ -105,6 +114,9 @@ function verifyClientSecret(machineId, secret) {
  * Caller must ensure the machine_id is not already registered.
  */
 function registerClient(machineId) {
+  if (!validIdentity(machineId)) {
+    throw new Error('Invalid machine_id');
+  }
   const secret = crypto.randomBytes(32).toString('hex');
   clientRegistry[machineId] = {
     secretHash: hashSecret(secret).toString('hex'),
@@ -112,7 +124,7 @@ function registerClient(machineId) {
     lastSeen: Date.now()
   };
   saveClientRegistry();
-  console.log(`[Auth] Registered new client: ${machineId}`);
+  console.log(`[Auth] Registered new client: ${logValue(machineId)}`);
   return secret;
 }
 
@@ -122,6 +134,9 @@ function registerClient(machineId) {
  * registered again (the entry says where it went).
  */
 function retireClient(machineId, newMachineId) {
+  if (!validIdentity(machineId) || !validIdentity(newMachineId)) {
+    throw new Error('Invalid machine_id');
+  }
   const entry = clientRegistry[machineId] || {};
   clientRegistry[machineId] = {
     retiredTo: newMachineId,
@@ -129,7 +144,7 @@ function retireClient(machineId, newMachineId) {
     createdAt: entry.createdAt || Date.now()
   };
   saveClientRegistry();
-  console.log(`[Auth] Retired client ${machineId} -> ${newMachineId}`);
+  console.log(`[Auth] Retired client ${logValue(machineId)} -> ${logValue(newMachineId)}`);
 }
 
 /**
@@ -146,7 +161,7 @@ function noteAccountIdentity(identity) {
   if (!entry) {
     clientRegistry[identity.machineId] = { account, createdAt: Date.now(), lastSeen: Date.now() };
     saveClientRegistry();
-    console.log(`[Auth] Account identity recognised: ${identity.machineId}`);
+    console.log(`[Auth] Account identity recognised: ${logValue(identity.machineId)}`);
     return clientRegistry[identity.machineId];
   }
   entry.lastSeen = Date.now();
@@ -169,12 +184,12 @@ function authenticateTicket(ticket, claimed, ip) {
   const result = verifyAccountTicket(ticket);
   if (!result.ok) {
     const retry = recordTicketFailure(ip);
-    console.log(`[Auth] ❌ Account ticket rejected from ${ip}: ${result.code} (retry window ${retry}s)`);
+    console.log(`[Auth] ❌ Account ticket rejected from ${logValue(ip)}: ${result.code} (retry window ${retry}s)`);
     return { status: result.code === 'ACCOUNT_SIGN_IN_NOT_ACCEPTED' ? 403 : 401, body: { error: result.error, code: result.code } };
   }
   if (claimed && claimed !== result.identity.machineId) {
     recordTicketFailure(ip);
-    console.log(`[Auth] ❌ Account ticket for "${result.identity.machineId}" from ${ip} used to claim "${claimed}" - rejected`);
+    console.log(`[Auth] ❌ Account ticket for "${logValue(result.identity.machineId)}" from ${logValue(ip)} used to claim "${logValue(claimed)}" - rejected`);
     return { status: 403, body: { error: 'The account ticket names another identity than machine_id', code: 'IDENTITY_MISMATCH' } };
   }
   const entry = clientRegistry[result.identity.machineId];
@@ -211,6 +226,11 @@ function requireClientAuth(req, res, next) {
   if (!machineId) {
     return res.status(400).json({ error: 'Missing machine_id' });
   }
+  if (!validIdentity(machineId)) {
+    // not a string (a repeated query parameter, a JSON object), too long,
+    // control characters, or the name of an Object.prototype member
+    return res.status(400).json({ error: 'Invalid machine_id', code: 'MACHINE_ID_INVALID' });
+  }
   if (!secret) {
     return res.status(401).json({ error: 'Missing X-Client-Secret header. Register via POST /api/register first.' });
   }
@@ -221,7 +241,7 @@ function requireClientAuth(req, res, next) {
     return res.status(403).json({ error: 'This identity belongs to an account: sign in to the home server, no pairing secret applies.', code: 'ACCOUNT_IDENTITY' });
   }
   if (!verifyClientSecret(machineId, secret)) {
-    console.log(`[Auth] ❌ Rejected request for machine_id "${machineId}": invalid client secret`);
+    console.log(`[Auth] ❌ Rejected request for machine_id "${logValue(machineId)}": invalid client secret`);
     return res.status(403).json({ error: 'Invalid client secret for this machine_id' });
   }
 
@@ -340,7 +360,7 @@ function checkUploadOwnership(payload, machineId) {
       : 'Invalid payload: unexpected _type field';
   }
   if (payload.ownerId !== machineId) {
-    console.log(`[Auth] ❌ ${machineId} tried to upload an item owned by "${payload.ownerId}" - rejected`);
+    console.log(`[Auth] ❌ ${logValue(machineId)} tried to upload an item owned by "${logValue(payload.ownerId)}" - rejected`);
     return 'Permission denied: ownerId must match the authenticated machine_id';
   }
   return null;

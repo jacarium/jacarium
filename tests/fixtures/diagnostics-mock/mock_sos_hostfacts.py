@@ -51,7 +51,7 @@ def write_packages(t, quiet):
         lines += [f"{name}-{NEW_KERNEL}.x86_64".ljust(70) + "Sun 11 Oct 2026 07:15:03 AM UTC" for name in ("kernel", "kernel-core", "kernel-modules")]
     t.write("installed-rpms", "\n".join(lines) + "\n")
     # `dnf history` as sos collects it (no terminal): every line exactly 80 characters, the command line in the 25 the
-    # other columns leave - what is longer is cut there, with no mark
+    # other columns leave - what is longer is cut there by dnf, with no mark (the page shows the cell as it is)
     def row(tid, command, when, actions, altered, flags=""):
         line = f"{tid:>6} | {command[:HISTORY_COLUMN]:<{HISTORY_COLUMN}} | {when:<16} | {actions:<14} | {altered:>4} {flags:<2}"
         assert len(line) == 80, (len(line), line)
@@ -70,14 +70,6 @@ def write_packages(t, quiet):
            + row(60, commands[60], "2026-09-25 11:02", "Install", 1, "#<"))
     table = head + ("" if quiet else new) + old
     t.write("sos_commands/dnf/dnf_history", table)
-    # `dnf history info <id>` of every transaction (sos -k dnf.history-info): the whole command line, where the list's
-    # 25-character column cut the ones of transactions 59 and 60
-    for line in table.splitlines():
-        cells = [c.strip() for c in line.split("|")]
-        if len(cells) == 5 and cells[0].isdigit():
-            command = commands[int(cells[0])]
-            t.write(f"sos_commands/dnf/dnf_history_info_{cells[0]}", f"Transaction ID : {cells[0]}\nBegin time     : {cells[2]}\nUser           : System <unset>\nReturn-Code    : Success\nReleasever     : 9\n"
-                                                                    f"Command Line   : {command}\nComment        :\n")
     log = ["2026-09-22T09:12:40+0000 INFO --- logging initialized ---",
            "2026-09-22T09:12:41+0000 SUBDEBUG Installed: example-worker-3.2.0-2.example.x86_64",
            "2026-09-22T09:12:42+0000 SUBDEBUG Installed: example-backup-1.0.5-1.example.x86_64"]

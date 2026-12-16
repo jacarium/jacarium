@@ -7,6 +7,7 @@ from flask import Blueprint, request, jsonify
 # failure, so read it via the module attribute (a from-import would snapshot
 # the initial value and never see the flip to False).
 import extensions
+from client_errors import public_text
 from extensions import debug_print, get_vector_db
 from doc_ids import validate_doc_id, validate_doc_ids
 from ai_chat import handle_custom_chat, handle_custom_chat_stream, plain_messages
@@ -436,9 +437,7 @@ def index_documents():
         })
 
     except Exception as e:
-        import traceback
-        print(f'[RAG] Index error: {traceback.format_exc()}')
-        return jsonify({"success": False, "error": str(e)}), 500
+        return jsonify({"success": False, "error": public_text(e, "Could not index the documents", "RAG Index")}), 500
 
 
 @rag_chat.route("/api/embeddings/search", methods=["POST"])
@@ -490,9 +489,7 @@ def search_embeddings():
         })
 
     except Exception as e:
-        import traceback
-        print(f'[RAG] Search error: {traceback.format_exc()}')
-        return jsonify({"success": False, "error": str(e)}), 500
+        return jsonify({"success": False, "error": public_text(e, "The search failed", "RAG Search")}), 500
 
 
 @rag_chat.route("/api/ai/chat-rag", methods=["POST"])
@@ -591,9 +588,7 @@ def ai_chat_rag():
         })
 
     except Exception as e:
-        import traceback
-        print(f'[RAG] Chat error: {traceback.format_exc()}')
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": public_text(e, "The AI request failed", "RAG Chat")}), 500
 
 
 @rag_chat.route("/api/ai/chat-rag-stream", methods=["POST"])
@@ -674,9 +669,6 @@ def ai_chat_rag_stream():
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
 
         except Exception as e:
-            import traceback
-            error_trace = traceback.format_exc()
-            print(f"[RAG Stream] Error: {error_trace}")
-            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+            yield f"data: {json.dumps({'error': public_text(e, 'The AI request failed', 'RAG Stream')})}\n\n"
 
     return Response(stream_with_context(generate()), mimetype='text/event-stream')

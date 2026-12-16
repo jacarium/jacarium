@@ -1,10 +1,10 @@
 import os
 import yaml
-import glob
 
 from parsers.findings import finding, recall, remember, sort_findings, no_data
 from parsers.mustgather._common import resolve_data_dir, safe_load, safe_load_all, collection_time as gather_time_of, list_items, unreadable, unreadable_finding
 from parsers.mustgather import detail
+from parsers import reportfs
 
 def parse(directory):
     result = []
@@ -15,15 +15,15 @@ def parse(directory):
     # Look for cluster-scoped-resources/certificates.k8s.io/certificatesigningrequests/*.yaml
     csr_path = os.path.join(directory, "cluster-scoped-resources", "certificates.k8s.io", "certificatesigningrequests")
 
-    if not os.path.exists(csr_path):
+    if not reportfs.exists(csr_path):
         return result
 
     # Find all YAML files in the certificatesigningrequests directory
-    yaml_files = glob.glob(os.path.join(csr_path, "*.yaml"))
+    yaml_files = reportfs.glob(os.path.join(csr_path, "*.yaml"))
 
     for filepath in yaml_files:
         try:
-            with open(filepath, "r") as f:
+            with reportfs.open(filepath, "r") as f:
                 # YAML files may contain multiple documents (separated by ---)
                 docs = safe_load_all(f)
 

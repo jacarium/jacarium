@@ -18,7 +18,6 @@ Like the other must-gather parsers: resolve_data_dir unwraps the image
 directory, parse(directory) returns a dict, nothing here raises, a
 report without audit_logs gives an empty-state result.
 """
-import gzip
 import heapq
 import json
 import os
@@ -28,6 +27,7 @@ from datetime import datetime
 
 from parsers.mustgather._common import resolve_data_dir
 from parsers.mustgather import audit_bodies, audit_profile
+from parsers import reportfs
 
 MAX_LINES_PER_FILE = 20_000_000
 MAX_COUNTER_KEYS = 20_000       # a counter beyond this is pruned to KEEP_COUNTER_KEYS
@@ -126,9 +126,9 @@ def find_files(root):
     """[(path, apiserver, node, rotated, gz, size, mtime)] of the audit files under audit_logs/."""
     base = os.path.join(root, 'audit_logs')
     found = []
-    if not os.path.isdir(base):
+    if not reportfs.isdir(base):
         return found
-    for dirpath, dirnames, filenames in os.walk(base):
+    for dirpath, dirnames, filenames in reportfs.walk(base):
         dirnames.sort()
         rel_dir = os.path.relpath(dirpath, base)
         if rel_dir == '.':
@@ -146,7 +146,7 @@ def find_files(root):
             else:
                 continue  # termination logs, locks, listings
             try:
-                st = os.stat(path)
+                st = reportfs.stat(path)
             except OSError:
                 continue
             found.append((path, apiserver, node, rotated, gz, st.st_size, int(st.st_mtime)))
@@ -154,7 +154,7 @@ def find_files(root):
 
 
 def iter_lines(path, gz):
-    opener = gzip.open if gz else open
+    opener = reportfs.gzip_open if gz else reportfs.open
     try:
         with opener(path, 'rt', encoding='utf-8', errors='replace') as f:
             for n, line in enumerate(f, 1):

@@ -15,6 +15,7 @@ import os
 
 from parsers.mustgather._common import collection_time, list_items, resolve_data_dir, safe_load, unreadable
 from parsers.mustgather import detail
+from parsers import reportfs
 
 MAX_FILE_BYTES = 64 * 1024 * 1024     # a list file larger than this is named in the Findings, not parsed
 
@@ -60,18 +61,18 @@ def candidates(root, plural, group='core'):
     group's directory under the namespace (`core` for ConfigMaps and Secrets, `operators.coreos.com` for the OLM kinds)."""
     ns_root = os.path.join(root, 'namespaces')
     try:
-        namespaces = sorted(os.listdir(ns_root))
+        namespaces = sorted(reportfs.listdir(ns_root))
     except OSError:
         return
     for ns in namespaces:
         base = os.path.join(ns_root, ns)
-        if not os.path.isdir(base):
+        if not reportfs.isdir(base):
             continue
         files = [os.path.join(base, group, plural + '.yaml')]
-        files += sorted(glob.glob(os.path.join(glob.escape(base), group, plural, '*.yaml')))
-        files += sorted(glob.glob(os.path.join(glob.escape(base), plural, '*.yaml')))
+        files += sorted(reportfs.glob(os.path.join(glob.escape(base), group, plural, '*.yaml')))
+        files += sorted(reportfs.glob(os.path.join(glob.escape(base), plural, '*.yaml')))
         for path in files:
-            if os.path.isfile(path):
+            if reportfs.isfile(path):
                 yield ns, path
 
 
@@ -79,13 +80,13 @@ def load(root, path, kind, max_bytes, keep=False):
     """The objects of one file. Raises Refused (outside the gather, too large) or what the read / YAML raised."""
     if not inside(root, path):
         raise Refused('a link out of the must-gather, not followed')
-    st = os.stat(path)
+    st = reportfs.stat(path)
     if st.st_size > max_bytes:
         raise Refused(f"{detail.human_bytes(st.st_size)}, over the {detail.human_bytes(max_bytes)} read limit")
     key = (path, st.st_mtime, st.st_size, kind)
     if key in _FILES:
         return _FILES[key]
-    with open(path, 'r', encoding='utf-8', errors='replace') as f:
+    with reportfs.open(path, 'r', encoding='utf-8', errors='replace') as f:
         doc = safe_load(f)
     if doc is not None and not isinstance(doc, dict):
         raise ValueError(f'not a {kind} document')
@@ -198,7 +199,7 @@ def namespace_users(root, ns_dir, max_bytes=MAX_FILE_BYTES):
             template = spec.get('template') if isinstance(spec.get('template'), dict) else {}
             if meta.get('name') and not (kind == 'ReplicaSet' and spec.get('replicas') == 0):
                 note(kind, text(meta['name']), template.get('spec'))
-    pods = sorted(glob.glob(os.path.join(glob.escape(base), 'pods', '*', '*.yaml')), key=os.path.basename)
+    pods = sorted(reportfs.glob(os.path.join(glob.escape(base), 'pods', '*', '*.yaml')), key=os.path.basename)
     for path in pods[:PODS_SCANNED_MAX]:
         for obj in read(path, 'Pod'):
             note('Pod', os.path.basename(path)[:-len('.yaml')], obj.get('spec'))   # the Pods page's name of it: the file's

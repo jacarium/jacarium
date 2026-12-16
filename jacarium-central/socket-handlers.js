@@ -25,6 +25,7 @@ const {
 } = require('./state');
 const { clientRegistry, verifyClientSecret, authenticateTicket } = require('./client-registry');
 const { TRUST_PROXY } = require('./state');
+const { validIdentity, logValue, guardSocket } = require('./untrusted');
 
 // The client's address for logs and per-address limits: behind the console's
 // proxy (TRUST_PROXY, deploy/Caddyfile) it is the first X-Forwarded-For entry,
@@ -133,7 +134,7 @@ function markGamePlayerDisconnected(io, gameId, playerId) {
       quizGame.players = quizGame.players.map(p =>
         p.id === playerId ? { ...p, connected: false } : p
       );
-      console.log(`[Quiz] Marked player ${playerId} as disconnected in active quiz ${gameId}`);
+      console.log(`[Quiz] Marked player ${logValue(playerId)} as disconnected in active quiz ${logValue(gameId)}`);
       broadcastQuizGameState(gameId, false);
     } else {
       // In lobby - use quiz-sync-players
@@ -150,7 +151,7 @@ function markGamePlayerDisconnected(io, gameId, playerId) {
       gridGame.players = gridGame.players.map(p =>
         p.id === playerId ? { ...p, connected: false } : p
       );
-      console.log(`[Grid] Marked player ${playerId} as disconnected in active grid game ${gameId}`);
+      console.log(`[Grid] Marked player ${logValue(playerId)} as disconnected in active grid game ${logValue(gameId)}`);
       broadcastGameState(gameId);
     } else {
       // In lobby - use grid-sync-players
@@ -169,7 +170,7 @@ function markGamePlayerDisconnected(io, gameId, playerId) {
       tilesGame.players = tilesGame.players.map(p =>
         p.id === playerId ? { ...p, connected: false } : p
       );
-      console.log(`[Tiles] Marked player ${playerId} as disconnected in active game ${gameId}`);
+      console.log(`[Tiles] Marked player ${logValue(playerId)} as disconnected in active game ${logValue(gameId)}`);
       broadcastTilesGameState(gameId);
     } else {
       // In lobby - broadcast player list with disconnected status
@@ -186,6 +187,12 @@ function registerSocketHandlers(io) {
   io.on('connection', (socket) => {
     console.log(`\n[WebSocket] New connection: ${socket.id}`);
     let machineId = null;
+
+    // Every handler registered on this socket from here on (the ones below
+    // and yjs-sync.js's) fails ALONE: what it throws is logged and answered
+    // with `request-failed`, instead of reaching server.js's
+    // uncaughtException handler and ending the process for everyone.
+    guardSocket(socket, () => machineId);
 
     // Games this socket has joined as a game client: gameId -> playerId.
     // Needed so disconnects can mark the right players as disconnected even
@@ -206,7 +213,7 @@ function registerSocketHandlers(io) {
         return false;
       }
       if (data && data.machine_id && data.machine_id !== machineId) {
-        console.log(`[Auth] ❌ Socket ${socket.id} (${machineId}) tried to act as "${data.machine_id}" - rejected`);
+        console.log(`[Auth] ❌ Socket ${socket.id} (${logValue(machineId)}) tried to act as "${logValue(data.machine_id)}" - rejected`);
         socket.emit(errorEvent, { error: 'machine_id does not match authenticated identity' });
         return false;
       }
@@ -223,13 +230,22 @@ function registerSocketHandlers(io) {
       const accountTicket = data && data.account_ticket;
       let accountIdentity = null;
 
+      // A claimed machine_id is checked before it is looked up anywhere:
+      // bounded, no control characters, not an Object.prototype name.
+      if (claimedId !== undefined && claimedId !== null && !validIdentity(claimedId)) {
+        console.log(`[Auth] ❌ WebSocket authentication rejected (socket ${socket.id}): invalid machine_id "${logValue(claimedId)}"`);
+        socket.emit('authenticated', { success: false, error: 'Invalid machine_id', code: 'MACHINE_ID_INVALID' });
+        socket.disconnect(true);
+        return;
+      }
+
       if (typeof accountTicket === 'string' && accountTicket) {
         // A signed-in user of the home server (account-tickets.js): the
         // ticket names the identity, no pairing secret is involved.
         const ip = clientAddress(socket);
         const outcome = authenticateTicket(accountTicket, claimedId, ip);
         if (outcome.status) {
-          console.log(`[Auth] ❌ WebSocket account authentication rejected for "${claimedId || '?'}" (socket ${socket.id}): ${outcome.body.code}`);
+          console.log(`[Auth] ❌ WebSocket account authentication rejected for "${logValue(claimedId || '?')}" (socket ${socket.id}): ${outcome.body.code}`);
           socket.emit('authenticated', { success: false, error: outcome.body.error, code: outcome.body.code });
           socket.disconnect(true);
           return;
@@ -239,7 +255,7 @@ function registerSocketHandlers(io) {
       } else {
         if (!claimedId || !verifyClientSecret(claimedId, clientSecret)) {
           const accountOnly = claimedId && clientRegistry[claimedId] && clientRegistry[claimedId].account && !clientRegistry[claimedId].secretHash;
-          console.log(`[Auth] ❌ WebSocket authentication rejected for "${claimedId}" (socket ${socket.id}): ${accountOnly ? 'account identity without a ticket' : 'missing/invalid client secret'}`);
+          console.log(`[Auth] ❌ WebSocket authentication rejected for "${logValue(claimedId)}" (socket ${socket.id}): ${accountOnly ? 'account identity without a ticket' : 'missing/invalid client secret'}`);
           socket.emit('authenticated', {
             success: false,
             error: accountOnly
@@ -260,9 +276,9 @@ function registerSocketHandlers(io) {
       // client's chosen name; the desktop sends its OS username, which is
       // also what the fallback derives; an account's name comes with its
       // ticket when the client sends none).
-      displayNames.set(machineId, sanitizeDisplayName(data.display_name || (accountIdentity && accountIdentity.displayName), machineId));
+      displayNames.set(machineId, sanitizeDisplayName((data && data.display_name) || (accountIdentity && accountIdentity.displayName), machineId));
 
-      console.log(`[WebSocket] Client authenticated: ${machineId}`);
+      console.log(`[WebSocket] Client authenticated: ${logValue(machineId)}`);
       console.log(`[WebSocket] Connected clients: ${connectedClients.size}`);
 
       // Setup Yjs collaborative editing
@@ -372,12 +388,12 @@ function registerSocketHandlers(io) {
     socket.on('quiz-join', (data) => {
       const { gameId, playerId, playerName, clientType, timestamp } = data;
       const playerType = clientType || 'app';
-      console.log(`[Quiz] Player ${playerName} (${playerType}) joined game ${gameId}`);
+      console.log(`[Quiz] Player ${logValue(playerName)} (${logValue(playerType)}) joined game ${logValue(gameId)}`);
 
       // Web clients can only join existing lobbies, not create new ones
       if (!gameRegistry.has(gameId)) {
         if (playerType === 'web') {
-          console.log(`[Quiz] Web client ${playerName} attempted to create lobby ${gameId} - rejected`);
+          console.log(`[Quiz] Web client ${logValue(playerName)} attempted to create lobby ${logValue(gameId)} - rejected`);
           socket.emit('quiz-join-rejected', {
             gameId,
             reason: 'This lobby does not exist. Web clients can only join existing lobbies created from the app.',
@@ -397,7 +413,7 @@ function registerSocketHandlers(io) {
 
         // Prevent new players from joining a game already in progress
         if (!playerExists && game.status === 'playing') {
-          console.log(`[Quiz] Player ${playerName} attempted to join in-progress game ${gameId} - rejected`);
+          console.log(`[Quiz] Player ${logValue(playerName)} attempted to join in-progress game ${logValue(gameId)} - rejected`);
           socket.emit('quiz-join-rejected', {
             gameId,
             reason: 'Game is already in progress. You can only join games in the lobby.',
@@ -421,7 +437,7 @@ function registerSocketHandlers(io) {
             quizGame.players = quizGame.players.map(p =>
               p.id === playerId ? { ...p, connected: true } : p
             );
-            debugLog(`[Quiz] Updated authoritative quiz game state for reconnected player ${playerName}`);
+            debugLog(`[Quiz] Updated authoritative quiz game state for reconnected player ${logValue(playerName)}`);
           }
         }
       }
@@ -429,11 +445,11 @@ function registerSocketHandlers(io) {
       // Join this socket to the game room
       socket.join(gameId);
       joinedGames.set(gameId, playerId);
-      debugLog(`[Quiz] Socket ${socket.id} joined room ${gameId}`);
+      debugLog(`[Quiz] Socket ${socket.id} joined room ${logValue(gameId)}`);
 
       if (isReconnection) {
         // Player reconnected
-        console.log(`[Quiz] Player ${playerName} (${playerId}) reconnected to game ${gameId}`);
+        console.log(`[Quiz] Player ${logValue(playerName)} (${logValue(playerId)}) reconnected to game ${logValue(gameId)}`);
 
         // Check if there's an active quiz game
         const quizGame = quizGames.get(gameId);
@@ -441,7 +457,7 @@ function registerSocketHandlers(io) {
           // Active quiz - broadcast authoritative state immediately
           debugLog(`[Quiz] Broadcasting authoritative state (quiz in progress reconnection)`);
           const playerStates = quizGame.players.map(p => `${p.name}:${p.connected !== false ? 'connected' : 'disconnected'}`).join(', ');
-          debugLog(`[Quiz] Current player states: ${playerStates}`);
+          debugLog(`[Quiz] Current player states: ${logValue(playerStates)}`);
           broadcastQuizGameState(gameId, false);
         } else if (game.status === 'lobby') {
           // In lobby - use quiz-sync-players
@@ -483,7 +499,7 @@ function registerSocketHandlers(io) {
 
     socket.on('quiz-start', (data) => {
       const { gameId, questions, timestamp } = data;
-      console.log(`[Quiz] Game ${gameId} started with ${questions?.length || 0} questions`);
+      console.log(`[Quiz] Game ${logValue(gameId)} started with ${questions?.length || 0} questions`);
 
       // Update game status to playing
       updateGameStatus(gameId, 'playing');
@@ -519,7 +535,7 @@ function registerSocketHandlers(io) {
 
       // Ensure host is in the game room
       socket.join(gameId);
-      debugLog(`[Quiz] Host socket ${socket.id} joined room ${gameId}`);
+      debugLog(`[Quiz] Host socket ${socket.id} joined room ${logValue(gameId)}`);
     });
 
     socket.on('quiz-submit-guess', (data) => {
@@ -527,7 +543,7 @@ function registerSocketHandlers(io) {
 
       const game = quizGames.get(gameId);
       if (!game) {
-        console.warn(`[Quiz] No active game found for ${gameId}`);
+        console.warn(`[Quiz] No active game found for ${logValue(gameId)}`);
         return;
       }
 
@@ -539,14 +555,14 @@ function registerSocketHandlers(io) {
 
       // Don't accept answers if we're transitioning between questions
       if (game.isTransitioning) {
-        debugLog(`[Quiz] ${playerId} tried to answer but we're transitioning - ignoring`);
+        debugLog(`[Quiz] ${logValue(playerId)} tried to answer but we're transitioning - ignoring`);
         return;
       }
 
       // Check if player already answered this question
       const alreadyAnswered = game.pendingScoreUpdates.some(u => u.playerId === playerId);
       if (alreadyAnswered) {
-        debugLog(`[Quiz] ${playerId} already answered question ${questionId}`);
+        debugLog(`[Quiz] ${logValue(playerId)} already answered question ${logValue(questionId)}`);
         return;
       }
 
@@ -558,7 +574,7 @@ function registerSocketHandlers(io) {
       const POINTS_DEDUCTION_PER_HINT = 25;
       const pointsEarned = correct ? Math.max(0, POINTS_PER_QUESTION - (hintsRevealed * POINTS_DEDUCTION_PER_HINT)) : 0;
 
-      debugLog(`[Quiz] ${playerId} answered question ${questionId}: ${correct ? 'correct' : 'incorrect'} (${pointsEarned} points with ${hintsRevealed} hints revealed)`);
+      debugLog(`[Quiz] ${logValue(playerId)} answered question ${logValue(questionId)}: ${correct ? 'correct' : 'incorrect'} (${logValue(pointsEarned)} points with ${logValue(hintsRevealed)} hints revealed)`);
 
       // Store pending score update (don't apply yet - wait until question ends)
       game.pendingScoreUpdates.push({
@@ -585,10 +601,10 @@ function registerSocketHandlers(io) {
       const activePlayers = game.players.filter(p => p.connected !== false);
       const answeredCount = game.pendingScoreUpdates.length;
 
-      debugLog(`[Quiz] ${answeredCount}/${activePlayers.length} players answered question ${questionId}`);
+      debugLog(`[Quiz] ${answeredCount}/${activePlayers.length} players answered question ${logValue(questionId)}`);
 
       if (answeredCount === activePlayers.length && activePlayers.length > 0) {
-        debugLog(`[Quiz] All players answered question ${questionId} - revealing answer and advancing`);
+        debugLog(`[Quiz] All players answered question ${logValue(questionId)} - revealing answer and advancing`);
 
         // Clear the question timer since we're advancing early
         if (game.questionTimer) {
@@ -634,7 +650,7 @@ function registerSocketHandlers(io) {
 
     socket.on('quiz-anticheat-trigger', (data) => {
       const { gameId, playerId, timestamp } = data;
-      console.log(`[Quiz] Anti-cheat triggered for player ${playerId} in game ${gameId}`);
+      console.log(`[Quiz] Anti-cheat triggered for player ${logValue(playerId)} in game ${logValue(gameId)}`);
 
       // Broadcast to other players in this game room only
       socket.to(gameId).emit('quiz-anticheat-trigger', {
@@ -646,7 +662,7 @@ function registerSocketHandlers(io) {
 
     socket.on('quiz-request-sync', (data) => {
       const { gameId, requesterId } = data;
-      debugLog(`[Quiz] Player ${requesterId} requested sync for game ${gameId}`);
+      debugLog(`[Quiz] Player ${logValue(requesterId)} requested sync for game ${logValue(gameId)}`);
 
       const game = quizGames.get(gameId);
       if (game) {
@@ -657,7 +673,7 @@ function registerSocketHandlers(io) {
 
     socket.on('lobby-name-update', (data) => {
       const { gameId, lobbyName, timestamp } = data;
-      console.log(`[Lobby] Name updated to "${lobbyName}" for game ${gameId}`);
+      console.log(`[Lobby] Name updated to "${logValue(lobbyName)}" for game ${logValue(gameId)}`);
 
       // Update the lobby name in the game registry
       updateLobbyName(gameId, lobbyName);
@@ -672,7 +688,7 @@ function registerSocketHandlers(io) {
 
     socket.on('lobby-metadata-update', (data) => {
       const { gameId, quizType, questions, selectedCategories, aiGeneratedBoard } = data;
-      console.log(`[Lobby] Metadata updated for game ${gameId}`);
+      console.log(`[Lobby] Metadata updated for game ${logValue(gameId)}`);
 
       // Update the lobby metadata in the game registry
       const game = gameRegistry.get(gameId);
@@ -690,12 +706,12 @@ function registerSocketHandlers(io) {
       const game = quizGames.get(gameId);
       if (!game) return;
 
-      debugLog(`[Quiz] Host requested move to question ${questionIndex} in game ${gameId} (currently on Q${game.currentQuestionIndex})`);
+      debugLog(`[Quiz] Host requested move to question ${logValue(questionIndex)} in game ${logValue(gameId)} (currently on Q${game.currentQuestionIndex})`);
 
       // Check if we've already advanced to this question (e.g., via auto-advance)
       // If questionIndex <= currentQuestionIndex, we're already there or past it - ignore
       if (questionIndex <= game.currentQuestionIndex) {
-        debugLog(`[Quiz] Already on or past question ${questionIndex} - ignoring manual next request`);
+        debugLog(`[Quiz] Already on or past question ${logValue(questionIndex)} - ignoring manual next request`);
         return;
       }
 
@@ -708,7 +724,7 @@ function registerSocketHandlers(io) {
       game.isTransitioning = true;
 
       // First apply scores, then reveal answer so points update together
-      debugLog(`[Quiz] Manual advance: applying scores for Q${game.currentQuestionIndex} before advancing to Q${questionIndex}`);
+      debugLog(`[Quiz] Manual advance: applying scores for Q${game.currentQuestionIndex} before advancing to Q${logValue(questionIndex)}`);
       applyPendingScoreUpdates(gameId);
 
       // Now reveal current answer with updated scores
@@ -740,7 +756,7 @@ function registerSocketHandlers(io) {
 
     socket.on('quiz-leave', (data) => {
       const { gameId, playerId } = data;
-      console.log(`[Quiz] Player ${playerId} is leaving game ${gameId}`);
+      console.log(`[Quiz] Player ${logValue(playerId)} is leaving game ${logValue(gameId)}`);
 
       if (joinedGames.get(gameId) === playerId) joinedGames.delete(gameId);
       markGamePlayerDisconnected(io, gameId, playerId);
@@ -749,7 +765,7 @@ function registerSocketHandlers(io) {
     // Quiz challenge events
     socket.on('quiz-challenge', (data) => {
       const { challengerId, challengerName, targetUserId, gameId, timestamp } = data;
-      console.log(`[Quiz] ${challengerName} challenged ${targetUserId} to quiz (game: ${gameId})`);
+      console.log(`[Quiz] ${logValue(challengerName)} challenged ${logValue(targetUserId)} to quiz (game: ${logValue(gameId)})`);
 
       // Broadcast to all OTHER clients (target will receive it)
       socket.broadcast.emit('quiz-challenge', {
@@ -763,7 +779,7 @@ function registerSocketHandlers(io) {
 
     socket.on('quiz-challenge-response', (data) => {
       const { responderId, responderName, challengerId, accepted, gameId, timestamp } = data;
-      console.log(`[Quiz] ${responderName} ${accepted ? 'accepted' : 'declined'} quiz challenge from ${challengerId}`);
+      console.log(`[Quiz] ${logValue(responderName)} ${accepted ? 'accepted' : 'declined'} quiz challenge from ${logValue(challengerId)}`);
 
       // Broadcast to all OTHER clients (challenger will receive it)
       socket.broadcast.emit('quiz-challenge-response', {
@@ -778,7 +794,7 @@ function registerSocketHandlers(io) {
 
     socket.on('quiz-sync-players', (data) => {
       const { gameId, players, timestamp } = data;
-      debugLog(`[Quiz] Received player sync request for game ${gameId}`);
+      debugLog(`[Quiz] Received player sync request for game ${logValue(gameId)}`);
 
       // Check if there's an active quiz game (server-authoritative)
       const quizGame = quizGames.get(gameId);
@@ -788,7 +804,7 @@ function registerSocketHandlers(io) {
       }
 
       // Only allow in lobby phase (before quiz starts)
-      debugLog(`[Quiz] Syncing ${players.length} players for game ${gameId} (lobby phase)`);
+      debugLog(`[Quiz] Syncing ${players.length} players for game ${logValue(gameId)} (lobby phase)`);
 
       // Update registry with latest player list
       updateGamePlayers(gameId, players);
@@ -808,12 +824,12 @@ function registerSocketHandlers(io) {
 
     socket.on('grid-request-sync', (data) => {
       const { gameId, requesterId } = data;
-      debugLog(`[Grid] Player ${requesterId} requested sync for game ${gameId}`);
+      debugLog(`[Grid] Player ${logValue(requesterId)} requested sync for game ${logValue(gameId)}`);
 
       // For Grid, server is authoritative - send current state directly to requester
       const game = gridGames.get(gameId);
       if (game) {
-        debugLog(`[Grid] Sending current state to ${requesterId}`);
+        debugLog(`[Grid] Sending current state to ${logValue(requesterId)}`);
 
         // Send full game state to the requesting player
         io.to(gameId).emit('grid-state-update', {
@@ -835,13 +851,13 @@ function registerSocketHandlers(io) {
           scoreHistory: game.scoreHistory
         });
       } else {
-        console.log(`[Grid] Game ${gameId} not found for sync request`);
+        console.log(`[Grid] Game ${logValue(gameId)} not found for sync request`);
       }
     });
 
     socket.on('grid-leave', (data) => {
       const { gameId, playerId } = data;
-      console.log(`[Grid] Player ${playerId} is leaving game ${gameId}`);
+      console.log(`[Grid] Player ${logValue(playerId)} is leaving game ${logValue(gameId)}`);
 
       if (joinedGames.get(gameId) === playerId) joinedGames.delete(gameId);
       markGamePlayerDisconnected(io, gameId, playerId);
@@ -849,7 +865,7 @@ function registerSocketHandlers(io) {
 
     socket.on('grid-sync-players', (data) => {
       const { gameId, players, timestamp } = data;
-      debugLog(`[Grid] Syncing ${players.length} players for game ${gameId}`);
+      debugLog(`[Grid] Syncing ${players.length} players for game ${logValue(gameId)}`);
 
       // Update registry with latest player list
       updateGamePlayers(gameId, players);
@@ -863,11 +879,11 @@ function registerSocketHandlers(io) {
         // This allows reconnection
         const connectedPlayers = players.filter(p => p.connected !== false);
         if (players.length === 0) {
-          console.log(`[Grid] All players removed from game ${gameId}, ending game`);
+          console.log(`[Grid] All players removed from game ${logValue(gameId)}, ending game`);
           endGridGame(gameId);
           return; // Don't broadcast if game is ending
         } else if (connectedPlayers.length === 0 && players.length > 0) {
-          console.log(`[Grid] All players disconnected from game ${gameId}, but keeping game alive for reconnection`);
+          console.log(`[Grid] All players disconnected from game ${logValue(gameId)}, but keeping game alive for reconnection`);
         }
       }
 
@@ -888,12 +904,12 @@ function registerSocketHandlers(io) {
     socket.on('grid-join', (data) => {
       const { gameId, playerId, playerName, clientType, timestamp } = data;
       const playerType = clientType || 'app';
-      console.log(`[Grid] Player ${playerName} (${playerType}) joined game ${gameId}`);
+      console.log(`[Grid] Player ${logValue(playerName)} (${logValue(playerType)}) joined game ${logValue(gameId)}`);
 
       // Web clients can only join existing lobbies, not create new ones
       if (!gameRegistry.has(gameId)) {
         if (playerType === 'web') {
-          console.log(`[Grid] Web client ${playerName} attempted to create lobby ${gameId} - rejected`);
+          console.log(`[Grid] Web client ${logValue(playerName)} attempted to create lobby ${logValue(gameId)} - rejected`);
           socket.emit('grid-join-rejected', {
             gameId,
             reason: 'This lobby does not exist. Web clients can only join existing lobbies created from the app.',
@@ -913,7 +929,7 @@ function registerSocketHandlers(io) {
 
         // Prevent new players from joining a game already in progress
         if (!playerExists && game.status === 'playing') {
-          console.log(`[Grid] Player ${playerName} attempted to join in-progress game ${gameId} - rejected`);
+          console.log(`[Grid] Player ${logValue(playerName)} attempted to join in-progress game ${logValue(gameId)} - rejected`);
           socket.emit('grid-join-rejected', {
             gameId,
             reason: 'Game is already in progress. You can only join games in the lobby.',
@@ -944,11 +960,11 @@ function registerSocketHandlers(io) {
       // Join this socket to the game room
       socket.join(gameId);
       joinedGames.set(gameId, playerId);
-      debugLog(`[Grid] Socket ${socket.id} joined room ${gameId}`);
+      debugLog(`[Grid] Socket ${socket.id} joined room ${logValue(gameId)}`);
 
       if (isReconnection) {
         // Player reconnected
-        console.log(`[Grid] Player ${playerName} reconnected`);
+        console.log(`[Grid] Player ${logValue(playerName)} reconnected`);
 
         // If game has started, broadcast full authoritative state
         const gridGame = gridGames.get(gameId);
@@ -1001,7 +1017,7 @@ function registerSocketHandlers(io) {
 
     socket.on('grid-start', (data) => {
       const { gameId, board, selectedCategories, players } = data;
-      console.log(`[Grid] Game ${gameId} started with ${selectedCategories.length} categories`);
+      console.log(`[Grid] Game ${logValue(gameId)} started with ${selectedCategories.length} categories`);
 
       // Update game status to playing
       updateGameStatus(gameId, 'playing');
@@ -1014,7 +1030,7 @@ function registerSocketHandlers(io) {
 
       // Ensure host is in the game room
       socket.join(gameId);
-      debugLog(`[Grid] Host socket ${socket.id} joined room ${gameId}`);
+      debugLog(`[Grid] Host socket ${socket.id} joined room ${logValue(gameId)}`);
 
       // Create authoritative game state
       const lobbyName = registryGame?.lobbyName || 'Grid Lobby';
@@ -1031,13 +1047,13 @@ function registerSocketHandlers(io) {
 
       // Ignore tile selections if game has ended
       if (game.state === 'ended') {
-        debugLog(`[Grid] ${playerId} tried to select tile but game has ended`);
+        debugLog(`[Grid] ${logValue(playerId)} tried to select tile but game has ended`);
         return;
       }
 
       // Validate: is this player the selector?
       if (game.selector !== playerId) {
-        debugLog(`[Grid] ${playerId} tried to select but is not selector`);
+        debugLog(`[Grid] ${logValue(playerId)} tried to select but is not selector`);
         return;
       }
 
@@ -1050,7 +1066,7 @@ function registerSocketHandlers(io) {
         return;
       }
 
-      debugLog(`[Grid] ${playerId} selected tile in game ${gameId}`);
+      debugLog(`[Grid] ${logValue(playerId)} selected tile in game ${logValue(gameId)}`);
 
       // Update game state
       game.state = 'question';
@@ -1072,23 +1088,23 @@ function registerSocketHandlers(io) {
 
       // Ignore buzzes if game has ended
       if (game.state === 'ended') {
-        debugLog(`[Grid] ${playerId} tried to buzz but game has ended`);
+        debugLog(`[Grid] ${logValue(playerId)} tried to buzz but game has ended`);
         return;
       }
 
       // Validate: typing must be in progress OR buzz window must be open
       if (!game.typingInProgress && !game.buzzerWindow) {
-        debugLog(`[Grid] ${playerId} tried to buzz but neither typing nor buzz window is active`);
+        debugLog(`[Grid] ${logValue(playerId)} tried to buzz but neither typing nor buzz window is active`);
         return;
       }
 
       // Validate: player hasn't already attempted
       if (game.attemptedPlayers.includes(playerId)) {
-        debugLog(`[Grid] ${playerId} already attempted this question`);
+        debugLog(`[Grid] ${logValue(playerId)} already attempted this question`);
         return;
       }
 
-      debugLog(`[Grid] ${playerId} buzzed in game ${gameId}`);
+      debugLog(`[Grid] ${logValue(playerId)} buzzed in game ${logValue(gameId)}`);
 
       // If typing is in progress, pause it
       if (game.typingInProgress) {
@@ -1107,11 +1123,11 @@ function registerSocketHandlers(io) {
 
         // Don't deduct points if game has ended
         if (game.state === 'ended') {
-          debugLog(`[Grid] Game ended, skipping timeout penalty for ${game.currentBuzzer}`);
+          debugLog(`[Grid] Game ended, skipping timeout penalty for ${logValue(game.currentBuzzer)}`);
           return;
         }
 
-        debugLog(`[Grid] Answer timeout for ${game.currentBuzzer}`);
+        debugLog(`[Grid] Answer timeout for ${logValue(game.currentBuzzer)}`);
 
         // Deduct points
         game.players = game.players.map(p =>
@@ -1159,17 +1175,17 @@ function registerSocketHandlers(io) {
 
       // Ignore answers if game has ended
       if (game.state === 'ended') {
-        debugLog(`[Grid] ${playerId} tried to answer but game has ended`);
+        debugLog(`[Grid] ${logValue(playerId)} tried to answer but game has ended`);
         return;
       }
 
       // Validate: player must have the buzzer
       if (game.currentBuzzer !== playerId) {
-        debugLog(`[Grid] ${playerId} tried to answer but doesn't have buzzer`);
+        debugLog(`[Grid] ${logValue(playerId)} tried to answer but doesn't have buzzer`);
         return;
       }
 
-      debugLog(`[Grid] ${playerId} answered: ${correct ? 'correct' : 'incorrect'}`);
+      debugLog(`[Grid] ${logValue(playerId)} answered: ${correct ? 'correct' : 'incorrect'}`);
 
       // Clear question timer
       if (game.questionTimer) {
@@ -1180,7 +1196,7 @@ function registerSocketHandlers(io) {
       // Check again if game ended (race condition protection)
       // Game timer could have expired while this handler was processing
       if (game.state === 'ended') {
-        debugLog(`[Grid] Game ended while processing answer from ${playerId} - ignoring answer`);
+        debugLog(`[Grid] Game ended while processing answer from ${logValue(playerId)} - ignoring answer`);
         return;
       }
 
@@ -1198,7 +1214,7 @@ function registerSocketHandlers(io) {
 
       if (correct) {
         // Correct answer - mark tile and return to board
-        debugLog(`[Grid] Correct answer! ${playerId} is new selector`);
+        debugLog(`[Grid] Correct answer! ${logValue(playerId)} is new selector`);
 
         game.selector = playerId;
         game.lastCorrectAnswerer = playerId; // Track who answered correctly
@@ -1263,7 +1279,7 @@ function registerSocketHandlers(io) {
     socket.on('tiles-create-lobby', (data) => {
       debugLog('[Tiles] tiles-create-lobby event received!', data);
       const { lobbyId, playerId, playerName, gridSize, isSinglePlayer } = data;
-      console.log(`[Tiles] Creating lobby ${lobbyId} for ${playerName} (grid: ${gridSize}×${gridSize}, single: ${isSinglePlayer})`);
+      console.log(`[Tiles] Creating lobby ${logValue(lobbyId)} for ${logValue(playerName)} (grid: ${logValue(gridSize)}×${logValue(gridSize)}, single: ${isSinglePlayer})`);
 
       // Create game in registry
       registerGame(lobbyId, 'tiles', playerId);
@@ -1328,11 +1344,11 @@ function registerSocketHandlers(io) {
     socket.on('tiles-join-lobby', (data) => {
       const { lobbyId, playerId, playerName, clientType } = data;
       const playerType = clientType || 'app';
-      console.log(`[Tiles] ${playerName} (${playerType}) joining lobby ${lobbyId}`);
+      console.log(`[Tiles] ${logValue(playerName)} (${logValue(playerType)}) joining lobby ${logValue(lobbyId)}`);
 
       const game = gameRegistry.get(lobbyId);
       if (!game) {
-        console.log(`[Tiles] Lobby ${lobbyId} not found`);
+        console.log(`[Tiles] Lobby ${logValue(lobbyId)} not found`);
         socket.emit('tiles-join-rejected', {
           lobbyId,
           reason: 'This lobby does not exist.',
@@ -1346,7 +1362,7 @@ function registerSocketHandlers(io) {
 
       // Prevent new players from joining a game already in progress
       if (!playerExists && game.status === 'playing') {
-        console.log(`[Tiles] Player ${playerName} attempted to join in-progress game ${lobbyId} - rejected`);
+        console.log(`[Tiles] Player ${logValue(playerName)} attempted to join in-progress game ${logValue(lobbyId)} - rejected`);
         socket.emit('tiles-join-rejected', {
           lobbyId,
           reason: 'Game is already in progress. You can only join games in the lobby.',
@@ -1357,7 +1373,7 @@ function registerSocketHandlers(io) {
 
       // Check if lobby is full (only for new players, not reconnections)
       if (!playerExists && game.players.length >= 30) {
-        console.log(`[Tiles] Lobby ${lobbyId} is full`);
+        console.log(`[Tiles] Lobby ${logValue(lobbyId)} is full`);
         socket.emit('tiles-join-rejected', {
           lobbyId,
           reason: 'Lobby is full.',
@@ -1395,7 +1411,7 @@ function registerSocketHandlers(io) {
         // Also update authoritative tiles game state if it exists
         const tilesGame = tilesGames.get(lobbyId);
         if (tilesGame && tilesGame.playerStates && tilesGame.playerStates[playerId]) {
-          console.log(`[Tiles] Player ${playerName} reconnected to active game ${lobbyId}`);
+          console.log(`[Tiles] Player ${logValue(playerName)} reconnected to active game ${logValue(lobbyId)}`);
           // Player state already exists, just mark them as reconnected in the players list
           tilesGame.players = tilesGame.players.map(p =>
             p.id === playerId ? { ...p, connected: true, socketId: socket.id } : p
@@ -1406,11 +1422,11 @@ function registerSocketHandlers(io) {
       // Join this socket to the game room
       socket.join(lobbyId);
       joinedGames.set(lobbyId, playerId);
-      debugLog(`[Tiles] Socket ${socket.id} joined room ${lobbyId}`);
+      debugLog(`[Tiles] Socket ${socket.id} joined room ${logValue(lobbyId)}`);
 
       if (isReconnection) {
         // Player reconnected
-        console.log(`[Tiles] Player ${playerName} (${playerId}) reconnected to game ${lobbyId}`);
+        console.log(`[Tiles] Player ${logValue(playerName)} (${logValue(playerId)}) reconnected to game ${logValue(lobbyId)}`);
 
         // Check if there's an active tiles game
         const tilesGame = tilesGames.get(lobbyId);
@@ -1442,7 +1458,7 @@ function registerSocketHandlers(io) {
 
     socket.on('tiles-start', (data) => {
       const { lobbyId } = data;
-      console.log(`[Tiles] Starting game ${lobbyId}`);
+      console.log(`[Tiles] Starting game ${logValue(lobbyId)}`);
 
       const game = gameRegistry.get(lobbyId);
       if (!game || game.players.length < 1) {
@@ -1479,8 +1495,8 @@ function registerSocketHandlers(io) {
 
         // Use player.socketId for both app and web clients
         if (player.socketId) {
-          debugLog(`[Tiles] Sending to player ${player.name} (${player.id}, clientType: ${player.clientType}) via socket ${player.socketId}`);
-          debugLog(`[Tiles] Grid size for ${player.name}: ${playerState.grid.length}x${playerState.grid[0]?.length}`);
+          debugLog(`[Tiles] Sending to player ${logValue(player.name)} (${logValue(player.id)}, clientType: ${logValue(player.clientType)}) via socket ${logValue(player.socketId)}`);
+          debugLog(`[Tiles] Grid size for ${logValue(player.name)}: ${playerState.grid.length}x${playerState.grid[0]?.length}`);
           io.to(player.socketId).emit('tiles-game-started', {
             lobbyId,
             myGrid: playerState.grid,
@@ -1488,7 +1504,7 @@ function registerSocketHandlers(io) {
             timestamp: Date.now()
           });
         } else {
-          console.warn(`[Tiles] Player ${player.name} (${player.id}) has no socketId`);
+          console.warn(`[Tiles] Player ${logValue(player.name)} (${logValue(player.id)}) has no socketId`);
         }
       });
       debugLog(`[Tiles] Game started event sent`);
@@ -1501,11 +1517,11 @@ function registerSocketHandlers(io) {
 
       const playerState = game.playerStates[playerId];
       if (!playerState) {
-        console.error(`[Tiles] Player ${playerId} not found in game ${lobbyId}`);
+        console.error(`[Tiles] Player ${logValue(playerId)} not found in game ${logValue(lobbyId)}`);
         return;
       }
 
-      debugLog(`[Tiles] ${playerId} clicked cell [${row},${col}] in ${lobbyId}`);
+      debugLog(`[Tiles] ${logValue(playerId)} clicked cell [${logValue(row)},${logValue(col)}] in ${logValue(lobbyId)}`);
 
       // Toggle the cell
       toggleTilesCell(playerState.grid, row, col);
@@ -1515,14 +1531,14 @@ function registerSocketHandlers(io) {
 
       // Check if solved
       if (checkTilesSolved(playerState.grid)) {
-        console.log(`[Tiles] Player ${playerId} solved the puzzle in ${playerState.moves} moves!`);
+        console.log(`[Tiles] Player ${logValue(playerId)} solved the puzzle in ${playerState.moves} moves!`);
         playerState.solved = true;
         playerState.solvedAt = Date.now();
 
         // Mark winner if first to solve
         if (!game.winner) {
           game.winner = playerId;
-          console.log(`[Tiles] ${playerId} is the winner!`);
+          console.log(`[Tiles] ${logValue(playerId)} is the winner!`);
         }
 
         // Check if all connected players have finished (solved or gave up)
@@ -1546,7 +1562,7 @@ function registerSocketHandlers(io) {
 
     socket.on('tiles-give-up', (data) => {
       const { lobbyId, playerId } = data;
-      console.log(`[Tiles] Player ${playerId} gave up in game ${lobbyId}`);
+      console.log(`[Tiles] Player ${logValue(playerId)} gave up in game ${logValue(lobbyId)}`);
 
       const game = tilesGames.get(lobbyId);
       if (!game || game.state !== 'playing') return;
@@ -1557,7 +1573,7 @@ function registerSocketHandlers(io) {
       // Mark as gave up
       playerState.gaveUp = true;
       playerState.gaveUpAt = Date.now();
-      console.log(`[Tiles] Player ${playerId} marked as gave up`);
+      console.log(`[Tiles] Player ${logValue(playerId)} marked as gave up`);
 
       // Check if all connected players have finished
       const connectedPlayers = game.players.filter(p => p.connected !== false);
@@ -1577,7 +1593,7 @@ function registerSocketHandlers(io) {
 
     socket.on('tiles-leave-lobby', (data) => {
       const { lobbyId, playerId } = data;
-      console.log(`[Tiles] Player ${playerId} is leaving game ${lobbyId}`);
+      console.log(`[Tiles] Player ${logValue(playerId)} is leaving game ${logValue(lobbyId)}`);
 
       if (joinedGames.get(lobbyId) === playerId) joinedGames.delete(lobbyId);
       markGamePlayerDisconnected(io, lobbyId, playerId);
@@ -1613,7 +1629,7 @@ function registerSocketHandlers(io) {
 
       for (const [gameId, playerIds] of toMark.entries()) {
         for (const playerId of playerIds) {
-          console.log(`[WebSocket] Marking player ${playerId} as disconnected in game ${gameId}`);
+          console.log(`[WebSocket] Marking player ${logValue(playerId)} as disconnected in game ${logValue(gameId)}`);
           markGamePlayerDisconnected(io, gameId, playerId);
         }
       }
@@ -1626,7 +1642,7 @@ function registerSocketHandlers(io) {
           cleanupUserCursors(machineId, io);
           displayNames.delete(machineId);
         }
-        console.log(`[WebSocket] Client disconnected: ${machineId}${remaining ? ` (${remaining} other socket(s) of this identity stay connected)` : ''}`);
+        console.log(`[WebSocket] Client disconnected: ${logValue(machineId)}${remaining ? ` (${remaining} other socket(s) of this identity stay connected)` : ''}`);
         console.log(`[WebSocket] Connected clients: ${connectedClients.size}`);
 
         // Broadcast updated connected users list to all remaining clients

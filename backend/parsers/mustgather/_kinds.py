@@ -34,6 +34,7 @@ from parsers.findings import finding, no_data, sort_findings
 from parsers._kinds import ROWS_MAX, RANK, page, facet_options, link, badge, chips, lines, table, judge, plural_s, yes_no  # noqa: F401
 from parsers.mustgather import _objects, detail
 from parsers.mustgather._common import collection_time, unreadable, unreadable_finding
+from parsers import reportfs
 
 MAX_FILE_BYTES = _objects.MAX_FILE_BYTES
 text = _objects.text
@@ -48,9 +49,9 @@ def looked(plural, group, cluster=False):
 
 def _cluster_candidates(root, plural, group):
     base = os.path.join(root, 'cluster-scoped-resources', group)
-    files = [os.path.join(base, plural + '.yaml')] + sorted(glob.glob(os.path.join(glob.escape(base), plural, '*.yaml')))
+    files = [os.path.join(base, plural + '.yaml')] + sorted(reportfs.glob(os.path.join(glob.escape(base), plural, '*.yaml')))
     for path in files:
-        if os.path.isfile(path):
+        if reportfs.isfile(path):
             yield '', path
 
 
@@ -103,7 +104,7 @@ def objects(result):
 
 def namespace_in_gather(directory, namespace):
     """Whether the gather holds a directory of this namespace at all (what is not there cannot be judged missing)."""
-    return bool(namespace) and os.path.isdir(os.path.join(_objects.root_of(directory), 'namespaces', namespace))
+    return bool(namespace) and reportfs.isdir(os.path.join(_objects.root_of(directory), 'namespaces', namespace))
 
 
 # ---------------------------------------------------------------- the page's pieces
@@ -156,7 +157,7 @@ def namespace_pods(directory, ns_dir):
     Pods page says so)."""
     root = _objects.root_of(directory)
     base = os.path.join(root, 'namespaces', ns_dir)
-    paths = sorted(glob.glob(os.path.join(glob.escape(base), 'pods', '*', '*.yaml')), key=os.path.basename)
+    paths = sorted(reportfs.glob(os.path.join(glob.escape(base), 'pods', '*', '*.yaml')), key=os.path.basename)
     pods = []
     for path in paths[:_objects.PODS_SCANNED_MAX]:
         try:

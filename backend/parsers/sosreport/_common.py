@@ -36,6 +36,7 @@ splitting and regexes.
 import os
 import re
 from datetime import datetime
+from parsers import reportfs
 
 
 ROOT_MARKERS = ('sos_commands', 'sos_reports', 'version.txt', 'proc', 'var', 'etc', 'sys')
@@ -46,14 +47,14 @@ def report_root(directory):
     report's top-level entries (sos_commands, proc, var, version.txt, ...),
     else the single nested directory an unpacked tarball leaves."""
     try:
-        entries = os.listdir(directory)
+        entries = reportfs.listdir(directory)
     except OSError:
         return directory
     if any(e in ROOT_MARKERS for e in entries):
         return directory
     if len(entries) == 1:
         inner = os.path.join(directory, entries[0])
-        if os.path.isdir(inner):
+        if reportfs.isdir(inner):
             return inner
     return directory
 
@@ -62,7 +63,7 @@ def read_text(path, max_bytes=None):
     """A capture's text ('' when missing or unreadable); undecodable bytes
     become U+FFFD instead of failing the whole tab."""
     try:
-        with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        with reportfs.open(path, 'r', encoding='utf-8', errors='replace') as f:
             return f.read(max_bytes) if max_bytes else f.read()
     except OSError:
         return ''
@@ -77,7 +78,7 @@ def first_existing(root, *relpaths):
     """The first path under root that is a file, or None."""
     for rel in relpaths:
         p = os.path.join(root, rel)
-        if os.path.isfile(p):
+        if reportfs.isfile(p):
             return p
     return None
 
@@ -163,7 +164,7 @@ def _hugepage_pools(base):
     free_hugepages); a size without a readable nr_hugepages is left out, a missing free count reads as none free."""
     pools = {}
     try:
-        entries = sorted(os.listdir(base))
+        entries = sorted(reportfs.listdir(base))
     except OSError:
         return pools
     for entry in entries:
@@ -212,7 +213,7 @@ def parse_hugepages(root):
         source = 'numa'
         node_base = os.path.join(root, 'sys', 'devices', 'system', 'node')
         try:
-            nodes = sorted(e for e in os.listdir(node_base) if re.match(r'^node\d+$', e))
+            nodes = sorted(e for e in reportfs.listdir(node_base) if re.match(r'^node\d+$', e))
         except OSError:
             nodes = []
         for node in nodes:
@@ -260,7 +261,7 @@ def ppid_map(root):
     the process's PID, so the map stays one entry per process)."""
     for rel in PS_PPID_SOURCES:
         p = os.path.join(root, rel)
-        if not os.path.isfile(p):
+        if not reportfs.isfile(p):
             continue
         lines = read_lines(p)
         if not lines:
@@ -289,7 +290,7 @@ def thread_map(root):
     (`ps auxwwwm` shows a process's threads but never their TIDs); {} when the sosreport has none."""
     for rel in PS_THREAD_SOURCES:
         p = os.path.join(root, rel)
-        if not os.path.isfile(p):
+        if not reportfs.isfile(p):
             continue
         lines = read_lines(p)
         if not lines:
@@ -435,16 +436,13 @@ SAR_DIRS = ('sos_commands/sar', 'var/log/sa')
 
 def open_text(path):
     """A text file, gz / xz / bz2 compressed or not (the sa2 cron job compresses old sar text with ZIP=xz)."""
-    import bz2
-    import gzip
-    import lzma
     if path.endswith('.gz'):
-        return gzip.open(path, 'rt', encoding='utf-8', errors='replace')
+        return reportfs.gzip_open(path, 'rt', encoding='utf-8', errors='replace')
     if path.endswith('.xz'):
-        return lzma.open(path, 'rt', encoding='utf-8', errors='replace')
+        return reportfs.lzma_open(path, 'rt', encoding='utf-8', errors='replace')
     if path.endswith('.bz2'):
-        return bz2.open(path, 'rt', encoding='utf-8', errors='replace')
-    return open(path, 'r', encoding='utf-8', errors='replace')
+        return reportfs.bz2_open(path, 'rt', encoding='utf-8', errors='replace')
+    return reportfs.open(path, 'r', encoding='utf-8', errors='replace')
 
 
 def sar_sources(directory):
@@ -461,16 +459,16 @@ def sar_sources(directory):
     present = False
     for rel in SAR_DIRS[::-1] if False else ('sos_commands/sar', 'var/log/sa'):   # var/log/sa last: it wins
         d = os.path.join(root, rel)
-        if not os.path.isdir(d):
+        if not reportfs.isdir(d):
             continue
         present = True
         try:
-            names = sorted(os.listdir(d))
+            names = sorted(reportfs.listdir(d))
         except OSError:
             continue
         for name in names:
             p = os.path.join(d, name)
-            if not os.path.isfile(p):
+            if not reportfs.isfile(p):
                 continue
             m = RE_SAR_FILE.match(name) or RE_SAR_ANY.match(name)
             if m and not name.startswith('sadf'):
@@ -540,7 +538,7 @@ def report_year(directory):
         if m:
             return int(m.group(1) + m.group(2))
     try:
-        return datetime.fromtimestamp(os.path.getmtime(root)).year
+        return datetime.fromtimestamp(reportfs.getmtime(root)).year
     except OSError:
         return datetime.now().year
 

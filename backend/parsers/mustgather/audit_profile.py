@@ -14,6 +14,7 @@ can and cannot show because of it, the per-apiserver and per-window
 differences, a config-vs-events mismatch, and how to change the profile.
 """
 import os
+from parsers import reportfs
 
 try:
     import yaml
@@ -46,10 +47,10 @@ def read_config(root):
     candidates = [os.path.join(root, 'cluster-scoped-resources', 'config.openshift.io', 'apiservers', 'cluster.yaml'),
                   os.path.join(root, 'cluster-scoped-resources', 'config.openshift.io', 'apiservers.yaml')]
     for path in candidates:
-        if not os.path.isfile(path) or yaml is None:
+        if not reportfs.isfile(path) or yaml is None:
             continue
         try:
-            with open(path, 'r', encoding='utf-8', errors='replace') as f:
+            with reportfs.open(path, 'r', encoding='utf-8', errors='replace') as f:
                 doc = yaml.safe_load(f.read(512 * 1024))
         except Exception:
             continue

@@ -100,21 +100,42 @@ const closeDialog = async () => { const cancel = page.locator(`${DIALOG} button`
 // (the theme editor is the panel docked beside the app; its gallery and its colours are both there: a colour
 // changed and then another scheme picked raises the editor's unsaved-changes dialog)
 const DISCARD = '[data-testid="theme-editor-leave"]';
+const PANEL = '[data-testid="theme-editor-panel"]';
+const editorState = () => page.evaluate(([PANEL, DISCARD]) => { const q = (s) => document.querySelector(s); const p = q(PANEL); return JSON.stringify({ scheme: localStorage.getItem('app-theme'), panel: !!p, focusInPanel: !!p && p.contains(document.activeElement), hex: q('[data-testid="custom-theme-color-canvas-hex"]')?.value ?? null, dirty: q('[data-testid="custom-theme-reset"]') ? !q('[data-testid="custom-theme-reset"]').disabled : null, light: q('[data-testid="scheme-card-light"]')?.getAttribute('aria-checked') ?? null, dialog: !!q(DISCARD) }); }, [PANEL, DISCARD]);
+// Each step waits for the state the next one needs, and a step that does not get there says what the editor showed:
+// - the panel takes the focus one frame after it opens (ThemeEditorPanel's requestAnimationFrame). A fill() that
+//   starts before that frame has its field emptied and then loses the focus, so the text never arrives, the draft is
+//   not dirty, and the click on Light switches the scheme at once with no question (and every later round finds
+//   Light already chosen). So: the panel holds the focus before anything is typed;
+// - the draft is dirty (Reset enabled) and Light is not the scheme in use before Light is clicked;
+// - the question is on screen before it is measured.
 const openDiscardDialog = async () => {
-  await closeSettings();
-  if (!(await page.locator('[data-testid="theme-editor-panel"]').count())) { await page.evaluate(() => window.dispatchEvent(new CustomEvent('openThemeEditor'))); await page.locator('[data-testid="theme-editor-panel"]').waitFor({ timeout: 10000 }); }
-  const name = page.locator('[data-testid="custom-theme-color-canvas-hex"]').first();   // a colour change makes the draft dirty (a name alone does not)
-  if (!(await name.count())) { lastSeen = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="theme-editor-panel"] [data-testid]')).map((e) => e.getAttribute('data-testid')).filter((t) => /theme|custom/.test(t)).join(' | ')); return false; }
-  await name.fill('#123456'); await sleep(300);
-  await page.locator('[data-testid="scheme-card-light"]').click(); await sleep(400);
-  return (await page.locator(DISCARD).count()) > 0;
+  try {
+    await closeSettings();
+    if (!(await page.locator(PANEL).count())) {
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('openThemeEditor')));
+      await page.locator(PANEL).waitFor({ timeout: 10000 });
+      await page.waitForFunction((sel) => document.activeElement === document.querySelector(sel), PANEL, { timeout: 10000 });
+    }
+    const hex = page.locator('[data-testid="custom-theme-color-canvas-hex"]').first();   // a colour change makes the draft dirty (a name alone does not)
+    await hex.waitFor({ timeout: 10000 });
+    await hex.fill('#123456');
+    await page.waitForFunction(() => { const reset = document.querySelector('[data-testid="custom-theme-reset"]'); const light = document.querySelector('[data-testid="scheme-card-light"]'); return !!reset && !reset.disabled && !!light && light.getAttribute('aria-checked') === 'false'; }, null, { timeout: 10000 });
+    await page.locator('[data-testid="scheme-card-light"]').click();
+    await page.locator(DISCARD).waitFor({ timeout: 10000 });
+    return true;
+  } catch (e) {
+    lastSeen = `${String(e && e.message).split('\n')[0]} | ${await editorState().catch(() => 'no state')}`;
+    return false;
+  }
 };
-// keep editing, then Cancel the editor: the app is as it was (no panel beside it for the next dialog)
+// keep editing, then Cancel the editor: the app is as it was (no panel beside it for the next dialog, the scheme
+// and the saved colours untouched). Without the question on screen, Cancel alone closes the editor.
 const closeDiscardDialog = async () => {
   const keep = page.locator('[data-testid="theme-editor-leave-keep"]');
-  if (await keep.count()) { await keep.click(); await sleep(300); }
+  if (await keep.count()) { await keep.click(); await page.locator(DISCARD).waitFor({ state: 'detached', timeout: 10000 }); }
   const cancel = page.locator('[data-testid="theme-editor-cancel"]');
-  if (await cancel.count()) { await cancel.click(); await sleep(400); }
+  if (await cancel.count()) { await cancel.click(); await page.locator(PANEL).waitFor({ state: 'detached', timeout: 10000 }); }
 };
 
 try {
@@ -154,7 +175,7 @@ try {
     check(`${scale} %: the delete dialog's message reads at ${LH} x and is capped; Cancel and Delete keep their heights (times the scale); the dialog stays inside the viewport`, !!d && readingOk(d) && buttonsSame(deleteBase.buttons, d.buttons, scale / 100).length === 0 && inView(d), JSON.stringify({ d, diff: d && buttonsSame(deleteBase.buttons, d.buttons, scale / 100) }));
     await closeDialog();
     if (discardBase) {
-      check(`${scale} %: the discard dialog opens`, await openDiscardDialog());
+      check(`${scale} %: the discard dialog opens`, await openDiscardDialog(), lastSeen);
       const g = await probe(DISCARD);
       check(`${scale} %: the discard dialog's message reads at ${LH} x and is capped; its buttons keep their heights (times the scale); inside the viewport`, !!g && readingOk(g) && buttonsSame(discardBase.buttons, g.buttons, scale / 100).length === 0 && inView(g), JSON.stringify({ g, diff: g && buttonsSame(discardBase.buttons, g.buttons, scale / 100) }));
       await closeDiscardDialog();

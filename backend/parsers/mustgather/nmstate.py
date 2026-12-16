@@ -21,12 +21,12 @@ The objects are read from cluster-scoped-resources/nmstate.io/<kind>/ and, when 
 namespaces/openshift-nmstate/nmstate.io/<kind>/ (either a List or one object per file). Nothing of nmstate in the
 gather: the page says so (no_data), never an empty table.
 """
-import glob
 import os
 import re
 
 from parsers.findings import finding, no_data, recall, remember, sort_findings
 from parsers.mustgather._common import collection_time, list_items, resolve_data_dir, safe_load_all, unreadable, unreadable_finding
+from parsers import reportfs
 
 KINDS = {
     'NodeNetworkConfigurationPolicy': 'nodenetworkconfigurationpolicies',
@@ -55,9 +55,9 @@ def _load_kind(directory, kind, broken):
     """Every object of `kind` from the two places a gather puts nmstate objects (List files or one per file)."""
     items = []
     for base in ('cluster-scoped-resources', os.path.join('namespaces', 'openshift-nmstate')):
-        for path in sorted(glob.glob(os.path.join(directory, base, 'nmstate.io', KINDS[kind], '*.yaml'))):
+        for path in sorted(reportfs.glob(os.path.join(directory, base, 'nmstate.io', KINDS[kind], '*.yaml'))):
             try:
-                with open(path, 'r') as fh:
+                with reportfs.open(path, 'r') as fh:
                     for doc in safe_load_all(fh):
                         items.extend(list_items(doc, kind))
             except Exception as e:   # noqa: BLE001 - a broken file: a readable reason
@@ -322,9 +322,9 @@ def _selects(selector, node_labels):
 def _node_labels(directory):
     """{node: labels} from cluster-scoped-resources/core/nodes, for the policies' nodeSelector."""
     out = {}
-    for path in glob.glob(os.path.join(directory, 'cluster-scoped-resources', 'core', 'nodes', '*.yaml')):
+    for path in reportfs.glob(os.path.join(directory, 'cluster-scoped-resources', 'core', 'nodes', '*.yaml')):
         try:
-            with open(path, 'r') as fh:
+            with reportfs.open(path, 'r') as fh:
                 for doc in safe_load_all(fh):
                     for n in list_items(doc, 'Node'):
                         meta = n.get('metadata') or {}

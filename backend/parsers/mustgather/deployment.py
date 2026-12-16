@@ -1,12 +1,12 @@
 import os
 import yaml
-import glob
 import re
 from datetime import datetime, timezone, timedelta
 
 from parsers.findings import finding, recall, remember, sort_findings, no_data
 from parsers.mustgather._common import resolve_data_dir, safe_load, safe_load_all, list_items, unreadable, unreadable_finding
 from parsers.mustgather import detail
+from parsers import reportfs
 
 def parse(directory):
     result = {}
@@ -16,9 +16,9 @@ def parse(directory):
     timestamp_file = os.path.join(original_directory, "timestamp")
     collection_time = None
 
-    if os.path.exists(timestamp_file):
+    if reportfs.exists(timestamp_file):
         try:
-            with open(timestamp_file, 'r') as f:
+            with reportfs.open(timestamp_file, 'r') as f:
                 lines = f.readlines()
                 if len(lines) >= 1:
                     first_line = lines[0].strip()
@@ -43,21 +43,21 @@ def parse(directory):
     directory = resolve_data_dir(directory)
 
     namespaces_path = os.path.join(directory, "namespaces")
-    if not os.path.exists(namespaces_path):
+    if not reportfs.exists(namespaces_path):
         return result
 
-    namespaces = os.listdir(namespaces_path)
+    namespaces = reportfs.listdir(namespaces_path)
 
     for namespace in namespaces:
         ns_path = os.path.join(namespaces_path, namespace, "apps")
-        deployment_files = glob.glob(os.path.join(ns_path, "deployments.yaml"))
+        deployment_files = reportfs.glob(os.path.join(ns_path, "deployments.yaml"))
 
         deployment_json = {}
 
         if deployment_files:
             for filepath in deployment_files:
                 try:
-                    with open(filepath, "r") as f:
+                    with reportfs.open(filepath, "r") as f:
                         yaml_content = safe_load(f)
 
                     # a List (items may be null or empty: an empty namespace), a single object, or an empty document

@@ -44,8 +44,9 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-          # the default query suite plus the security-extended one
-          queries: security-extended
+          # the query suite (security-extended) and the paths left out (tests,
+          # the screenshot tooling) are in the configuration file
+          config-file: ./.github/codeql/codeql-config.yml
 
       - name: Analyze
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5

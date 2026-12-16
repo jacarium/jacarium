@@ -1,12 +1,12 @@
 import os
 import yaml
-import glob
 import re
 from datetime import datetime, timezone, timedelta
 
 from parsers.findings import finding, no_data, recall, remember, sort_findings
 from parsers.mustgather._common import resolve_data_dir, safe_load, safe_load_all, unreadable, unreadable_finding
 from parsers.mustgather import detail
+from parsers import reportfs
 
 def parse(directory):
     result = {}
@@ -16,9 +16,9 @@ def parse(directory):
     timestamp_file = os.path.join(original_directory, "timestamp")
     collection_time = None
 
-    if os.path.exists(timestamp_file):
+    if reportfs.exists(timestamp_file):
         try:
-            with open(timestamp_file, 'r') as f:
+            with reportfs.open(timestamp_file, 'r') as f:
                 lines = f.readlines()
                 if len(lines) >= 1:
                     first_line = lines[0].strip()
@@ -43,21 +43,21 @@ def parse(directory):
     directory = resolve_data_dir(directory)
 
     namespaces_path = os.path.join(directory, "namespaces")
-    if not os.path.exists(namespaces_path):
+    if not reportfs.exists(namespaces_path):
         return result
 
-    namespaces = os.listdir(namespaces_path)
+    namespaces = reportfs.listdir(namespaces_path)
 
     for namespace in namespaces:
         ns_path = os.path.join(namespaces_path, namespace, "pods")
-        pod_files = glob.glob(os.path.join(ns_path, "*", "*.yaml"))
+        pod_files = reportfs.glob(os.path.join(ns_path, "*", "*.yaml"))
 
         pods_json = {}
 
         for filepath in pod_files:
             pod_name = os.path.basename(filepath).replace(".yaml", "")
             try:
-                with open(filepath, "r") as f:
+                with reportfs.open(filepath, "r") as f:
                     yaml_content = safe_load(f)
                 if not isinstance(yaml_content, dict):
                     raise ValueError(f"not a pod manifest: {filepath}")
@@ -206,12 +206,12 @@ def per_node(result, directory):
             r['count'] += 1
             r['phases'][phase] = r['phases'].get(phase, 0) + 1
     nodes_dir = os.path.join(directory, 'cluster-scoped-resources', 'core', 'nodes')
-    if os.path.isdir(nodes_dir):
-        for fn in os.listdir(nodes_dir):
+    if reportfs.isdir(nodes_dir):
+        for fn in reportfs.listdir(nodes_dir):
             if not fn.endswith('.yaml'):
                 continue
             try:
-                with open(os.path.join(nodes_dir, fn), 'r') as f:
+                with reportfs.open(os.path.join(nodes_dir, fn), 'r') as f:
                     node = safe_load(f) or {}
             except Exception:  # noqa: BLE001
                 continue

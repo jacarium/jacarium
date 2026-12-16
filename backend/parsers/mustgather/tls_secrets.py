@@ -1,11 +1,11 @@
 import os
 import yaml
-import glob
 from datetime import datetime, timezone
 
 from parsers.findings import finding, recall, remember, sort_findings, no_data
 from parsers.mustgather._common import resolve_data_dir, safe_load, safe_load_all, list_items, unreadable, unreadable_finding
 from parsers.mustgather import detail
+from parsers import reportfs
 
 SOON_DAYS = 30       # a certificate that ends within this many days is a warning
 WINDOW_DAYS = 60     # ... within this many it is "Expiring Soon" (a note)
@@ -30,9 +30,9 @@ def parse(directory):
     timestamp_file = os.path.join(original_directory, "timestamp")
     collection_time = None
 
-    if os.path.exists(timestamp_file):
+    if reportfs.exists(timestamp_file):
         try:
-            with open(timestamp_file, 'r') as f:
+            with reportfs.open(timestamp_file, 'r') as f:
                 lines = f.readlines()
                 if len(lines) >= 1:
                     # Parse first line: "2026-04-13 14:02:58.640004158 -0700 PDT m=+0.146292020"
@@ -71,18 +71,18 @@ def parse(directory):
     # Look for namespaces/*/core/secrets.yaml files
     namespaces_path = os.path.join(directory, "namespaces")
 
-    if not os.path.exists(namespaces_path):
+    if not reportfs.exists(namespaces_path):
         return result
 
     # Find all secrets.yaml files
-    secrets_files = glob.glob(os.path.join(namespaces_path, "*", "core", "secrets.yaml"))
+    secrets_files = reportfs.glob(os.path.join(namespaces_path, "*", "core", "secrets.yaml"))
 
     current_time = collection_time
     sixty_days_seconds = 60 * 24 * 3600
 
     for filepath in secrets_files:
         try:
-            with open(filepath, "r") as f:
+            with reportfs.open(filepath, "r") as f:
                 data = safe_load(f)
 
             # a SecretList (items may be null or empty: an empty namespace), a single Secret, or an empty document

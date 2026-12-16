@@ -42,21 +42,27 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { DATA_DIR, checkUploadOwnership } = require('./client-registry');
+const { emptyStore, validIdentity, validRoomId, logValue } = require('./untrusted');
 
 const FILE = path.join(DATA_DIR, 'share-permissions.json');
 
-/** { [roomId]: { ownerId, permissions: { [identity]: 'read' | 'write' }, kind } } */
+/**
+ * { [roomId]: { ownerId, permissions: { [identity]: 'read' | 'write' }, kind } }
+ * Room ids and identities are strings clients chose, so both maps are
+ * null-prototype stores (untrusted.js): a room called "__proto__" or
+ * "constructor" has no record unless one was stored, like any other room.
+ */
 let records = null;
 
 function load() {
   if (records !== null) return;
-  records = {};
+  records = emptyStore();
   try {
     if (fs.existsSync(FILE)) {
       const parsed = JSON.parse(fs.readFileSync(FILE, 'utf8'));
       if (parsed && typeof parsed === 'object') {
         for (const [id, rec] of Object.entries(parsed)) {
-          if (rec && typeof rec.ownerId === 'string') {
+          if (rec && typeof rec === 'object' && typeof rec.ownerId === 'string') {
             records[id] = { ownerId: rec.ownerId, permissions: normalizePermissions(rec.permissions), kind: rec.kind || 'document' };
           }
         }
@@ -64,7 +70,7 @@ function load() {
     }
   } catch (error) {
     console.error(`[SharePermissions] Failed to load ${FILE}:`, error.message);
-    records = {};
+    records = emptyStore();
   }
 }
 
@@ -79,12 +85,16 @@ function save() {
   }
 }
 
-/** Only string identities with a value of 'read' or 'write' survive; anything else is dropped. */
+/**
+ * Only valid identities (untrusted.js validIdentity: bounded, no control
+ * characters, not an Object.prototype name) with a value of 'read' or
+ * 'write' survive; anything else is dropped. The result has no prototype.
+ */
 function normalizePermissions(map) {
-  const out = {};
+  const out = emptyStore();
   if (!map || typeof map !== 'object' || Array.isArray(map)) return out;
   for (const [identity, level] of Object.entries(map)) {
-    if (typeof identity !== 'string' || !identity) continue;
+    if (!validIdentity(identity)) continue;
     if (level === 'read' || level === 'write') out[identity] = level;
   }
   return out;
@@ -100,8 +110,8 @@ function samePermissions(a, b) {
 /** The record key of an uploaded item, or null when the payload carries no usable id. */
 function roomIdOf(kind, payload) {
   if (!payload || typeof payload !== 'object') return null;
-  if (kind === 'document') return typeof payload.cloudDocumentId === 'string' && payload.cloudDocumentId ? payload.cloudDocumentId : null;
-  if (kind === 'board') return typeof payload.cloudBoardId === 'string' && payload.cloudBoardId ? payload.cloudBoardId : null;
+  if (kind === 'document') return validRoomId(payload.cloudDocumentId) ? payload.cloudDocumentId : null;
+  if (kind === 'board') return validRoomId(payload.cloudBoardId) ? payload.cloudBoardId : null;
   if (kind === 'workflow') {
     if (typeof payload.ownerId !== 'string' || typeof payload.title !== 'string' || !payload.title) return null;
     return 'workflow:' + crypto.createHash('sha256').update(`${payload.ownerId}\n${payload.title}`, 'utf8').digest('hex');
@@ -115,10 +125,10 @@ function roomIdOf(kind, payload) {
  */
 function recordFromOwnerUpload(kind, payload) {
   const id = roomIdOf(kind, payload);
-  if (!id) return null;
+  if (!id || !validIdentity(payload.ownerId)) return null;
   load();
   const next = { ownerId: payload.ownerId, permissions: normalizePermissions(payload.permissions), kind };
-  const prev = records[id];
+  const prev = getRecord(id);
   if (prev && prev.ownerId !== next.ownerId) {
     // A room already recorded under another owner is never re-recorded by
     // someone else's upload (checkSharedUpload refuses such an upload; this
@@ -133,9 +143,25 @@ function recordFromOwnerUpload(kind, payload) {
   return next;
 }
 
+/**
+ * The record of a room, or null. A record is something this module stored:
+ * an object with its OWN string ownerId. Anything else found under the key
+ * (nothing, in a null-prototype store - this is the second line) is no record.
+ */
 function getRecord(roomId) {
+  if (typeof roomId !== 'string' || !roomId) return null;
   load();
-  return records[roomId] || null;
+  const rec = records[roomId];
+  if (!rec || typeof rec !== 'object') return null;
+  if (!Object.prototype.hasOwnProperty.call(rec, 'ownerId') || typeof rec.ownerId !== 'string') return null;
+  if (!rec.permissions || typeof rec.permissions !== 'object') return null;
+  return rec;
+}
+
+/** The level `identity` was granted in a record: 'read', 'write' or undefined. Own entries only. */
+function grantOf(rec, identity) {
+  if (typeof identity !== 'string') return undefined;
+  return Object.prototype.hasOwnProperty.call(rec.permissions, identity) ? rec.permissions[identity] : undefined;
 }
 
 /**
@@ -145,12 +171,12 @@ function getRecord(roomId) {
 function canWrite(roomId, identity) {
   const rec = getRecord(roomId);
   if (!rec) return { allowed: true, known: false };
-  return { allowed: rec.ownerId === identity || rec.permissions[identity] === 'write', known: true };
+  return { allowed: rec.ownerId === identity || grantOf(rec, identity) === 'write', known: true };
 }
 
 function forget(roomId) {
   load();
-  if (roomId && roomId in records) {
+  if (typeof roomId === 'string' && roomId && Object.prototype.hasOwnProperty.call(records, roomId)) {
     delete records[roomId];
     save();
     return true;
@@ -165,6 +191,7 @@ function forgetWorkflow(ownerId, title) {
 
 /** An identity became another one (POST /api/reown): owner and grants follow it. */
 function renameIdentity(oldId, newId) {
+  if (!validIdentity(oldId) || !validIdentity(newId)) return 0;
   load();
   let changed = 0;
   // (A workflow record's key hashes the OLD owner's name; the title is not
@@ -206,19 +233,19 @@ function checkSharedUpload(kind, payload, machineId) {
   const rec = getRecord(roomIdOf(kind, payload));
   if (payload.ownerId === machineId) {
     if (rec && rec.ownerId !== machineId) {
-      console.log(`[Auth] ❌ ${machineId} tried to re-share "${payload.title}" as their own; it is shared by "${rec.ownerId}" - rejected`);
+      console.log(`[Auth] ❌ ${logValue(machineId)} tried to re-share "${logValue(payload.title)}" as their own; it is shared by "${logValue(rec.ownerId)}" - rejected`);
       return 'Permission denied: this item is shared by another identity';
     }
     recordFromOwnerUpload(kind, payload);
     return null;
   }
   if (rec && rec.ownerId === payload.ownerId) {
-    if (rec.permissions[machineId] !== 'write') {
-      console.log(`[Auth] ❌ ${machineId} tried to sync "${payload.title}" shared by "${payload.ownerId}" without Read & Write - rejected`);
+    if (grantOf(rec, machineId) !== 'write') {
+      console.log(`[Auth] ❌ ${logValue(machineId)} tried to sync "${logValue(payload.title)}" shared by "${logValue(payload.ownerId)}" without Read & Write - rejected`);
       return 'Permission denied: you can view this item but not sync changes to it';
     }
     if (!samePermissions(normalizePermissions(payload.permissions), rec.permissions)) {
-      console.log(`[Auth] ❌ ${machineId} tried to change the permissions of "${payload.title}" shared by "${payload.ownerId}" - rejected (owner only)`);
+      console.log(`[Auth] ❌ ${logValue(machineId)} tried to change the permissions of "${logValue(payload.title)}" shared by "${logValue(payload.ownerId)}" - rejected (owner only)`);
       return 'Permission denied: only the owner may change who can edit';
     }
     return null;

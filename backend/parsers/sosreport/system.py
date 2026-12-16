@@ -14,6 +14,7 @@ import re
 from parsers.findings import finding, no_data, sort_findings
 
 from ._common import first_existing, parse_free as _parse_free, read_lines, read_text, report_root
+from parsers import reportfs
 
 # the kernel's taint bits (Documentation/admin-guide/tainted-kernels.rst)
 TAINT_FLAGS = [
@@ -95,7 +96,7 @@ def selinux_mode(root):
         if re.search(r'^SELinux status:\s*disabled', txt, re.M):
             return 'disabled'
     p = os.path.join(root, 'etc/selinux/config')
-    if os.path.isfile(p):
+    if reportfs.isfile(p):
         m = re.search(r'^SELINUX=(\w+)', read_text(p, 4000), re.M)
         if m:
             return m.group(1).lower()

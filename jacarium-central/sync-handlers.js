@@ -27,6 +27,7 @@ const { purgeDocument, reseedDegradedDocument } = require('./yjs-sync');
 // checkUploadOwnership, the anti-forgery rule, and keeps the server's own
 // record of who may write to each shared item, enforced by yjs-sync.js).
 const sharePermissions = require('./share-permissions');
+const { emptyStore, validIdentity, logValue } = require('./untrusted');
 
 // ============================================================================
 // WebSocket Handlers
@@ -65,17 +66,17 @@ function sendPendingMessages(socket, machineId) {
   }
 
   if (pendingDocs.length > 0) {
-    console.log(`[WebSocket] Sending ${pendingDocs.length} pending document(s) to ${machineId}`);
+    console.log(`[WebSocket] Sending ${pendingDocs.length} pending document(s) to ${logValue(machineId)}`);
     socket.emit('documents-update', { documents: pendingDocs });
   }
 
   if (pendingWorkflows.length > 0) {
-    console.log(`[WebSocket] Sending ${pendingWorkflows.length} pending workflow(s) to ${machineId}`);
+    console.log(`[WebSocket] Sending ${pendingWorkflows.length} pending workflow(s) to ${logValue(machineId)}`);
     socket.emit('workflows-update', { workflows: pendingWorkflows });
   }
 
   if (pendingBoards.length > 0) {
-    console.log(`[WebSocket] Sending ${pendingBoards.length} pending board(s) to ${machineId}`);
+    console.log(`[WebSocket] Sending ${pendingBoards.length} pending board(s) to ${logValue(machineId)}`);
     socket.emit('boards-update', { boards: pendingBoards });
   }
 }
@@ -86,7 +87,7 @@ function sendPendingMessages(socket, machineId) {
 function handleDocumentUpload(data, socket) {
   const { machine_id, document } = data;
 
-  console.log(`\n[WebSocket] Document upload from ${machine_id}: "${document?.title}"`);
+  console.log(`\n[WebSocket] Document upload from ${logValue(machine_id)}: "${logValue(document?.title)}"`);
 
   if (!document || !document.title || !document.ownerId) {
     socket.emit('upload-error', { error: 'Document must have title and ownerId' });
@@ -159,7 +160,7 @@ function handleDocumentUpload(data, socket) {
 function handleWorkflowUpload(data, socket) {
   const { machine_id, workflow } = data;
 
-  console.log(`\n[WebSocket] Workflow upload from ${machine_id}: "${workflow?.title}"`);
+  console.log(`\n[WebSocket] Workflow upload from ${logValue(machine_id)}: "${logValue(workflow?.title)}"`);
 
   if (!workflow || !workflow.title || !workflow.ownerId) {
     socket.emit('upload-error', { error: 'Workflow must have title and ownerId' });
@@ -210,7 +211,7 @@ function handleWorkflowUpload(data, socket) {
 function handleBoardUpload(data, socket) {
   const { machine_id, board, cards } = data;
 
-  console.log(`\n[WebSocket] Board upload from ${machine_id}: "${board?.title}"`);
+  console.log(`\n[WebSocket] Board upload from ${logValue(machine_id)}: "${logValue(board?.title)}"`);
 
   if (!board || !board.title || !board.ownerId) {
     socket.emit('upload-error', { error: 'Board must have title and ownerId' });
@@ -262,7 +263,7 @@ function handleBoardUpload(data, socket) {
 function handleDocumentRemoval(data, socket) {
   const { machine_id, ownerId, title } = data;
 
-  console.log(`\n[WebSocket] Document removal from ${machine_id}: "${title}"`);
+  console.log(`\n[WebSocket] Document removal from ${logValue(machine_id)}: "${logValue(title)}"`);
 
   if (ownerId !== machine_id) {
     socket.emit('removal-error', { error: 'Permission denied: Only owner can remove' });
@@ -273,7 +274,7 @@ function handleDocumentRemoval(data, socket) {
   // pending save/eviction timers, and delete its encrypted on-disk snapshot.
   const yjsDocumentId = lookupDocumentId(ownerId, title);
   if (yjsDocumentId) {
-    console.log(`[WebSocket] Purging Yjs state for removed document "${title}" (yjs id: ${yjsDocumentId})`);
+    console.log(`[WebSocket] Purging Yjs state for removed document "${logValue(title)}" (yjs id: ${logValue(yjsDocumentId)})`);
     purgeDocument(yjsDocumentId);
   }
   forgetDocumentId(ownerId, title);
@@ -320,7 +321,7 @@ function handleDocumentRemoval(data, socket) {
 function handleWorkflowRemoval(data, socket) {
   const { machine_id, ownerId, title } = data;
 
-  console.log(`\n[WebSocket] Workflow removal from ${machine_id}: "${title}"`);
+  console.log(`\n[WebSocket] Workflow removal from ${logValue(machine_id)}: "${logValue(title)}"`);
 
   if (ownerId !== machine_id) {
     socket.emit('removal-error', { error: 'Permission denied: Only owner can remove' });
@@ -371,7 +372,7 @@ function handleWorkflowRemoval(data, socket) {
 function handleBoardRemoval(data, socket) {
   const { machine_id, cloudBoardId, ownerId } = data;
 
-  console.log(`\n[WebSocket] Board removal from ${machine_id}, cloudBoardId: ${cloudBoardId}`);
+  console.log(`\n[WebSocket] Board removal from ${logValue(machine_id)}, cloudBoardId: ${logValue(cloudBoardId)}`);
 
   if (ownerId !== machine_id) {
     socket.emit('removal-error', { error: 'Permission denied: Only owner can remove' });
@@ -450,7 +451,7 @@ function handleCursorUpdate(data, socket, io, machineId) {
   for (const [clientId, clientSocket] of connectedClients.entries()) {
     if (!clientSocket.inRoom(documentId)) continue;
     // Send all cursors for this document to the client
-    const cursors = {};
+    const cursors = emptyStore();   // keyed by identity
     for (const [userId, cursorData] of docCursors.entries()) {
       if (userId !== clientId) {
         cursors[userId] = cursorData;
@@ -530,7 +531,7 @@ function handleContentUpdate(data, socket, io, machineId) {
     return;
   }
 
-  debugLog(`[WebSocket] Content update from ${machineId} (socket ${socket.id}) for doc ${documentId} (${content.length} chars)`);
+  debugLog(`[WebSocket] Content update from ${logValue(machineId)} (socket ${socket.id}) for doc ${logValue(documentId)} (${content.length} chars)`);
 
   // Scope to the document's room: the full content used to be pushed to
   // EVERY connected client on every keystroke, regardless of what they had
@@ -568,6 +569,11 @@ function handleContentUpdate(data, socket, io, machineId) {
  */
 function renameIdentity(oldId, newId, titles = []) {
   const counts = { queued: 0, documentsRemapped: 0 };
+  // Both names become keys of clients' permission maps below: only valid
+  // identities (never "__proto__" and its kin) are written there.
+  if (!validIdentity(oldId) || !validIdentity(newId)) {
+    return { ...counts, permissionsRewritten: 0 };
+  }
   const rewrite = (item) => {
     if (!item || typeof item !== 'object') return false;
     let changed = false;
@@ -611,7 +617,7 @@ function broadcastConnectedUsers(io) {
   const users = Array.from(connectedClients.keys());
   // names: machine_id -> the display name each client chose (see
   // 'authenticate' / 'set-display-name'); absent for clients that sent none.
-  const names = {};
+  const names = emptyStore();   // keyed by identity
   for (const id of users) {
     if (displayNames.has(id)) names[id] = displayNames.get(id);
   }

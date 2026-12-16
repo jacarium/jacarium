@@ -16,6 +16,7 @@ import re
 from parsers.findings import level, finding, sort_findings
 
 from ._common import lvm_table, read_lines, report_root
+from parsers import reportfs
 
 PVS_HEADERS = ["PV", "VG", "Fmt", "Attr", "PSize", "PFree", "DevSize", "PV UUID", "PMdaFree", "PMdaSize", "#PMda", "#PMdaUse", "1st PE"]
 VGS_HEADERS = ["VG", "Attr", "Ext", "#PV", "#LV", "#SN", "VSize", "VFree", "VG UUID", "VProfile", "#VMda", "VMdaFree", "VMdaSize", "#VMdaUse", "VG Tags", "System ID"]
@@ -24,11 +25,11 @@ LVS_HEADERS = ["LV", "VG", "Attr", "LSize", "Pool", "Origin", "Data%", "Meta%", 
 
 def _find(directory, prefix):
     try:
-        names = sorted(os.listdir(directory))
+        names = sorted(reportfs.listdir(directory))
     except OSError:
         return None
     for name in names:
-        if fnmatch.fnmatch(name, prefix + '*') and os.path.isfile(os.path.join(directory, name)):
+        if fnmatch.fnmatch(name, prefix + '*') and reportfs.isfile(os.path.join(directory, name)):
             return os.path.join(directory, name)
     return None
 
@@ -50,7 +51,7 @@ def parse(directory):
         'pvs': _table(_find(lvm_path, 'pvs_'), PVS_HEADERS),
         'lvs': _table(_find(lvm_path, 'lvs_'), LVS_HEADERS),
     }
-    return {'lvm': lvm, 'findings': findings_for(lvm, os.path.isdir(lvm_path))}
+    return {'lvm': lvm, 'findings': findings_for(lvm, reportfs.isdir(lvm_path))}
 
 RE_SIZE = re.compile(r'^<?([\d.]+)([kmgtpKMGTP]?)')
 

@@ -57,6 +57,7 @@ from parsers.findings import finding, human_count, level, sort_findings
 
 from . import kernel_log as kl
 from ._common import read_text
+from parsers import reportfs
 
 SYSCTL_CAPTURE = 'sos_commands/kernel/sysctl_-a'
 PROC_DIR = 'proc/sys/fs/inotify'
@@ -114,7 +115,7 @@ def read_limits(root):
             out[key] = {'value': v, 'source': f'{PROC_DIR}/{key}'}
     if len(out) < len(LIMITS):
         try:
-            with open(os.path.join(root, SYSCTL_CAPTURE), 'r', encoding='utf-8', errors='replace') as f:
+            with reportfs.open(os.path.join(root, SYSCTL_CAPTURE), 'r', encoding='utf-8', errors='replace') as f:
                 for line in f:
                     if not line.startswith('fs.inotify.'):
                         continue
@@ -132,9 +133,9 @@ def read_configured(root):
     out = []
     files = []
     for pattern in SYSCTL_CONFIG:
-        files += sorted(glob.glob(os.path.join(glob.escape(root), pattern)))
+        files += sorted(reportfs.glob(os.path.join(glob.escape(root), pattern)))
     for path in files[:200]:
-        if not os.path.isfile(path):
+        if not reportfs.isfile(path):
             continue
         for line in read_text(path, 1024 * 1024).splitlines():
             line = line.strip()
@@ -149,7 +150,7 @@ def read_marks(root):
     """{'active', 'total'} of the kernel's inotify_inode_mark slab (about one object per watch, every user
     together), or None: no proc/slabinfo, or the cache is not listed (merged into another by the allocator)."""
     try:
-        with open(os.path.join(root, SLABINFO), 'r', encoding='utf-8', errors='replace') as f:
+        with reportfs.open(os.path.join(root, SLABINFO), 'r', encoding='utf-8', errors='replace') as f:
             for line in f:
                 if line.startswith(SLAB_NAME):
                     t = line.split()

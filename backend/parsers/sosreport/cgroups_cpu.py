@@ -5,19 +5,20 @@ from collections import defaultdict
 from parsers.findings import finding, sort_findings
 
 from ._common import parse_ps_file, report_root  # noqa: F401 - the shared ps parser (one copy for Processes and the two cgroups tabs)
+from parsers import reportfs
 
 _previous_usage_percpu = {}
 
 def read_cgroup_file(path):
     try:
-        with open(path, 'r') as f:
+        with reportfs.open(path, 'r') as f:
             return f.read().strip()
     except Exception:
         return None
 
 def detect_cgroup_version(path):
     try:
-        with open(f"{path}/proc/mounts", "r") as f:
+        with reportfs.open(f"{path}/proc/mounts", "r") as f:
             mounts = f.read()
     except Exception as e:
         return f"error: {e}"
@@ -26,10 +27,10 @@ def detect_cgroup_version(path):
 def parse_cgroup_dir(base_dir, keys_of_interest):
     result = {}
 
-    for entry in os.listdir(base_dir):
+    for entry in reportfs.listdir(base_dir):
         full_path = os.path.join(base_dir, entry)
 
-        if os.path.isdir(full_path):
+        if reportfs.isdir(full_path):
             sub_dict = parse_cgroup_dir(full_path, keys_of_interest)
             if sub_dict:
                 result[entry] = sub_dict
@@ -70,12 +71,12 @@ def build_sysfs_cgroup_pid_index(directory):
     pid_to_cgroup = {}
 
     try:
-        for root, dirs, files in os.walk(base_path):
+        for root, dirs, files in reportfs.walk(base_path):
             if "cgroup.procs" in files:
                 cgroup_path = root.replace(base_path, "") or "/"
                 procs_file = os.path.join(root, "cgroup.procs")
                 try:
-                    with open(procs_file) as f:
+                    with reportfs.open(procs_file) as f:
                         for line in f:
                             pid = line.strip()
                             if pid.isdigit():
@@ -111,7 +112,7 @@ def get_processes_per_full_cgroup_from_ps(directory, ps_path, proc_root):
         cgroup_file = os.path.join(proc_root, pid, "cgroup")
 
         try:
-            with open(cgroup_file) as f:
+            with reportfs.open(cgroup_file) as f:
                 lines = f.readlines()
         except Exception:
             cgroup_path = sysfs_pid_to_cgroup.get(pid)
@@ -217,19 +218,19 @@ def parse(directory):
     directory = report_root(directory)
     cgroup_version = detect_cgroup_version(directory)
     unified = os.path.join(directory, "sys/fs/cgroup")
-    if not os.path.exists(unified):
+    if not reportfs.exists(unified):
         _FINDINGS[directory] = [finding('info', 'No cgroup tree in this report', 'sys/fs/cgroup is missing')]
         return result
 
     cpu_path = os.path.join(directory, "sys/fs/cgroup/cpu,cpuacct")
     cpuset_path = os.path.join(directory, "sys/fs/cgroup/cpuset")
     throttled = {}
-    if os.path.isdir(cpu_path):
+    if reportfs.isdir(cpu_path):
         cpu_data = parse_cgroup_dir(cpu_path, {"cpu.cfs_quota_us", "cpu.cfs_period_us", "cpuacct.usage_percpu", "cpu.stat"})
-        cpuset_data = parse_cgroup_dir(cpuset_path, {"cpuset.cpus"}) if os.path.isdir(cpuset_path) else {}
+        cpuset_data = parse_cgroup_dir(cpuset_path, {"cpuset.cpus"}) if reportfs.isdir(cpuset_path) else {}
         merged_data = merge_dicts(cpu_data, cpuset_data)
         cgroup_version = 1
-    elif os.path.isfile(os.path.join(unified, 'cgroup.controllers')):
+    elif reportfs.isfile(os.path.join(unified, 'cgroup.controllers')):
         # cgroup v2: cpu.max "quota period" (or "max period"), cpu.stat's nr_throttled, cpuset.cpus.effective; no per-CPU usage
         merged_data = parse_cgroup2_cpu(unified)
         cgroup_version = 2
@@ -250,7 +251,7 @@ def parse(directory):
 
     for variant, ps_relpath in ps_variants.items():
         ps_path = os.path.join(directory, ps_relpath)
-        if not os.path.isfile(ps_path):
+        if not reportfs.isfile(ps_path):
             continue
 
         proc_map = get_processes_per_full_cgroup_from_ps(
@@ -308,7 +309,7 @@ def parse_cgroup2_cpu(base_dir):
         if stat:
             node['cpu.stat'] = stat
         try:
-            children = sorted(e for e in os.listdir(d) if os.path.isdir(os.path.join(d, e)))
+            children = sorted(e for e in reportfs.listdir(d) if reportfs.isdir(os.path.join(d, e)))
         except OSError:
             children = []
         for e in children:

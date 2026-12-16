@@ -5,13 +5,56 @@ import xml.etree.ElementTree as ET
 from parsers.findings import finding, sort_findings
 
 from ._common import parse_free as _parse_free, read_text, report_root
+from parsers import reportfs
+
+# The longest proc/cmdline value looked at as a CPU mask or CPU list. A real
+# one is tens of characters and the kernel's whole command line is at most
+# 4096; a longer value is kept as plain text and not expanded.
+CMDLINE_VALUE_MAX = 4096
+
+# The most CPUs one CPU list ("2-7,10-11") is expanded to: the largest number
+# of CPUs a Linux kernel is built for. A report's "isolcpus=0-99999999999"
+# would otherwise be expanded into a list that takes all the memory there is.
+# A list that names more is not expanded: see cpu_list_fits.
+MAX_EXPANDED_CPUS = 8192
+
+
+def cpu_list_fits(count, start=None, end=None):
+    """The number of CPUs named so far once one more number (no start/end) or
+    the range start-end is added, or None when that is over MAX_EXPANDED_CPUS.
+    Arithmetic only: nothing is expanded to find out."""
+    count += 1 if start is None else max(0, end - start + 1)
+    return count if count <= MAX_EXPANDED_CPUS else None
+
+
+_HEX_WORD_RE = re.compile(r'[0-9a-fA-F]+')
+_HEX_LETTERS = frozenset('abcdefABCDEF')
+
+
+def is_hex_letter_mask(value):
+    """Whether a proc/cmdline value is a bitmask written without 0x: hex words
+    separated by commas, every word with at least one letter a-f in it
+    ("ff", "ffff,00ff"; not "3,5,7", a decimal CPU list, and not "ff,00").
+
+    One pass per word. It replaces a regular expression with three overlapping
+    character classes per word, which took 3^words steps on a value such as
+    "a,aa,aa,...,aa,g": thirty words in a report's proc/cmdline kept the
+    request busy for years.
+    """
+    if len(value) > CMDLINE_VALUE_MAX:
+        return False
+    for word in value.split(','):
+        if not _HEX_WORD_RE.fullmatch(word) or _HEX_LETTERS.isdisjoint(word):
+            return False
+    return True
+
 
 def parse(directory):
     result = {}
 
     def read_lines(path):
         try:
-            with open(path, 'r') as f:
+            with reportfs.open(path, 'r') as f:
                 return f.readlines()
         except Exception:
             return []
@@ -29,9 +72,9 @@ def parse(directory):
         def read_lines(path):
             # Only hosts running Open vSwitch with DPDK have these captures;
             # a sosreport from any other host simply has no PMD threads.
-            if not os.path.exists(path):
+            if not reportfs.exists(path):
                 return []
-            with open(path) as f:
+            with reportfs.open(path) as f:
                 return f.readlines()
 
         lines = read_lines(stats_path)
@@ -128,12 +171,19 @@ def parse(directory):
 
     def parse_cpu_ranges(cpu_str):
         cpus = []
+        count = 0
         for part in cpu_str.split(','):
             part = part.strip()
             if '-' in part:
                 start, end = map(int, part.split('-'))
+                count = cpu_list_fits(count, start, end)
+                if count is None:
+                    return []   # more CPUs than any machine has: not expanded
                 cpus.extend(range(start, end + 1))
             elif part.isdigit():
+                count = cpu_list_fits(count)
+                if count is None:
+                    return []
                 cpus.append(int(part))
         return cpus
 
@@ -147,7 +197,7 @@ def parse(directory):
 
     def parse_uptime(path):
         try:
-            with open(path, 'r') as f:
+            with reportfs.open(path, 'r') as f:
                 line = f.readline().strip()
             match = re.search(
                 r"(\d{2}:\d{2}:\d{2})\s+up\s+(.*?),\s+(\d+)\s+user[s]?,\s+load average:\s+([\d.]+),\s+([\d.]+),\s+([\d.]+)",
@@ -174,33 +224,49 @@ def parse(directory):
 
     def read_file(path):
         try:
-            with open(path, 'r') as f:
+            with reportfs.open(path, 'r') as f:
                 return f.read().strip()
         except Exception:
             return ""
 
     def expand_cpu_ranges(cpu_str):
         cpus = []
+        count = 0
         for part in cpu_str.split(','):
             if '-' in part:
                 start, end = map(int, part.split('-'))
+                count = cpu_list_fits(count, start, end)
+                if count is None:
+                    return []   # more CPUs than any machine has: not expanded
                 cpus.extend(range(start, end + 1))
             else:
                 try:
-                    cpus.append(int(part))
+                    cpu = int(part)
                 except ValueError:
                     continue
+                count = cpu_list_fits(count)
+                if count is None:
+                    return []
+                cpus.append(cpu)
         return sorted(set(cpus))
 
     def parse_cmdline(path):
         def expand_cpu_ranges(s):
+            """The CPUs of a list, or None when it names more than MAX_EXPANDED_CPUS."""
             cpus = []
+            count = 0
             for part in s.split(','):
                 part = part.strip()
                 if '-' in part:
                     start, end = map(int, part.split('-'))
+                    count = cpu_list_fits(count, start, end)
+                    if count is None:
+                        return None
                     cpus.extend(range(start, end + 1))
                 else:
+                    count = cpu_list_fits(count)
+                    if count is None:
+                        return None
                     cpus.append(int(part))
             return sorted(set(cpus))
 
@@ -220,7 +286,6 @@ def parse(directory):
         # Bitmask patterns: must have 0x prefix OR contain hex letters (a-f)
         # This prevents matching plain decimal CPU lists like "3,5,7,9"
         bitmask_with_prefix_regex = r'^0x[0-9a-fA-F]{1,8}(,0x[0-9a-fA-F]{1,8})*$'
-        bitmask_with_hex_letters_regex = r'^[0-9a-fA-F]*[a-fA-F]+[0-9a-fA-F]*(,[0-9a-fA-F]*[a-fA-F]+[0-9a-fA-F]*)*$'
         cpu_range_regex = r'^\d+(-\d+)?(,\d+(-\d+)?)*$'
         single_digit_regex = r'^\d+$'
 
@@ -230,15 +295,19 @@ def parse(directory):
         for item in content.split():
             if '=' in item:
                 key, value = item.split('=', 1)
-                if re.match(single_digit_regex, value):
+                if len(value) > CMDLINE_VALUE_MAX:
+                    pairs[key] = value   # no mask or CPU list is this long: plain text
+                elif re.match(single_digit_regex, value):
                     pairs[key] = value
                 # Check bitmask BEFORE cpu_range to handle hex properly
-                elif re.match(bitmask_with_prefix_regex, value) or re.match(bitmask_with_hex_letters_regex, value):
+                elif re.match(bitmask_with_prefix_regex, value) or is_hex_letter_mask(value):
                     pairs[key] = value
                     pairs[key + '.expanded'] = expand_bitmask_list(value)
                 elif re.match(cpu_range_regex, value):
                     pairs[key] = value
-                    pairs[key + '.expanded'] = expand_cpu_ranges(value)
+                    expanded = expand_cpu_ranges(value)
+                    if expanded is not None:   # None: too many CPUs, the value stays plain text
+                        pairs[key + '.expanded'] = expanded
                 else:
                     pairs[key] = value
             else:
@@ -283,7 +352,7 @@ def parse(directory):
 
     def parse_instance_xmls(path_dir):
         instances = {}
-        if not os.path.isdir(path_dir):
+        if not reportfs.isdir(path_dir):
             return instances
         # Nova writes its <nova:instance> metadata under a versioned namespace: .../nova/1.0 in the older releases,
         # .../nova/1.1 in the newer ones. The version is read from each file: a fixed 1.1 found nothing in a 1.0
@@ -315,7 +384,7 @@ def parse(directory):
                 return None
             return int(value * unit_kib.get((elem.attrib.get('unit') or 'KiB').lower(), 1))
 
-        for filename in sorted(os.listdir(path_dir)):   # by name: the table's first order is the same on every run
+        for filename in sorted(reportfs.listdir(path_dir)):   # by name: the table's first order is the same on every run
             if re.match(r'instance-.*\.xml$', filename):
                 full_path = os.path.join(path_dir, filename)
                 try:
@@ -484,9 +553,9 @@ def parse(directory):
         return topology
 
     def parse_pmd_perf_show(pmd_perf_path):
-        if not os.path.exists(pmd_perf_path):
+        if not reportfs.exists(pmd_perf_path):
             return []
-        with open(pmd_perf_path, 'r') as f:
+        with reportfs.open(pmd_perf_path, 'r') as f:
             data = f.read().strip()
 
         thread_blocks = re.findall(r'(pmd thread numa_id \d+ core_id \d+:.*?)(?=\n\npmd thread|\Z)', data, re.DOTALL)
@@ -520,9 +589,9 @@ def parse(directory):
         return results
 
     def parse_nova_physnet_numa(nova_conf_path):
-        if not os.path.exists(nova_conf_path):
+        if not reportfs.exists(nova_conf_path):
             return {}
-        with open(nova_conf_path, 'r') as f:
+        with reportfs.open(nova_conf_path, 'r') as f:
             content = f.read()
 
         physnets_match = re.search(r'^\s*physnets\s*=\s*([^\n\r#]+)', content, re.MULTILINE)

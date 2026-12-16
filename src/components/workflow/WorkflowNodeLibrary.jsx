@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
+import SidebarSearch from '../common/sidebar/SidebarSearch';
 import { NODE_CATEGORIES } from './workflowNodeCategories';
 import { filterCategories } from './nodeSearch';
 
@@ -62,31 +63,14 @@ export default function WorkflowNodeLibrary({ onDragStart, width = 288, isCollap
       {!isCollapsed && (
         <>
           {/* Filter box (Escape clears it) */}
-          <div className="shrink-0 px-3 py-2 border-b border-os-border">
-            <div className="relative">
-              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-os-text-muted pointer-events-none" />
-              <input
-                type="text"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Escape') { setFilter(''); e.currentTarget.blur(); } }}
-                placeholder="Filter nodes..."
-                aria-label="Filter nodes"
-                data-testid="node-library-filter"
-                className="w-full pl-8 pr-7 py-1.5 text-sm border border-os-input-border rounded-sm bg-os-input-bg text-os-text-primary placeholder:text-os-text-muted focus:outline-hidden focus:ring-2 focus:ring-os-blue focus:border-transparent"
-              />
-              {filtering && (
-                <button
-                  type="button"
-                  onClick={() => setFilter('')}
-                  title="Clear filter"
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded-sm text-os-text-muted hover:text-os-text-primary hover:bg-os-card-secondary"
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-          </div>
+          <SidebarSearch
+            value={filter}
+            onChange={setFilter}
+            placeholder="Filter nodes..."
+            ariaLabel="Filter nodes"
+            clearTitle="Clear filter"
+            testId="node-library-filter"
+          />
 
           {/* Node List */}
           <div data-testid="node-library-list" className="flex-1 min-h-0 overflow-y-auto py-1">

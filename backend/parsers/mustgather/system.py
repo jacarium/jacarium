@@ -1,15 +1,15 @@
 import os
-import glob
 import yaml
 
 from parsers.findings import finding, recall, remember, sort_findings
 from parsers.mustgather._common import resolve_data_dir, safe_load, safe_load_all, collection_time as gather_time_of
 from parsers.mustgather import detail
+from parsers import reportfs
 
 
 def load_yaml(path):
     try:
-        with open(path, 'r') as f:
+        with reportfs.open(path, 'r') as f:
             return safe_load(f)
     except Exception:
         return {}
@@ -22,9 +22,9 @@ def parse(directory):
     directory = resolve_data_dir(directory)
 
     def get_collection_timestamps():
-        if not os.path.exists(timestamp_file):
+        if not reportfs.exists(timestamp_file):
             return None, None
-        with open(timestamp_file, 'r') as f:
+        with reportfs.open(timestamp_file, 'r') as f:
             lines = f.readlines()
             if len(lines) < 2:
                 return None, None
@@ -52,7 +52,7 @@ def parse(directory):
 
     def get_kubernetes_version():
         nodes_glob = os.path.join(directory, "cluster-scoped-resources", "core", "nodes", "*.yaml")
-        for node_file in glob.glob(nodes_glob):
+        for node_file in reportfs.glob(nodes_glob):
             data = load_yaml(node_file)
             if "status" in data:
                 return data["status"]["nodeInfo"].get("kubeletVersion")
@@ -67,7 +67,7 @@ def parse(directory):
 
     def get_install_method():
         configmap_path = os.path.join(directory, "namespaces", "kube-system", "configmaps", "cluster-config-v1.yaml")
-        metal3_pods = glob.glob(os.path.join(directory, "namespaces", "openshift-machine-api", "pods", "metal3*.yaml"))
+        metal3_pods = reportfs.glob(os.path.join(directory, "namespaces", "openshift-machine-api", "pods", "metal3*.yaml"))
 
         cm_data = load_yaml(configmap_path)
         has_vip = any("VIP" in str(val) for val in cm_data.get("data", {}).values())
@@ -91,7 +91,7 @@ def parse(directory):
     def get_full_operator_data():
         operators_path = os.path.join(directory, "cluster-scoped-resources", "config.openshift.io", "clusteroperators")
         operators = []
-        for file in glob.glob(os.path.join(operators_path, "*.yaml")):
+        for file in reportfs.glob(os.path.join(operators_path, "*.yaml")):
             data = load_yaml(file)
             if data:
                 # the detail page's data: conditions and field ownership

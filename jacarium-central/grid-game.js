@@ -13,6 +13,7 @@
  */
 
 const { gridGames, getIoInstance, debugLog } = require('./state');
+const { emptyStore, logValue } = require('./untrusted');
 const { updateGameStatus, unregisterGame } = require('./game-registry');
 
 // ============================================================================
@@ -36,7 +37,7 @@ function createGridGame(gameId, board, selectedCategories, hostId, players, lobb
     selectedCategories,
     hostId,
     players: players.map(p => ({ ...p, score: 0 })),
-    scoreHistory: {},
+    scoreHistory: emptyStore(),   // keyed by player ids clients chose
     answeredTiles: [],
     currentTile: null,
     currentBuzzer: null,
@@ -69,7 +70,7 @@ function createGridGame(gameId, board, selectedCategories, hostId, players, lobb
   // Start game timer
   startGameTimer(gameId);
 
-  console.log(`[Grid] Created game ${gameId} with ${players.length} players`);
+  console.log(`[Grid] Created game ${logValue(gameId)} with ${players.length} players`);
   return game;
 }
 
@@ -309,7 +310,7 @@ function completeTyping(gameId) {
   const game = gridGames.get(gameId);
   if (!game) return;
 
-  debugLog(`[Grid] Typing complete for game ${gameId}, opening buzz window`);
+  debugLog(`[Grid] Typing complete for game ${logValue(gameId)}, opening buzz window`);
 
   game.typingInProgress = false;
   game.typingStartTime = null;
@@ -327,7 +328,7 @@ function completeTyping(gameId) {
       return;
     }
 
-    debugLog(`[Grid] Buzz window expired for game ${gameId} - showing answer`);
+    debugLog(`[Grid] Buzz window expired for game ${logValue(gameId)} - showing answer`);
     markTileAsAnswered(g);
     g.lastCorrectAnswerer = 'none';
     updateScoreHistory(g);
@@ -421,7 +422,7 @@ function endGridGame(gameId) {
   game.state = 'ended';
   game.gameTimeRemaining = 0;
 
-  console.log(`[Grid] Game ${gameId} ended`);
+  console.log(`[Grid] Game ${logValue(gameId)} ended`);
 
   // Update registry status
   updateGameStatus(gameId, 'ended');
@@ -437,7 +438,7 @@ function endGridGame(gameId) {
   setTimeout(() => {
     gridGames.delete(gameId);
     unregisterGame(gameId);
-    console.log(`[Grid] Removed game ${gameId} from memory`);
+    console.log(`[Grid] Removed game ${logValue(gameId)} from memory`);
   }, 60000); // Remove after 1 minute
 }
 
@@ -454,7 +455,7 @@ function handleAllPlayersAttempted(gameId) {
     return;
   }
 
-  debugLog(`[Grid] All players attempted question in game ${gameId}`);
+  debugLog(`[Grid] All players attempted question in game ${logValue(gameId)}`);
 
   markTileAsAnswered(game);
   game.lastCorrectAnswerer = null; // No one answered correctly

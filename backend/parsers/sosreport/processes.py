@@ -17,6 +17,7 @@ import os
 from parsers.findings import finding, human_count, no_data, sort_findings
 
 from ._common import PS_HEADERS, join_threads, parse_ps_file, ppid_map, report_root, thread_map
+from parsers import reportfs
 
 PS_SOURCES = [
     ("ps_auxwwwm", ("sos_commands/process/ps_auxwwwm", "sos_commands/process/ps_auxwww")),
@@ -79,7 +80,7 @@ def parse(directory):
     tids = thread_map(root)   # the thread ids (ps auxwwwm never prints them): from ps -elfL or the ps axo ... lwp capture
     result = {}
     for name, rel_paths in PS_SOURCES:
-        ps_path = next((p for p in (os.path.join(root, r) for r in rel_paths) if os.path.isfile(p)), None)
+        ps_path = next((p for p in (os.path.join(root, r) for r in rel_paths) if reportfs.isfile(p)), None)
         if ps_path:
             result[name] = parse_ps_file(ps_path, variant=name, ppids=ppids)
             result[name]['source'] = os.path.relpath(ps_path, root)

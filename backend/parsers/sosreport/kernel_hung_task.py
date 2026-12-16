@@ -23,6 +23,7 @@ from parsers.findings import finding, no_data, sort_findings
 from collections import Counter
 
 from . import kernel_log as kl
+from parsers import reportfs
 
 RE_THRESHOLD = re.compile(r'^kernel\.hung_task_timeout_secs\s*=\s*(\d+)', re.M)
 
@@ -42,10 +43,10 @@ def _threshold(directory, events):
     smallest reported duration (the kernel reports at the timeout)."""
     for rel in ('sos_commands/kernel/sysctl_-a', 'proc/sys/kernel/hung_task_timeout_secs'):
         path = os.path.join(directory, rel)
-        if not os.path.isfile(path):
+        if not reportfs.isfile(path):
             continue
         try:
-            with open(path, 'r', encoding='utf-8', errors='replace') as f:
+            with reportfs.open(path, 'r', encoding='utf-8', errors='replace') as f:
                 for n, line in enumerate(f):
                     if n > 200000:
                         break

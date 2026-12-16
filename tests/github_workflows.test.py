@@ -116,6 +116,13 @@ check('reproducible.yml: schedule + dispatch, contents: read only, two --no-cach
 cq = workflows['codeql.yml'][1]
 cq_jobs = cq.get('jobs') or {}
 check('codeql.yml: push + pull_request to main + schedule, the analyze job with security-events: write, init and analyze with build-mode none', set((cq.get(True) or cq.get('on') or {}).keys()) == {'push', 'pull_request', 'schedule'} and 'analyze' in cq_jobs and perms_of(cq_jobs['analyze']).get('security-events') == 'write' and all(i.get('build-mode') == 'none' for i in cq_jobs['analyze']['strategy']['matrix']['include']), cq.get(True) or cq.get('on'))
+cq_init = [st for st in cq_jobs['analyze'].get('steps') or [] if str(st.get('uses') or '').startswith('github/codeql-action/init@')]
+cq_with = (cq_init[0].get('with') or {}) if len(cq_init) == 1 else {}
+cq_config_rel = str(cq_with.get('config-file') or '')
+cq_config_path = os.path.normpath(os.path.join(REPO, cq_config_rel)) if cq_config_rel else ''
+cq_config = yaml.safe_load(read(os.path.relpath(cq_config_path, REPO))) if cq_config_path and os.path.isfile(cq_config_path) else {}
+check('codeql.yml: the one init step reads its queries and paths from a configuration file of this repository (config-file, no queries input beside it)', len(cq_init) == 1 and cq_config_rel == './.github/codeql/codeql-config.yml' and 'queries' not in cq_with and bool(cq_config), cq_with)
+check('codeql-config.yml: the security-extended suite, and only the tests and the screenshot tooling left out (no source directory, no paths allowlist)', cq_config.get('queries') == [{'uses': 'security-extended'}] and cq_config.get('paths-ignore') == ['tests/**', 'scripts/screenshots/**'] and 'paths' not in cq_config and not cq_config.get('disable-default-queries') and set(cq_config) <= {'name', 'queries', 'paths-ignore'}, cq_config)
 
 # ---------------------------------------------------------------- 3. the L3 shape of build.yml and release.yml
 _, build = workflows['build.yml']

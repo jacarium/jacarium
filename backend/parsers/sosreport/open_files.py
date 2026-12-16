@@ -55,6 +55,7 @@ from parsers.findings import finding, human_bytes, human_count, level, no_data, 
 
 from . import inotify
 from ._common import read_text, report_root
+from parsers import reportfs
 
 CAPTURES = (
     'sos_commands/process/lsof_M_-n_-l_-c',
@@ -228,16 +229,16 @@ def find_capture(root):
     """The lsof capture of a report: the first known path with content, any other sos_commands/process/lsof*,
     then the root's own link (kept only when it resolves inside the report)."""
     candidates = [os.path.join(root, rel) for rel in CAPTURES]
-    candidates += sorted(p for p in glob.glob(os.path.join(glob.escape(root), CAPTURE_GLOB)) if p not in candidates)
+    candidates += sorted(p for p in reportfs.glob(os.path.join(glob.escape(root), CAPTURE_GLOB)) if p not in candidates)
     candidates.append(os.path.join(root, ROOT_LINK))
     real_root = os.path.realpath(root)
     empty = None
     for p in candidates:
         try:
             real = os.path.realpath(p)
-            if not os.path.isfile(real) or os.path.commonpath([real_root, real]) != real_root:
+            if not reportfs.isfile(real) or os.path.commonpath([real_root, real]) != real_root:
                 continue
-            if os.path.getsize(real) > 0:
+            if reportfs.getsize(real) > 0:
                 return p
             empty = empty or p
         except (OSError, ValueError):
@@ -273,7 +274,7 @@ def system_handles(root):
     text = read_text(os.path.join(root, 'proc', 'sys', 'fs', 'file-nr'), 200).split()
     if len(text) < 3:
         try:
-            with open(os.path.join(root, 'sos_commands', 'kernel', 'sysctl_-a'), 'r', encoding='utf-8', errors='replace') as f:
+            with reportfs.open(os.path.join(root, 'sos_commands', 'kernel', 'sysctl_-a'), 'r', encoding='utf-8', errors='replace') as f:
                 for line in f:
                     if line.startswith('fs.file-nr'):
                         text = line.split('=', 1)[-1].split()
@@ -339,7 +340,7 @@ def _rx(pattern, text):
 
 def _signature(path):
     try:
-        st = os.stat(path)
+        st = reportfs.stat(path)
         return (path, st.st_mtime_ns, st.st_size)
     except OSError:
         return (path, 0, 0)
@@ -392,7 +393,7 @@ def _read(root, path, signature):
     db = store.db
     if path:
         db.execute('BEGIN')
-        with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        with reportfs.open(path, 'r', encoding='utf-8', errors='replace') as f:
             for line in f:
                 if line.startswith('COMMAND'):
                     header = parse_header(line.rstrip('\r\n'))

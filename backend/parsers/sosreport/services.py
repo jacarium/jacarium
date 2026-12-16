@@ -4,6 +4,7 @@ import re
 from parsers.findings import finding, human_bytes, level, no_data, sort_findings
 
 from ._common import report_root
+from parsers import reportfs
 
 def clean_unit_not_found_errors(text):
     error_re = re.compile(r'Unit \S+ could not be found\.\n')
@@ -127,7 +128,7 @@ def parse(directory):
 
     path = os.path.join(directory, 'sos_commands/systemd/systemctl_status_--all')
     try:
-        with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        with reportfs.open(path, 'r', encoding='utf-8', errors='replace') as f:
             content = f.read()
         cleaned_content = clean_unit_not_found_errors(content)
         units = parse_systemctl_status(cleaned_content)

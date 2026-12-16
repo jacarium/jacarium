@@ -4,10 +4,11 @@ from collections import defaultdict
 from parsers.findings import finding, human_bytes, sort_findings
 
 from ._common import parse_free, parse_hugepages, parse_ps_file, report_root  # noqa: F401 - shared with Processes and System
+from parsers import reportfs
 
 def read_cgroup_file(path):
     try:
-        with open(path, 'r') as f:
+        with reportfs.open(path, 'r') as f:
             return f.read().strip()
     except Exception:
         return None
@@ -15,10 +16,10 @@ def read_cgroup_file(path):
 def parse_cgroup_dir(base_dir, keys_of_interest):
     result = {}
 
-    for entry in os.listdir(base_dir):
+    for entry in reportfs.listdir(base_dir):
         full_path = os.path.join(base_dir, entry)
 
-        if os.path.isdir(full_path):
+        if reportfs.isdir(full_path):
             sub_dict = parse_cgroup_dir(full_path, keys_of_interest)
             if sub_dict:
                 result[entry] = sub_dict
@@ -61,12 +62,12 @@ def build_sysfs_cgroup_pid_index(directory):
     base_path = os.path.join(directory, "sys/fs/cgroup/memory")
     pid_to_cgroup = {}
 
-    for root, dirs, files in os.walk(base_path):
+    for root, dirs, files in reportfs.walk(base_path):
         if "cgroup.procs" in files:
             cgroup_path = root.replace(base_path, "") or "/"
             procs_file = os.path.join(root, "cgroup.procs")
             try:
-                with open(procs_file) as f:
+                with reportfs.open(procs_file) as f:
                     for line in f:
                         pid = line.strip()
                         if pid.isdigit():
@@ -127,7 +128,7 @@ def parse(directory):
 
     def read_lines(path):
         try:
-            with open(path, 'r') as f:
+            with reportfs.open(path, 'r') as f:
                 return f.readlines()
         except Exception:
             return []
@@ -135,10 +136,10 @@ def parse(directory):
     directory = report_root(directory)
     memory_path = os.path.join(directory, "sys/fs/cgroup/memory")
     unified = os.path.join(directory, "sys/fs/cgroup")
-    if os.path.isdir(memory_path):
+    if reportfs.isdir(memory_path):
         memory_data = parse_cgroup_dir(memory_path, {"memory.usage_in_bytes", "memory.limit_in_bytes"})
         cgroup_version = 1
-    elif os.path.isfile(os.path.join(unified, 'cgroup.controllers')):
+    elif reportfs.isfile(os.path.join(unified, 'cgroup.controllers')):
         # cgroup v2 (RHEL 9+, OCP nodes): one tree, memory.current / memory.max, mapped onto the v1 names the page reads
         memory_data = parse_cgroup2_memory(unified)
         cgroup_version = 2
@@ -163,7 +164,7 @@ def parse(directory):
 
     for variant, ps_relpath in ps_variants.items():
         ps_path = os.path.join(directory, ps_relpath)
-        if not os.path.isfile(ps_path):
+        if not reportfs.isfile(ps_path):
             continue
 
         proc_map = get_processes_per_cgroup_from_ps(directory, ps_path, os.path.join(directory, "proc"))
@@ -200,7 +201,7 @@ def parse_cgroup2_memory(base_dir):
         if mx is not None:
             node['memory.limit_in_bytes'] = int(mx) if mx.isdigit() else -1
         try:
-            children = sorted(e for e in os.listdir(d) if os.path.isdir(os.path.join(d, e)))
+            children = sorted(e for e in reportfs.listdir(d) if reportfs.isdir(os.path.join(d, e)))
         except OSError:
             children = []
         for e in children:

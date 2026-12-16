@@ -1,6 +1,7 @@
 """URL fetch / markdown conversion route (requests with Selenium fallback)."""
 from flask import Blueprint, request, jsonify
 
+from client_errors import client_error
 from extensions import debug_print
 
 url_fetch = Blueprint('url_fetch', __name__)
@@ -102,9 +103,8 @@ def fetch_url():
                     driver.quit()
                     debug_print(f"[Fetch URL] Successfully fetched with Selenium: {url}")
                 except Exception as selenium_error:
-                    print(f"[Fetch URL] Selenium failed: {selenium_error}")
                     error_msg = f"URL is protected and requires a browser to access.\n\n"
-                    error_msg += f"Error: {str(selenium_error)}\n\n"
+                    error_msg += client_error(selenium_error, "The built-in browser could not open it", "Fetch URL") + "\n\n"
                     error_msg += "To fix this, install Chromium:\n"
                     error_msg += "• Fedora/RHEL: sudo dnf install chromium\n"
                     error_msg += "• Ubuntu/Debian: sudo apt install chromium-browser\n"
@@ -161,12 +161,9 @@ def fetch_url():
         })
 
     except requests.exceptions.RequestException as e:
-        return jsonify({"error": f"Failed to fetch URL: {str(e)}"}), 500
+        return jsonify({"error": client_error(e, "Failed to fetch URL", "Fetch URL")}), 500
     except Exception as e:
-        import traceback
-        error_trace = traceback.format_exc()
-        print(f"[Fetch URL Error] {error_trace}")
-        return jsonify({"error": f"Failed to process URL: {str(e)}"}), 500
+        return jsonify({"error": client_error(e, "Failed to process URL", "Fetch URL")}), 500
 
 
 # Workflow REST API nodes for the app in a browser: the desktop proxies

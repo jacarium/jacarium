@@ -17,6 +17,11 @@
  *   CORS_ORIGIN - CORS allowed origin (default: *)
  */
 
+// First of all: no console line of this process can be forged by a value a
+// client sent (a machine_id, a title, a game id with a line break in it).
+const { installLogGuard, logValue } = require('./untrusted');
+installLogGuard();
+
 const express = require('express');
 const cors = require('cors');
 const https = require('https');
@@ -102,7 +107,7 @@ setInterval(() => {
   // not grow forever (see ActiveMachines in state.js).
   const pruned = pruneStaleMachines(STALE_MACHINE_MS, now);
   if (pruned.length > 0) {
-    console.log(`[Cleanup] Pruned ${pruned.length} stale machine(s): ${pruned.join(', ')}`);
+    console.log(`[Cleanup] Pruned ${pruned.length} stale machine(s): ${logValue(pruned.join(', '))}`);
   }
 }, 60000); // Run cleanup every minute
 
@@ -129,7 +134,7 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   const timestamp = new Date().toISOString();
   debugLog(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
-  debugLog(`[${timestamp}] ${req.method} ${req.path}`);
+  debugLog(`[${timestamp}] ${logValue(req.method)} ${logValue(req.path)}`);
   if (req.query && Object.keys(req.query).length > 0) {
     debugLog(`  Query:`, req.query);
   }
@@ -295,11 +300,13 @@ function gracefulShutdown(signal) {
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
-// Defense-in-depth for anything a per-handler guard didn't anticipate. The
-// known-dangerous paths (malformed Yjs sync/update messages) are now validated
-// and try/caught at the source in yjs-sync.js, so a single bad message no
-// longer reaches here. But if some OTHER unguarded throw escapes a socket
-// callback, Node's default is to hard-exit WITHOUT flushing in-flight Yjs
+// Defense-in-depth for anything a per-handler guard didn't anticipate. A
+// throw inside a Socket.IO event handler does NOT reach here any more: every
+// handler of a connection is wrapped (untrusted.js guardSocket, installed in
+// socket-handlers.js), so one client's bad message fails that one request
+// and nobody else notices. What is left for this handler is a throw from
+// code no client message is on the stack of (a timer, a stream callback):
+// Node's default there is to hard-exit WITHOUT flushing in-flight Yjs
 // documents (losing edits still inside the persistence debounce window).
 //
 // We deliberately do NOT swallow-and-continue: once an exception has unwound

@@ -5,6 +5,7 @@
  */
 
 const { quizGames, gameRegistry, getIoInstance, debugLog } = require('./state');
+const { emptyStore, logValue } = require('./untrusted');
 const { updateGameStatus, unregisterGame } = require('./game-registry');
 
 // ============================================================================
@@ -18,7 +19,7 @@ const QUESTION_TIME_SECONDS = 30;  // 30 seconds per question
  * Create a new Quiz game
  */
 function createQuizGame(gameId, hostId, players, questions, quizType) {
-  const scoreHistory = {};
+  const scoreHistory = emptyStore();   // keyed by player ids clients chose
   players.forEach(p => {
     scoreHistory[p.id] = [0]; // Start at 0
   });
@@ -42,7 +43,7 @@ function createQuizGame(gameId, hostId, players, questions, quizType) {
 
   quizGames.set(gameId, game);
 
-  console.log(`[Quiz] Created game ${gameId} with ${players.length} players and ${questions.length} questions`);
+  console.log(`[Quiz] Created game ${logValue(gameId)} with ${players.length} players and ${questions.length} questions`);
   return game;
 }
 
@@ -110,7 +111,7 @@ function handleQuizQuestionTimeout(gameId) {
     return;
   }
 
-  debugLog(`[Quiz] Question ${game.currentQuestionIndex + 1} timed out in game ${gameId}`);
+  debugLog(`[Quiz] Question ${game.currentQuestionIndex + 1} timed out in game ${logValue(gameId)}`);
 
   // Mark that we're transitioning
   game.isTransitioning = true;
@@ -157,11 +158,11 @@ function applyPendingScoreUpdates(gameId) {
   if (!game) return;
 
   if (game.pendingScoreUpdates.length === 0) {
-    debugLog(`[Quiz] No pending score updates to apply for game ${gameId}`);
+    debugLog(`[Quiz] No pending score updates to apply for game ${logValue(gameId)}`);
     return;
   }
 
-  debugLog(`[Quiz] Applying ${game.pendingScoreUpdates.length} pending score updates for game ${gameId}`);
+  debugLog(`[Quiz] Applying ${game.pendingScoreUpdates.length} pending score updates for game ${logValue(gameId)}`);
 
   // Apply all pending score updates
   game.pendingScoreUpdates.forEach(update => {
@@ -178,7 +179,7 @@ function applyPendingScoreUpdates(gameId) {
   // Clear pending updates
   game.pendingScoreUpdates = [];
 
-  debugLog(`[Quiz] Score updates applied for game ${gameId}`);
+  debugLog(`[Quiz] Score updates applied for game ${logValue(gameId)}`);
 }
 
 /**
@@ -199,7 +200,7 @@ function endQuizGame(gameId) {
 
   game.state = 'ended';
 
-  console.log(`[Quiz] Game ${gameId} ended`);
+  console.log(`[Quiz] Game ${logValue(gameId)} ended`);
 
   // Update registry status
   updateGameStatus(gameId, 'ended');
@@ -211,7 +212,7 @@ function endQuizGame(gameId) {
   setTimeout(() => {
     cleanupQuizGame(gameId);
     unregisterGame(gameId);
-    console.log(`[Quiz] Removed game ${gameId} from memory`);
+    console.log(`[Quiz] Removed game ${logValue(gameId)} from memory`);
   }, 60000); // Remove after 1 minute
 }
 
@@ -287,13 +288,13 @@ function broadcastQuizGameState(gameId, revealAnswer = false) {
 
   // Log player connection states
   const playerStates = game.players.map(p => `${p.name}:${p.connected !== false ? 'C' : 'D'}`).join(', ');
-  debugLog(`[Quiz Broadcast] Players: ${playerStates}`);
+  debugLog(`[Quiz Broadcast] Players: ${logValue(playerStates)}`);
 
   // Only include currentQuestionAnswer when explicitly revealing
   // Don't include it at all during normal gameplay to avoid unnecessary updates
   if (revealAnswer && game.questions[game.currentQuestionIndex]) {
     stateUpdate.currentQuestionAnswer = game.questions[game.currentQuestionIndex].answer;
-    debugLog(`[Quiz Broadcast] Q${game.currentQuestionIndex} REVEALING answer: "${stateUpdate.currentQuestionAnswer}"`);
+    debugLog(`[Quiz Broadcast] Q${game.currentQuestionIndex} REVEALING answer: "${logValue(stateUpdate.currentQuestionAnswer)}"`);
   } else {
     debugLog(`[Quiz Broadcast] Q${game.currentQuestionIndex} regular update (no answer reveal)`);
   }

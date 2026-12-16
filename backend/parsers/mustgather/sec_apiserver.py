@@ -13,6 +13,7 @@ import re
 from urllib.parse import urlsplit
 
 from parsers.mustgather import _kinds, _objects, _seccheck as sc
+from parsers import reportfs
 
 SUB = 'sec_apiserver'
 PAGE = sc.checks_page(SUB, 'API server checks')
@@ -53,7 +54,7 @@ def operator_overrides(directory):
     root = _objects.root_of(directory)
     base = os.path.join(glob.escape(root), 'cluster-scoped-resources', 'operator.openshift.io')
     found, seen, read = [], set(), False
-    for path in sorted(glob.glob(os.path.join(base, '*.yaml')) + glob.glob(os.path.join(base, '*', '*.yaml'))):
+    for path in sorted(reportfs.glob(os.path.join(base, '*.yaml')) + reportfs.glob(os.path.join(base, '*', '*.yaml'))):
         try:
             items = _objects.load(root, path, None, _objects.MAX_FILE_BYTES)
         except Exception:  # noqa: BLE001 - unreadable: not judged from this file

@@ -6,7 +6,8 @@
 #
 # Users: sudo dnf copr enable robincernin/jacarium && sudo dnf install jacarium
 #
-# No third-party action: python + pip only.
+# No third-party action: actions/checkout (for .github/copr/requirements.txt),
+# then python + pip only.
 # Secret COPR_API_TOKEN = the whole token file from
 # https://copr.fedorainfracloud.org/api/ - it expires after 180 days (the job
 # then fails with 401; replace the secret with a new token).
@@ -28,9 +29,19 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Check out (.github/copr only, at the release tag)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/copr
+          sparse-checkout-cone-mode: true
+
       - name: Install copr-cli
-        # pinned: bump on purpose after checking its release notes
-        run: python3 -m pip install --user 'copr-cli==2.6'
+        # pinned: copr-cli and everything it needs, each at one version and
+        # by sha256 (.github/copr/requirements.txt). Bump on purpose after
+        # checking the release notes: .github/scripts/copr-requirements.py
+        # writes the file again.
+        run: python3 -m pip install --user --require-hashes --no-deps -r .github/copr/requirements.txt
 
       - name: COPR credentials
         env:

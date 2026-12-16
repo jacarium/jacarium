@@ -28,13 +28,12 @@ scan.
 Report content is untrusted text: nothing here interprets it beyond
 regexes, and the templates escape everything they print.
 """
-import glob
-import gzip
 import hashlib
 import os
 import re
 from collections import Counter, OrderedDict
 from datetime import datetime, timedelta
+from parsers import reportfs
 
 MAX_LINES_PER_FILE = 3_000_000
 MAX_EVENTS_PER_KIND = 500
@@ -118,12 +117,12 @@ def report_root(directory):
     """A report extracted into a single wrapper directory is unwrapped, like
     the other sosreport parsers do."""
     try:
-        entries = os.listdir(directory)
+        entries = reportfs.listdir(directory)
     except OSError:
         return directory
     if len(entries) == 1:
         inner = os.path.join(directory, entries[0])
-        if os.path.isdir(inner):
+        if reportfs.isdir(inner):
             return inner
     return directory
 
@@ -149,12 +148,12 @@ def find_sources(directory):
     found = []
     seen = set()
     for pattern, label in SOURCE_GLOBS:
-        for path in sorted(glob.glob(os.path.join(directory, pattern))):
-            if path in seen or not os.path.isfile(path):
+        for path in sorted(reportfs.glob(os.path.join(directory, pattern))):
+            if path in seen or not reportfs.isfile(path):
                 continue
             seen.add(path)
             try:
-                st = os.stat(path)
+                st = reportfs.stat(path)
             except OSError:
                 continue
             found.append((path, label, st.st_size, int(st.st_mtime)))
@@ -166,7 +165,7 @@ def find_sources(directory):
 # =============================================================================
 def iter_lines(path):
     """Yield (line_no, text) from a plain or gzip log, never raising."""
-    opener = gzip.open if path.endswith('.gz') else open
+    opener = reportfs.gzip_open if path.endswith('.gz') else reportfs.open
     try:
         with opener(path, 'rt', encoding='utf-8', errors='replace') as f:
             for n, line in enumerate(f, 1):
@@ -210,7 +209,7 @@ class Clock:
 
 def _read_small(path, limit=4096):
     try:
-        with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        with reportfs.open(path, 'r', encoding='utf-8', errors='replace') as f:
             return f.read(limit)
     except OSError:
         return ''

@@ -14,6 +14,14 @@
  * allowlist is refused ("Forbidden path"); the same message posted by the app window itself, and by another iframe
  * the test adds, gets no answer at all.
  *
+ * The other direction (backend/static/diagnostics-ui.js, the frame's own script): a query handed down ("apply-query")
+ * is taken from the parent window only - the frame posting it to itself, and a frame inside the frame, change
+ * nothing; the app's own message fills the search field. And the chart options' merge never follows __proto__ /
+ * constructor / prototype: an options object carrying them leaves Object.prototype as it was.
+ * The frame's own listeners in the srcdoc (DiagnosticsPage.jsx: the answers of the bridge, the viewport, the theme)
+ * take a message from the parent window only: an answer, a viewport and a theme the frame posts to itself change
+ * nothing, and the request under way still gets the app's real answer.
+ *
  *   node tests/diagnostics-frame-bridge.test.mjs        env: SMOKE_PORT, SKIP_BROWSER_TESTS=1 (static only)
  */
 import fs from 'node:fs';
@@ -47,6 +55,17 @@ const read = (p) => fs.readFileSync(path.join(REPO, p), 'utf8');
   check('it caps the text at 2 MB and the language to json | yaml, highlights through codeHighlight.js and answers with post() (dir down) as {html}', /body\.text\.slice\(0, 2 \* 1024 \* 1024\)/.test(block) && /body\.language === 'yaml' \? 'yaml' : 'json'/.test(block) && /highlightCode\(text, language\)/.test(block) && /post\(\{ type: 'response', requestId, ok: typeof html === 'string', status: 200, json: \{ html \} \}\)/.test(block) && /import \{ highlightCode \} from '\.\.\/utils\/codeHighlight'/.test(diag));
   check('codeHighlight.js escapes the code (&, <, >, ", \') and highlights with an explicit language and ignoreIllegals', /hljs\.highlight\(\) escapes the code/.test(read('src/utils/codeHighlight.js')) && /ignoreIllegals:\s*true/.test(read('src/utils/codeHighlight.js')));
   check('the frame asks for it through the same request helper as the backend calls (diagnosticsApiRequest)', /diagnosticsApiRequest\('\/highlight', \{ text: text, language: format \}\)/.test(read('backend/static/diagnostics-ui.js')));
+  const ui = read('backend/static/diagnostics-ui.js');
+  const lst = ui.indexOf("window.addEventListener('message', function (e) {", ui.indexOf('function applyQuery(q) {'));
+  const body = ui.slice(lst, ui.indexOf('});', lst));
+  check('the frame\'s apply-query listener checks the sender (the parent window) before it reads the message', lst > 0 && body.indexOf('if (e.source !== window.parent) return;') > 0 && body.indexOf('if (e.source !== window.parent) return;') < body.indexOf('e.data'), body.slice(0, 300));
+  const mg = ui.slice(ui.indexOf('function merge(base, over) {'), ui.indexOf('return base;\n  }', ui.indexOf('function merge(base, over) {')));
+  check('the chart options\' merge skips __proto__, constructor and prototype before it reads or writes a key', /if \(k === '__proto__' \|\| k === 'constructor' \|\| k === 'prototype'\) return;\s+var v = over\[k\];/.test(mg), mg.slice(0, 300));
+  const diagSrc = read('src/components/DiagnosticsPage.jsx');
+  const srcdoc = diagSrc.slice(0, diagSrc.indexOf('const handleApiMessage = async (event) => {'));
+  const frameListeners = srcdoc.split("window.addEventListener('message', function (e) {").slice(1).map((t) => t.slice(0, 400));
+  const guarded = (marker) => frameListeners.filter((t) => t.includes(marker) && /^\s*if \(e\.source !== window\.parent\) return;/.test(t) && t.indexOf('e.source !== window.parent') < t.indexOf('e.data'));
+  check('the frame\'s three listeners in the srcdoc (bridge answers, viewport, theme) each check the sender (the parent window) before reading the message', frameListeners.length === 3 && guarded("d.dir !== 'down'").length === 1 && guarded('__diagnosticsViewport').length === 1 && guarded('__diagnosticsTheme !== true').length === 1, frameListeners.map((t) => t.slice(0, 90)).join(' || '));
 }
 if (process.env.SKIP_BROWSER_TESTS) { console.log(failed ? `\n${failed} check(s) failed` : '\nAll static checks passed (browser part skipped)'); process.exit(failed ? 1 : 0); }
 let pw; try { pw = req('playwright-core'); } catch { console.log('SKIP: playwright-core is not installed'); process.exit(failed ? 1 : 0); }
@@ -149,6 +168,55 @@ try {
     // and the real frame still works afterwards
     const again = await frame.evaluate(async () => { const r = await window.diagnosticsApiRequest('/highlight', { text: '{"k": true}', language: 'json' }); return r.ok && /hljs-literal/.test(r.json.html); });
     check('the Diagnostics frame is still answered after the foreign messages', again === true);
+    // the other direction: a query for the page's search field is taken from the parent window only
+    const QUERY_FIELD = () => { const f = document.querySelector('[data-ui-search]'); return f ? f.value : null; };
+    const before = await frame.evaluate(QUERY_FIELD);
+    check('the Pod page has its search field (data-ui-search), empty', before === '', String(before));
+    await frame.evaluate(() => { window.postMessage({ __diagnosticsApi: true, dir: 'down', type: 'apply-query', query: 'from-the-frame-itself' }, '*'); });
+    await frame.evaluate(() => new Promise((resolve) => {
+      const f = document.createElement('iframe');
+      f.srcdoc = '<script>parent.postMessage({ __diagnosticsApi: true, dir: "down", type: "apply-query", query: "from-a-child-frame" }, "*");</' + 'script>';
+      document.body.appendChild(f);
+      setTimeout(() => { f.remove(); resolve(); }, 800);
+    }));
+    const afterForeign = await frame.evaluate(QUERY_FIELD);
+    check('apply-query posted by the frame to itself, and by a frame inside it, does not touch the search field', afterForeign === '', String(afterForeign));
+    await page.evaluate(() => { document.querySelector('iframe[title="Diagnostics content"][data-tab="pod"]').contentWindow.postMessage({ __diagnosticsApi: true, dir: 'down', type: 'apply-query', query: 'from-the-app' }, '*'); });
+    await sleep(500);
+    const afterParent = await frame.evaluate(QUERY_FIELD);
+    check('apply-query posted by the app window (the frame\'s parent) fills the search field', afterParent === 'from-the-app', String(afterParent));
+    await frame.evaluate(() => { const f = document.querySelector('[data-ui-search]'); f.value = ''; f.dispatchEvent(new Event('input', { bubbles: true })); });
+    // merge: chart options carrying __proto__ / constructor / prototype leave Object.prototype alone, the rest is merged
+    const merged = await frame.evaluate(() => {
+      if (!window.diagChart || !window.Chart) return { skipped: true };
+      const canvas = document.createElement('canvas'); const box = document.createElement('div'); box.style.cssText = 'width:300px;height:150px;position:relative'; box.appendChild(canvas); document.body.appendChild(box);
+      const evil = JSON.parse('{"display": false, "__proto__": {"diagPolluted": 1}, "constructor": {"prototype": {"diagPolluted2": 1}}, "labels": {"__proto__": {"diagPolluted3": 1}, "boxWidth": 7}}');
+      let chart = null; let error = null;
+      try { chart = window.diagChart.make(canvas, { type: 'bar', data: { labels: ['a'], datasets: [{ label: 's', data: [1] }] }, options: { plugins: { legend: evil } } }); } catch (e) { error = String(e && e.message || e); }
+      const legend = chart && chart.config.options.plugins.legend;
+      const out = { error, made: !!chart, polluted: ({}).diagPolluted !== undefined || ({}).diagPolluted2 !== undefined || ({}).diagPolluted3 !== undefined, display: legend && legend.display, boxWidth: legend && legend.labels && legend.labels.boxWidth, position: legend && legend.position };
+      delete Object.prototype.diagPolluted; delete Object.prototype.diagPolluted2; delete Object.prototype.diagPolluted3;
+      try { if (chart) chart.destroy(); } catch { /* gone */ } box.remove();
+      return out;
+    });
+    if (merged.skipped) check('diagChart and Chart.js are in the frame (the merge check needs them)', false);
+    else check('chart options carrying __proto__ / constructor / prototype leave Object.prototype as it was; their ordinary keys are merged over the defaults', merged.made && !merged.polluted && merged.display === false && merged.boxWidth === 7 && merged.position === 'bottom', JSON.stringify(merged));
+    // the frame's own listeners: answers, the viewport and the theme come from the parent window only
+    const forged = await frame.evaluate(async () => {
+      const real = window.diagnosticsApiRequest('/highlight', { text: '{"real": 1}', language: 'json' });
+      // the pending request's id is one of these; a forged error posted by the frame itself lands before the app's answer
+      for (let id = 1; id <= 3000; id++) window.postMessage({ __diagnosticsApi: true, dir: 'down', type: 'error', requestId: id, error: 'forged' }, '*');
+      try { const r = await real; return { ok: r.ok, html: r.json && r.json.html }; } catch (e) { return { rejected: String(e.message) }; }
+    });
+    check('an answer the frame posts to itself is ignored: the request under way still gets the app\'s real answer', forged.ok === true && /real/.test(forged.html || ''), JSON.stringify(forged).slice(0, 300));
+    const vpTheme = await frame.evaluate(() => new Promise((resolve) => {
+      const before = { viewport: JSON.stringify(window.diagnosticsViewport), theme: document.documentElement.getAttribute('data-theme') };
+      window.postMessage({ __diagnosticsViewport: true, top: 424242, height: 7 }, '*');
+      window.postMessage({ __diagnosticsTheme: true, theme: 'forged-theme' }, '*');
+      setTimeout(() => resolve({ before, viewportTop: window.diagnosticsViewport && window.diagnosticsViewport.top, theme: document.documentElement.getAttribute('data-theme') }), 500);
+    }));
+    check('the app\'s own viewport and theme reached the frame (the parent is still heard)', vpTheme.before.viewport !== 'null' && /dark/.test(vpTheme.before.theme || ''), JSON.stringify(vpTheme.before));
+    check('a viewport and a theme the frame posts to itself change nothing', vpTheme.viewportTop !== 424242 && vpTheme.theme === vpTheme.before.theme, JSON.stringify(vpTheme));
   }
   await context.close();
 } finally {

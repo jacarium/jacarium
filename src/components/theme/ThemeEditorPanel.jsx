@@ -125,7 +125,8 @@ export default function ThemeEditorPanel() {
   }, []);
   useEffect(() => {
     if (!open) return undefined;
-    const raf = window.requestAnimationFrame(() => { if (panelRef.current) panelRef.current.focus(); });
+    // (not when the focus is inside the panel by then: a field clicked or typed in within that frame keeps it)
+    const raf = window.requestAnimationFrame(() => { const panel = panelRef.current; if (panel && !panel.contains(document.activeElement)) panel.focus(); });
     return () => window.cancelAnimationFrame(raf);
   }, [open]);
   // docked: the app's full-width containers make room; a phone's sheet covers the lower half instead

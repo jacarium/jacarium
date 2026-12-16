@@ -18,6 +18,7 @@ import re
 from parsers.findings import finding, sort_findings
 from parsers.mustgather import managed_fields
 from parsers.mustgather._common import resolve_data_dir
+from parsers import reportfs
 
 CRASH = ('CrashLoopBackOff', 'Error', 'CreateContainerConfigError', 'CreateContainerError', 'RunContainerError')
 PULL = ('ImagePullBackOff', 'ErrImagePull', 'InvalidImageName')
@@ -141,18 +142,18 @@ def pod_logs(directory, namespace, pod):
     out = []
     directory = resolve_data_dir(directory)   # the data directory (an image-named subdirectory, when there is one)
     base = os.path.join(directory, 'namespaces', namespace, 'pods', pod)
-    if not os.path.isdir(base):
+    if not reportfs.isdir(base):
         return out
-    for container in sorted(os.listdir(base)):
+    for container in sorted(reportfs.listdir(base)):
         logs = os.path.join(base, container, container, 'logs')
-        if not os.path.isdir(logs):
+        if not reportfs.isdir(logs):
             continue
-        for fn in sorted(os.listdir(logs)):
+        for fn in sorted(reportfs.listdir(logs)):
             if not fn.endswith('.log'):
                 continue
             p = os.path.join(logs, fn)
             try:
-                size = os.path.getsize(p)
+                size = reportfs.getsize(p)
             except OSError:
                 continue
             out.append({'container': container, 'file': fn, 'kind': fn[:-4], 'path': os.path.relpath(p, directory), 'bytes': size, 'size': human_bytes(size), 'empty': size == 0})
@@ -656,15 +657,15 @@ def pods_by_node(directory):
         return _pods_by_node_cache[key]
     out = {}
     base = os.path.join(directory, 'namespaces')
-    if os.path.isdir(base):
-        for ns in sorted(os.listdir(base)):
+    if reportfs.isdir(base):
+        for ns in sorted(reportfs.listdir(base)):
             pods_dir = os.path.join(base, ns, 'pods')
-            if not os.path.isdir(pods_dir):
+            if not reportfs.isdir(pods_dir):
                 continue
-            for pod in sorted(os.listdir(pods_dir)):
+            for pod in sorted(reportfs.listdir(pods_dir)):
                 p = os.path.join(pods_dir, pod, pod + '.yaml')
                 try:
-                    with open(p, 'r', encoding='utf-8', errors='replace') as f:
+                    with reportfs.open(p, 'r', encoding='utf-8', errors='replace') as f:
                         text = f.read(400000)
                 except OSError:
                     continue
@@ -892,7 +893,7 @@ def namespace_list(directory, namespace, group, filename):
     from parsers.mustgather._common import safe_load
     p = os.path.join(resolve_data_dir(directory), 'namespaces', namespace, group, filename)
     try:
-        mtime = os.path.getmtime(p)
+        mtime = reportfs.getmtime(p)
     except OSError:
         return []
     key = (os.path.abspath(p), mtime)
@@ -900,7 +901,7 @@ def namespace_list(directory, namespace, group, filename):
         return _list_cache[key]
     items = []
     try:
-        with open(p, 'r', encoding='utf-8', errors='replace') as f:
+        with reportfs.open(p, 'r', encoding='utf-8', errors='replace') as f:
             doc = safe_load(f)
         if isinstance(doc, dict) and isinstance(doc.get('items'), list):
             items = [e for e in doc['items'] if isinstance(e, dict)]

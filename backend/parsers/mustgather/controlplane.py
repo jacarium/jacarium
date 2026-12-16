@@ -40,6 +40,7 @@ from urllib.parse import quote
 from parsers.findings import finding, human_bytes, level, no_data, sort_findings
 from parsers.mustgather import _kinds, _objects, detail
 from parsers.mustgather._common import collection_time, unreadable, unreadable_finding
+from parsers import reportfs
 
 TAB, SUB = 'system', 'controlplane'
 # name (the ClusterOperator's), namespace, static pod prefix, the operator object's plural and kind
@@ -126,7 +127,7 @@ def static_pods(directory, namespace, prefix):
     root = _objects.root_of(directory)
     base = os.path.join(glob.escape(root), 'namespaces', namespace, 'pods')
     pods, broken = {}, []
-    for path in sorted(glob.glob(os.path.join(base, glob.escape(prefix) + '*', '*.yaml'))):
+    for path in sorted(reportfs.glob(os.path.join(base, glob.escape(prefix) + '*', '*.yaml'))):
         name = os.path.basename(path)[:-len('.yaml')]
         if name.startswith((prefix + 'guard-', prefix + 'startup-monitor-')) or os.path.basename(os.path.dirname(path)) != name:
             continue
@@ -151,14 +152,14 @@ def etcd_info(directory):
     out, broken = {}, []
     for key in ETCD_INFO:
         path = os.path.join(root, 'etcd_info', key + '.json')
-        if not os.path.isfile(path):
+        if not reportfs.isfile(path):
             continue
         try:
             if not _objects.inside(root, path):
                 raise _objects.Refused('a link out of the must-gather, not followed')
-            if os.path.getsize(path) > _objects.MAX_FILE_BYTES:
+            if reportfs.getsize(path) > _objects.MAX_FILE_BYTES:
                 raise _objects.Refused('over the read limit')
-            with open(path, 'r', encoding='utf-8', errors='replace') as f:
+            with reportfs.open(path, 'r', encoding='utf-8', errors='replace') as f:
                 body = f.read()
             if body.strip():
                 out[key] = json.loads(body)
@@ -249,7 +250,7 @@ def log_counts(directory):
     from parsers.mustgather import log_viewer as lv
     root = _objects.root_of(directory)
     out = {}
-    for logs in sorted(glob.glob(os.path.join(glob.escape(root), 'namespaces', ETCD_NS, 'pods', 'etcd-*', 'etcd', 'etcd', 'logs'))):
+    for logs in sorted(reportfs.glob(os.path.join(glob.escape(root), 'namespaces', ETCD_NS, 'pods', 'etcd-*', 'etcd', 'etcd', 'logs'))):
         pod = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(logs))))
         if pod.startswith('etcd-guard-'):
             continue

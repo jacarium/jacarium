@@ -153,6 +153,12 @@ def fake_request(method, url, **kwargs):
     calls.append({'method': method, 'url': url, **kwargs})
     if 'fail' in url:
         raise _requests.ConnectionError('boom')
+    if 'htmlpage' in url:
+        return FakeUpstream(content=b'<html><script>window.ran = 1</script></html>', headers={'content-type': 'text/html; charset=UTF-8', 'retry-after': '7'})
+    if 'charset' in url:
+        return FakeUpstream(headers={'content-type': 'Application/JSON;charset=UTF-8'})
+    if 'untyped' in url:
+        return FakeUpstream(content=b'<svg onload="x()"/>', headers={'retry-after': '1'})
     return FakeUpstream(status=404 if 'missing' in url else 200)
 
 
@@ -172,6 +178,18 @@ try:
     check('Jira proxy passes the upstream body through', r.get_json() == {'ok': 1})
     r = client.get('/api/jira/issue/missing')
     check('upstream status is passed through (404)', r.status_code == 404)
+    # The body is the Jira host's and is served on the app's origin: its
+    # Content-Type is never the upstream's word (CodeQL py/reflective-xss).
+    check('a JSON answer is served as application/json with nosniff', r.mimetype == 'application/json' and r.headers.get('X-Content-Type-Options') == 'nosniff', str(r.headers))
+    r = client.get('/api/jira/issue/charset')
+    check('a JSON type with parameters and other letter case is still JSON', r.mimetype == 'application/json' and r.get_json() == {'ok': 1}, r.headers.get('Content-Type'))
+    r = client.get('/api/jira/issue/htmlpage')
+    check('an HTML answer of the upstream is served as plain text with nosniff, body unchanged',
+          r.headers.get('Content-Type') == 'text/plain; charset=utf-8' and r.headers.get('X-Content-Type-Options') == 'nosniff' and b'<script>' in r.get_data() and len(r.headers.getlist('Content-Type')) == 1,
+          str(r.headers))
+    check('the rate-limit headers are still passed on', r.headers.get('Retry-After') == '7')
+    r = client.get('/api/jira/issue/untyped')
+    check('an answer without a type is plain text', r.headers.get('Content-Type') == 'text/plain; charset=utf-8' and r.headers.get('X-Content-Type-Options') == 'nosniff', str(r.headers))
     r = client.get('/api/jira/issue/fail')
     check('an upstream connection error is a 502 without details', r.status_code == 502 and 'boom' not in r.get_data(as_text=True))
     r = client.post('/api/jira/search', json={'jql': 'project = SYN'})

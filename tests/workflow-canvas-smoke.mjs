@@ -54,6 +54,12 @@
  *
  *   node tests/workflow-canvas-smoke.mjs
  *
+ * Hermetic: Chrome runs on a throwaway profile with a mock keychain; the
+ * page's navigator.clipboard is an in-page stand-in and execCommand copy /
+ * cut / paste does nothing, so the real clipboard is never read or written
+ * (the node copy/paste under test is the canvas's own in-memory clipboard).
+ * Vite and Chrome are reaped if this process is interrupted.
+ *
  * Environment:
  *   CHROME_BIN   path to a Chrome/Chromium binary (auto-detected on macOS /
  *                Linux PATH when unset)
@@ -66,6 +72,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { reapOnExit } from './helpers/reap.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.SMOKE_PORT || 5199);
@@ -96,7 +103,7 @@ function check(name, cond, detail) {
 
 // ---------- 1. Vite dev server ----------
 // Spawn vite's bin directly (not via npx) so kill() reliably stops the server.
-const vite = spawn(process.execPath, [path.join(REPO, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', String(PORT), '--strictPort'], { cwd: REPO, stdio: 'ignore' });
+const vite = reapOnExit(spawn(process.execPath, [path.join(REPO, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', String(PORT), '--strictPort'], { cwd: REPO, stdio: 'ignore' }));
 let ready = false;
 for (let i = 0; i < 240 && !ready; i++) { // up to 60s: Vite may re-optimize deps after a lockfile change
   try { ready = (await fetch(`http://localhost:${PORT}/`)).ok; } catch { await sleep(250); }
@@ -109,10 +116,12 @@ if (!ready) {
 
 // ---------- 2. Headless Chrome over CDP ----------
 const profile = mkdtempSync(path.join(tmpdir(), 'workflow-smoke-'));
-const chrome = spawn(CHROME, [
-  '--headless=new', '--disable-gpu', '--no-first-run', '--window-size=1400,900',
+// (a throwaway profile; --use-mock-keychain / --password-store=basic keep Chrome away from the user's Keychain)
+const chrome = reapOnExit(spawn(CHROME, [
+  '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--window-size=1400,900',
+  '--use-mock-keychain', '--password-store=basic',
   `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${profile}`, 'about:blank',
-], { stdio: 'ignore' });
+], { stdio: 'ignore' }));
 
 const stop = (child) => new Promise((resolve) => {
   if (child.exitCode !== null || child.signalCode) return resolve();
@@ -146,7 +155,9 @@ try {
       errors.push('EXCEPTION: ' + (msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text));
     }
     if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
-      errors.push('ERROR: ' + msg.params.args.map((a) => a.value ?? a.description ?? '').join(' '));
+      const text = msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ');
+      // (no backend runs here: cloud sync reporting that it has no server to reach is this test's setup, not a canvas fault)
+      if (!/^\[CloudSync\] Failed to connect to WebSocket server/.test(text)) errors.push('ERROR: ' + text);
     }
   };
   const send = (method, params = {}) => new Promise((resolve) => {
@@ -160,6 +171,26 @@ try {
 
   await send('Runtime.enable');
   await send('Page.enable');
+  // The real clipboard is out of reach: before any page script runs,
+  // navigator.clipboard is replaced by an in-page one (window.__smokeClipboard
+  // records what was written) and execCommand('copy' / 'cut' / 'paste') does
+  // nothing. The node copy/paste under test is the canvas's own in-memory
+  // clipboard, driven by synthetic key events, so nothing here needs the OS one.
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    const store = { text: '', writes: [] };
+    window.__smokeClipboard = store;
+    const fake = {
+      writeText: (t) => { store.text = String(t); store.writes.push(String(t)); return Promise.resolve(); },
+      readText: () => Promise.resolve(store.text),
+      write: (items) => { store.writes.push(items); return Promise.resolve(); },
+      read: () => Promise.resolve([]),
+      addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
+    };
+    try { Object.defineProperty(Navigator.prototype, 'clipboard', { configurable: true, get: () => fake }); } catch { /* fixed: the next line still covers the instance */ }
+    try { Object.defineProperty(navigator, 'clipboard', { configurable: true, get: () => fake }); } catch { /* the prototype's getter serves */ }
+    const exec = Document.prototype.execCommand;
+    Document.prototype.execCommand = function (cmd, ...rest) { if (/^(copy|cut|paste)$/i.test(String(cmd))) return false; return exec.call(this, cmd, ...rest); };
+  })()` });
   await send('Page.navigate', { url: URL });
   await sleep(5000);
 
@@ -173,8 +204,14 @@ try {
     await sleep(150);
   };
 
+  // The canvas shortcuts are the registry's chords (src/shortcuts/registry.js):
+  // matched on KeyboardEvent.code, Mod being Command on a Mac and Control
+  // elsewhere (the app reads the platform the same way, src/shortcuts/store.js).
+  // modChord('KeyC', 'c') is the page-side expression of that keydown event.
+  const modChord = (code, key) => `(() => { const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || ''); return new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, code: ${JSON.stringify(code)}, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }); })()`;
+
   const initial = await evaluate(`({
-    empty: !!Array.from(document.querySelectorAll('h2')).find(h => h.textContent.includes('No Workflow Selected')),
+    empty: !!Array.from(document.querySelectorAll('.sc-empty')).find(h => h.textContent.includes('No Workflow Selected')),
     notes: !!Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim().startsWith('Notes'))
   })`);
   check('page boots to the empty state with a Notes palette category', initial.empty && initial.notes, JSON.stringify(initial));
@@ -241,7 +278,7 @@ try {
     label.style.userSelect = 'text';
     const range = document.createRange(); range.selectNodeContents(label);
     const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
-    const ev = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
+    const ev = ${modChord('KeyC', 'c')};
     document.body.dispatchEvent(ev);
     return { selection: sel.toString(), prevented: ev.defaultPrevented };
   })()`);
@@ -250,12 +287,12 @@ try {
 
   const copyNode = await evaluate(`(() => {
     window.getSelection().removeAllRanges();
-    const ev = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
+    const ev = ${modChord('KeyC', 'c')};
     document.body.dispatchEvent(ev);
     return ev.defaultPrevented;
   })()`);
   check('Ctrl+C with a selected node and no text selection copies the node', copyNode === true);
-  await evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, bubbles: true, cancelable: true }))`);
+  await evaluate(`document.body.dispatchEvent(${modChord('KeyV', 'v')})`);
   await sleep(500);
   check('Ctrl+V pastes the copied node', (await evaluate(`document.querySelectorAll('.react-flow__node').length`)) === 5);
 
@@ -584,7 +621,7 @@ try {
       const line = g.querySelector('path.react-flow__edge-path');
       const outline = g.querySelector('path.workflow-edge-outline');
       return { id: g.dataset.id, hasMarker: !!g.querySelector('marker') || !!(line && line.getAttribute('marker-end')),
-        selected: g.classList.contains('selected'), lineStroke: line && line.style.stroke, outlineStroke: outline && outline.style.stroke };
+        selected: g.classList.contains('selected'), lineStroke: line && getComputedStyle(line).stroke, outlineStroke: outline && getComputedStyle(outline).stroke };   // (computed: a data edge's colour is painted through --dc, src/utils/dataColour.js)
     };
     return { execCount: document.querySelectorAll('.react-flow__edge-execution').length, dataCount: document.querySelectorAll('.react-flow__edge-data').length,
       exec: info(document.querySelector('.react-flow__edge-execution')), data: info(document.querySelector('.react-flow__edge-data')) };
@@ -948,6 +985,8 @@ try {
   check('re-opening a category after the round trip also persists',
     c3['Variables'] > 0 && c3['Control Flow'] === 0 && c3['Actions'] > 0 && c3['Notes'] > 0, JSON.stringify(c3));
 
+  const clip = await evaluate(`(async () => { await navigator.clipboard.writeText('probe'); return { stubbed: !!window.__smokeClipboard && window.__smokeClipboard.writes.includes('probe') && (await navigator.clipboard.readText()) === 'probe' }; })()`);
+  check('the page ran with the in-page clipboard (the real one was never in reach)', clip.stubbed === true, JSON.stringify(clip));
   check('no uncaught exceptions or console errors', errors.length === 0, errors.slice(0, 3).join(' || '));
 
   ws.close();

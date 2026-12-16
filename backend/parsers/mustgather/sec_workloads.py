@@ -26,6 +26,7 @@ import re
 from parsers.findings import finding, no_data, sort_findings
 from parsers.mustgather import _kinds, _objects, _seccheck as sc, securitycontextconstraints as scc_page
 from parsers.mustgather._common import unreadable
+from parsers import reportfs
 
 text = _kinds.text
 SUB = 'sec_workloads'
@@ -237,9 +238,9 @@ def judge_spec(w):
 
 def _files(root):
     base = os.path.join(glob.escape(root), 'namespaces', '*')
-    out = glob.glob(os.path.join(base, 'pods', '*', '*.yaml')) + glob.glob(os.path.join(base, 'core', 'pods.yaml'))
+    out = reportfs.glob(os.path.join(base, 'pods', '*', '*.yaml')) + reportfs.glob(os.path.join(base, 'core', 'pods.yaml'))
     for _kind, plural, group in WORKLOADS:
-        out += glob.glob(os.path.join(base, group, plural + '.yaml')) + glob.glob(os.path.join(base, group, plural, '*.yaml')) + glob.glob(os.path.join(base, plural, '*.yaml'))
+        out += reportfs.glob(os.path.join(base, group, plural + '.yaml')) + reportfs.glob(os.path.join(base, group, plural, '*.yaml')) + reportfs.glob(os.path.join(base, plural, '*.yaml'))
     return sorted(out)
 
 
@@ -247,7 +248,7 @@ def _signature(files):
     sig = []
     for p in files:
         try:
-            st = os.stat(p)
+            st = reportfs.stat(p)
             sig.append((p, st.st_mtime, st.st_size))
         except OSError:
             continue

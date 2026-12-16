@@ -1,0 +1,10 @@
+# CodeQL configuration, read by the init step of .github/workflows/codeql.yml.
+# The queries: the default suite plus security-extended. Not analysed: the
+# test suite and the documentation-screenshot tooling, which do not ship and
+# drive a browser with strings CodeQL reads as code injection.
+name: Jacarium CodeQL configuration
+queries:
+  - uses: security-extended
+paths-ignore:
+  - tests/**
+  - scripts/screenshots/**

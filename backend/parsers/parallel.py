@@ -40,6 +40,8 @@ import time
 import traceback
 import types
 
+from parsers import reportfs
+
 ENV_WORKERS = 'JACARIUM_WORKERS'
 MAX_WORKERS = 8           # the default's cap: a few cores already give most of the gain, memory grows per worker
 STARTUP_TIMEOUT = 30.0    # seconds for every worker to say it is ready (a frozen app on a cold disk is the slow case)
@@ -197,10 +199,12 @@ class Generation:
 
 # ---------------------------------------------------------------- the worker side
 
-def _worker(conn):
+def _worker(conn, scope=None):
     """A worker's loop: ready, then (index, func, item) -> (index, ok, result | (type, message, traceback)) until
-    None or the parent is gone (EOF)."""
+    None or the parent is gone (EOF). `scope`: the report the run reads (reportfs.current() of the parent) - the
+    worker's reads stay inside it, as the parent's do."""
     try:
+        reportfs.restore(scope)
         conn.send(('ready', os.getpid()))
         while True:
             msg = conn.recv()
@@ -289,11 +293,12 @@ def _start(n, startup_timeout, cancelled):
     """n workers up and ready: (procs, conns), or raise (the caller falls back to serial)."""
     ctx = multiprocessing.get_context('spawn')
     procs, conns = [], []
+    scope = reportfs.current()   # the report this run reads: a spawned worker starts without the caller's context
     try:
         with _START_LOCK, _HiddenMain():
             for i in range(n):
                 parent, child = ctx.Pipe(duplex=True)
-                p = ctx.Process(target=_worker, args=(child,), name=f'jacarium-worker-{i + 1}', daemon=True)
+                p = ctx.Process(target=_worker, args=(child, scope), name=f'jacarium-worker-{i + 1}', daemon=True)
                 p.start()
                 child.close()
                 procs.append(p)

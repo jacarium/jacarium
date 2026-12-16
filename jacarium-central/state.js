@@ -8,6 +8,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { cleanLogArguments } = require('./untrusted');
 
 const PORT = process.env.PORT || process.argv[2] || 3000;
 // The address to listen on: every interface by default (a development
@@ -52,7 +53,8 @@ const SSL_CERT = path.join(CERT_PATH, 'cert.pem');
 // per-event logs. Errors, security events and lifecycle logs always print.
 const DEBUG_LOGGING = process.env.DEBUG_LOGGING === '1';
 function debugLog(...args) {
-  if (DEBUG_LOGGING) console.log(...args);
+  // one line per call, whatever a client put into the values (untrusted.js)
+  if (DEBUG_LOGGING) console.log(...cleanLogArguments(args));
 }
 
 // Connected clients map: machineId -> socket

@@ -1,10 +1,10 @@
 import os
 import yaml
-import glob
 
 from parsers.findings import finding, no_data, recall, remember, sort_findings
 from parsers.mustgather._common import resolve_data_dir, safe_load, safe_load_all, collection_time as gather_time_of, list_items, unreadable, unreadable_finding
 from parsers.mustgather import detail
+from parsers import reportfs
 
 def parse(directory):
     result = {}
@@ -13,21 +13,21 @@ def parse(directory):
     directory = resolve_data_dir(directory)
 
     namespaces_path = os.path.join(directory, "namespaces")
-    if not os.path.exists(namespaces_path):
+    if not reportfs.exists(namespaces_path):
         return result
 
-    namespaces = os.listdir(namespaces_path)
+    namespaces = reportfs.listdir(namespaces_path)
 
     for namespace in namespaces:
         ns_path = os.path.join(namespaces_path, namespace, "policy")
-        pdb_files = glob.glob(os.path.join(ns_path, "poddisruptionbudgets.yaml"))
+        pdb_files = reportfs.glob(os.path.join(ns_path, "poddisruptionbudgets.yaml"))
 
         pdb_json = {}
 
         if pdb_files:
             for filepath in pdb_files:
                 try:
-                    with open(filepath, "r") as f:
+                    with reportfs.open(filepath, "r") as f:
                         yaml_content = safe_load(f)
 
                     # a List (items may be null or empty: an empty namespace), a single object, or an empty document

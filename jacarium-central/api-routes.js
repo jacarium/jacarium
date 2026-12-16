@@ -38,6 +38,7 @@ const { purgeDocument, reseedDegradedDocument } = require('./yjs-sync');
 // The server's own record of who may write to each shared item (learned from
 // the owner's uploads, enforced by yjs-sync.js).
 const sharePermissions = require('./share-permissions');
+const { validIdentity, logValue } = require('./untrusted');
 
 const router = express.Router();
 
@@ -55,7 +56,7 @@ function gamePage(label, file) {
     if (req.path.endsWith('/')) {
       return res.redirect(`../${encodeURIComponent(gameId)}`);
     }
-    console.log(`[${label}] Serving ${label.toLowerCase()} page for game: ${gameId}`);
+    console.log(`[${label}] Serving ${label.toLowerCase()} page for game: ${logValue(gameId)}`);
     // root + relative name: Express 5's sendFile applies its dotfiles rule
     // ("ignore" - 404) to every segment of the path it is given, so an
     // absolute path through a dot-directory (a checkout under .claude/, a
@@ -109,7 +110,7 @@ router.post('/api/register', (req, res) => {
 
     const limit = checkRegistrationRateLimit(ip);
     if (!limit.allowed) {
-      console.log(`[Auth] ❌ Registration rate limit exceeded for ${ip} (machine_id "${machine_id}")`);
+      console.log(`[Auth] ❌ Registration rate limit exceeded for ${logValue(ip)} (machine_id "${logValue(machine_id)}")`);
       res.set('Retry-After', String(limit.retryAfterSeconds));
       return res.status(429).json({
         error: `Too many registration attempts from this address. Try again in ${limit.retryAfterSeconds} seconds.`
@@ -117,16 +118,23 @@ router.post('/api/register', (req, res) => {
     }
 
     if (!machine_id || typeof machine_id !== 'string') {
-      console.log(`[Auth] ❌ Registration attempt from ${ip} without machine_id`);
+      console.log(`[Auth] ❌ Registration attempt from ${logValue(ip)} without machine_id`);
       return res.status(400).json({ error: 'Missing machine_id' });
+    }
+    if (!validIdentity(machine_id)) {
+      // Before anything is looked up or stored under it: a machine_id is at
+      // most MAX_IDENTITY_LENGTH characters, has no control characters and
+      // is not the name of an Object.prototype member (untrusted.js).
+      console.log(`[Auth] ❌ Registration attempt from ${logValue(ip)} with an invalid machine_id "${logValue(machine_id)}"`);
+      return res.status(400).json({ error: 'Invalid machine_id: at most 320 characters, no control characters, not a reserved name.', code: 'MACHINE_ID_INVALID' });
     }
 
     const existing = clientRegistry[machine_id];
-    console.log(`[Auth] Registration attempt from ${ip} for machine_id "${machine_id}" (${existing ? 'known' : 'new'}${isEnrollmentGated() ? ', enrollment gated' : ''}${isPairingClosed() ? ', pairing closed' : ''})`);
+    console.log(`[Auth] Registration attempt from ${logValue(ip)} for machine_id "${logValue(machine_id)}" (${existing ? 'known' : 'new'}${isEnrollmentGated() ? ', enrollment gated' : ''}${isPairingClosed() ? ', pairing closed' : ''})`);
 
     if (!existing && isPairingClosed()) {
       // the home server vouches for its users: nothing pairs here
-      console.log(`[Auth] ❌ Pairing refused for new machine_id "${machine_id}" from ${ip}: this server recognises signed-in users of its home server only`);
+      console.log(`[Auth] ❌ Pairing refused for new machine_id "${logValue(machine_id)}" from ${logValue(ip)}: this server recognises signed-in users of its home server only`);
       return res.status(403).json({
         error: 'This central server recognises signed-in users of its home server only: sign in there (or link the desktop profile to it) to use the team features.',
         code: 'ACCOUNT_SIGN_IN_ONLY'
@@ -137,7 +145,7 @@ router.post('/api/register', (req, res) => {
       // First contact. With an enrollment secret configured, the caller
       // must present it before any per-machine secret is minted.
       if (isEnrollmentGated() && !verifyEnrollmentSecret(presentedEnrollment)) {
-        console.log(`[Auth] ❌ Enrollment rejected for new machine_id "${machine_id}" from ${ip}: ${presentedEnrollment ? 'wrong' : 'missing'} enrollment secret`);
+        console.log(`[Auth] ❌ Enrollment rejected for new machine_id "${logValue(machine_id)}" from ${logValue(ip)}: ${presentedEnrollment ? 'wrong' : 'missing'} enrollment secret`);
         return res.status(403).json({
           error: 'Enrollment secret missing or incorrect.',
           code: 'ENROLLMENT_SECRET_REQUIRED'
@@ -154,7 +162,7 @@ router.post('/api/register', (req, res) => {
     }
 
     if (existing.retiredTo) {
-      console.log(`[Auth] ❌ Registration rejected for retired machine_id "${machine_id}" from ${ip} (moved to "${existing.retiredTo}")`);
+      console.log(`[Auth] ❌ Registration rejected for retired machine_id "${logValue(machine_id)}" from ${logValue(ip)} (moved to "${logValue(existing.retiredTo)}")`);
       return res.status(403).json({
         error: `This identity was moved to "${existing.retiredTo}" and retired. Sign in to that account; it owns the items now.`,
         code: 'MACHINE_ID_RETIRED',
@@ -172,7 +180,7 @@ router.post('/api/register', (req, res) => {
       });
     }
 
-    console.log(`[Auth] ❌ Registration rejected for already-registered machine_id "${machine_id}" from ${ip}: ${presentedSecret ? 'wrong' : 'missing'} client secret`);
+    console.log(`[Auth] ❌ Registration rejected for already-registered machine_id "${logValue(machine_id)}" from ${logValue(ip)}: ${presentedSecret ? 'wrong' : 'missing'} client secret`);
     return res.status(403).json({
       error: 'This machine_id is already paired with this server under a different secret. If this device lost its pairing, ask the server admin to remove it from clients.json and pair again; if this is a different device, it must use its own machine_id.',
       code: 'MACHINE_ID_ALREADY_REGISTERED'
@@ -204,11 +212,14 @@ router.post('/api/reown', requireClientAuth, (req, res) => {
     if (!oldId || typeof oldId !== 'string') {
       return res.status(400).json({ error: 'Missing old_machine_id' });
     }
+    if (!validIdentity(oldId)) {
+      return res.status(400).json({ error: 'Invalid old_machine_id', code: 'MACHINE_ID_INVALID' });
+    }
     if (oldId === newId) {
       return res.status(400).json({ error: 'The old and the new identity are the same' });
     }
     if (!clientRegistry[oldId] || !verifyClientSecret(oldId, oldSecret)) {
-      console.log(`[Auth] ❌ Re-own of "${oldId}" by "${newId}" rejected: missing/invalid secret for the old identity`);
+      console.log(`[Auth] ❌ Re-own of "${logValue(oldId)}" by "${logValue(newId)}" rejected: missing/invalid secret for the old identity`);
       return res.status(403).json({
         error: 'The previous identity\'s pairing secret is missing or wrong: re-owning is only possible from a device that is still paired as that identity.',
         code: 'OLD_SECRET_INVALID'
@@ -225,7 +236,7 @@ router.post('/api/reown', requireClientAuth, (req, res) => {
         for (const s of link.sockets) s.disconnect(true);
       }
     }
-    console.log(`[Auth] Re-owned: "${oldId}" -> "${newId}" (${moved.queued} queued message(s), ${moved.documentsRemapped} document index entr(y/ies))`);
+    console.log(`[Auth] Re-owned: "${logValue(oldId)}" -> "${logValue(newId)}" (${moved.queued} queued message(s), ${moved.documentsRemapped} document index entr(y/ies))`);
     res.json({ success: true, from: oldId, to: newId, ...moved });
   } catch (error) {
     console.error('[Auth] Re-own error:', error);
@@ -244,7 +255,7 @@ router.post('/api/documents', requireClientAuth, (req, res) => {
     // Use the VERIFIED identity from requireClientAuth, not raw body input
     const machine_id = req.machineId;
 
-    debugLog(`  📤 UPLOAD REQUEST from machine: ${machine_id}`);
+    debugLog(`  📤 UPLOAD REQUEST from machine: ${logValue(machine_id)}`);
     debugLog(`     Document:`, {
       title: document?.title,
       ownerId: document?.ownerId,
@@ -299,7 +310,7 @@ router.post('/api/documents', requireClientAuth, (req, res) => {
 
     debugLog(`  ✓ Added to queue: Message #${message.id}`);
     debugLog(`     Queue size: ${messageQueue.documents.length} documents`);
-    debugLog(`     Delivered to: [${machine_id}]`);
+    debugLog(`     Delivered to: [${logValue(machine_id)}]`);
     debugLog(`     Pending for: ${messageQueue.activeMachines.size - 1} other machine(s)`);
 
     res.json({
@@ -352,7 +363,7 @@ router.post('/api/workflows', requireClientAuth, (req, res) => {
 
     pushBounded(messageQueue.workflows,message);
 
-    console.log(`[Queue] Added workflow message #${message.id}: "${workflow.title}" from ${machine_id}`);
+    console.log(`[Queue] Added workflow message #${message.id}: "${logValue(workflow.title)}" from ${logValue(machine_id)}`);
 
     res.json({
       success: true,
@@ -373,7 +384,7 @@ router.get('/api/pending', requireClientAuth, (req, res) => {
   try {
     const { machine_id } = req.query;
 
-    debugLog(`  📥 POLL REQUEST from machine: ${machine_id}`);
+    debugLog(`  📥 POLL REQUEST from machine: ${logValue(machine_id)}`);
 
     if (!machine_id) {
       console.log(`  ❌ Missing machine_id parameter`);
@@ -406,9 +417,9 @@ router.get('/api/pending', requireClientAuth, (req, res) => {
     for (let i = 0; i < messageQueue.documents.length; i++) {
       const msg = messageQueue.documents[i];
 
-      debugLog(`    Message #${msg.id} - "${msg.document.title}"`);
-      debugLog(`      Sender: ${msg.sender}`);
-      debugLog(`      Delivered to: [${Array.from(msg.deliveredTo).join(', ')}]`);
+      debugLog(`    Message #${msg.id} - "${logValue(msg.document.title)}"`);
+      debugLog(`      Sender: ${logValue(msg.sender)}`);
+      debugLog(`      Delivered to: [${logValue(Array.from(msg.deliveredTo).join(', '))}]`);
 
       // Skip if already delivered to this machine
       if (msg.deliveredTo.has(machine_id)) {
@@ -438,7 +449,7 @@ router.get('/api/pending', requireClientAuth, (req, res) => {
         debugLog(`      🗑️  All machines received - marking for removal`);
         documentsToRemove.push(i);
       } else {
-        debugLog(`      ⏳ Still pending for: [${stillPending.join(', ')}]`);
+        debugLog(`      ⏳ Still pending for: [${logValue(stillPending.join(', '))}]`);
       }
     }
 
@@ -568,29 +579,29 @@ router.get('/api/pending', requireClientAuth, (req, res) => {
       }
     }
 
-    debugLog(`  📦 RESPONSE to ${machine_id}:`);
+    debugLog(`  📦 RESPONSE to ${logValue(machine_id)}:`);
     debugLog(`     Documents: ${pendingDocuments.length}`);
     if (pendingDocuments.length > 0) {
       pendingDocuments.forEach(doc => {
-        debugLog(`       - "${doc.title}" (owner: ${doc.ownerId})`);
+        debugLog(`       - "${logValue(doc.title)}" (owner: ${logValue(doc.ownerId)})`);
       });
     }
     debugLog(`     Workflows: ${pendingWorkflows.length}`);
     if (pendingWorkflows.length > 0) {
       pendingWorkflows.forEach(wf => {
-        debugLog(`       - "${wf.title}" (owner: ${wf.ownerId})`);
+        debugLog(`       - "${logValue(wf.title)}" (owner: ${logValue(wf.ownerId)})`);
       });
     }
     debugLog(`     Kanban Boards: ${pendingKanbanBoards.length}`);
     if (pendingKanbanBoards.length > 0) {
       pendingKanbanBoards.forEach(kb => {
-        debugLog(`       - "${kb.board.title}" (owner: ${kb.board.ownerId})`);
+        debugLog(`       - "${logValue(kb.board.title)}" (owner: ${logValue(kb.board.ownerId)})`);
       });
     }
     debugLog(`     Task Instances: ${pendingTaskInstances.length}`);
     if (pendingTaskInstances.length > 0) {
       pendingTaskInstances.forEach(ti => {
-        debugLog(`       - "${ti.name}" (owner: ${ti.ownerId})`);
+        debugLog(`       - "${logValue(ti.name)}" (owner: ${logValue(ti.ownerId)})`);
       });
     }
     debugLog(`     Remaining in queue: ${messageQueue.documents.length} docs, ${messageQueue.workflows.length} workflows, ${messageQueue.kanbanBoards.length} boards, ${messageQueue.taskwarriorInstances?.length || 0} task instances`);
@@ -629,7 +640,7 @@ router.delete('/api/documents/:ownerId/:title', requireClientAuth, (req, res) =>
     const decodedTitle = decodeURIComponent(title);
     const yjsDocumentId = lookupDocumentId(ownerId, decodedTitle);
     if (yjsDocumentId) {
-      console.log(`[Documents] Purging Yjs state for removed document "${decodedTitle}" (yjs id: ${yjsDocumentId})`);
+      console.log(`[Documents] Purging Yjs state for removed document "${logValue(decodedTitle)}" (yjs id: ${logValue(yjsDocumentId)})`);
       purgeDocument(yjsDocumentId);
     }
     forgetDocumentId(ownerId, decodedTitle);
@@ -652,7 +663,7 @@ router.delete('/api/documents/:ownerId/:title', requireClientAuth, (req, res) =>
 
     pushBounded(messageQueue.documents,removalMessage);
 
-    console.log(`[Queue] Added document removal message #${removalMessage.id}: "${title}" from ${machine_id}`);
+    console.log(`[Queue] Added document removal message #${removalMessage.id}: "${logValue(title)}" from ${logValue(machine_id)}`);
 
     res.json({
       success: true,
@@ -700,7 +711,7 @@ router.delete('/api/workflows/:ownerId/:title', requireClientAuth, (req, res) =>
 
     pushBounded(messageQueue.workflows,removalMessage);
 
-    console.log(`[Queue] Added workflow removal message #${removalMessage.id}: "${title}" from ${machine_id}`);
+    console.log(`[Queue] Added workflow removal message #${removalMessage.id}: "${logValue(title)}" from ${logValue(machine_id)}`);
 
     res.json({
       success: true,
@@ -723,7 +734,7 @@ router.post('/api/kanban/boards', requireClientAuth, (req, res) => {
     // Use the VERIFIED identity from requireClientAuth, not raw body input
     const machine_id = req.machineId;
 
-    debugLog(`  📤 KANBAN UPLOAD REQUEST from machine: ${machine_id}`);
+    debugLog(`  📤 KANBAN UPLOAD REQUEST from machine: ${logValue(machine_id)}`);
     debugLog(`     Board:`, {
       title: board?.title,
       ownerId: board?.ownerId,
@@ -764,7 +775,7 @@ router.post('/api/kanban/boards', requireClientAuth, (req, res) => {
 
     debugLog(`  ✓ Added to queue: Message #${message.id}`);
     debugLog(`     Queue size: ${messageQueue.kanbanBoards.length} boards`);
-    debugLog(`     Delivered to: [${machine_id}]`);
+    debugLog(`     Delivered to: [${logValue(machine_id)}]`);
     debugLog(`     Pending for: ${messageQueue.activeMachines.size - 1} other machine(s)`);
 
     res.json({
@@ -789,7 +800,7 @@ router.post('/api/taskwarrior/instances', requireClientAuth, (req, res) => {
     // Use the VERIFIED identity from requireClientAuth, not raw body input
     const machine_id = req.machineId;
 
-    debugLog(`  📤 TASK INSTANCE UPLOAD REQUEST from machine: ${machine_id}`);
+    debugLog(`  📤 TASK INSTANCE UPLOAD REQUEST from machine: ${logValue(machine_id)}`);
     debugLog(`     Instance:`, {
       name: instance?.name,
       ownerId: instance?.ownerId,
@@ -830,7 +841,7 @@ router.post('/api/taskwarrior/instances', requireClientAuth, (req, res) => {
 
     debugLog(`  ✓ Added to queue: Message #${message.id}`);
     debugLog(`     Queue size: ${messageQueue.taskwarriorInstances.length} task instances`);
-    debugLog(`     Delivered to: [${machine_id}]`);
+    debugLog(`     Delivered to: [${logValue(machine_id)}]`);
     debugLog(`     Pending for: ${messageQueue.activeMachines.size - 1} other machine(s)`);
 
     res.json({
@@ -879,7 +890,7 @@ router.delete('/api/kanban/boards/:ownerId/:title', requireClientAuth, (req, res
 
     pushBounded(messageQueue.kanbanBoards,removalMessage);
 
-    console.log(`[Queue] Added kanban board removal message #${removalMessage.id}: "${title}" from ${machine_id}`);
+    console.log(`[Queue] Added kanban board removal message #${removalMessage.id}: "${logValue(title)}" from ${logValue(machine_id)}`);
 
     res.json({
       success: true,
@@ -923,7 +934,7 @@ router.get('/api/stats', requireClientAuth, (req, res) => {
 router.get('/api/games', requireClientAuth, (req, res) => {
   try {
     const { playerId } = req.query;
-    debugLog(`[Games API] Request from playerId: ${playerId}`);
+    debugLog(`[Games API] Request from playerId: ${logValue(playerId)}`);
     debugLog(`[Games API] gameRegistry size: ${gameRegistry.size}`);
 
     const games = Array.from(gameRegistry.values()).map(game => {

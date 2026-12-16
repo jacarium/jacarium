@@ -3,6 +3,7 @@ import yaml
 
 from parsers.findings import finding, recall, remember, sort_findings, no_data
 from parsers.mustgather._common import resolve_data_dir, safe_load, safe_load_all, list_items, unreadable, unreadable_finding
+from parsers import reportfs
 
 def parse(directory):
     result = {}
@@ -10,18 +11,18 @@ def parse(directory):
     directory = resolve_data_dir(directory)
 
     namespaces_path = os.path.join(directory, "namespaces")
-    if not os.path.exists(namespaces_path):
+    if not reportfs.exists(namespaces_path):
         return result
 
-    namespaces = os.listdir(namespaces_path)
+    namespaces = reportfs.listdir(namespaces_path)
 
     for namespace in namespaces:
         events_path = os.path.join(namespaces_path, namespace, "core", "events.yaml")
         events_json = []
 
-        if os.path.exists(events_path):
+        if reportfs.exists(events_path):
             try:
-                with open(events_path, "r") as f:
+                with reportfs.open(events_path, "r") as f:
                     events_content = safe_load(f)
 
                 # an EventList (items may be null or empty: a quiet namespace), a single Event, or an empty document

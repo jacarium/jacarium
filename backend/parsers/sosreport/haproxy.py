@@ -5,7 +5,6 @@ Parses HAProxy configuration and logs to identify issues
 
 import os
 import re
-import gzip
 from datetime import datetime, timedelta
 from collections import defaultdict
 from glob import glob
@@ -13,6 +12,7 @@ from glob import glob
 from parsers.findings import finding, sort_findings
 
 from ._common import first_existing, report_root, report_year
+from parsers import reportfs
 
 # where a report keeps the HAProxy log: the OSP container layout first, then a plain host's
 LOG_DIRS = ('var/log/containers/haproxy', 'var/log/haproxy', 'var/log')
@@ -22,7 +22,7 @@ CONFIG_PATHS = ('var/lib/config-data/puppet-generated/haproxy/etc/haproxy/haprox
 
 def parse_haproxy_config(config_path):
     """Parse haproxy.cfg and extract backend/frontend information"""
-    if not os.path.exists(config_path):
+    if not reportfs.exists(config_path):
         return None
 
     config = {
@@ -39,7 +39,7 @@ def parse_haproxy_config(config_path):
     current_name = None
 
     try:
-        with open(config_path, 'r') as f:
+        with reportfs.open(config_path, 'r') as f:
             for line in f:
                 line = line.strip()
 
@@ -290,11 +290,11 @@ def parse_single_log_file(log_file, year=None):
     try:
         # Check if file is gzipped
         if log_file.endswith('.gz'):
-            with gzip.open(log_file, 'rt', encoding='utf-8', errors='ignore') as f:
+            with reportfs.gzip_open(log_file, 'rt', encoding='utf-8', errors='ignore') as f:
                 for line in f:
                     process_line(line)
         else:
-            with open(log_file, 'r', encoding='utf-8', errors='ignore') as f:
+            with reportfs.open(log_file, 'r', encoding='utf-8', errors='ignore') as f:
                 for line in f:
                     process_line(line)
     except Exception as e:
@@ -331,7 +331,7 @@ def _report_of(log_dir):
     """The report directory a haproxy log directory sits in (var/log/containers/haproxy, or var/log)."""
     d = os.path.normpath(log_dir)
     for _ in range(5):
-        if os.path.isdir(os.path.join(d, 'sos_commands')) or os.path.isfile(os.path.join(d, 'date')):
+        if reportfs.isdir(os.path.join(d, 'sos_commands')) or reportfs.isfile(os.path.join(d, 'date')):
             return d
         parent = os.path.dirname(d)
         if parent == d:
@@ -342,7 +342,7 @@ def _report_of(log_dir):
 
 def get_available_log_files(log_dir):
     """Get list of available HAProxy log files"""
-    if not os.path.exists(log_dir):
+    if not reportfs.exists(log_dir):
         return None
 
     try:
@@ -401,7 +401,7 @@ def parse_haproxy_logs(log_dir, file_name='haproxy.log', year=None):
     # Parse single file
     log_path = os.path.join(log_dir, file_name)
 
-    if not os.path.exists(log_path):
+    if not reportfs.exists(log_path):
         return None
 
     issues, all_timestamps = parse_single_log_file(log_path, year)

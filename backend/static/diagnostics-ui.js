@@ -1039,6 +1039,8 @@
   function merge(base, over) {
     if (!over) return base;
     Object.keys(over).forEach(function (k) {
+      // never the three names that lead to a prototype: an option object can never reach Object.prototype through here
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') return;
       var v = over[k];
       if (v && typeof v === 'object' && !Array.isArray(v) && typeof v !== 'function' && base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) merge(base[k], v);
       else base[k] = v;
@@ -1612,6 +1614,9 @@
     window.diagnosticsOpenTab(a.getAttribute('data-tab'), a.getAttribute('data-sub-tab') || null, a.getAttribute('data-query') || null);
   });
   window.addEventListener('message', function (e) {
+    // only the parent (DiagnosticsPage, which owns this frame) hands a query down. The frame is sandboxed, so its
+    // origin is opaque and the parent's differs by build (file, localhost, a server): the window is what is checked.
+    if (e.source !== window.parent) return;
     var d = e.data;
     if (d && d.__diagnosticsApi === true && d.dir === 'down' && d.type === 'apply-query') applyQuery(String(d.query || ''));
   });

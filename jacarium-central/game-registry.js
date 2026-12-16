@@ -4,6 +4,7 @@
  */
 
 const { gameRegistry, gridGames, quizGames, tilesGames } = require('./state');
+const { logValue } = require('./untrusted');
 
 // ============================================================================
 // Cleanup tuning
@@ -52,7 +53,7 @@ function registerGame(gameId, mode, hostId) {
     // sweep (see sweepStaleGames).
     allDisconnectedSince: null
   });
-  console.log(`[Registry] Registered ${mode} game: ${gameId}`);
+  console.log(`[Registry] Registered ${mode} game: ${logValue(gameId)}`);
 }
 
 /**
@@ -68,7 +69,7 @@ function updateGameStatus(gameId, status) {
     if (status === 'ended' && !game.endedAt) {
       game.endedAt = Date.now();
     }
-    console.log(`[Registry] Game ${gameId} status: ${status}`);
+    console.log(`[Registry] Game ${logValue(gameId)} status: ${status}`);
   }
 }
 
@@ -79,7 +80,7 @@ function updateLobbyName(gameId, lobbyName) {
   const game = gameRegistry.get(gameId);
   if (game) {
     game.lobbyName = lobbyName;
-    console.log(`[Registry] Game ${gameId} lobby name: ${lobbyName}`);
+    console.log(`[Registry] Game ${logValue(gameId)} lobby name: ${logValue(lobbyName)}`);
   }
 }
 
@@ -99,7 +100,7 @@ function updateGamePlayers(gameId, players) {
 
     // Cleanup: If no players remain (all removed, not just disconnected), unregister the game
     if (players.length === 0) {
-      console.log(`[Registry] Game ${gameId} has no players, cleaning up...`);
+      console.log(`[Registry] Game ${logValue(gameId)} has no players, cleaning up...`);
       removeGame(gameId);
       return;
     }
@@ -118,7 +119,7 @@ function refreshDisconnectTracking(game) {
     game.allDisconnectedSince = null;
   } else if (!game.allDisconnectedSince) {
     game.allDisconnectedSince = Date.now();
-    console.log(`[Registry] Game ${game.gameId} has no connected players - reconnection grace period started`);
+    console.log(`[Registry] Game ${logValue(game.gameId)} has no connected players - reconnection grace period started`);
   }
 }
 
@@ -127,7 +128,7 @@ function refreshDisconnectTracking(game) {
  */
 function unregisterGame(gameId) {
   if (gameRegistry.delete(gameId)) {
-    console.log(`[Registry] Unregistered game: ${gameId}`);
+    console.log(`[Registry] Unregistered game: ${logValue(gameId)}`);
   }
 }
 
@@ -142,18 +143,18 @@ function removeGame(gameId) {
     if (gridGame.gameTimer) clearInterval(gridGame.gameTimer);
     if (gridGame.questionTimer) clearInterval(gridGame.questionTimer);
     gridGames.delete(gameId);
-    console.log(`[Grid] Cleaned up game state for ${gameId}`);
+    console.log(`[Grid] Cleaned up game state for ${logValue(gameId)}`);
   }
 
   const quizGame = quizGames.get(gameId);
   if (quizGame) {
     if (quizGame.questionTimer) clearInterval(quizGame.questionTimer);
     quizGames.delete(gameId);
-    console.log(`[Quiz] Cleaned up game state for ${gameId}`);
+    console.log(`[Quiz] Cleaned up game state for ${logValue(gameId)}`);
   }
 
   if (tilesGames.delete(gameId)) {
-    console.log(`[Tiles] Cleaned up game state for ${gameId}`);
+    console.log(`[Tiles] Cleaned up game state for ${logValue(gameId)}`);
   }
 
   unregisterGame(gameId);
@@ -180,7 +181,7 @@ function removeGame(gameId) {
 function sweepStaleGames(now = Date.now()) {
   for (const [gameId, game] of gameRegistry.entries()) {
     if (game.players.length === 0) {
-      console.log(`[Cleanup] Removing game ${gameId} - no players`);
+      console.log(`[Cleanup] Removing game ${logValue(gameId)} - no players`);
       removeGame(gameId);
       continue;
     }
@@ -188,7 +189,7 @@ function sweepStaleGames(now = Date.now()) {
     if (game.status === 'ended') {
       const endedAt = game.endedAt || game.startedAt || game.createdAt;
       if (now - endedAt > GAME_ENDED_LINGER_MS) {
-        console.log(`[Cleanup] Removing ended game ${gameId}`);
+        console.log(`[Cleanup] Removing ended game ${logValue(gameId)}`);
         removeGame(gameId);
       }
       continue;
@@ -207,7 +208,7 @@ function sweepStaleGames(now = Date.now()) {
     }
     if (now - game.allDisconnectedSince >= GAME_ABANDONED_GRACE_MS) {
       const minutes = Math.round((now - game.allDisconnectedSince) / 60000);
-      console.log(`[Cleanup] Removing game ${gameId} - all players disconnected for ${minutes} minute(s)`);
+      console.log(`[Cleanup] Removing game ${logValue(gameId)} - all players disconnected for ${minutes} minute(s)`);
       removeGame(gameId);
     }
   }

@@ -57,6 +57,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { DATA_DIR } = require('./client-registry');
 const { debugLog } = require('./state');
+const { emptyStore, storeFrom, ownValue, logValue } = require('./untrusted');
 
 const DOCUMENTS_DIR = path.join(DATA_DIR, 'documents');
 const INDEX_FILE = path.join(DOCUMENTS_DIR, 'index.json');
@@ -166,10 +167,10 @@ function persistSnapshot(documentId, update) {
     const tmpFile = `${filePath}.tmp`;
     fs.writeFileSync(tmpFile, encryptSnapshot(documentId, Buffer.from(update)), { mode: 0o600 });
     fs.renameSync(tmpFile, filePath);
-    debugLog(`[YjsPersistence] Persisted snapshot for ${documentId} (${update.length} bytes plaintext)`);
+    debugLog(`[YjsPersistence] Persisted snapshot for ${logValue(documentId)} (${update.length} bytes plaintext)`);
     return true;
   } catch (error) {
-    console.error(`[YjsPersistence] Failed to persist snapshot for ${documentId}:`, error.message);
+    console.error(`[YjsPersistence] Failed to persist snapshot for ${logValue(documentId)}:`, error.message);
     return false;
   }
 }
@@ -199,15 +200,15 @@ function loadSnapshotWithStatus(documentId) {
     fileBuffer = fs.readFileSync(filePath);
   } catch (error) {
     if (error.code === 'ENOENT') return { snapshot: null, loadFailed: false }; // genuinely new document
-    console.error(`[YjsPersistence] Failed to read snapshot for ${documentId}:`, error.message);
+    console.error(`[YjsPersistence] Failed to read snapshot for ${logValue(documentId)}:`, error.message);
     return { snapshot: null, loadFailed: true };
   }
   try {
     return { snapshot: decryptSnapshot(documentId, fileBuffer), loadFailed: false };
   } catch (error) {
     console.error(
-      `[YjsPersistence] ERROR: snapshot for document ${documentId} is corrupted or ` +
-      `undecryptable (${error.message}). This usually means a wrong/changed ` +
+      `[YjsPersistence] ERROR: snapshot for document ${logValue(documentId)} is corrupted or ` +
+      `undecryptable (${logValue(error.message)}). This usually means a wrong/changed ` +
       `${KEY_ENV_VAR} or a damaged file. Falling back to an EMPTY document - ` +
       'persisted edits for this document are NOT recoverable without the ' +
       `original key/file (${filePath}).`
@@ -226,11 +227,11 @@ function deleteSnapshot(documentId) {
   if (!isSafeDocumentId(documentId)) return false;
   try {
     fs.unlinkSync(snapshotPath(documentId));
-    console.log(`[YjsPersistence] Deleted persisted snapshot for removed document ${documentId}`);
+    console.log(`[YjsPersistence] Deleted persisted snapshot for removed document ${logValue(documentId)}`);
     return true;
   } catch (error) {
     if (error.code !== 'ENOENT') {
-      console.error(`[YjsPersistence] Failed to delete snapshot for ${documentId}:`, error.message);
+      console.error(`[YjsPersistence] Failed to delete snapshot for ${logValue(documentId)}:`, error.message);
     }
     return false;
   }
@@ -246,14 +247,16 @@ function indexKey(ownerId, title) {
 
 function loadIndex() {
   if (documentIndex !== null) return;
-  documentIndex = {};
+  // no prototype: a key is only ever one that was stored (untrusted.js)
+  documentIndex = emptyStore();
   try {
     if (fs.existsSync(INDEX_FILE)) {
-      documentIndex = JSON.parse(fs.readFileSync(INDEX_FILE, 'utf8'));
+      documentIndex = storeFrom(JSON.parse(fs.readFileSync(INDEX_FILE, 'utf8')),
+        (documentId) => (isSafeDocumentId(documentId) ? documentId : undefined));
     }
   } catch (error) {
     console.error(`[YjsPersistence] Failed to load document index (${INDEX_FILE}):`, error.message);
-    documentIndex = {};
+    documentIndex = emptyStore();
   }
 }
 
@@ -283,14 +286,14 @@ function recordDocumentId(ownerId, title, documentId) {
 function lookupDocumentId(ownerId, title) {
   if (!encryptionKey) return null;
   loadIndex();
-  return documentIndex[indexKey(ownerId, title)] || null;
+  return ownValue(documentIndex, indexKey(ownerId, title)) || null;
 }
 
 function forgetDocumentId(ownerId, title) {
   if (!encryptionKey) return;
   loadIndex();
   const key = indexKey(ownerId, title);
-  if (key in documentIndex) {
+  if (ownValue(documentIndex, key) !== undefined) {
     delete documentIndex[key];
     saveIndex();
   }

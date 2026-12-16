@@ -11,6 +11,10 @@ import re
 from doc_ids import validate_doc_id, validate_doc_ids
 from settings_store import setting
 
+# A markdown header's start: one to six # at a line's start, whitespace next.
+_HEADER_START_RE = re.compile(r'^#{1,6}(?=\s)', re.MULTILINE)
+_SPACES_RE = re.compile(r'\s*')
+
 
 class VectorDBManager:
     def __init__(self, db_path=None, embedding_model=None):
@@ -132,6 +136,47 @@ class VectorDBManager:
         except Exception:
             return None
 
+    @staticmethod
+    def split_on_headers(content):
+        r"""`content` cut at its markdown header lines: the text before the first
+        header, the header line, the text after it, the next header line, ...
+
+        The same pieces as re.split(r'(^#{1,6}\s+.+$)', content,
+        flags=re.MULTILINE), found in one pass: in that pattern both \s+ and
+        .+ can take the blanks after the #, which a code scanner reads as a
+        pattern that can be made slow. As there, the whitespace after the #
+        may run over line ends, so a "#" alone on its line heads the next line
+        that has text.
+        """
+        pieces = []
+        last = 0
+        size = len(content)
+        while True:
+            start = _HEADER_START_RE.search(content, last)
+            if not start:
+                break
+            blank_end = _SPACES_RE.match(content, start.end()).end()
+            if blank_end < size:
+                # Text follows the whitespace: the header runs to that line's end.
+                end = content.find('\n', blank_end)
+                if end == -1:
+                    end = size
+            else:
+                # Only whitespace up to the end of the content. The header is
+                # the # and that whitespace without its closing line ends, if
+                # two characters of it are left (one for \s+, one for .+);
+                # otherwise this is no header, and no header can follow it.
+                end = size
+                while end > start.end() and content[end - 1] == '\n':
+                    end -= 1
+                if end - start.end() < 2:
+                    break
+            pieces.append(content[last:start.start()])
+            pieces.append(content[start.start():end])
+            last = end
+        pieces.append(content[last:])
+        return pieces
+
     def calculate_checksum(self, content):
         """Calculate MD5 hash of document content"""
         return hashlib.md5(content.encode('utf-8')).hexdigest()
@@ -161,7 +206,7 @@ class VectorDBManager:
         overlap_chars = overlap * 4
 
         # Split on markdown headers
-        sections = re.split(r'(^#{1,6}\s+.+$)', content, flags=re.MULTILINE)
+        sections = VectorDBManager.split_on_headers(content)
 
         current_chunk = ""
 

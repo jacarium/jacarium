@@ -20,6 +20,7 @@ pulled from (quay.io, registry.redhat.io, a disconnected mirror, ...), so it
 cannot be matched by name alone.
 """
 import os
+from parsers import reportfs
 
 # Name prefixes of the image subdirectory. "quay" and "inspect" preserve the
 # exact behavior every parser had before this helper existed; "registry"
@@ -34,7 +35,7 @@ _DATA_MARKERS = ("cluster-scoped-resources", "namespaces")
 
 
 def _has_data_markers(path):
-    return any(os.path.isdir(os.path.join(path, marker)) for marker in _DATA_MARKERS)
+    return any(reportfs.isdir(os.path.join(path, marker)) for marker in _DATA_MARKERS)
 
 
 def resolve_data_dir(directory):
@@ -60,11 +61,11 @@ def resolve_data_dir(directory):
     did with the old inline loop.
     """
     try:
-        entries = sorted(os.listdir(directory))
+        entries = sorted(reportfs.listdir(directory))
     except OSError:
         return directory
 
-    subdirs = [e for e in entries if os.path.isdir(os.path.join(directory, e))]
+    subdirs = [e for e in entries if reportfs.isdir(os.path.join(directory, e))]
 
     for entry in subdirs:
         if entry.startswith(_IMAGE_DIR_PREFIXES):
@@ -166,7 +167,7 @@ def collection_time(directory):
     from datetime import datetime, timedelta, timezone
     p = os.path.join(directory, 'timestamp')
     try:
-        with open(p, 'r', encoding='utf-8', errors='replace') as f:
+        with reportfs.open(p, 'r', encoding='utf-8', errors='replace') as f:
             first = f.readline().strip()
         m = re.match(r'(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\.?\d* ([+-]\d{4})', first)
         if m:

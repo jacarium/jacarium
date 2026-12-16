@@ -44,6 +44,7 @@ from parsers.findings import finding, no_data, recall, remember, sort_findings
 from parsers import _kinds
 
 from ._common import open_text, report_root
+from parsers import reportfs
 
 TAB = 'security'
 SOURCE = 'Jacarium'
@@ -564,11 +565,11 @@ class Report:
         return os.path.join(self.root, rel)
 
     def has(self, rel):
-        return os.path.isfile(self.path(rel))
+        return reportfs.isfile(self.path(rel))
 
     def has_dir(self, rel):
         """True when the report holds this directory (sos copies a directory it was told to even when it is empty)."""
-        return os.path.isdir(self.path(rel))
+        return reportfs.isdir(self.path(rel))
 
     def first(self, *rels):
         """The first of these that is a file (its relative path), or None."""
@@ -581,8 +582,8 @@ class Report:
         """The files that match, sorted, relative to the report; never one outside it."""
         base = glob.escape(self.root)
         out = []
-        for p in sorted(glob.glob(os.path.join(base, pattern))):
-            if os.path.isfile(p) and not os.path.islink(p):
+        for p in sorted(reportfs.glob(os.path.join(base, pattern))):
+            if reportfs.isfile(p) and not os.path.islink(p):
                 out.append(os.path.relpath(p, self.root))
         return out
 
@@ -608,7 +609,7 @@ class Report:
         out = []
         for rel in rels:
             try:
-                st = os.stat(self.path(rel))
+                st = reportfs.stat(self.path(rel))
                 out.append((self.path(rel), st.st_size, st.st_mtime_ns))
             except OSError:
                 out.append((self.path(rel), -1, 0))

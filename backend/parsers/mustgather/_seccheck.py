@@ -24,6 +24,7 @@ import os
 from parsers.findings import finding, no_data, sort_findings
 from parsers.mustgather import _kinds, _objects, detail
 from parsers.mustgather._common import collection_time
+from parsers import reportfs
 
 TAB = 'security'
 SEVERITIES = ('Critical', 'High', 'Medium', 'Low', 'Info')
@@ -513,9 +514,9 @@ def in_namespace(directory, ns, plural, kind, group='core'):
     out, found = {}, False
     base = os.path.join(root, 'namespaces', ns)
     import glob
-    files = [os.path.join(base, group, plural + '.yaml')] + sorted(glob.glob(os.path.join(glob.escape(base), group, plural, '*.yaml'))) + sorted(glob.glob(os.path.join(glob.escape(base), plural, '*.yaml')))
+    files = [os.path.join(base, group, plural + '.yaml')] + sorted(reportfs.glob(os.path.join(glob.escape(base), group, plural, '*.yaml'))) + sorted(reportfs.glob(os.path.join(glob.escape(base), plural, '*.yaml')))
     for path in files:
-        if not os.path.isfile(path):
+        if not reportfs.isfile(path):
             continue
         try:
             items = _objects.load(root, path, kind, _objects.MAX_FILE_BYTES)

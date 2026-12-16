@@ -43,6 +43,7 @@ from parsers import parallel
 from parsers.findings import finding, sort_findings
 from parsers.logtime import CONTAINER_LINE, ISO_LINE, BRACKET_LINE, KLOG_LINE, bucket_plan, step_text, timestamp_of
 from parsers.sosreport.log_viewer import JOURNAL_LINE_RE, _journal_datetime, classify_severity
+from parsers import reportfs
 
 # ---------------------------------------------------------------- the knobs, in one place
 
@@ -174,9 +175,8 @@ def plan_items(sources, start=None, end=None, workers=None):
 
 def _open(path):
     if path.endswith('.gz'):
-        import gzip
-        return gzip.open(path, 'rb')
-    return open(path, 'rb')
+        return reportfs.gzip_open(path, 'rb')
+    return reportfs.open(path, 'rb')
 
 
 def _partial_streams_before(f, pos):

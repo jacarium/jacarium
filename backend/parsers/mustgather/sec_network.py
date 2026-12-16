@@ -11,6 +11,7 @@ them in the namespaces of node DaemonSets - and the result says how many were.""
 import os
 
 from parsers.mustgather import _kinds, _objects, _seccheck as sc, ingress, route, sec_workloads
+from parsers import reportfs
 
 SUB = 'sec_network'
 PAGE = sc.checks_page(SUB, 'Network exposure checks')
@@ -65,7 +66,7 @@ def evaluate(directory):
     sec_workloads._mark_duplicates(inv)
     root = _objects.root_of(directory)
     policies = _kinds.read(directory, *NETPOL[:2], '', NETPOL[2], details=False)
-    collected = [ns for ns in inv['namespaces'] if os.path.isfile(os.path.join(root, 'namespaces', ns, NETPOL[2], NETPOL[0] + '.yaml')) or ns in policies]
+    collected = [ns for ns in inv['namespaces'] if reportfs.isfile(os.path.join(root, 'namespaces', ns, NETPOL[2], NETPOL[0] + '.yaml')) or ns in policies]
     skipped = len(inv['namespaces']) - len(collected)
     looked = _kinds.looked(NETPOL[0], NETPOL[2])
     if not inv['workloads']:

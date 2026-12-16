@@ -33,7 +33,6 @@ must-gather adapter's server side.
     chosen_sources(paths, directory) -> (sources, error): the paths that are listed and inside the gather
     cancel(directory)
 """
-import gzip
 import os
 import re
 import threading
@@ -46,6 +45,7 @@ from parsers.mustgather._common import resolve_data_dir, collection_time
 from parsers.sosreport.log_viewer import classify_severity, parse_journal_line
 from parsers.logtime import (  # noqa: F401 - the names this module always had (tests, the Histogram adapter)
     BRACKET_LINE, CONTAINER_LINE, ISO_LINE, JSON_EPOCH, JSON_TS, KLOG_LINE, LOGFMT_TS, iso as _iso, timestamp_of as _timestamp_of)
+from parsers import reportfs
 
 MAX_SOURCES = 4000
 MAX_LIMIT = 5000
@@ -65,7 +65,7 @@ _generation = {}
 
 def _size(path):
     try:
-        return os.path.getsize(path)
+        return reportfs.getsize(path)
     except OSError:
         return None
 
@@ -79,19 +79,19 @@ def container_logs(logs):
     'previous.insecure', 'rotated <stamp>'. Symlinks are not followed."""
     out = []
     try:
-        names = os.listdir(logs)
+        names = reportfs.listdir(logs)
     except OSError:
         return out
     # current first, then previous, then the insecure ones (the plain sort puts previous.insecure before previous)
     for fn in sorted((f for f in names if f.endswith('.log') or f.endswith('.log.gz')), key=lambda f: ({'current.log': 0, 'previous.log': 1}.get(f, 2), f)):
         p = os.path.join(logs, fn)
-        if not os.path.islink(p) and os.path.isfile(p):
+        if not os.path.islink(p) and reportfs.isfile(p):
             out.append((fn[:-7] if fn.endswith('.gz') else fn[:-4], p))
     rotated = os.path.join(logs, 'rotated')
-    if os.path.isdir(rotated) and not os.path.islink(rotated):
-        for fn in sorted(os.listdir(rotated)):
+    if reportfs.isdir(rotated) and not os.path.islink(rotated):
+        for fn in sorted(reportfs.listdir(rotated)):
             p = os.path.join(rotated, fn)
-            if ROTATED_LOG.match(fn) and not os.path.islink(p) and os.path.isfile(p):
+            if ROTATED_LOG.match(fn) and not os.path.islink(p) and reportfs.isfile(p):
                 stamp = fn.split('.log.', 1)[1]
                 out.append(('rotated ' + (stamp[:-3] if stamp.endswith('.gz') else stamp), p))
     return out
@@ -103,51 +103,51 @@ def sources_of(directory):
     root = resolve_data_dir(directory)
     out = []
     ns_dir = os.path.join(root, 'namespaces')
-    if os.path.isdir(ns_dir):
-        for ns in sorted(os.listdir(ns_dir)):
+    if reportfs.isdir(ns_dir):
+        for ns in sorted(reportfs.listdir(ns_dir)):
             pods = os.path.join(ns_dir, ns, 'pods')
-            if not os.path.isdir(pods):
+            if not reportfs.isdir(pods):
                 continue
-            for pod in sorted(os.listdir(pods)):
+            for pod in sorted(reportfs.listdir(pods)):
                 pod_dir = os.path.join(pods, pod)
-                if not os.path.isdir(pod_dir) or os.path.islink(pod_dir):
+                if not reportfs.isdir(pod_dir) or os.path.islink(pod_dir):
                     continue
-                for container in sorted(os.listdir(pod_dir)):
+                for container in sorted(reportfs.listdir(pod_dir)):
                     logs = os.path.join(pod_dir, container, container, 'logs')
-                    if not os.path.isdir(logs):
+                    if not reportfs.isdir(logs):
                         continue
                     for kind, p in container_logs(logs):
                         out.append({'name': f'{ns}/{pod}/{container} ({kind})', 'path': p, 'size': _size(p) or 0, 'type': 'container',
                                     'group': f'Containers: {ns}', 'kind': kind, 'namespace': ns, 'pod': pod, 'container': container})
     host = os.path.join(root, 'host_service_logs')
-    if os.path.isdir(host):
-        for role in sorted(os.listdir(host)):
+    if reportfs.isdir(host):
+        for role in sorted(reportfs.listdir(host)):
             role_dir = os.path.join(host, role)
-            if not os.path.isdir(role_dir):
+            if not reportfs.isdir(role_dir):
                 continue
-            for fn in sorted(os.listdir(role_dir)):
+            for fn in sorted(reportfs.listdir(role_dir)):
                 p = os.path.join(role_dir, fn)
-                if os.path.islink(p) or not os.path.isfile(p) or not (fn.endswith('.log') or fn.endswith('.log.gz')):
+                if os.path.islink(p) or not reportfs.isfile(p) or not (fn.endswith('.log') or fn.endswith('.log.gz')):
                     continue
                 service = (fn[:-7] if fn.endswith('.gz') else fn[:-4]).replace('_service', '')
                 out.append({'name': f'{role}/{fn}', 'path': p, 'size': _size(p) or 0, 'type': 'host', 'group': 'Host services', 'kind': 'current',
                             'role': role, 'service': service})
     nodes = os.path.join(root, 'nodes')
-    if os.path.isdir(nodes):
-        for node in sorted(os.listdir(nodes)):
+    if reportfs.isdir(nodes):
+        for node in sorted(reportfs.listdir(nodes)):
             node_dir = os.path.join(nodes, node)
-            if not os.path.isdir(node_dir):
+            if not reportfs.isdir(node_dir):
                 continue
-            for fn in sorted(os.listdir(node_dir)):
+            for fn in sorted(reportfs.listdir(node_dir)):
                 p = os.path.join(node_dir, fn)
-                if os.path.islink(p) or not os.path.isfile(p) or 'journal' not in fn.lower():
+                if os.path.islink(p) or not reportfs.isfile(p) or 'journal' not in fn.lower():
                     continue
                 out.append({'name': f'{node}/{fn}', 'path': p, 'size': _size(p) or 0, 'type': 'node', 'group': 'Nodes', 'kind': 'current', 'node': node})
     net = os.path.join(root, 'network_logs')
-    if os.path.isdir(net):
-        for fn in sorted(os.listdir(net)):
+    if reportfs.isdir(net):
+        for fn in sorted(reportfs.listdir(net)):
             p = os.path.join(net, fn)
-            if os.path.islink(p) or not os.path.isfile(p) or not fn.endswith('.log'):
+            if os.path.islink(p) or not reportfs.isfile(p) or not fn.endswith('.log'):
                 continue
             out.append({'name': f'network_logs/{fn}', 'path': p, 'size': _size(p) or 0, 'type': 'network', 'group': 'Network', 'kind': 'current'})
     return out
@@ -155,7 +155,7 @@ def sources_of(directory):
 
 def _open(path):
     """The log as a binary stream (gzip for .gz): tell() / seek() give uncompressed offsets either way."""
-    return gzip.open(path, 'rb') if path.endswith('.gz') else open(path, 'rb')
+    return reportfs.gzip_open(path, 'rb') if path.endswith('.gz') else reportfs.open(path, 'rb')
 
 
 def _bounds(path, year, ref=None):
@@ -164,7 +164,7 @@ def _bounds(path, year, ref=None):
     first = last = None
     try:
         if path.endswith('.gz'):
-            with gzip.open(path, 'rb') as f:
+            with reportfs.gzip_open(path, 'rb') as f:
                 data = f.read(SAMPLE_BYTES)
                 head = data.decode('utf-8', 'replace').split('\n')
                 last_chunk = data
@@ -175,8 +175,8 @@ def _bounds(path, year, ref=None):
                     last_chunk = chunk if len(chunk) >= SAMPLE_BYTES else (last_chunk + chunk)[-SAMPLE_BYTES:]
                 tail = last_chunk.decode('utf-8', 'replace').split('\n')[1:] if last_chunk is not data else head
         else:
-            size = os.path.getsize(path)
-            with open(path, 'rb') as f:
+            size = reportfs.getsize(path)
+            with reportfs.open(path, 'rb') as f:
                 head = f.read(SAMPLE_BYTES).decode('utf-8', 'replace').split('\n')
                 if size > SAMPLE_BYTES:
                     f.seek(max(0, size - SAMPLE_BYTES))
@@ -262,7 +262,7 @@ def _year_of(directory):
 def _ref_of(directory):
     """The gather's own time (its timestamp file), naive; None without the file. A year-less journal line later
     than it by more than a month is last year's."""
-    if not os.path.exists(os.path.join(directory, 'timestamp')):
+    if not reportfs.exists(os.path.join(directory, 'timestamp')):
         return None
     try:
         return collection_time(directory).replace(tzinfo=None)
@@ -298,7 +298,7 @@ def parse(directory):
         if b and (last is None or b > last):
             last = b
     gather = None
-    if os.path.exists(os.path.join(directory, 'timestamp')):   # the gather's own time (collection_time falls back to now without the file: never that)
+    if reportfs.exists(os.path.join(directory, 'timestamp')):   # the gather's own time (collection_time falls back to now without the file: never that)
         try:
             gather = collection_time(directory).replace(tzinfo=None)
         except Exception:  # noqa: BLE001 - an unreadable timestamp file
@@ -557,7 +557,7 @@ def _search_chunked(root, mine, source, path, offset, q, year, ref, untimestampe
     truncated}."""
     from parsers import parallel
     from parsers.sosreport.log_viewer import _line_bounds, LOG_CHUNK_BYTES
-    size = os.path.getsize(path)
+    size = reportfs.getsize(path)
     bounds = _line_bounds(path, offset, size, LOG_CHUNK_BYTES)
     qq = {k: q[k] for k in ('query', 'exclude', 'expr', 'level', 'source')}
     qq['start'] = q['start'].isoformat() if q['start'] else None
@@ -609,7 +609,7 @@ def _chunk_this(path, offset, q, workers):
     if (parallel.default_workers() if workers is None else workers) <= 1:
         return False
     try:
-        return os.path.getsize(path) - offset >= LOG_PARALLEL_MIN_BYTES
+        return reportfs.getsize(path) - offset >= LOG_PARALLEL_MIN_BYTES
     except OSError:
         return False
 
@@ -641,7 +641,7 @@ def search(directory, q, budget_seconds=BUDGET_SECONDS, workers=None):
                 lines_read += res['lines']
                 truncated += res['truncated']
                 if not stop_here and not cancelled:
-                    offset = os.path.getsize(path)
+                    offset = reportfs.getsize(path)
             else:
                 with _open(path) as f:
                     f.seek(offset)

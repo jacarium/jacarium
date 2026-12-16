@@ -59,6 +59,7 @@ a = Analysis(
         'ssh_exec',
         # Shared guards/validators (imported lazily inside routes)
         'safe_url',
+        'client_errors',
         'doc_ids',
         'ssh_interactive',
         'ai_chat',

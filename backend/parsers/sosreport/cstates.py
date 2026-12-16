@@ -4,6 +4,7 @@ import re
 from parsers.findings import finding, no_data, sort_findings
 
 from ._common import report_root
+from parsers import reportfs
 
 
 def parse(directory):
@@ -16,7 +17,7 @@ def parse(directory):
 
     def read_file(path):
         try:
-            with open(path, 'r') as f:
+            with reportfs.open(path, 'r') as f:
                 return f.read().strip()
         except Exception:
             return ''
@@ -24,13 +25,13 @@ def parse(directory):
     directory = report_root(directory)
 
     cpu_base = os.path.join(directory, 'sys', 'devices', 'system', 'cpu')
-    if not os.path.isdir(cpu_base):
+    if not reportfs.isdir(cpu_base):
         result['findings'] = [finding('info', 'No CPU sysfs capture in this report', 'sys/devices/system/cpu is missing: the cpuidle states cannot be shown')]
         return result
 
     # Find all cpuN directories
     cpu_dirs = []
-    for entry in os.listdir(cpu_base):
+    for entry in reportfs.listdir(cpu_base):
         match = re.match(r'^cpu(\d+)$', entry)
         if match:
             cpu_num = int(match.group(1))
@@ -38,7 +39,7 @@ def parse(directory):
             if online == '0':
                 continue
             cpuidle_path = os.path.join(cpu_base, entry, 'cpuidle')
-            has_cpuidle = os.path.isdir(cpuidle_path)
+            has_cpuidle = reportfs.isdir(cpuidle_path)
             cpu_dirs.append((cpu_num, cpuidle_path if has_cpuidle else None))
 
     cpu_dirs.sort(key=lambda x: x[0])
@@ -58,13 +59,13 @@ def parse(directory):
             # state10) so the state names are collected in the order the
             # kernel exposes them, not in os.listdir order.
             state_entries = []
-            for state_entry in os.listdir(cpuidle_path):
+            for state_entry in reportfs.listdir(cpuidle_path):
                 state_match = re.match(r'^state(\d+)$', state_entry)
                 if state_match:
                     state_entries.append((int(state_match.group(1)), state_entry))
             for state_num, state_entry in sorted(state_entries):
                 state_dir = os.path.join(cpuidle_path, state_entry)
-                if os.path.isdir(state_dir):
+                if reportfs.isdir(state_dir):
                     name = read_file(os.path.join(state_dir, 'name'))
                     time_val = read_file(os.path.join(state_dir, 'time'))
                     latency = read_file(os.path.join(state_dir, 'latency'))

@@ -4,6 +4,7 @@ import re
 
 from flask import Blueprint, request, jsonify
 
+from client_errors import PublicError, public_text
 from extensions import debug_print
 from settings_store import setting
 from user_context import accounts_mode
@@ -14,7 +15,33 @@ ai_chat_bp = Blueprint('ai_chat', __name__)
 # A model's reasoning written inline into its answer (models without a
 # separate thinking channel do this; Ollama's own chat template also emits
 # it for some models). Stripped from the history, see plain_messages.
-THINK_BLOCK_RE = re.compile(r'<think>.*?</think>\s*', re.DOTALL | re.IGNORECASE)
+# strip_think_blocks removes what r'<think>.*?</think>\s*' (DOTALL, IGNORECASE)
+# matched, in one pass: that pattern read to the end of the text from every
+# <think> that is never closed, so a message of many unclosed tags took time
+# quadratic in its length.
+_THINK_OPEN_RE = re.compile(r'<think>', re.IGNORECASE)
+_THINK_CLOSE_RE = re.compile(r'</think>', re.IGNORECASE)
+_SPACES_RE = re.compile(r'\s*')
+
+
+def strip_think_blocks(text):
+    """`text` without its <think>...</think> blocks and the whitespace after
+    each. A <think> that is never closed stays, as does everything after it."""
+    kept = []
+    pos = 0
+    while True:
+        opened = _THINK_OPEN_RE.search(text, pos)
+        if not opened:
+            break
+        closed = _THINK_CLOSE_RE.search(text, opened.end())
+        if not closed:
+            break   # nothing from here on closes, so no later <think> is a block either
+        kept.append(text[pos:opened.start()])
+        pos = _SPACES_RE.match(text, closed.end()).end()
+    if not kept:
+        return text
+    kept.append(text[pos:])
+    return ''.join(kept)
 
 
 def plain_messages(messages):
@@ -41,7 +68,7 @@ def plain_messages(messages):
         if not isinstance(content, str):
             content = '' if content is None else str(content)
         if msg.get('role') == 'assistant':
-            content = THINK_BLOCK_RE.sub('', content).strip()
+            content = strip_think_blocks(content).strip()
             # An answer that never came (the reply was all reasoning and
             # stopped at the token limit, or the request failed) was stored
             # as an empty assistant message. Re-sent, it shows the model a
@@ -468,10 +495,7 @@ def ai_models():
         return jsonify(models)
 
     except Exception as e:
-        import traceback
-        error_trace = traceback.format_exc()
-        print(f"[AI Models Error] {error_trace}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": public_text(e, "Could not list the AI models", "AI Models")}), 500
 
 
 @ai_chat_bp.route("/api/ai/ask", methods=["POST"])
@@ -507,9 +531,7 @@ def ai_ask():
                     for event in stream_reply_events(messages, provider, model, temperature, max_tokens, data):
                         yield f"data: {_json.dumps(event)}\n\n"
                 except Exception as e:  # noqa: BLE001 - the error goes to the user as an event
-                    import traceback
-                    print(f"[AI Ask Stream Error] {traceback.format_exc()}")
-                    yield f"data: {_json.dumps({'error': str(e)})}\n\n"
+                    yield f"data: {_json.dumps({'error': public_text(e, 'The AI request failed', 'AI Ask Stream')})}\n\n"
             return Response(stream_with_context(generate()), mimetype='text/event-stream')
 
         # Get API response based on provider
@@ -532,10 +554,8 @@ def ai_ask():
         return jsonify(reply_json("response", response_message))
 
     except Exception as e:
-        import traceback
-        error_trace = traceback.format_exc()
-        print(f"[AI Ask Error] {error_trace}")
-        return jsonify({"error": f"{str(e)}\n\nCheck backend console for full traceback."}), 500
+        # the module's own messages (a missing key, a refused SSH command) as they are; anything else by id
+        return jsonify({"error": public_text(e, "The AI request failed", "AI Ask")}), 500
 
 
 @ai_chat_bp.route("/api/ai/chat", methods=["POST"])
@@ -575,10 +595,8 @@ def ai_chat():
         return jsonify(reply_json("message", response_message))
 
     except Exception as e:
-        import traceback
-        error_trace = traceback.format_exc()
-        print(f"[AI Chat Error] {error_trace}")
-        return jsonify({"error": f"{str(e)}\n\nCheck backend console for full traceback."}), 500
+        # the module's own messages (a missing key, a refused SSH command) as they are; anything else by id
+        return jsonify({"error": public_text(e, "The AI request failed", "AI Chat")}), 500
 
 
 def stream_reply_events(messages, provider, model, temperature, max_tokens, data):
@@ -638,10 +656,7 @@ def ai_chat_stream():
                 yield f"data: {json.dumps(event)}\n\n"
 
         except Exception as e:
-            import traceback
-            error_trace = traceback.format_exc()
-            print(f"[AI Chat Stream Error] {error_trace}")
-            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+            yield f"data: {json.dumps({'error': public_text(e, 'The AI request failed', 'AI Chat Stream')})}\n\n"
 
     return Response(stream_with_context(generate()), mimetype='text/event-stream')
 
@@ -695,7 +710,7 @@ def handle_openai_chat(messages, model, temperature, max_tokens):
 
     api_key = setting('OPENAI_API_KEY')
     if not api_key:
-        raise ValueError("OPENAI_API_KEY not found in environment variables")
+        raise PublicError("OPENAI_API_KEY not found in environment variables")
 
     client = openai.OpenAI(api_key=api_key)
 
@@ -782,7 +797,7 @@ def handle_anthropic_chat(messages, model, temperature, max_tokens):
         location = setting('ANTHROPIC_GCP_LOCATION', 'us-east5')
 
         if not project_id:
-            raise ValueError("ANTHROPIC_GCP_PROJECT_ID not found in environment variables when using Vertex AI")
+            raise PublicError("ANTHROPIC_GCP_PROJECT_ID not found in environment variables when using Vertex AI")
 
         client = AnthropicVertex(
             project_id=project_id,
@@ -810,7 +825,7 @@ def handle_anthropic_chat(messages, model, temperature, max_tokens):
 
         api_key = setting('ANTHROPIC_API_KEY')
         if not api_key:
-            raise ValueError("ANTHROPIC_API_KEY not found in environment variables")
+            raise PublicError("ANTHROPIC_API_KEY not found in environment variables")
 
         client = anthropic.Anthropic(api_key=api_key)
 
@@ -852,7 +867,7 @@ def handle_gemini_chat(messages, model, temperature, max_tokens):
         location = setting('GEMINI_LOCATION', 'us-central1')
 
         if not project_id:
-            raise ValueError("GEMINI_PROJECT_ID not found in environment variables when using Vertex AI")
+            raise PublicError("GEMINI_PROJECT_ID not found in environment variables when using Vertex AI")
 
         client = genai.Client(
             vertexai=True,
@@ -883,7 +898,7 @@ def handle_gemini_chat(messages, model, temperature, max_tokens):
 
         api_key = setting('GEMINI_API_KEY')
         if not api_key:
-            raise ValueError("GEMINI_API_KEY not found in environment variables")
+            raise PublicError("GEMINI_API_KEY not found in environment variables")
 
         client = genai.Client(api_key=api_key, http_options=GEMINI_HTTP_OPTIONS)
 
@@ -932,7 +947,7 @@ def handle_custom_chat(messages, model, temperature, max_tokens):
     custom_api_key = setting('CUSTOM_API_KEY')
 
     if not custom_endpoint:
-        raise ValueError("CUSTOM_AI_ENDPOINT not found in environment variables")
+        raise PublicError("CUSTOM_AI_ENDPOINT not found in environment variables")
 
     headers = {
         'Content-Type': 'application/json',
@@ -993,7 +1008,7 @@ def handle_custom_chat_stream(messages, model, temperature, max_tokens):
     custom_api_key = setting('CUSTOM_API_KEY')
 
     if not custom_endpoint:
-        raise ValueError("CUSTOM_AI_ENDPOINT not found in environment variables")
+        raise PublicError("CUSTOM_AI_ENDPOINT not found in environment variables")
 
     headers = {
         'Content-Type': 'application/json',
@@ -1104,7 +1119,7 @@ def handle_anthropic_chat_stream(messages, model, temperature, max_tokens):
 
     if use_bedrock:
         # Bedrock doesn't support streaming in the same way, fall back to non-streaming
-        raise ValueError("Bedrock streaming not yet implemented - use non-streaming endpoint")
+        raise PublicError("Bedrock streaming not yet implemented - use non-streaming endpoint")
 
     if use_vertex:
         # Use Google Cloud Vertex AI with gcloud credentials
@@ -1114,7 +1129,7 @@ def handle_anthropic_chat_stream(messages, model, temperature, max_tokens):
         location = setting('ANTHROPIC_GCP_LOCATION', 'us-east5')
 
         if not project_id:
-            raise ValueError("ANTHROPIC_GCP_PROJECT_ID not found in environment variables when using Vertex AI")
+            raise PublicError("ANTHROPIC_GCP_PROJECT_ID not found in environment variables when using Vertex AI")
 
         client = AnthropicVertex(
             project_id=project_id,
@@ -1126,7 +1141,7 @@ def handle_anthropic_chat_stream(messages, model, temperature, max_tokens):
 
         api_key = setting('ANTHROPIC_API_KEY')
         if not api_key:
-            raise ValueError("ANTHROPIC_API_KEY not found in environment variables")
+            raise PublicError("ANTHROPIC_API_KEY not found in environment variables")
 
         client = anthropic.Anthropic(api_key=api_key)
 
@@ -1268,7 +1283,7 @@ def handle_ssh_chat(messages, model, ssh_config):
         command_timeout = 120.0
 
     if not ssh_host or not ssh_user:
-        raise ValueError("SSH host and user are required for SSH provider")
+        raise PublicError("SSH host and user are required for SSH provider")
 
     # Get the last user message as the prompt
     # Note: We only send the latest message because the remote command handles context
@@ -1279,7 +1294,7 @@ def handle_ssh_chat(messages, model, ssh_config):
             break
 
     if not user_message:
-        raise ValueError("No user message found in conversation")
+        raise PublicError("No user message found in conversation")
 
     # Use conversation ID as session ID. The conversation ID is spliced into
     # the same shell command as the message, so restrict it to shell-inert
@@ -1311,7 +1326,7 @@ def handle_ssh_chat(messages, model, ssh_config):
     # stdin, which just hangs until the read timeout. Catch it here with a
     # clear message instead of a silent multi-minute hang.
     if not remote_command.strip():
-        raise ValueError(
+        raise PublicError(
             "Resolved SSH command is empty. Set a command template in the "
             "SSH provider's settings (Initial/Follow-up Message Command "
             "Template) -- the example shown in those fields is only a "
@@ -1350,7 +1365,7 @@ def handle_ssh_chat(messages, model, ssh_config):
             response = stdout.read().decode('utf-8').strip()
             error_output = stderr.read().decode('utf-8').strip()
         except (PipeTimeout, TimeoutError):
-            raise ValueError(
+            raise PublicError(
                 f"SSH command timed out: the remote command produced no "
                 f"output within {command_timeout:g} seconds. The remote AI "
                 f"command may simply be slow; increase the timeout via the "
@@ -1361,13 +1376,13 @@ def handle_ssh_chat(messages, model, ssh_config):
         # Check for errors
         exit_status = stdout.channel.recv_exit_status()
         if exit_status != 0:
-            raise ValueError(f"SSH command failed (exit {exit_status}): {error_output or 'Unknown error'}")
+            raise PublicError(f"SSH command failed (exit {exit_status}): {error_output or 'Unknown error'}")
 
         if not response:
             # Check if there's any error output
             if error_output:
-                raise ValueError(f"SSH command returned empty response. Error: {error_output}")
-            raise ValueError("SSH command returned empty response")
+                raise PublicError(f"SSH command returned empty response. Error: {error_output}")
+            raise PublicError("SSH command returned empty response")
 
         # If the command template doesn't extract the response (no jq), try parsing JSON
         if '{{MESSAGE}}' in ssh_command_template and 'jq' not in ssh_command_template:

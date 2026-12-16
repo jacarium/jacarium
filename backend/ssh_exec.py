@@ -6,6 +6,7 @@ import sys
 
 from flask import Blueprint, request, jsonify
 
+from client_errors import client_error
 from extensions import AUTH_MODE, KNOWN_HOSTS_PATH, _ensure_known_hosts_dir, known_hosts_path
 from user_context import accounts_mode, expand_user_path, ssh_identity_files
 
@@ -340,7 +341,4 @@ def execute_ssh():
     except subprocess.TimeoutExpired:
         return jsonify({"error": "SSH command timeout (30s limit)"}), 500
     except Exception as e:
-        import traceback
-        error_trace = traceback.format_exc()
-        print(f"[SSH Execute Error] {error_trace}")
-        return jsonify({"error": f"Failed to execute SSH command: {str(e)}"}), 500
+        return jsonify({"error": client_error(e, "Failed to execute SSH command", "SSH Execute")}), 500

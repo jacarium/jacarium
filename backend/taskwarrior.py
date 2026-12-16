@@ -13,6 +13,7 @@ from pathlib import Path
 
 # Where rcPath / dataPath may point (confined in the browser deployment) and
 # what /instances/init may write into a taskrc - see backend/task_paths.py.
+from client_errors import client_error
 from task_paths import TaskPathError, account_defaults, resolve_data_path, resolve_rc_path, validate_taskrc_config
 
 taskwarrior = Blueprint('taskwarrior', __name__, url_prefix='/api/taskwarrior')
@@ -295,7 +296,7 @@ def run_task_command(args, input_data=None, rc_path=None, data_path=None, plain=
     except Exception as e:
         return {
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'Could not run TaskWarrior', 'TaskWarrior')
         }
 
 @taskwarrior.route('/check', methods=['GET'])
@@ -372,13 +373,13 @@ def export_tasks():
         except json.JSONDecodeError as e:
             return jsonify({
                 'success': False,
-                'error': f'Failed to parse TaskWarrior output: {str(e)}'
+                'error': client_error(e, 'Failed to parse TaskWarrior output', 'TaskWarrior')
             }), 500
 
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/import', methods=['POST'])
@@ -422,7 +423,7 @@ def import_tasks():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/add', methods=['POST'])
@@ -477,7 +478,7 @@ def add_task():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/modify', methods=['POST'])
@@ -539,7 +540,7 @@ def modify_task():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/done', methods=['POST'])
@@ -577,7 +578,7 @@ def mark_done():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/start', methods=['POST'])
@@ -615,7 +616,7 @@ def start_task():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/stop', methods=['POST'])
@@ -653,7 +654,7 @@ def stop_task():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/annotate', methods=['POST'])
@@ -699,7 +700,7 @@ def annotate_task():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/denotate', methods=['POST'])
@@ -745,7 +746,7 @@ def denotate_task():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/delete', methods=['POST'])
@@ -796,12 +797,9 @@ def delete_task():
         })
 
     except Exception as e:
-        print(f"[TaskWarrior Delete] Exception: {str(e)}")
-        import traceback
-        traceback.print_exc()
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/purge', methods=['POST'])
@@ -849,12 +847,9 @@ def purge_task():
         })
 
     except Exception as e:
-        print(f"[TaskWarrior Purge] Exception: {str(e)}")
-        import traceback
-        traceback.print_exc()
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 # There is deliberately no "run any task command" route. The former
@@ -896,7 +891,7 @@ def get_projects():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/tags', methods=['GET', 'POST'])
@@ -931,7 +926,7 @@ def get_tags():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/reports', methods=['GET', 'POST'])
@@ -991,7 +986,7 @@ def get_reports():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/reports/execute', methods=['POST'])
@@ -1068,13 +1063,13 @@ def execute_report():
         except json.JSONDecodeError as e:
             return jsonify({
                 'success': False,
-                'error': f'Failed to parse JSON output: {str(e)}'
+                'error': client_error(e, 'Failed to parse JSON output', 'TaskWarrior')
             }), 500
 
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/reports/config', methods=['POST'])
@@ -1147,7 +1142,7 @@ def get_report_config():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 # Instance Management Endpoints
@@ -1186,7 +1181,7 @@ def initialize_instance():
         except Exception as e:
             return jsonify({
                 'success': False,
-                'error': f'Failed to create data directory: {str(e)}'
+                'error': client_error(e, 'Failed to create data directory', 'TaskWarrior')
             }), 500
 
         # Create the taskrc when it does not exist yet. An existing one is
@@ -1228,7 +1223,7 @@ def initialize_instance():
             except Exception as e:
                 return jsonify({
                     'success': False,
-                    'error': f'Failed to create taskrc file: {str(e)}'
+                    'error': client_error(e, 'Failed to create taskrc file', 'TaskWarrior')
                 }), 500
 
         # Test the instance by running a simple command
@@ -1251,7 +1246,7 @@ def initialize_instance():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/instances/validate', methods=['POST'])
@@ -1323,7 +1318,7 @@ def validate_instance():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/purge-deleted', methods=['POST'])
@@ -1349,7 +1344,7 @@ def purge_deleted_tasks():
         except json.JSONDecodeError as e:
             return jsonify({
                 'success': False,
-                'error': f'Failed to parse exported tasks: {str(e)}'
+                'error': client_error(e, 'Failed to parse exported tasks', 'TaskWarrior')
             }), 500
 
         # Step 2: Get count of deleted tasks before purging
@@ -1402,7 +1397,7 @@ def purge_deleted_tasks():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500
 
 @taskwarrior.route('/instances/stats', methods=['POST'])
@@ -1461,11 +1456,11 @@ def get_instance_stats():
         except json.JSONDecodeError as e:
             return jsonify({
                 'success': False,
-                'error': f'Failed to parse TaskWarrior output: {str(e)}'
+                'error': client_error(e, 'Failed to parse TaskWarrior output', 'TaskWarrior')
             }), 500
 
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': client_error(e, 'The TaskWarrior request failed', 'TaskWarrior')
         }), 500

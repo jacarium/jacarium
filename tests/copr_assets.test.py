@@ -10,7 +10,7 @@ asset (SBOMs, checksum lists) may collide with them.
     release job writes SHA256SUMS.txt with `sha256sum -- *` inside the release directory (bare file names);
  3. every other asset name the workflows produce (SBOMs per platform and per image architecture, the checksum
     list) differs from the RPM pattern and from SHA256SUMS.txt's role;
- 4. copr.yml still runs on release: published, with copr-cli pinned, the token in a secret, contents: read;
+ 4. copr.yml still runs on release: published, with copr-cli and its dependencies pinned by hash, the token in a secret, contents: read;
  5. make-srpm.sh reads the version with `git describe --tags --exact-match`, which works on a signed annotated
     tag (shown with a throwaway SSH key in a temp repository; never the user's keys or config).
 
@@ -80,7 +80,18 @@ on = copr.get(True) or copr.get('on')
 job = copr['jobs']['copr']
 copr_runs = '\n'.join(str(s.get('run') or '') for s in job['steps'])
 check('copr.yml: runs on release: published only', on == {'release': {'types': ['published']}}, on)
-check('copr.yml: copr-cli pinned, the token from a secret into ~/.config/copr and removed after, contents: read', "copr-cli==2.6" in copr_runs and 'secrets.COPR_API_TOKEN' in yaml.safe_dump(job) and 'rm -f ~/.config/copr' in copr_runs and job.get('permissions') == {'contents': 'read'})
+copr_reqs = [l for l in read('.github/copr/requirements.txt').splitlines() if l.strip() and not l.lstrip().startswith('#')]
+copr_pins = [l for l in copr_reqs if not l.startswith(' ')]
+copr_uses = [str(s.get('uses') or '') for s in job['steps'] if s.get('uses')]
+check('copr.yml: copr-cli installed from .github/copr/requirements.txt with --require-hashes --no-deps, and nothing else from pip',
+      re.findall(r'pip install[^\n]*', copr_runs) == ['pip install --user --require-hashes --no-deps -r .github/copr/requirements.txt'], re.findall(r'pip install[^\n]*', copr_runs))
+check('copr.yml: its only action is actions/checkout by commit, without credentials, of .github/copr only',
+      len(copr_uses) == 1 and re.fullmatch(r'actions/checkout@[0-9a-f]{40}', copr_uses[0]) is not None and (job['steps'][0].get('with') or {}) == {'persist-credentials': False, 'sparse-checkout': '.github/copr', 'sparse-checkout-cone-mode': True}, (copr_uses, job['steps'][0].get('with')))
+check('.github/copr/requirements.txt: copr-cli==2.6 and every other line an exact pin with sha256 hashes only',
+      'copr-cli==2.6 \\' in copr_pins and len(copr_pins) > 1 and all(re.fullmatch(r'[a-z0-9][a-z0-9-]*==[0-9][A-Za-z0-9.]*( \\)?', l) for l in copr_pins)
+      and all(re.fullmatch(r'    --hash=sha256:[0-9a-f]{64}( \\)?', l) for l in copr_reqs if l.startswith(' ')) and all(copr_reqs[i + 1].startswith('    --hash=sha256:') for i, l in enumerate(copr_reqs) if not l.startswith(' ')),
+      [l for l in copr_pins if not re.fullmatch(r'[a-z0-9][a-z0-9-]*==[0-9][A-Za-z0-9.]*( \\)?', l)])
+check('copr.yml: the token from a secret into ~/.config/copr and removed after, contents: read', 'secrets.COPR_API_TOKEN' in yaml.safe_dump(job) and 'rm -f ~/.config/copr' in copr_runs and job.get('permissions') == {'contents': 'read'})
 check('copr.yml: builds exactly the published tag from the public repository with the spec', '--commit "$TAG"' in copr_runs and '--spec packaging/copr/jacarium.spec' in copr_runs and 'https://github.com/jacarium/jacarium.git' in copr_runs)
 check('the packaging copy of the workflow is gone and the docs point at .github/workflows/copr.yml', not os.path.exists(os.path.join(REPO, 'packaging', 'copr', 'github-workflow-copr.yml')) and '.github/workflows/copr.yml' in read('docs/HOW_TO_RELEASE.md') and '.github/workflows/copr.yml' in read('packaging/copr/README.md'))
 

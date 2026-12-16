@@ -21,6 +21,7 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
+from client_errors import client_error
 from settings_store import setting
 from user_context import auth_mode, expand_user_path
 
@@ -320,7 +321,7 @@ def authenticate():
             return jsonify({
                 'success': False,
                 'code': 'SIGN_IN_FAILED',
-                'message': f'Authentication failed: {str(e)}'
+                'message': client_error(e, 'The Google sign-in could not be started', 'Google Calendar')
             }), 500
 
     return jsonify({
@@ -352,7 +353,7 @@ def revoke():
     except Exception as e:
         return jsonify({
             'success': False,
-            'message': f'Error revoking authentication: {str(e)}'
+            'message': client_error(e, 'Error revoking authentication', 'Google Calendar')
         }), 500
 
 
@@ -404,11 +405,11 @@ def get_calendars():
 
     except HttpError as e:
         return jsonify({
-            'error': f'Google API error: {str(e)}'
+            'error': client_error(e, 'Google Calendar answered with an error', 'Google Calendar')
         }), 500
     except Exception as e:
         return jsonify({
-            'error': f'Error fetching calendars: {str(e)}'
+            'error': client_error(e, 'Error fetching calendars', 'Google Calendar')
         }), 500
 
 
@@ -443,17 +444,16 @@ def remove_calendar(calendar_id):
         })
 
     except HttpError as e:
-        error_message = str(e)
         if e.resp.status == 404:
             return jsonify({
                 'error': 'Calendar not found in your list'
             }), 404
         return jsonify({
-            'error': f'Google API error: {error_message}'
+            'error': client_error(e, 'Google Calendar answered with an error', 'Google Calendar')
         }), 500
     except Exception as e:
         return jsonify({
-            'error': f'Error removing calendar: {str(e)}'
+            'error': client_error(e, 'Error removing calendar', 'Google Calendar')
         }), 500
 
 
@@ -513,7 +513,6 @@ def add_calendar():
         })
 
     except HttpError as e:
-        error_message = str(e)
         if e.resp.status == 404:
             return jsonify({
                 'error': 'Calendar not found. Make sure the calendar ID is correct and you have permission to access it.'
@@ -523,11 +522,11 @@ def add_calendar():
                 'error': 'You are already subscribed to this calendar.'
             }), 409
         return jsonify({
-            'error': f'Google API error: {error_message}'
+            'error': client_error(e, 'Google Calendar answered with an error', 'Google Calendar')
         }), 500
     except Exception as e:
         return jsonify({
-            'error': f'Error subscribing to calendar: {str(e)}'
+            'error': client_error(e, 'Error subscribing to calendar', 'Google Calendar')
         }), 500
 
 
@@ -565,7 +564,7 @@ def get_timezones():
 
     except Exception as e:
         return jsonify({
-            'error': f'Error fetching timezones: {str(e)}'
+            'error': client_error(e, 'Error fetching timezones', 'Google Calendar')
         }), 500
 
 
@@ -635,11 +634,11 @@ def sync_calendar():
 
     except HttpError as e:
         return jsonify({
-            'error': f'Google API error: {str(e)}'
+            'error': client_error(e, 'Google Calendar answered with an error', 'Google Calendar')
         }), 500
     except Exception as e:
         return jsonify({
-            'error': f'Error syncing calendar: {str(e)}'
+            'error': client_error(e, 'Error syncing calendar', 'Google Calendar')
         }), 500
 
 
@@ -703,11 +702,11 @@ def sync_all_calendars():
 
     except HttpError as e:
         return jsonify({
-            'error': f'Google API error: {str(e)}'
+            'error': client_error(e, 'Google Calendar answered with an error', 'Google Calendar')
         }), 500
     except Exception as e:
         return jsonify({
-            'error': f'Error syncing calendars: {str(e)}'
+            'error': client_error(e, 'Error syncing calendars', 'Google Calendar')
         }), 500
 
 
@@ -793,11 +792,11 @@ def get_events():
 
     except HttpError as e:
         return jsonify({
-            'error': f'Google API error: {str(e)}'
+            'error': client_error(e, 'Google Calendar answered with an error', 'Google Calendar')
         }), 500
     except Exception as e:
         return jsonify({
-            'error': f'Error fetching events: {str(e)}'
+            'error': client_error(e, 'Error fetching events', 'Google Calendar')
         }), 500
 
 
@@ -840,11 +839,11 @@ def get_event(event_id):
                 'error': 'Event not found'
             }), 404
         return jsonify({
-            'error': f'Google API error: {str(e)}'
+            'error': client_error(e, 'Google Calendar answered with an error', 'Google Calendar')
         }), 500
     except Exception as e:
         return jsonify({
-            'error': f'Error fetching event: {str(e)}'
+            'error': client_error(e, 'Error fetching event', 'Google Calendar')
         }), 500
 
 
@@ -956,11 +955,11 @@ def create_event():
 
     except HttpError as e:
         return jsonify({
-            'error': f'Google API error: {str(e)}'
+            'error': client_error(e, 'Google Calendar answered with an error', 'Google Calendar')
         }), 500
     except Exception as e:
         return jsonify({
-            'error': f'Error creating event: {str(e)}'
+            'error': client_error(e, 'Error creating event', 'Google Calendar')
         }), 500
 
 
@@ -1048,11 +1047,11 @@ def update_event(event_id):
                 'error': 'Event not found'
             }), 404
         return jsonify({
-            'error': f'Google API error: {str(e)}'
+            'error': client_error(e, 'Google Calendar answered with an error', 'Google Calendar')
         }), 500
     except Exception as e:
         return jsonify({
-            'error': f'Error updating event: {str(e)}'
+            'error': client_error(e, 'Error updating event', 'Google Calendar')
         }), 500
 
 
@@ -1098,11 +1097,11 @@ def delete_event(event_id):
                 'error': 'Event not found'
             }), 404
         return jsonify({
-            'error': f'Google API error: {str(e)}'
+            'error': client_error(e, 'Google Calendar answered with an error', 'Google Calendar')
         }), 500
     except Exception as e:
         return jsonify({
-            'error': f'Error deleting event: {str(e)}'
+            'error': client_error(e, 'Error deleting event', 'Google Calendar')
         }), 500
 
 
@@ -1178,11 +1177,11 @@ def update_event_instance(event_id, instance_id):
                 'error': 'Event instance not found'
             }), 404
         return jsonify({
-            'error': f'Google API error: {str(e)}'
+            'error': client_error(e, 'Google Calendar answered with an error', 'Google Calendar')
         }), 500
     except Exception as e:
         return jsonify({
-            'error': f'Error updating event instance: {str(e)}'
+            'error': client_error(e, 'Error updating event instance', 'Google Calendar')
         }), 500
 
 
@@ -1228,9 +1227,9 @@ def delete_event_instance(event_id, instance_id):
                 'error': 'Event instance not found'
             }), 404
         return jsonify({
-            'error': f'Google API error: {str(e)}'
+            'error': client_error(e, 'Google Calendar answered with an error', 'Google Calendar')
         }), 500
     except Exception as e:
         return jsonify({
-            'error': f'Error deleting event instance: {str(e)}'
+            'error': client_error(e, 'Error deleting event instance', 'Google Calendar')
         }), 500

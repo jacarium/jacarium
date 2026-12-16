@@ -52,6 +52,7 @@ import time
 from flask import Blueprint, g, jsonify, make_response, request
 
 import accounts
+from client_errors import client_error
 import oidc
 from accounts import AccountsError, RateLimiter
 from oidc import OidcError
@@ -245,8 +246,7 @@ def setup():
         from legacy_migration import migrate_container_data
         report = migrate_container_data(user_home_for(user['id']), log=print)
     except Exception as exc:  # the account exists; the data can be adopted by hand
-        print(f'[Accounts] WARNING: adopting the pre-accounts data failed: {exc}')
-        report = {'error': str(exc)}
+        report = {'error': client_error(exc, 'Adopting the data from before accounts failed', 'Accounts')}
     raw = accounts.create_session(user['id'], request.headers.get('User-Agent', ''))
     g.user = user
     response = _session_response(user, raw, 201)

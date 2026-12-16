@@ -13,6 +13,7 @@ const persistence = require('./yjs-persistence');
 // Who may write to a room: the owner and the identities granted Read & Write,
 // as recorded from the owner's uploads (share-permissions.js).
 const sharePermissions = require('./share-permissions');
+const { validRoomId, logValue } = require('./untrusted');
 
 // Cheap guard for socket payload fields that must be present, non-empty
 // strings before we dereference/decode them (documentId, base64 blobs).
@@ -88,12 +89,12 @@ function persistDocumentNow(documentId, reason) {
     // recoverable file with a valid EMPTY snapshot, silently converting
     // "known broken" into "genuinely new" - destroying both the data and the
     // signal. Skip until an explicit re-upload reseeds the document.
-    debugLog(`[Yjs] Skipping snapshot write for degraded document ${documentId} (${reason}) - preserving the broken on-disk file`);
+    debugLog(`[Yjs] Skipping snapshot write for degraded document ${logValue(documentId)} (${reason}) - preserving the broken on-disk file`);
     return false;
   }
   const written = persistence.persistSnapshot(documentId, encodeStateAsUpdate(ydoc));
   if (written) {
-    debugLog(`[Yjs] Persisted snapshot for document ${documentId} (${reason})`);
+    debugLog(`[Yjs] Persisted snapshot for document ${logValue(documentId)} (${reason})`);
   }
   return written;
 }
@@ -141,24 +142,24 @@ function getYDoc(documentId) {
     if (snapshot) {
       try {
         applyUpdate(ydoc, snapshot);
-        console.log(`[Yjs] Restored Y.Doc for document ${documentId} from encrypted snapshot (${snapshot.length} bytes)`);
+        console.log(`[Yjs] Restored Y.Doc for document ${logValue(documentId)} from encrypted snapshot (${snapshot.length} bytes)`);
       } catch (error) {
         // Decrypted fine (so not tampered/corrupt on disk) but not a valid
         // Yjs update - discard the possibly partially-applied doc entirely.
         // Same degraded treatment as a decrypt failure: persisted state
         // exists but cannot be loaded.
-        console.error(`[Yjs] Snapshot for ${documentId} decrypted but could not be applied (${error.message}) - starting with an empty document`);
+        console.error(`[Yjs] Snapshot for ${logValue(documentId)} decrypted but could not be applied (${logValue(error.message)}) - starting with an empty document`);
         try { ydoc.destroy(); } catch { /* ignore */ }
         ydoc = new Y.Doc();
         degraded = true;
       }
     } else if (!degraded) {
-      console.log(`[Yjs] Created new Y.Doc for document: ${documentId}`);
+      console.log(`[Yjs] Created new Y.Doc for document: ${logValue(documentId)}`);
     }
     if (degraded) {
       degradedDocs.add(documentId);
       console.error(
-        `[Yjs] Document ${documentId} is DEGRADED: persisted state exists but could not be loaded. ` +
+        `[Yjs] Document ${logValue(documentId)} is DEGRADED: persisted state exists but could not be loaded. ` +
         'Clients will be told (stateLoadFailed) to show their local copy read-only; updates are ' +
         'rejected and the broken snapshot file is left untouched until an explicit re-upload reseeds it.'
       );
@@ -194,7 +195,7 @@ function purgeDocument(documentId) {
     try {
       ydoc.destroy();
     } catch (error) {
-      console.error(`[Yjs] Error destroying Y.Doc for ${documentId}:`, error.message);
+      console.error(`[Yjs] Error destroying Y.Doc for ${logValue(documentId)}:`, error.message);
     }
   }
   persistence.deleteSnapshot(documentId);
@@ -207,7 +208,7 @@ function purgeDocument(documentId) {
  */
 function debugLogCards(cardsMap, label) {
   cardsMap.forEach((card, cardId) => {
-    debugLog(`[Yjs]   ${label} ${cardId}:`, {
+    debugLog(`[Yjs]   ${label} ${logValue(cardId)}:`, {
       id: cardId,
       title: card.get('title'),
       status: card.get('status'),
@@ -233,7 +234,7 @@ function cancelEviction(documentId) {
   if (timer) {
     clearTimeout(timer);
     pendingEvictions.delete(documentId);
-    debugLog(`[Yjs] Cancelled pending eviction for document: ${documentId}`);
+    debugLog(`[Yjs] Cancelled pending eviction for document: ${logValue(documentId)}`);
   }
 }
 
@@ -249,7 +250,7 @@ function scheduleEviction(io, documentId) {
   const timer = setTimeout(() => {
     pendingEvictions.delete(documentId);
     if (!isRoomEmpty(io, documentId)) {
-      debugLog(`[Yjs] Skipping eviction of ${documentId} - clients rejoined`);
+      debugLog(`[Yjs] Skipping eviction of ${logValue(documentId)} - clients rejoined`);
       return;
     }
     // Durability trigger #3: guaranteed flush right before the in-memory copy
@@ -263,22 +264,22 @@ function scheduleEviction(io, documentId) {
       try {
         ydoc.destroy();
       } catch (error) {
-        console.error(`[Yjs] Error destroying Y.Doc for ${documentId}:`, error.message);
+        console.error(`[Yjs] Error destroying Y.Doc for ${logValue(documentId)}:`, error.message);
       }
     }
-    console.log(`[Yjs] Evicted idle Y.Doc for document: ${documentId} (no viewers for ${DOC_EVICTION_GRACE_MS}ms)`);
+    console.log(`[Yjs] Evicted idle Y.Doc for document: ${logValue(documentId)} (no viewers for ${DOC_EVICTION_GRACE_MS}ms)`);
   }, DOC_EVICTION_GRACE_MS);
 
   if (typeof timer.unref === 'function') timer.unref();
   pendingEvictions.set(documentId, timer);
-  debugLog(`[Yjs] No clients left in document ${documentId} - eviction scheduled in ${DOC_EVICTION_GRACE_MS}ms`);
+  debugLog(`[Yjs] No clients left in document ${logValue(documentId)} - eviction scheduled in ${DOC_EVICTION_GRACE_MS}ms`);
 }
 
 /**
  * Setup Yjs sync handlers for a Socket.io connection
  */
 function setupYjsSync(io, socket, machineId) {
-  console.log(`[Yjs] Setting up sync for machine: ${machineId}`);
+  console.log(`[Yjs] Setting up sync for machine: ${logValue(machineId)}`);
 
   // Documents this socket has joined a room for. The client never sends an
   // explicit "opened/closed document" event, so room membership is inferred
@@ -291,7 +292,7 @@ function setupYjsSync(io, socket, machineId) {
     joinedDocs.add(documentId);
     // A viewer is back: don't drop this doc out from under it.
     cancelEviction(documentId);
-    debugLog(`[Yjs] ${machineId} joined room for document: ${documentId}`);
+    debugLog(`[Yjs] ${logValue(machineId)} joined room for document: ${logValue(documentId)}`);
   };
 
   // Handle sync step 1: Client sends state vector
@@ -302,12 +303,12 @@ function setupYjsSync(io, socket, machineId) {
     // as the wrong type; the process has no uncaughtException handler, so an
     // unguarded throw in this socket callback would exit Node and take down
     // every other connected client's docs/boards/quizzes/chat.
-    if (!isNonEmptyString(payload?.documentId) || !isNonEmptyString(payload?.stateVector)) {
-      console.warn(`[Yjs] Rejected malformed yjs-sync-step1 from ${machineId} (bad documentId/stateVector) - ignoring`);
+    if (!validRoomId(payload?.documentId) || !isNonEmptyString(payload?.stateVector)) {
+      console.warn(`[Yjs] Rejected malformed yjs-sync-step1 from ${logValue(machineId)} (bad documentId/stateVector) - ignoring`);
       return;
     }
     const { documentId, stateVector } = payload;
-    debugLog(`[Yjs] Sync step 1 from ${machineId} for doc ${documentId}, state vector size: ${stateVector.length} chars (base64)`);
+    debugLog(`[Yjs] Sync step 1 from ${logValue(machineId)} for doc ${logValue(documentId)}, state vector size: ${stateVector.length} chars (base64)`);
 
     joinDocumentRoom(documentId);
     const ydoc = getYDoc(documentId);
@@ -320,7 +321,7 @@ function setupYjsSync(io, socket, machineId) {
         debugLog(`[Yjs] Server has ${cardsMap.size} cards before sync-step2:`);
         debugLogCards(cardsMap, 'Card');
       } else {
-        debugLog(`[Yjs] Server has no cards for doc ${documentId}`);
+        debugLog(`[Yjs] Server has no cards for doc ${logValue(documentId)}`);
       }
     }
 
@@ -333,11 +334,11 @@ function setupYjsSync(io, socket, machineId) {
       const stateVectorArray = Uint8Array.from(Buffer.from(stateVector, 'base64'));
       update = encodeStateAsUpdate(ydoc, stateVectorArray);
     } catch (error) {
-      console.warn(`[Yjs] Failed to process sync-step1 from ${machineId} for doc ${documentId} (invalid state vector): ${error.message} - ignoring`);
+      console.warn(`[Yjs] Failed to process sync-step1 from ${logValue(machineId)} for doc ${logValue(documentId)} (invalid state vector): ${logValue(error.message)} - ignoring`);
       return;
     }
 
-    debugLog(`[Yjs] Sending sync-step2 to ${machineId}, update size: ${update.length} bytes`);
+    debugLog(`[Yjs] Sending sync-step2 to ${logValue(machineId)}, update size: ${update.length} bytes`);
 
     // Send back to client. For a degraded document the update describes an
     // EMPTY placeholder, so the response also carries stateLoadFailed: true -
@@ -358,12 +359,12 @@ function setupYjsSync(io, socket, machineId) {
     // Validate the payload SHAPE before dereferencing anything (see the
     // sync-step1 handler above for why an unguarded throw here is fatal to
     // the whole process, not just this sender).
-    if (!isNonEmptyString(payload?.documentId) || !isNonEmptyString(payload?.update)) {
-      console.warn(`[Yjs] Rejected malformed yjs-update from ${machineId} (bad documentId/update) - ignoring`);
+    if (!validRoomId(payload?.documentId) || !isNonEmptyString(payload?.update)) {
+      console.warn(`[Yjs] Rejected malformed yjs-update from ${logValue(machineId)} (bad documentId/update) - ignoring`);
       return;
     }
     const { documentId, update } = payload;
-    debugLog(`[Yjs] Received update from ${machineId} for doc ${documentId}, size: ${update.length} chars (base64)`);
+    debugLog(`[Yjs] Received update from ${logValue(machineId)} for doc ${logValue(documentId)}, size: ${update.length} chars (base64)`);
 
     joinDocumentRoom(documentId);
 
@@ -374,7 +375,7 @@ function setupYjsSync(io, socket, machineId) {
     // CRDT would merge two unrelated histories into garbled text. The doc
     // stays frozen until an explicit re-upload reseeds it.
     if (degradedDocs.has(documentId)) {
-      console.warn(`[Yjs] Rejected update from ${machineId} for DEGRADED document ${documentId} - re-upload the document ("Sync Changes") to restore it`);
+      console.warn(`[Yjs] Rejected update from ${logValue(machineId)} for DEGRADED document ${logValue(documentId)} - re-upload the document ("Sync Changes") to restore it`);
       return;
     }
 
@@ -388,7 +389,7 @@ function setupYjsSync(io, socket, machineId) {
     // until the owner's next upload records it.
     const verdict = sharePermissions.canWrite(documentId, machineId);
     if (!verdict.allowed) {
-      console.warn(`[Yjs] Rejected update from ${machineId} for document ${documentId}: no write permission - not applied, not broadcast`);
+      console.warn(`[Yjs] Rejected update from ${logValue(machineId)} for document ${logValue(documentId)}: no write permission - not applied, not broadcast`);
       socket.emit('yjs-update-rejected', {
         documentId,
         reason: 'read-only',
@@ -420,7 +421,7 @@ function setupYjsSync(io, socket, machineId) {
     try {
       updateArray = Uint8Array.from(Buffer.from(update, 'base64'));
     } catch (error) {
-      console.warn(`[Yjs] Rejected undecodable yjs-update from ${machineId} for doc ${documentId}: ${error.message} - not applied, not broadcast`);
+      console.warn(`[Yjs] Rejected undecodable yjs-update from ${logValue(machineId)} for doc ${logValue(documentId)}: ${logValue(error.message)} - not applied, not broadcast`);
       return;
     }
 
@@ -451,7 +452,7 @@ function setupYjsSync(io, socket, machineId) {
     try {
       applyUpdate(ydoc, updateArray);
     } catch (error) {
-      console.error(`[Yjs] Failed to apply yjs-update from ${machineId} for doc ${documentId} (corrupt update content): ${error.message} - not broadcast`);
+      console.error(`[Yjs] Failed to apply yjs-update from ${logValue(machineId)} for doc ${logValue(documentId)} (corrupt update content): ${logValue(error.message)} - not broadcast`);
       return;
     }
 
@@ -472,11 +473,15 @@ function setupYjsSync(io, socket, machineId) {
       update
     });
 
-    debugLog(`[Yjs] Broadcasted update to other clients in document ${documentId}`);
+    debugLog(`[Yjs] Broadcasted update to other clients in document ${logValue(documentId)}`);
   });
 
   // Handle awareness updates (cursor positions)
-  socket.on('yjs-awareness-update', ({ documentId, update }) => {
+  socket.on('yjs-awareness-update', (payload) => {
+    // same shape rule as the two handlers above: no payload, or a room id
+    // that is not one, is ignored
+    if (!validRoomId(payload?.documentId)) return;
+    const { documentId, update } = payload;
     joinDocumentRoom(documentId);
 
     // Broadcast awareness to the other clients viewing THIS document only
@@ -496,7 +501,7 @@ function setupYjsSync(io, socket, machineId) {
 
   // Clean up on disconnect
   socket.on('disconnect', () => {
-    console.log(`[Yjs] Client ${machineId} disconnected`);
+    console.log(`[Yjs] Client ${logValue(machineId)} disconnected`);
     // Any document this socket was the last viewer of becomes a candidate for
     // eviction; the Y.Doc is kept for the grace period so a reconnect (network
     // blip, app restart) doesn't force a re-initialization.
@@ -524,7 +529,7 @@ function initializeDocument(documentId, initialContent) {
   if (ytext.length === 0 && initialContent) {
     ytext.insert(0, initialContent);
     schedulePersist(documentId);
-    console.log(`[Yjs] Initialized document ${documentId} with content length: ${initialContent.length}`);
+    console.log(`[Yjs] Initialized document ${logValue(documentId)} with content length: ${initialContent.length}`);
   }
 }
 
@@ -550,7 +555,7 @@ function initializeDocument(documentId, initialContent) {
 function reseedDegradedDocument(documentId, content) {
   if (!degradedDocs.has(documentId)) return false;
   const text = typeof content === 'string' ? content : '';
-  console.log(`[Yjs] Reseeding DEGRADED document ${documentId} from explicit re-upload (${text.length} chars)`);
+  console.log(`[Yjs] Reseeding DEGRADED document ${logValue(documentId)} from explicit re-upload (${text.length} chars)`);
   purgeDocument(documentId); // drops placeholder doc, timers, broken snapshot AND the degraded flag
   initializeDocument(documentId, text);
   persistDocumentNow(documentId, 'degraded document reseeded from re-upload');

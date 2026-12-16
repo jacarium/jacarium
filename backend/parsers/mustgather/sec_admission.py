@@ -16,6 +16,7 @@ import os
 from urllib.parse import urlsplit
 
 from parsers.mustgather import _kinds, _objects, _seccheck as sc, detail, securitycontextconstraints as scc_page
+from parsers import reportfs
 
 SUB = 'sec_admission'
 PAGE = sc.checks_page(SUB, 'SCC and admission checks')
@@ -73,7 +74,7 @@ def namespaces(directory):
     """{namespace directory: the Namespace object} of the namespaces whose own file is in the gather."""
     root = _objects.root_of(directory)
     out = {}
-    for path in sorted(glob.glob(os.path.join(glob.escape(root), 'namespaces', '*', '*.yaml'))):
+    for path in sorted(reportfs.glob(os.path.join(glob.escape(root), 'namespaces', '*', '*.yaml'))):
         ns = os.path.basename(os.path.dirname(path))
         if os.path.basename(path) != ns + '.yaml':
             continue
@@ -139,7 +140,7 @@ def evaluate(directory):
                              f"template {template} (in openshift-config: its content is not in a must-gather)" if template else ''))
     # G5: the events that say an admission was refused
     root = _objects.root_of(directory)
-    with_events = [os.path.basename(os.path.dirname(os.path.dirname(p))) for p in sorted(glob.glob(os.path.join(glob.escape(root), 'namespaces', '*', 'core', 'events.yaml')))]
+    with_events = [os.path.basename(os.path.dirname(os.path.dirname(p))) for p in sorted(reportfs.glob(os.path.join(glob.escape(root), 'namespaces', '*', 'core', 'events.yaml')))]
     if not with_events:
         out.append(sc.missing('G5', 'No events in this must-gather', ['namespaces/*/core/events.yaml']))
     else:

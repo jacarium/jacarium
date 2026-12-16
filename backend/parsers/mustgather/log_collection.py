@@ -17,6 +17,7 @@ import heapq
 import os
 
 from parsers.mustgather._common import resolve_data_dir
+from parsers import reportfs
 
 TOP = 15            # rows shown per section before "show all"
 KEEP = 300          # rows kept per section (the largest)
@@ -96,7 +97,7 @@ def parse(directory):
         size = 0
         files = 0
         try:
-            it = os.scandir(path)
+            it = reportfs.scandir(path)
         except OSError:
             return None, 0
         with it:

@@ -285,6 +285,7 @@ ${getDiagnosticsCodeScriptTags()}
   var reqId = 0;
   var pending = {};
   window.addEventListener('message', function (e) {
+    if (e.source !== window.parent) return;   // only the app window that owns this frame speaks to it
     var d = e.data;
     if (!d || d.__diagnosticsApi !== true || d.dir !== 'down') return;
     var p = pending[d.requestId];
@@ -320,6 +321,7 @@ ${getDiagnosticsCodeScriptTags()}
   // pinned to the bottom of the view) and a 'diagnosticsviewport' event.
   window.diagnosticsViewport = null;
   window.addEventListener('message', function (e) {
+    if (e.source !== window.parent) return;   // only the app window that owns this frame speaks to it
     var d = e.data;
     if (!d || d.__diagnosticsViewport !== true) return;
     var top = Number(d.top) || 0, height = Number(d.height) || 0;
@@ -483,6 +485,7 @@ ${normalizeFragmentHtml(fragmentHtml)}
     } catch (e) { /* reporting is best effort */ }
   }
   window.addEventListener('message', function (e) {
+    if (e.source !== window.parent) return;   // only the app window that owns this frame speaks to it
     var d = e.data;
     if (!d || d.__diagnosticsTheme !== true) return;
     var html = document.documentElement;

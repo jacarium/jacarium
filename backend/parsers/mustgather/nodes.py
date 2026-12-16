@@ -4,6 +4,7 @@ import yaml
 from parsers.findings import finding, recall, remember, sort_findings, no_data
 from parsers.mustgather._common import resolve_data_dir, safe_load, safe_load_all, collection_time, unreadable, unreadable_finding
 from parsers.mustgather import detail
+from parsers import reportfs
 
 def parse(directory):
     result = {}
@@ -12,16 +13,16 @@ def parse(directory):
     directory = resolve_data_dir(directory)
 
     nodes_path = os.path.join(directory, "cluster-scoped-resources", "core", "nodes")
-    if not os.path.exists(nodes_path):
+    if not reportfs.exists(nodes_path):
         return result
 
-    for filename in os.listdir(nodes_path):
+    for filename in reportfs.listdir(nodes_path):
         if not filename.endswith(".yaml"):
             continue
 
         file_path = os.path.join(nodes_path, filename)
         try:
-            with open(file_path, "r") as f:
+            with reportfs.open(file_path, "r") as f:
                 node_content = safe_load(f)
 
             if isinstance(node_content, dict) and "metadata" in node_content:

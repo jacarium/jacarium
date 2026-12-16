@@ -36,6 +36,7 @@ import re
 
 from . import _seccheck as sc
 from .sec_ssh import crypto_policy
+from parsers import reportfs
 
 SUB = 'sec_tls'
 PAGE = sc.checks_page(SUB, 'Web Server TLS checks')
@@ -98,14 +99,14 @@ def files_of(report, pattern):
         return []
     root = os.path.realpath(report.root)
     out = []
-    for path in sorted(glob.glob(os.path.join(glob.escape(report.root), pattern))):
+    for path in sorted(reportfs.glob(os.path.join(glob.escape(report.root), pattern))):
         try:
-            found = sorted(os.path.join(path, n) for n in os.listdir(path)) if os.path.isdir(path) else [path]
+            found = sorted(os.path.join(path, n) for n in reportfs.listdir(path)) if reportfs.isdir(path) else [path]
         except OSError:
             continue
         for p in found:
             real = os.path.realpath(p)
-            if os.path.isfile(real) and real.startswith(root + os.sep) and not _key_name(p) and not _key_name(real):
+            if reportfs.isfile(real) and real.startswith(root + os.sep) and not _key_name(p) and not _key_name(real):
                 out.append(os.path.relpath(p, report.root))
     return out[:FILES_MAX]
 

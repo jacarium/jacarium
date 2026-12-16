@@ -10,11 +10,12 @@ from parsers.findings import finding, sort_findings
 
 from ._common import report_root
 from collections import defaultdict
+from parsers import reportfs
 
 
 def parse_pcs_status(status_path):
     """Parse pcs status output"""
-    if not os.path.exists(status_path):
+    if not reportfs.exists(status_path):
         return None
 
     result = {
@@ -29,7 +30,7 @@ def parse_pcs_status(status_path):
     current_section = None
 
     try:
-        with open(status_path, 'r', encoding='utf-8', errors='ignore') as f:
+        with reportfs.open(status_path, 'r', encoding='utf-8', errors='ignore') as f:
             content = f.read()
             result['raw_output'] = content.split('\n')
 
@@ -183,7 +184,7 @@ def parse_pcs_status(status_path):
 
 def parse_crm_mon(crm_mon_path):
     """Parse crm_mon output for detailed cluster status"""
-    if not os.path.exists(crm_mon_path):
+    if not reportfs.exists(crm_mon_path):
         return None
 
     result = {
@@ -197,7 +198,7 @@ def parse_crm_mon(crm_mon_path):
     }
 
     try:
-        with open(crm_mon_path, 'r', encoding='utf-8', errors='ignore') as f:
+        with reportfs.open(crm_mon_path, 'r', encoding='utf-8', errors='ignore') as f:
             content = f.read()
 
             # Extract header info
@@ -230,7 +231,7 @@ def parse_crm_mon(crm_mon_path):
 
 def parse_pcs_config(config_path):
     """Parse pcs config output"""
-    if not os.path.exists(config_path):
+    if not reportfs.exists(config_path):
         return None
 
     result = {
@@ -242,7 +243,7 @@ def parse_pcs_config(config_path):
     }
 
     try:
-        with open(config_path, 'r', encoding='utf-8', errors='ignore') as f:
+        with reportfs.open(config_path, 'r', encoding='utf-8', errors='ignore') as f:
             content = f.read()
             result['raw_config'] = content.split('\n')
 
@@ -333,7 +334,7 @@ def parse_pcs_config(config_path):
 
 def parse_pcs_property_list(property_path):
     """Parse pcs property list --all output"""
-    if not os.path.exists(property_path):
+    if not reportfs.exists(property_path):
         return None
 
     result = {
@@ -342,7 +343,7 @@ def parse_pcs_property_list(property_path):
     }
 
     try:
-        with open(property_path, 'r', encoding='utf-8', errors='ignore') as f:
+        with reportfs.open(property_path, 'r', encoding='utf-8', errors='ignore') as f:
             content = f.read()
             result['raw_output'] = content.split('\n')
 
@@ -365,7 +366,7 @@ def parse_pcs_property_list(property_path):
 
 def parse_pcs_quorum_status(quorum_path):
     """Parse pcs quorum status output"""
-    if not os.path.exists(quorum_path):
+    if not reportfs.exists(quorum_path):
         return None
 
     result = {
@@ -376,7 +377,7 @@ def parse_pcs_quorum_status(quorum_path):
     }
 
     try:
-        with open(quorum_path, 'r', encoding='utf-8', errors='ignore') as f:
+        with reportfs.open(quorum_path, 'r', encoding='utf-8', errors='ignore') as f:
             content = f.read()
             result['raw_output'] = content.split('\n')
 
@@ -408,7 +409,7 @@ def parse_pcs_quorum_status(quorum_path):
 
 def parse_pcs_stonith_history(history_path):
     """Parse pcs stonith history show output"""
-    if not os.path.exists(history_path):
+    if not reportfs.exists(history_path):
         return None
 
     result = {
@@ -417,7 +418,7 @@ def parse_pcs_stonith_history(history_path):
     }
 
     try:
-        with open(history_path, 'r', encoding='utf-8', errors='ignore') as f:
+        with reportfs.open(history_path, 'r', encoding='utf-8', errors='ignore') as f:
             content = f.read()
             result['raw_output'] = content.split('\n')
 
@@ -449,32 +450,32 @@ def parse(sosreport_path):
 
     # Parse pcs status
     status_path = os.path.join(sosreport_path, 'sos_commands/pacemaker/pcs_status_--full')
-    if os.path.exists(status_path):
+    if reportfs.exists(status_path):
         result['status'] = parse_pcs_status(status_path)
 
     # Parse crm_mon (if exists)
     crm_mon_path = os.path.join(sosreport_path, 'sos_commands/pacemaker/crm_mon_-1')
-    if os.path.exists(crm_mon_path):
+    if reportfs.exists(crm_mon_path):
         result['crm_mon'] = parse_crm_mon(crm_mon_path)
 
     # Parse pcs config
     config_path = os.path.join(sosreport_path, 'sos_commands/pacemaker/pcs_config')
-    if os.path.exists(config_path):
+    if reportfs.exists(config_path):
         result['config'] = parse_pcs_config(config_path)
 
     # Parse pcs property list --all
     property_path = os.path.join(sosreport_path, 'sos_commands/pacemaker/pcs_property_list_--all')
-    if os.path.exists(property_path):
+    if reportfs.exists(property_path):
         result['properties'] = parse_pcs_property_list(property_path)
 
     # Parse pcs quorum status
     quorum_path = os.path.join(sosreport_path, 'sos_commands/pacemaker/pcs_quorum_status')
-    if os.path.exists(quorum_path):
+    if reportfs.exists(quorum_path):
         result['quorum'] = parse_pcs_quorum_status(quorum_path)
 
     # Parse pcs stonith history
     stonith_history_path = os.path.join(sosreport_path, 'sos_commands/pacemaker/pcs_stonith_history_show')
-    if os.path.exists(stonith_history_path):
+    if reportfs.exists(stonith_history_path):
         result['stonith_history'] = parse_pcs_stonith_history(stonith_history_path)
 
     # Merge resource configurations from config into status resources

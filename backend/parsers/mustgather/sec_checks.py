@@ -19,6 +19,7 @@ import os
 from parsers.findings import finding, sort_findings
 from parsers.mustgather import (_kinds, _objects, _seccheck as sc, audit, csr, nodes, sec_admission, sec_apiserver, sec_auth, sec_images, sec_network, sec_nodes, sec_rbac,
                                 sec_secrets, sec_workloads, system)
+from parsers import reportfs
 
 SUB = 'sec_checks'
 PAGE = sc.checks_page(SUB, 'Security checks', area_column=True)
@@ -130,7 +131,7 @@ def cluster(directory):
 
 def acs_namespace(directory):
     root = _objects.root_of(directory)
-    return next((ns for ns in ACS_NAMESPACES if os.path.isdir(os.path.join(root, 'namespaces', ns))), None)
+    return next((ns for ns in ACS_NAMESPACES if reportfs.isdir(os.path.join(root, 'namespaces', ns))), None)
 
 
 def _log_says(root, ns, pod_prefix, needle):
@@ -138,11 +139,11 @@ def _log_says(root, ns, pod_prefix, needle):
     log of the pods whose name starts with the prefix."""
     hits, n = set(), 0
     pattern = os.path.join(glob.escape(os.path.join(root, 'namespaces', ns, 'pods')), pod_prefix + '*', '*', '*', 'logs', '*.log')
-    for path in sorted(glob.glob(pattern)):
+    for path in sorted(reportfs.glob(pattern)):
         if not _objects.inside(root, path):
             continue
         try:
-            with open(path, 'r', encoding='utf-8', errors='replace') as f:
+            with reportfs.open(path, 'r', encoding='utf-8', errors='replace') as f:
                 chunk = f.read(ACS_LOG_BYTES)
         except OSError:
             continue

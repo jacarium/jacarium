@@ -11,6 +11,7 @@ import os
 from parsers.findings import finding, no_data, sort_findings
 
 from . import blame
+from parsers import reportfs
 
 
 def parse(directory):
@@ -18,17 +19,17 @@ def parse(directory):
     manifest, reason = blame.load_manifest(root)
     version_txt = ''
     try:
-        with open(os.path.join(root, 'version.txt'), 'r', encoding='utf-8', errors='replace') as f:
+        with reportfs.open(os.path.join(root, 'version.txt'), 'r', encoding='utf-8', errors='replace') as f:
             version_txt = f.read(200).strip()
     except OSError:
         pass
     files = []
     reports_dir = os.path.join(root, 'sos_reports')
-    if os.path.isdir(reports_dir):
-        for name in sorted(os.listdir(reports_dir))[:50]:
+    if reportfs.isdir(reports_dir):
+        for name in sorted(reportfs.listdir(reports_dir))[:50]:
             path = os.path.join(reports_dir, name)
             try:
-                files.append({'name': name, 'size': os.path.getsize(path) if os.path.isfile(path) else 0, 'is_dir': os.path.isdir(path)})
+                files.append({'name': name, 'size': reportfs.getsize(path) if reportfs.isfile(path) else 0, 'is_dir': reportfs.isdir(path)})
             except OSError:
                 continue
     info = {

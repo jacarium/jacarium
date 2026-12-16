@@ -4,6 +4,8 @@ import importlib
 
 from flask import Blueprint, render_template, request, jsonify, session
 
+from client_errors import client_error
+
 log_viewer = Blueprint('log_viewer', __name__)
 
 parsed_cache = {}
@@ -667,7 +669,27 @@ def _report_directory(raw):
         return None, (jsonify({"error": str(exc)}), 403)
     if not os.path.isdir(resolved):
         return None, (jsonify({"error": "Invalid directory path."}), 400)
+    # from here on the parsers read this report and nothing a link of it points to outside (parsers/reportfs.py)
+    from parsers import reportfs
+    reportfs.enter(resolved)
     return resolved, None
+
+
+@log_viewer.before_request
+def _no_report_yet():
+    """A Diagnostics request reads no report file until _report_directory() has resolved its directory: the scope
+    of the report parsers (parsers/reportfs.py) starts empty, so nothing is left over from the request this thread
+    served before."""
+    from parsers import reportfs
+    reportfs.deny()
+
+
+@log_viewer.teardown_request
+def _report_done(exc=None):
+    """The request is over: its report scope ends with it (a streamed answer, which reads after this, enters the
+    report again in its generator)."""
+    from parsers import reportfs
+    reportfs.leave()
 
 
 @log_viewer.route("/", methods=["GET", "POST"])
@@ -755,7 +777,7 @@ def list_reports():
         return jsonify({"reports": reports})
 
     except Exception as e:
-        return jsonify({"error": str(e), "reports": []}), 500
+        return jsonify({"error": client_error(e, "Could not list the reports", "Log Viewer"), "reports": []}), 500
 
 
 @log_viewer.app_template_filter('wbr')
@@ -846,7 +868,7 @@ def load_tab():
             parsed_cache[cache_key] = data
 
         except Exception as e:
-            return jsonify({"error": str(e)}), 500
+            return jsonify({"error": client_error(e, "Could not read this part of the report", "Log Viewer")}), 500
 
     html = render_template(template, data=data, directory=uploaded_dir, findings=_findings_for(cache_key, module_path, uploaded_dir, data))
     return jsonify({"html": html})
@@ -1133,10 +1155,13 @@ def log_histogram_stream():
             except parallel.Cancelled:
                 q.put(("cancelled",))
             except Exception as e:  # noqa: BLE001 - the page shows the message; the server keeps running
-                print(f"[Histogram] analysis failed: {type(e).__name__}: {e}")
-                q.put(("error", f"{type(e).__name__}: {e}"))
+                q.put(("error", client_error(e, "The histogram analysis failed", "Histogram")))
 
-        threading.Thread(target=work, name="log-histogram", daemon=True).start()
+        # the thread reads the report for this request: it keeps the request's report scope (parsers/reportfs.py)
+        from parsers import reportfs
+        reportfs.enter(directory)
+        threading.Thread(target=reportfs.bind(work), name="log-histogram", daemon=True).start()
+        reportfs.leave()   # the thread has its copy; the stream itself reads nothing
         finished = False
         try:
             yield event({"progress": {"done": 0, "total": len(items), "files": len(sources)}})
@@ -1214,7 +1239,7 @@ def get_tab_data():
             parsed_cache[cache_key] = data
 
         except Exception as e:
-            return jsonify({"error": str(e)}), 500
+            return jsonify({"error": client_error(e, "Could not read this part of the report", "Log Viewer")}), 500
 
     # a parser may say what of its data is AI context (the Config Map tab: the rows without the objects' values)
     module = importlib.import_module(module_path)
@@ -1312,8 +1337,10 @@ def parse_log_viewer_stream():
 
     def generate():
         try:
+            from parsers import reportfs
             from parsers.sosreport import log_viewer
 
+            reportfs.enter(uploaded_dir)   # the stream runs after the view returned: its reads stay in the report
             matched = 0
             # Stream entries as they're parsed (a large journal in worker processes: the same rows, in order)
             for chunk in log_viewer.parse_date_range_stream(uploaded_dir, start_date, end_date, log_paths, workers=None, cancelled=still_current):
@@ -1337,10 +1364,10 @@ def parse_log_viewer_stream():
             if type(e).__name__ == 'Cancelled':
                 print("[Log Viewer Stream] Cancelled: a newer load of this report replaced it")
                 return
-            print(f"[Log Viewer Stream] Error: {e}")
-            import traceback
-            traceback.print_exc()
-            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+            yield f"data: {json.dumps({'error': client_error(e, 'Could not load the logs', 'Log Viewer Stream')})}\n\n"
+        finally:
+            from parsers import reportfs
+            reportfs.leave()
 
     return Response(stream_with_context(generate()), mimetype='text/event-stream')
 
@@ -1370,10 +1397,7 @@ def parse_log_viewer_range():
         data = log_viewer.parse_date_range(uploaded_dir, start_date, end_date, log_paths, limit, offset)
         return jsonify({"data": data})
     except Exception as e:
-        print(f"[Log Viewer] Error parsing date range: {e}")
-        import traceback
-        traceback.print_exc()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": client_error(e, "Could not read the log entries of this date range", "Log Viewer")}), 500
 
 
 @log_viewer.route("/get_log_date_range", methods=["POST"])
@@ -1416,10 +1440,7 @@ def get_log_date_range():
             return jsonify({"error": "Could not extract date range from selected files."}), 400
 
     except Exception as e:
-        print(f"[Log Viewer] Error getting date range: {e}")
-        import traceback
-        traceback.print_exc()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": client_error(e, "Could not get the date range of the logs", "Log Viewer")}), 500
 
 
 @log_viewer.route("/parse_haproxy_log", methods=["POST"])
@@ -1455,5 +1476,5 @@ def parse_haproxy_log():
             return jsonify({"error": "Failed to parse log file"}), 500
 
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": client_error(e, "Failed to parse log file", "Log Viewer")}), 500
 

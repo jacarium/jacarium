@@ -5,6 +5,7 @@ from abc import ABC, abstractmethod
 import hashlib
 import json
 import time
+from parsers import reportfs
 
 # Session cache for parsed entries
 _session_cache = {}
@@ -109,9 +110,9 @@ def report_capture_time(filepath):
         # the date plugin's `date` first: the root's `date` is `timedatectl` since sos 4.2, which no format here reads
         for rel in ('sos_commands/date/date', 'date', 'sos_commands/general/date'):
             p = os.path.join(d, rel)
-            if os.path.isfile(p):
+            if reportfs.isfile(p):
                 try:
-                    with open(p, encoding='utf-8', errors='ignore') as f:
+                    with reportfs.open(p, encoding='utf-8', errors='ignore') as f:
                         text = f.read(200).strip().splitlines()[0].strip() if f else ''
                 except (OSError, IndexError):
                     text = ''
@@ -240,13 +241,13 @@ class JournalctlParser(LogParser):
 
         try:
             # Get file size
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 f.seek(0, 2)
                 file_size = f.tell()
 
             # Estimate total lines
             sample_bytes = min(10000, file_size)
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 sample = f.read(sample_bytes)
                 sample_lines = sample.count(b'\n')
 
@@ -257,7 +258,7 @@ class JournalctlParser(LogParser):
                 total_lines = 0
 
             # Read first SAMPLE_SIZE lines to find first timestamp
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            with reportfs.open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
                 for i, line in enumerate(f):
                     if i >= SAMPLE_SIZE:
                         break
@@ -272,7 +273,7 @@ class JournalctlParser(LogParser):
                             pass
 
             # Read last SAMPLE_SIZE lines to find last timestamp
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 avg_line_length = 200
                 seek_pos = max(0, file_size - (SAMPLE_SIZE * avg_line_length))
                 f.seek(seek_pos)
@@ -366,7 +367,7 @@ class JournalctlParser(LogParser):
         result_ts = None
         iterations = 0
 
-        with open(filepath, 'rb') as f:
+        with reportfs.open(filepath, 'rb') as f:
             while left < right:
                 iterations += 1
                 mid = (left + right) // 2
@@ -407,7 +408,7 @@ class JournalctlParser(LogParser):
         result_ts = None
         iterations = 0
 
-        with open(filepath, 'rb') as f:
+        with reportfs.open(filepath, 'rb') as f:
             while left < right:
                 iterations += 1
                 mid = (left + right) // 2
@@ -439,7 +440,7 @@ class JournalctlParser(LogParser):
 
         try:
             # Get file size
-            file_size = os.path.getsize(filepath)
+            file_size = reportfs.getsize(filepath)
 
             if start_date or end_date:
                 print(f"[JournalctlParser] Using binary search to find date range: {start_date} to {end_date}")
@@ -476,7 +477,7 @@ class JournalctlParser(LogParser):
             import traceback
             traceback.print_exc()
             start_pos = 0
-            end_pos = os.path.getsize(filepath) if os.path.exists(filepath) else 0
+            end_pos = reportfs.getsize(filepath) if reportfs.exists(filepath) else 0
 
         use_prev_year = bool(start_date and start_date.year < current_year)
         return start_pos, end_pos, current_year, self._reference, use_prev_year
@@ -504,7 +505,7 @@ class JournalctlParser(LogParser):
         asm = _JournalAssembler()
         # Parse file line-by-line without loading everything into memory
         try:
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 for event in _journal_events(f, start_pos, end_pos, current_year, reference, use_prev_year, {}):
                     if event[0] == 'error':
                         done = asm.finish()
@@ -620,10 +621,9 @@ def _cri_lines(filepath):
     """(line number, text) of a container log, compressed or not: read a line at a time (a line longer than
     _CRI_MAX_LINE_BYTES comes in pieces, never whole in memory), undecodable bytes dropped."""
     if filepath.endswith('.gz'):
-        import gzip
-        f = gzip.open(filepath, 'rb')
+        f = reportfs.gzip_open(filepath, 'rb')
     else:
-        f = open(filepath, 'rb')
+        f = reportfs.open(filepath, 'rb')
     with f:
         number = 0
         while True:
@@ -675,13 +675,13 @@ class ContainerLogParser(LogParser):
                         max_date = ts
                 return min_date, max_date, total_lines
 
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 f.seek(0, 2)
                 file_size = f.tell()
 
             # Estimate lines
             sample_bytes = min(10000, file_size)
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 sample = f.read(sample_bytes)
                 sample_lines = sample.count(b'\n')
 
@@ -700,7 +700,7 @@ class ContainerLogParser(LogParser):
                     break
 
             # Read last 1000 lines
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 seek_pos = max(0, file_size - 200000)
                 f.seek(seek_pos)
                 if seek_pos:
@@ -852,13 +852,13 @@ class OVSLogParser(LogParser):
         ovs_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})Z?\|')
 
         try:
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 f.seek(0, 2)
                 file_size = f.tell()
 
             # Estimate lines
             sample_bytes = min(10000, file_size)
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 sample = f.read(sample_bytes)
                 sample_lines = sample.count(b'\n')
 
@@ -867,7 +867,7 @@ class OVSLogParser(LogParser):
                 total_lines = int(file_size / avg_line_length)
 
             # Read first 1000 lines
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            with reportfs.open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
                 for i, line in enumerate(f):
                     if i >= 1000:
                         break
@@ -880,7 +880,7 @@ class OVSLogParser(LogParser):
                         break
 
             # Read last 1000 lines
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 seek_pos = max(0, file_size - 200000)
                 f.seek(seek_pos)
                 f.readline()
@@ -912,7 +912,7 @@ class OVSLogParser(LogParser):
         ovs_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})Z?\|(\d+)\|([^|]+)\|([^|]+)\|(.*)$')
 
         try:
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            with reportfs.open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
                 lines = f.readlines()
         except Exception as e:
             print(f"Failed to read {filepath}: {e}")
@@ -990,13 +990,13 @@ class AuditLogParser(LogParser):
         audit_pattern = re.compile(r'msg=audit\((\d+)\.\d+:\d+\)')
 
         try:
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 f.seek(0, 2)
                 file_size = f.tell()
 
             # Estimate lines
             sample_bytes = min(10000, file_size)
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 sample = f.read(sample_bytes)
                 sample_lines = sample.count(b'\n')
 
@@ -1005,7 +1005,7 @@ class AuditLogParser(LogParser):
                 total_lines = int(file_size / avg_line_length)
 
             # Read first 1000 lines
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            with reportfs.open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
                 for i, line in enumerate(f):
                     if i >= 1000:
                         break
@@ -1017,7 +1017,7 @@ class AuditLogParser(LogParser):
                         break
 
             # Read last 1000 lines
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 seek_pos = max(0, file_size - 200000)
                 f.seek(seek_pos)
                 f.readline()
@@ -1048,7 +1048,7 @@ class AuditLogParser(LogParser):
         audit_pattern = re.compile(r'type=(\S+)\s+msg=audit\((\d+)\.\d+:\d+\):\s*(.*)')
 
         try:
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            with reportfs.open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
                 lines = f.readlines()
         except Exception as e:
             print(f"Failed to read {filepath}: {e}")
@@ -1170,13 +1170,13 @@ class OpenStackLogParser(LogParser):
         openstack_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+)\s')
 
         try:
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 f.seek(0, 2)
                 file_size = f.tell()
 
             # Estimate lines
             sample_bytes = min(10000, file_size)
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 sample = f.read(sample_bytes)
                 sample_lines = sample.count(b'\n')
 
@@ -1185,7 +1185,7 @@ class OpenStackLogParser(LogParser):
                 total_lines = int(file_size / avg_line_length)
 
             # Read first 1000 lines
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            with reportfs.open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
                 for i, line in enumerate(f):
                     if i >= 1000:
                         break
@@ -1201,7 +1201,7 @@ class OpenStackLogParser(LogParser):
                             print(f"[OpenStackParser] Failed to parse timestamp '{timestamp_str}': {e}")
 
             # Read last 1000 lines
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 seek_pos = max(0, file_size - 200000)
                 f.seek(seek_pos)
                 f.readline()
@@ -1256,7 +1256,7 @@ class OpenStackLogParser(LogParser):
         entry_count = 0
 
         try:
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            with reportfs.open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
                 line_num = 0
                 current_entry = None
 
@@ -1356,13 +1356,13 @@ class DnfLogParser(LogParser):
         dnf_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{4})\s')
 
         try:
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 f.seek(0, 2)
                 file_size = f.tell()
 
             # Estimate lines
             sample_bytes = min(10000, file_size)
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 sample = f.read(sample_bytes)
                 sample_lines = sample.count(b'\n')
 
@@ -1371,7 +1371,7 @@ class DnfLogParser(LogParser):
                 total_lines = int(file_size / avg_line_length)
 
             # Read first 1000 lines
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            with reportfs.open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
                 for i, line in enumerate(f):
                     if i >= 1000:
                         break
@@ -1388,7 +1388,7 @@ class DnfLogParser(LogParser):
                             print(f"[DnfParser] Failed to parse timestamp '{timestamp_str}': {e}")
 
             # Read last 1000 lines
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 seek_pos = max(0, file_size - 200000)
                 f.seek(seek_pos)
                 f.readline()
@@ -1440,7 +1440,7 @@ class DnfLogParser(LogParser):
         entry_count = 0
 
         try:
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            with reportfs.open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
                 line_num = 0
 
                 for line in f:
@@ -1526,13 +1526,13 @@ class RhsmLogParser(LogParser):
         rhsm_pattern2 = re.compile(r'^(\w{3} \w{3} \d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s')
 
         try:
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 f.seek(0, 2)
                 file_size = f.tell()
 
             # Estimate lines
             sample_bytes = min(10000, file_size)
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 sample = f.read(sample_bytes)
                 sample_lines = sample.count(b'\n')
 
@@ -1541,7 +1541,7 @@ class RhsmLogParser(LogParser):
                 total_lines = int(file_size / avg_line_length)
 
             # Read first 1000 lines
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            with reportfs.open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
                 for i, line in enumerate(f):
                     if i >= 1000:
                         break
@@ -1567,7 +1567,7 @@ class RhsmLogParser(LogParser):
                             print(f"[RhsmParser] Failed to parse timestamp '{timestamp_str}': {e}")
 
             # Read last 1000 lines
-            with open(filepath, 'rb') as f:
+            with reportfs.open(filepath, 'rb') as f:
                 seek_pos = max(0, file_size - 200000)
                 f.seek(seek_pos)
                 f.readline()
@@ -1643,7 +1643,7 @@ class RhsmLogParser(LogParser):
         entry_count = 0
 
         try:
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            with reportfs.open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
                 line_num = 0
                 current_entry = None
 
@@ -1801,8 +1801,8 @@ class AccessLogParser(LogParser):
         min_date = max_date = None
         total_lines = 0
         try:
-            file_size = os.path.getsize(filepath)
-            with open(filepath, 'rb') as f:
+            file_size = reportfs.getsize(filepath)
+            with reportfs.open(filepath, 'rb') as f:
                 head = f.read(200000)
                 f.seek(max(0, file_size - 200000))
                 tail = f.read()
@@ -1825,7 +1825,7 @@ class AccessLogParser(LogParser):
     def parse_entries_streaming(self, filepath, start_date, end_date):
         server = os.path.basename(os.path.dirname(filepath)) or 'web'
         try:
-            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            with reportfs.open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
                 for line_num, line in enumerate(f, 1):
                     ts, status = self._time(line)
                     if ts is None or (start_date and ts < start_date) or (end_date and ts > end_date):
@@ -2103,7 +2103,7 @@ def journal_chunk(item):
     closed = failed = False
     asm = _JournalAssembler()
     lines = 0
-    with open(item['path'], 'rb') as f:
+    with reportfs.open(item['path'], 'rb') as f:
         for event in _journal_events(f, item['start'], item['end'], item['year'], ref, item['prev_year'], {}):
             kind = event[0]
             if kind == 'lines':
@@ -2136,7 +2136,7 @@ def _line_bounds(filepath, start_pos, end_pos, chunk, first=LOG_FIRST_CHUNK_BYTE
     quickly, the rest in ranges large enough to keep the workers busy."""
     bounds = [start_pos]
     size = min(first, chunk) if first else chunk
-    with open(filepath, 'rb') as f:
+    with reportfs.open(filepath, 'rb') as f:
         pos = start_pos + size
         while pos < end_pos:
             f.seek(pos)
@@ -2164,9 +2164,9 @@ def _readable_file_size(filepath):
     instead of aborting.
     """
     try:
-        if not os.path.isfile(filepath):
+        if not reportfs.isfile(filepath):
             return None
-        return os.path.getsize(filepath)
+        return reportfs.getsize(filepath)
     except OSError:
         return None
 
@@ -2235,7 +2235,7 @@ def _find_main_journal(directory):
     if os.path.lexists(canonical):
         return canonical
     try:
-        names = sorted(os.listdir(logs_dir))
+        names = sorted(reportfs.listdir(logs_dir))
     except OSError:
         return None
     for name in names:
@@ -2309,10 +2309,10 @@ def _parse(directory):
     }
 
     # Handle sosreport directory structure
-    entries = os.listdir(directory)
+    entries = reportfs.listdir(directory)
     if len(entries) == 1:
         inner = os.path.join(directory, entries[0])
-        if os.path.isdir(inner):
+        if reportfs.isdir(inner):
             directory = inner
 
     # Find all available log files
@@ -2342,8 +2342,8 @@ def _parse(directory):
 
     # 1b. Other journalctl files as 'journal' type (not auto-selected)
     sos_commands_path = os.path.join(directory, "sos_commands")
-    if os.path.exists(sos_commands_path):
-        for root, dirs, files in os.walk(sos_commands_path):
+    if reportfs.exists(sos_commands_path):
+        for root, dirs, files in reportfs.walk(sos_commands_path):
             for file in files:
                 prefix = _JOURNAL_CAPTURE_RE.match(file)
                 if prefix:
@@ -2372,10 +2372,10 @@ def _parse(directory):
 
     # 2. Application logs: find all .log files, and the pods' container logs (var/log/pods, with their rotations)
     var_log_path = os.path.join(directory, "var/log")
-    if os.path.exists(var_log_path):
+    if reportfs.exists(var_log_path):
         report_root = os.path.realpath(directory)
         found = []
-        for root, dirs, files in os.walk(var_log_path):
+        for root, dirs, files in reportfs.walk(var_log_path):
             for file in files:
                 full_path = os.path.join(root, file)
                 if _is_listed_log(file) or is_pod_log_file(full_path):
@@ -2394,7 +2394,7 @@ def _parse(directory):
             is_link = os.path.islink(full_path)
             if is_link and inside and (real_path in own_files or real_path in linked):
                 continue
-            if is_link and inside and os.path.isfile(full_path):
+            if is_link and inside and reportfs.isfile(full_path):
                 linked.add(real_path)
 
             fields = pod_log_fields(full_path) if is_pod_log_file(full_path) else None
@@ -2478,10 +2478,10 @@ def parse_date_range_stream(directory, start_date_str, end_date_str, log_paths=N
         end_date = None
 
     # Handle sosreport directory structure
-    entries_list = os.listdir(directory)
+    entries_list = reportfs.listdir(directory)
     if len(entries_list) == 1:
         inner = os.path.join(directory, entries_list[0])
-        if os.path.isdir(inner):
+        if reportfs.isdir(inner):
             directory = inner
 
     # If no log_paths specified, default to main journalctl
@@ -2505,7 +2505,7 @@ def parse_date_range_stream(directory, start_date_str, end_date_str, log_paths=N
     # each chunk names the file it comes from (1-based) and the count: the viewer's progress line
     file_index = 0
     for file_index, log_path in enumerate(log_paths, start=1):
-        if not os.path.exists(log_path):
+        if not reportfs.exists(log_path):
             print(f"[Log Viewer Stream] Skipping non-existent path: {log_path}")
             continue
 
@@ -2607,10 +2607,10 @@ def parse_date_range(directory, start_date_str, end_date_str, log_paths=None, li
         end_date = None
 
     # Handle sosreport directory structure
-    entries_list = os.listdir(directory)
+    entries_list = reportfs.listdir(directory)
     if len(entries_list) == 1:
         inner = os.path.join(directory, entries_list[0])
-        if os.path.isdir(inner):
+        if reportfs.isdir(inner):
             directory = inner
 
     # If no log_paths specified, default to main journalctl
@@ -2648,7 +2648,7 @@ def parse_date_range(directory, start_date_str, end_date_str, log_paths=None, li
         all_entries = []
 
         for log_path in log_paths:
-            if not os.path.exists(log_path):
+            if not reportfs.exists(log_path):
                 print(f"[Log Viewer] Skipping non-existent path: {log_path}")
                 continue
 

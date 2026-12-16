@@ -28,6 +28,8 @@
  *     own actions (Save theme disabled, Save as new, Delete, Reset);
  *   - a reload mid-edit shows the saved theme, the panel closed;
  *   - focus returns to where it was when the panel closes.
+ *   - the panel's focus on opening does not take the focus from a field of
+ *     the panel that already has it (what is typed there arrives).
  *
  * Port THEME_PANEL_TEST_PORT (5360); THEME_PANEL_ENGINES picks the engines.
  * Run: node tests/theme-editor-panel-live.test.mjs
@@ -242,6 +244,31 @@ async function scenario(engine, browser, layout, options) {
     let after = await colours();
     check(`${tag}: Discard closes the panel and restores every computed colour exactly`, (await page.locator(PANEL).count()) === 0 && JSON.stringify(after) === JSON.stringify(before) && (await page.evaluate(() => document.documentElement.getAttribute('data-theme-editor'))) === null, JSON.stringify(after));
     check(`${tag}: nothing was stored`, (await page.evaluate(() => JSON.parse(localStorage.getItem('jacarium-custom-themes') || '[]').length)) === 0 && (await page.evaluate(() => localStorage.getItem('app-theme'))) === 'dark');
+
+    // the focus on opening goes to the panel one frame later - unless it is inside the panel by then. The frame is
+    // held here until the canvas colour's field has the focus (html[data-theme-editor] is set by the effect after the
+    // one that asks for the frame, so the frame is asked for by then), then let go: the field keeps the focus and what
+    // is typed next arrives in it
+    const raced = await page.evaluate(async () => {
+      const real = window.requestAnimationFrame;
+      const held = [];
+      window.requestAnimationFrame = (cb) => { held.push(cb); return 0; };
+      try {
+        (await import('/src/utils/openThemeEditor.js')).openThemeEditor();
+        const until = async (fn) => { for (let i = 0; i < 200; i++) { const v = fn(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); } return null; };
+        const field = await until(() => document.documentElement.getAttribute('data-theme-editor') && document.querySelector('[data-testid="theme-editor-panel"] [data-testid="custom-theme-color-canvas-hex"]'));
+        if (!field) return { opened: false };
+        field.focus(); field.select();
+        const frames = held.length;
+        held.splice(0).forEach((cb) => cb(performance.now()));
+        return { opened: true, frames, focus: document.activeElement === field ? 'field' : (document.activeElement && (document.activeElement.getAttribute('data-testid') || document.activeElement.tagName)) };
+      } finally { window.requestAnimationFrame = real; }
+    });
+    if (raced.opened) await page.keyboard.insertText('#204060');
+    await sleep(250);
+    const racedField = raced.opened ? await page.locator(`${PANEL} [data-testid="custom-theme-color-canvas-hex"]`).inputValue() : null;
+    check(`${tag}: a field of the panel focused before the panel's own focus frame keeps the focus, and the colour typed next arrives (live on the app)`, raced.opened && raced.frames > 0 && raced.focus === 'field' && racedField === '#204060' && (await colours()).root === 'rgb(32, 64, 96)', JSON.stringify({ raced, racedField }));
+    await page.locator(`${PANEL} [data-testid="theme-editor-cancel"]`).click(); await page.locator(PANEL).waitFor({ state: 'detached', timeout: 10000 });
 
     // Cancel
     await page.evaluate(async () => { (await import('/src/utils/openThemeEditor.js')).openThemeEditor(); });

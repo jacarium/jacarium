@@ -5,12 +5,13 @@ import { usePopupPosition } from '../hooks/usePopupPosition.js';
 import { scopedKey } from '../utils/accountStorage';
 import { scrollBehavior } from '../utils/readingAids';
 import { AI_DEFAULT_MAX_TOKENS, AI_IDLE_TIMEOUT_MS, CONTINUE_PROMPT, readWithIdleTimeout, truncationMessage } from '../utils/aiStream';
-import { Bot, Send, MessageSquare, Plus, RefreshCw, ChevronDown, Search, Code2, Download, Database, Clock, User, AlertTriangle, Menu } from 'lucide-react';
+import { Bot, Send, MessageSquare, Plus, RefreshCw, ChevronDown, Code2, Download, Database, Clock, User, AlertTriangle, Menu } from 'lucide-react';
 import { getBackendUrl, apiFetch } from '../utils/backendUrl';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { useNotifications } from '../contexts/NotificationContext';
 import ResizableSidebar from './ResizableSidebar';
 import SidebarHeader from './common/sidebar/SidebarHeader';
+import SidebarSearch from './common/sidebar/SidebarSearch';
 import ConfirmationModal from './common/ConfirmationModal';
 import DatasetSelectionModal from './AIChatPage/DatasetSelectionModal';
 import AIMessageMarkdown from './common/AIMessageMarkdown';
@@ -1004,22 +1005,19 @@ export default function AIChatPage() {
               }
             />
 
+            {/* Search — a solid band of its own between the header and the list (the shared SidebarSearch,
+                as the Tools sidebar and the Workflows node library); the list below is the scroll region,
+                so no conversation shows behind or around the field */}
+            <SidebarSearch
+              value={searchQuery}
+              onChange={setSearchQuery}
+              placeholder="Search conversations..."
+              ariaLabel="Search conversations"
+              testId="ai-chat-conversation-search"
+            />
+
             {/* Conversation List */}
-            <div className="flex-1 overflow-y-auto">
-              {/* Search — sticky inside the scroll container; the wrapper band is transparent so
-                  list content stays visible around the pill, while the opaque pill occludes it */}
-              <div className="sticky top-0 z-10 px-3 pt-2 pb-2 pointer-events-none">
-                <div className="relative pointer-events-auto">
-                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-os-text-muted pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search conversations..."
-                    className="w-full pl-8 pr-3 py-1.5 text-xs rounded-full border border-os-input-border bg-os-input-bg text-os-text-primary placeholder:text-os-text-muted shadow-md outline-hidden focus:border-os-blue focus:ring-2 focus:ring-os-blue transition-all"
-                  />
-                </div>
-              </div>
+            <div className="flex-1 min-h-0 overflow-y-auto" data-testid="ai-chat-conversation-list">
               {filteredConversations.map((conv) => (
                 <div
                   key={conv.id}

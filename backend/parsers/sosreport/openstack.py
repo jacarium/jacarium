@@ -1,12 +1,13 @@
 import os
 import re
+from parsers import reportfs
 
 def parse(directory):
     result = {}
 
     def read_lines(path):
         try:
-            with open(path, 'r') as f:
+            with reportfs.open(path, 'r') as f:
                 return f.readlines()
         except Exception:
             return []
@@ -20,16 +21,16 @@ def parse(directory):
                 data[key.strip()] = value.strip()
         return data
 
-    entries = os.listdir(directory)
+    entries = reportfs.listdir(directory)
     if len(entries) == 1:
         inner = os.path.join(directory, entries[0])
-        if os.path.isdir(inner):
+        if reportfs.isdir(inner):
             directory = inner
 
     def parse_release_info(path):
         release_info = {}
         try:
-            with open(path, 'r') as f:
+            with reportfs.open(path, 'r') as f:
                 content = f.read().strip()
                 if content:
                     match = re.match(r'Red Hat OpenStack Platform release (\d+\.\d+\.\d+) \((\w+)\)', content)
