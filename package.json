@@ -1,7 +1,7 @@
 {
   "name": "jacarium",
   "private": true,
-  "version": "4.14.0",
+  "version": "4.14.1",
   "description": "Everything you know and use for technical work, in one place.",
   "homepage": "https://jacarium.com",
   "desktopName": "com.jacarium.app.desktop",
@@ -239,6 +239,9 @@
       "ws": "^8.23.0"
     },
     "cross-spawn": "7.1.2",
-    "tar": "7.5.24"
+    "tar": "7.5.24",
+    "app-builder-lib": {
+      "semver@~7.7.3": "^7.8.6"
+    }
   }
 }

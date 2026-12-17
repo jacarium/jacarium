@@ -383,6 +383,11 @@ const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf
   check('root: package-lock.json resolves tar to 7.5.24 or later everywhere, dev only (GHSA-ph3c-p786-j4rp is fixed there; the exact override - the other tar advisories are the documented exceptions below)', tarCopies.length > 0 && tarCopies.every((c) => atLeast(c.version, '7.5.24') && c.dev) && /^\d+\.\d+\.\d+$/.test(String(rootPkg.overrides && rootPkg.overrides.tar)), tarCopies.map((c) => `${c.key}@${c.version}`).join(', '));
   const ws = copiesOf(rootLock, 'ws');
   check('root: package-lock.json resolves ws to 8.23.0 or later everywhere (GHSA-37g9-w4hg-h9qr; the override under engine.io-client)', ws.length > 0 && ws.every((c) => atLeast(c.version, '8.23.0')), ws.map((c) => `${c.key}@${c.version}`).join(', '));
+  const sv = copiesOf(rootLock, 'semver');
+  const svFixed = (v) => (v.startsWith('5.') && atLeast(v, '5.7.3')) || (v.startsWith('6.') && atLeast(v, '6.3.2')) || (!v.startsWith('5.') && !v.startsWith('6.') && atLeast(v, '7.8.6'));
+  check('root: package-lock.json resolves every semver copy to a fixed version - 5.7.3, 6.3.2 or 7.8.6 and later in each line - dev only (GHSA-rfgr-cjwv-66j6, the range-parsing ReDoS)', sv.length > 0 && sv.every((c) => svFixed(c.version) && c.dev), sv.map((c) => `${c.key}@${c.version}`).join(', '));
+  const svOverride = rootPkg.overrides && rootPkg.overrides['app-builder-lib'] && rootPkg.overrides['app-builder-lib']['semver@~7.7.3'];
+  check('root: package.json overrides app-builder-lib\'s own semver (it asks for ~7.7.3, a line with no fixed release) to ^7.8.6, and only that request - the 5.x and 6.x copies below app-builder-lib keep their lines', svOverride === '^7.8.6' && Object.keys(rootPkg.overrides['app-builder-lib']).length === 1, JSON.stringify(rootPkg.overrides && rootPkg.overrides['app-builder-lib']));
 }
 
 const vex = vexNotAffectedIds();

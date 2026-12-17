@@ -24,6 +24,14 @@
  *       dialog; Restore and Delete permanently act on the selection (the confirmation says how many, how much);
  *     - Empty Trash asks with the count and the size, then the view says the Trash is empty and the menu too.
  *
+ * Nothing here waits a fixed time for the page: a click waits for its target to be there and enabled, then for
+ * the page to settle (every call to the stand-in library answered, and the page the same twice running), and
+ * what a step expects is waited for by name (until). A target that never comes is a FAIL that says which one.
+ * The stand-in's callbacks (refresh, onDeleteDocument) render WITHOUT an act() of their own: they are called by
+ * the app inside the act() of the click that caused them, and a second act() opened there overlaps the first -
+ * React's count of open scopes is then left at 1 or at 0 by whichever of the two ends last, and at 1 no later
+ * act() flushes anything (the page stops following its state).
+ *
  * Run: node tests/files-trash-view.test.mjs
  */
 import fs from 'node:fs';
@@ -93,12 +101,58 @@ Object.defineProperty(globalThis, 'fetch', { value: noFetch, configurable: true,
 const origErr = console.error; console.error = (...a) => { if (/Warning:|act\(|no network in this test/.test(String(a[0] ?? ''))) return; origErr(...a); };
 
 const { FilesSidebar, filesTrash, fsLibrary, React, createRoot, act } = createRequire(import.meta.url)(BUNDLE);
-const click = async (el) => { await act(async () => { el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true })); await sleep(30); }); };
-const fire = async (el, type, Ctor = 'MouseEvent', init = {}) => { await act(async () => { el.dispatchEvent(new dom.window[Ctor](type, { bubbles: true, cancelable: true, ...init })); await sleep(30); }); };
 
 const { document } = dom.window;
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+// --- waiting: on what the page shows, never on a fixed time ------------------------------------------------------
+// (how long something may take to come before it is a FAIL; once a check has failed the rest is not waited for as long)
+const patience = () => (failed ? 1000 : 10000);
+/** One turn of the page: what the app scheduled meanwhile is rendered when the act() ends. */
+const tick = async () => { await act(async () => { await sleep(5); }); };
+/** Wait for `cond` to be truthy: its value, or null when it never was. */
+async function until(cond) {
+  const deadline = Date.now() + patience();
+  for (;;) {
+    let value = null;
+    try { value = cond(); } catch { value = null; }
+    if (value) return value;
+    if (Date.now() >= deadline) return null;
+    await tick();
+  }
+}
+/** The page is settled: every call to the stand-in library is answered, and two turns running changed nothing. */
+async function settled() {
+  const deadline = Date.now() + patience();
+  let last = null; let same = 0;
+  while (Date.now() < deadline) {
+    await tick();
+    const now = `${world.calls.length}|${document.body.innerHTML}`;
+    same = world.pending === 0 && now === last ? same + 1 : 0;
+    last = now;
+    if (same >= 2) return true;
+  }
+  check('the page settles', false, `calls not answered: ${world.pending}`);
+  return false;
+}
+/** The element to act on - a selector, a function that finds it, or the element - once it is there and enabled; a FAIL that names it when it never is. */
+async function reach(target, what) {
+  const find = typeof target === 'string' ? () => $(target) : typeof target === 'function' ? target : () => target;
+  const el = await until(() => { const e = find(); return e && e.disabled !== true ? e : null; });
+  if (!el) { let now = null; try { now = find(); } catch { /* not there */ } check(`there to act on: ${what || (typeof target === 'string' ? target : 'an element of the page')}`, false, now ? 'it is there, but disabled' : 'not in the page'); }
+  return el;
+}
+/** Dispatch an event on a target (see reach), and wait for the page to settle. False when the target never came. */
+async function fire(target, type, Ctor = 'MouseEvent', init = {}, what = '') {
+  const el = await reach(target, what);
+  if (!el) return false;
+  // (the macrotask keeps the scope open over everything the handler started that only waits on promises)
+  await act(async () => { el.dispatchEvent(new dom.window[Ctor](type, { bubbles: true, cancelable: true, ...init })); await sleep(0); });
+  await settled();
+  return true;
+}
+const click = (target, what) => fire(target, 'click', 'MouseEvent', {}, what);
 
 // --- the wording ----------------------------------------------------------------------------------------------
 {
@@ -115,7 +169,7 @@ const $$ = (s) => Array.from(document.querySelectorAll(s));
 // --- the stand-in library: a folder and its trash, in memory ----------------------------------------------------
 const DAY = 24 * 3600 * 1000;
 const T0 = Date.UTC(2026, 10, 20, 9, 30);
-const world = { files: [], trash: [], calls: [], refreshed: 0 };
+const world = { files: [], trash: [], calls: [], refreshed: 0, pending: 0 };
 const seed = () => {
   world.files = ['notes.md', 'docs/plan.md'];
   world.trash = [
@@ -124,7 +178,7 @@ const seed = () => {
     { id: '20261118-093000-2a2b2c2d', name: 'draft.md', path: 'draft.md', deletedAt: T0 - 2 * DAY, folder: false, size: 300, files: 1, capped: false },
     { id: 'stray.txt', name: 'stray.txt', path: null, deletedAt: T0 - 3 * DAY, folder: false, size: 10, files: 1, capped: false },
   ];
-  world.calls = []; world.refreshed = 0;
+  world.calls = []; world.refreshed = 0; world.pending = 0;
 };
 const totalsOf = () => ({ count: world.trash.length, size: world.trash.reduce((n, i) => n + i.size, 0), capped: false });
 const ok = (extra) => ({ ok: true, ...extra });
@@ -153,45 +207,51 @@ const trashBridge = {
   trashDelete: async (ids) => { note('trashDelete', ids); const gone = world.trash.filter((i) => ids.includes(i.id)); world.trash = world.trash.filter((i) => !ids.includes(i.id)); return ok({ deleted: gone.length, size: gone.reduce((n, i) => n + i.size, 0), failed: [] }); },
   trashEmpty: async () => { note('trashEmpty'); const gone = world.trash; world.trash = []; return ok({ deleted: gone.length, size: gone.reduce((n, i) => n + i.size, 0) }); },
 };
+/** The bridge, counting the calls that are not answered yet (settled() waits for them). */
+const counted = (bridge) => Object.fromEntries(Object.entries(bridge).map(([name, fn]) => [name, /^on[A-Z]/.test(name) ? fn : async (...args) => { world.pending += 1; try { return await fn(...args); } finally { world.pending -= 1; } }]));
 const file = (p) => ({ id: `fs:${p}`, library: 'fs', path: p, title: p.slice(p.lastIndexOf('/') + 1), category: p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', updatedAt: 1, size: 1 });
 let root = null;
 let remote = true;
 const element = () => React.createElement(FilesSidebar, {
-  storage: { available: true, fs: { root: 'synthetic-folder', visible: true, missing: false, remote }, listFolders: async () => [], countPaths: async () => null, toggleFiles: () => {}, chooseFolder: () => {}, reveal: async () => {}, refresh: () => { world.refreshed += 1; render(); } },
+  storage: { available: true, fs: { root: 'synthetic-folder', visible: true, missing: false, remote }, listFolders: async () => [], countPaths: async () => null, toggleFiles: () => {}, chooseFolder: () => {}, reveal: async () => {}, refresh: () => { world.refreshed += 1; rerender(); } },
   documents: world.files.map(file),
   folders: Array.from(new Set(world.files.filter((p) => p.includes('/')).map((p) => p.slice(0, p.lastIndexOf('/'))))),
   onSelectDocument: () => {},
-  onDeleteDocument: async (id) => { const p = id.slice(3); world.files = world.files.filter((f) => f !== p); world.trash.unshift({ id: `20261121-093000-${String(world.trash.length).padStart(8, 'f')}`, name: p.split('/').pop(), path: p, deletedAt: T0 + DAY, folder: false, size: 1000, files: 1, capped: false }); await render(); },
+  onDeleteDocument: async (id) => { const p = id.slice(3); world.files = world.files.filter((f) => f !== p); world.trash.unshift({ id: `20261121-093000-${String(world.trash.length).padStart(8, 'f')}`, name: p.split('/').pop(), path: p, deletedAt: T0 + DAY, folder: false, size: 1000, files: 1, capped: false }); rerender(); },
 });
-async function render() { await act(async () => { root.render(element()); }); await act(async () => { await sleep(30); }); }
+/** The test renders (never from inside the app: see rerender). */
+async function render() { await act(async () => { root.render(element()); }); await settled(); }
+/** The app's own callbacks render: no act() here - the caller is inside the act() of the click that led to it. */
+function rerender() { root.render(element()); }
 async function start(bridge, { isRemote = true } = {}) {
   if (root) await act(async () => { root.unmount(); });
   seed();
   remote = isRemote;
-  dom.window.__JACARIUM_TEST_FS_LIBRARY = bridge;
+  dom.window.__JACARIUM_TEST_FS_LIBRARY = counted(bridge);
   filesTrash.resetFilesTrashForTests();
   dom.window.localStorage.setItem('expandedFileFolders', '["docs"]');
   root = createRoot(document.getElementById('root'));
   await render();
 }
-const settle = async (ms = 80) => { await act(async () => { await sleep(ms); }); };
-const openMenu = async () => { await click($('[data-testid="files-header"] button[aria-label="Menu"]')); await settle(); return $('[data-testid="files-open-trash"]'); };
-const closeMenu = async () => { const backdrop = $$('div.fixed.inset-0').pop(); if (backdrop && $('[role="menu"]')) await click(backdrop); };
-const openTrash = async () => { await click(await openMenu()); await settle(120); };
+const trashDialog = () => $('[data-testid="files-trash-dialog"]');
+const openMenu = async () => { await click('[data-testid="files-header"] button[aria-label="Menu"]', 'the Files menu button'); await until(() => $('[role="menu"]')); return $('[data-testid="files-open-trash"]'); };
+const closeMenu = async () => { const backdrop = $$('div.fixed.inset-0').pop(); if (backdrop && $('[role="menu"]')) { await click(backdrop, 'the menu\'s backdrop'); await until(() => !$('[role="menu"]')); } };
+/** Open the Trash view, and wait until it has read the trash. */
+const openTrash = async () => { await click(await openMenu(), 'Trash in the Files menu'); await until(() => trashDialog() && text('[data-testid="files-trash-totals"]') !== 'Reading…'); };
 const trashRows = () => $$('[data-testid="files-trash-item"]');
 const rowOf = (name) => trashRows().find((r) => r.getAttribute('data-trash-name') === name);
 const names = () => trashRows().map((r) => r.getAttribute('data-trash-name')).join();
-const text = (sel, within = document) => (within.querySelector(sel)?.textContent || '').trim();
-const ticked = () => $$('[data-testid="files-trash-list"] [data-multi-selected="true"]').map((r) => r.querySelector('[data-trash-name]').getAttribute('data-trash-name')).join();
+const text = (sel, within = document) => (within?.querySelector(sel)?.textContent || '').trim();
+const dialogText = () => trashDialog()?.textContent || '';
+const rowButton = (name, which) => () => rowOf(name)?.querySelector(`[data-testid="files-trash-item-${which}"]`);
+const ticked = () => $$('[data-testid="files-trash-list"] [data-multi-selected="true"]').map((r) => r.querySelector('[data-trash-name]')?.getAttribute('data-trash-name')).join();
 const confirmation = () => $('[data-testid="confirmation-modal"]');
 const calls = (name) => world.calls.filter((c) => c[0] === name);
 const deleteFromTree = async (p) => {
-  await fire($(`[data-testid="files-file"][data-file-path="${p}"]`), 'contextmenu');
-  await settle();
-  await click($('[data-testid="files-delete"]'));
-  const dialogs = $$('[role="dialog"]');
-  const asked = dialogs[dialogs.length - 1];
-  return { asked: asked.textContent, confirm: Array.from(asked.querySelectorAll('button')).find((b) => /Move to Trash/.test(b.textContent)) };
+  await fire(`[data-testid="files-file"][data-file-path="${p}"]`, 'contextmenu', 'MouseEvent', {}, `${p} in the tree`);
+  await click('[data-testid="files-delete"]', 'Delete in the file\'s menu');
+  const asked = await until(() => $$('[role="dialog"]').pop());
+  return { asked: asked?.textContent || '', confirm: () => Array.from($$('[role="dialog"]').pop()?.querySelectorAll('button') || []).find((b) => /Move to Trash/.test(b.textContent)) };
 };
 
 // --- no trash of its own: the desktop's bridge ------------------------------------------------------------------
@@ -201,14 +261,16 @@ check('...so the Files menu has no Trash row', (await openMenu()) === null && !!
 await closeMenu();
 let deletion = await deleteFromTree('notes.md');
 check('...and Delete names the system trash, as ever', /Move "notes\.md" to the system trash\?/.test(deletion.asked) && /You can restore it from there\./.test(deletion.asked), deletion.asked);
-await click(Array.from($$('[role="dialog"]').pop().querySelectorAll('button')).find((b) => /Cancel/.test(b.textContent)));
+await click(() => Array.from($$('[role="dialog"]').pop()?.querySelectorAll('button') || []).find((b) => /Cancel/.test(b.textContent)), 'Cancel in the Delete confirmation');
+await until(() => $$('[role="dialog"]').length === 0);
 
 // --- a server: the menu's row ----------------------------------------------------------------------------------
 await start(trashBridge);
-await settle();
+await until(() => calls('trashTotals').length >= 1);
 check('a server\'s library has a trash of its own', fsLibrary.hasFsTrash() === true);
 check('when the section appears the totals are asked - the cheap call, never the listing', calls('trashTotals').length === 1 && calls('trashList').length === 0, JSON.stringify(world.calls));
 let row = await openMenu();
+await until(() => $('[data-testid="files-open-trash"]')?.textContent === 'Trash · 4 items, 5.0 MB');
 check('the menu\'s row says how much is in the Trash: "Trash · 4 items, 5.0 MB"', !!row && row.textContent === 'Trash · 4 items, 5.0 MB' && row.getAttribute('role') === 'menuitem' && !!row.closest('[role="menu"]'), row && row.textContent);
 check('...asked again when the menu opens, still without listing', calls('trashTotals').length === 2 && calls('trashList').length === 0, JSON.stringify(world.calls));
 await closeMenu();
@@ -216,124 +278,127 @@ await closeMenu();
 // --- Delete: the wording, and the totals follow ----------------------------------------------------------------
 deletion = await deleteFromTree('notes.md');
 check('Delete says the file goes to the Trash and can be restored from the menu - not "with a terminal"', /Move "notes\.md" to the Trash\?/.test(deletion.asked) && /you can restore it from Trash, in this section's menu/.test(deletion.asked) && !/terminal|\.trash/.test(deletion.asked), deletion.asked);
-await click(deletion.confirm);
-await settle(120);
+await click(deletion.confirm, 'Move to Trash in the Delete confirmation');
+await until(() => !world.files.includes('notes.md') && !$('[data-testid="files-file"][data-file-path="notes.md"]'));
 row = await openMenu();
-check('after the Delete the row counts it: "Trash · 5 items, 5.0 MB"', row.textContent === 'Trash · 5 items, 5.0 MB' && !world.files.includes('notes.md'), row.textContent);
+await until(() => $('[data-testid="files-open-trash"]')?.textContent === 'Trash · 5 items, 5.0 MB');
+check('after the Delete the row counts it: "Trash · 5 items, 5.0 MB"', row?.textContent === 'Trash · 5 items, 5.0 MB' && !world.files.includes('notes.md'), row?.textContent);
 
 // --- the view --------------------------------------------------------------------------------------------------
-await click(row);
-await settle(120);
-check('Trash opens as a dialog named Trash, and reads the trash once', !!$('[data-testid="files-trash-dialog"]') && $('[data-testid="files-trash-dialog"]').getAttribute('aria-label') === 'Trash' && calls('trashList').length === 1 && !$('[role="menu"]'));
+await click(row, 'Trash in the Files menu');
+await until(() => trashDialog() && trashRows().length === 5);
+check('Trash opens as a dialog named Trash, and reads the trash once', !!trashDialog() && trashDialog().getAttribute('aria-label') === 'Trash' && calls('trashList').length === 1 && !$('[role="menu"]'));
 check('the items, newest first', names() === 'notes.md,plan.md,archive,draft.md,stray.txt', names());
-check('the header has the totals next to Empty Trash: "5 items · 5.0 MB"', text('[data-testid="files-trash-totals"]') === '5 items · 5.0 MB' && !!$('[data-testid="files-trash-totals"]').parentElement.querySelector('[data-testid="files-trash-empty"]'), text('[data-testid="files-trash-totals"]'));
+check('the header has the totals next to Empty Trash: "5 items · 5.0 MB"', text('[data-testid="files-trash-totals"]') === '5 items · 5.0 MB' && !!$('[data-testid="files-trash-totals"]')?.parentElement.querySelector('[data-testid="files-trash-empty"]'), text('[data-testid="files-trash-totals"]'));
 const plan = rowOf('plan.md');
-check('a file: its name, where it was, when it was deleted, its size', text('[data-testid="files-trash-item-place"]', plan) === 'From docs/' && /^Deleted .*2026/.test(text('[data-testid="files-trash-item-when"]', plan)) && text('[data-testid="files-trash-item-size"]', plan) === '2 KB', plan.textContent);
+check('a file: its name, where it was, when it was deleted, its size', text('[data-testid="files-trash-item-place"]', plan) === 'From docs/' && /^Deleted .*2026/.test(text('[data-testid="files-trash-item-when"]', plan)) && text('[data-testid="files-trash-item-size"]', plan) === '2 KB', plan?.textContent);
 check('a folder: its size with the number of files in it; a file of the top level says so', text('[data-testid="files-trash-item-size"]', rowOf('archive')) === '5.0 MB, 42 files' && text('[data-testid="files-trash-item-place"]', rowOf('archive')) === 'From old/' && text('[data-testid="files-trash-item-place"]', rowOf('draft.md')) === 'From the top level');
 check('an item without a note: its location is "unknown", and it says where Restore puts it', /Original location unknown/.test(text('[data-testid="files-trash-item-place"]', rowOf('stray.txt'))) && /top level/.test(text('[data-testid="files-trash-item-place"]', rowOf('stray.txt'))));
-check('each row has Restore and Delete permanently', trashRows().every((r) => !!r.querySelector('[data-testid="files-trash-item-restore"]') && /permanently/.test(r.querySelector('[data-testid="files-trash-item-delete"]').getAttribute('aria-label'))));
+check('each row has Restore and Delete permanently', trashRows().every((r) => !!r.querySelector('[data-testid="files-trash-item-restore"]') && /permanently/.test(r.querySelector('[data-testid="files-trash-item-delete"]')?.getAttribute('aria-label') || '')));
 
 // --- restore ---------------------------------------------------------------------------------------------------
-await click(rowOf('draft.md').querySelector('[data-testid="files-trash-item-restore"]'));
-await settle(150);
+await click(rowButton('draft.md', 'restore'), 'Restore on draft.md');
+await until(() => !rowOf('draft.md') && $('[data-testid="files-trash-message"]') && $('[data-testid="files-file"][data-file-path="draft.md"]'));
 check('Restore: the item is asked back by its id, it leaves the list, and the tree is read again', JSON.stringify(calls('trashRestore').pop()) === '["trashRestore","20261118-093000-2a2b2c2d",{}]' && !rowOf('draft.md') && world.files.includes('draft.md') && world.refreshed === 1
   && !!$('[data-testid="files-file"][data-file-path="draft.md"]'), JSON.stringify(world.calls.slice(-3)));
 check('...the view says so, and the totals follow: "4 items · 5.0 MB"', /1 item restored/.test(text('[data-testid="files-trash-message"]')) && text('[data-testid="files-trash-totals"]') === '4 items · 5.0 MB', text('[data-testid="files-trash"]'));
-await click(rowOf('plan.md').querySelector('[data-testid="files-trash-item-restore"]'));
-await settle(150);
+await click(rowButton('plan.md', 'restore'), 'Restore on plan.md');
+await until(confirmation);
 check('Restore where a file of that name is now: nothing is replaced - it asks, naming the file and the place', !!confirmation() && /"plan\.md" already exists in docs\//.test(confirmation().textContent) && /Keep both\?/.test(confirmation().textContent) && /nothing is replaced/.test(confirmation().textContent)
   && !!rowOf('plan.md') && world.files.filter((f) => f === 'docs/plan.md').length === 1, confirmation()?.textContent);
-await click($('[data-testid="confirm-cancel"]'));
-await settle();
+await click('[data-testid="confirm-cancel"]', 'Cancel in the confirmation');
+await until(() => !confirmation());
 check('Cancel: nothing is restored', !confirmation() && !!rowOf('plan.md') && calls('trashRestore').length === 2 && world.refreshed === 1);
-await click(rowOf('plan.md').querySelector('[data-testid="files-trash-item-restore"]'));
-await settle(150);
+await click(rowButton('plan.md', 'restore'), 'Restore on plan.md');
+await until(confirmation);
 check('...the button that keeps both is called Keep Both', text('[data-testid="confirm-ok"]') === 'Keep Both');
-await click($('[data-testid="confirm-ok"]'));
-await settle(200);
+await click('[data-testid="confirm-ok"]', 'Keep Both in the confirmation');
+await until(() => !confirmation() && !rowOf('plan.md') && $('[data-testid="files-trash-message"]'));
 check('Keep Both: it comes back under a new name, beside the other', JSON.stringify(calls('trashRestore').pop()) === '["trashRestore","20261120-093000-0a0b0c0d",{"keepBoth":true}]' && world.files.includes('docs/plan 2.md') && world.files.includes('docs/plan.md') && !rowOf('plan.md')
   && /restored under a new name/.test(text('[data-testid="files-trash-message"]')) && world.refreshed === 2, JSON.stringify(world.files));
 
 // --- delete permanently: one -----------------------------------------------------------------------------------
-await click(rowOf('stray.txt').querySelector('[data-testid="files-trash-item-delete"]'));
-await settle();
+await click(rowButton('stray.txt', 'delete'), 'Delete… on stray.txt');
+await until(confirmation);
 check('Delete permanently asks first: the name, the size, and that it cannot be undone', !!confirmation() && /Delete "stray\.txt" \(10 B\) permanently\?/.test(confirmation().textContent) && /cannot be undone/.test(confirmation().textContent) && text('[data-testid="confirm-ok"]') === 'Delete Permanently' && calls('trashDelete').length === 0, confirmation()?.textContent);
-await click($('[data-testid="confirm-cancel"]'));
-await settle();
+await click('[data-testid="confirm-cancel"]', 'Cancel in the confirmation');
+await until(() => !confirmation());
 check('Cancel: nothing is deleted', !confirmation() && !!rowOf('stray.txt') && calls('trashDelete').length === 0);
-await click(rowOf('stray.txt').querySelector('[data-testid="files-trash-item-delete"]'));
-await settle();
-await click($('[data-testid="confirm-ok"]'));
-await settle(200);
+await click(rowButton('stray.txt', 'delete'), 'Delete… on stray.txt');
+await until(confirmation);
+await click('[data-testid="confirm-ok"]', 'Delete Permanently in the confirmation');
+await until(() => !confirmation() && !rowOf('stray.txt') && $('[data-testid="files-trash-message"]'));
 check('confirmed: that one item is deleted for good, by its id', JSON.stringify(calls('trashDelete').pop()) === '["trashDelete",["stray.txt"]]' && !rowOf('stray.txt') && names() === 'notes.md,archive' && /1 item deleted permanently \(10 B\)/.test(text('[data-testid="files-trash-message"]')), names());
 
 // --- several rows ----------------------------------------------------------------------------------------------
 world.trash.push({ id: 'a-1', name: 'a.md', path: 'a.md', deletedAt: T0 - 5 * DAY, folder: false, size: 100, files: 1, capped: false }, { id: 'b-1', name: 'b.md', path: 'b.md', deletedAt: T0 - 6 * DAY, folder: false, size: 200, files: 1, capped: false },
   { id: 'c-1', name: 'c.md', path: 'c.md', deletedAt: T0 - 7 * DAY, folder: false, size: 300, files: 1, capped: false });
-await click($('[data-testid="files-trash-close"]'));
-await settle();
-check('Close closes the view', !$('[data-testid="files-trash-dialog"]'));
+await click('[data-testid="files-trash-close"]', 'Close in the Trash view');
+await until(() => !trashDialog());
+check('Close closes the view', !trashDialog());
 await openTrash();
 check('opened again it reads the trash again', names() === 'notes.md,archive,a.md,b.md,c.md', names());
-const rowEl = (name) => rowOf(name).closest('[data-item-id]');
-await fire(rowEl('a.md'), 'click', 'MouseEvent', { metaKey: true, ctrlKey: true });
-check('Cmd / Ctrl-click starts selecting with that row: the footer says "1 selected", the rows get their checkboxes and lose their own buttons', ticked() === 'a.md' && /1 selected/.test($('[data-testid="files-trash-dialog"]').textContent) && !$('[data-testid="files-trash-item-restore"]')
+const rowEl = (name) => () => rowOf(name)?.closest('[data-item-id]');
+await fire(rowEl('a.md'), 'click', 'MouseEvent', { metaKey: true, ctrlKey: true }, 'the row of a.md');
+check('Cmd / Ctrl-click starts selecting with that row: the footer says "1 selected", the rows get their checkboxes and lose their own buttons', ticked() === 'a.md' && /1 selected/.test(dialogText()) && !$('[data-testid="files-trash-item-restore"]')
   && $$('[data-testid="files-trash-list"] [role="checkbox"], [data-testid="files-trash-list"] input[type="checkbox"]').length === 5 && text('[data-testid="files-trash-select"]') === 'Cancel selection', ticked());
-await fire(rowEl('c.md'), 'click', 'MouseEvent', { shiftKey: true });
-check('Shift-click takes the range, in the order shown: "3 selected"', ticked() === 'a.md,b.md,c.md' && /3 selected/.test($('[data-testid="files-trash-dialog"]').textContent), ticked());
-await click(rowEl('b.md'));
-check('a plain click unticks a row while selecting', ticked() === 'a.md,c.md' && /2 selected/.test($('[data-testid="files-trash-dialog"]').textContent), ticked());
-await fire($('[data-testid="files-trash-list"]'), 'keydown', 'KeyboardEvent', { key: 'a', metaKey: true, ctrlKey: true });
-check('Cmd / Ctrl+A selects every item', ticked() === 'notes.md,archive,a.md,b.md,c.md' && /5 selected/.test($('[data-testid="files-trash-dialog"]').textContent), ticked());
+await fire(rowEl('c.md'), 'click', 'MouseEvent', { shiftKey: true }, 'the row of c.md');
+check('Shift-click takes the range, in the order shown: "3 selected"', ticked() === 'a.md,b.md,c.md' && /3 selected/.test(dialogText()), ticked());
+await click(rowEl('b.md'), 'the row of b.md');
+check('a plain click unticks a row while selecting', ticked() === 'a.md,c.md' && /2 selected/.test(dialogText()), ticked());
+await fire('[data-testid="files-trash-list"]', 'keydown', 'KeyboardEvent', { key: 'a', metaKey: true, ctrlKey: true }, 'the list of the Trash view');
+check('Cmd / Ctrl+A selects every item', ticked() === 'notes.md,archive,a.md,b.md,c.md' && /5 selected/.test(dialogText()), ticked());
 await fire(document, 'keydown', 'KeyboardEvent', { key: 'Escape' });
-check('Esc ends the selection first - the view stays open', !!$('[data-testid="files-trash-dialog"]') && ticked() === '' && text('[data-testid="files-trash-select"]') === 'Select multiple' && !!$('[data-testid="files-trash-item-restore"]'));
-await click($('[data-testid="files-trash-select"]'));
-check('"Select multiple" starts selecting with nothing ticked: the selection\'s buttons wait for a row', ticked() === '' && /0 selected/.test($('[data-testid="files-trash-dialog"]').textContent) && $('[data-testid="files-trash-delete-selected"]').disabled === true && $('[data-testid="files-trash-restore-selected"]').disabled === true);
-await click(rowEl('b.md'));
-await click(rowEl('c.md'));
-await click($('[data-testid="files-trash-delete-selected"]'));
-await settle();
+check('Esc ends the selection first - the view stays open', !!trashDialog() && ticked() === '' && text('[data-testid="files-trash-select"]') === 'Select multiple' && !!$('[data-testid="files-trash-item-restore"]'));
+await click('[data-testid="files-trash-select"]', 'Select multiple');
+check('"Select multiple" starts selecting with nothing ticked: the selection\'s buttons wait for a row', ticked() === '' && /0 selected/.test(dialogText()) && $('[data-testid="files-trash-delete-selected"]')?.disabled === true && $('[data-testid="files-trash-restore-selected"]')?.disabled === true);
+await click(rowEl('b.md'), 'the row of b.md');
+await click(rowEl('c.md'), 'the row of c.md');
+await click('[data-testid="files-trash-delete-selected"]', 'Delete permanently for the selection');
+await until(confirmation);
 check('Delete permanently for the selection asks with how many and how much', !!confirmation() && /Delete 2 items \(500 B\) permanently\?/.test(confirmation().textContent) && calls('trashDelete').length === 1, confirmation()?.textContent);
-await click($('[data-testid="confirm-ok"]'));
-await settle(200);
+await click('[data-testid="confirm-ok"]', 'Delete Permanently in the confirmation');
+await until(() => !confirmation() && names() === 'notes.md,archive,a.md' && text('[data-testid="files-trash-select"]') === 'Select multiple');
 check('confirmed: exactly the ticked items are deleted, in one call, and selecting ends', JSON.stringify(calls('trashDelete').pop()) === '["trashDelete",["b-1","c-1"]]' && names() === 'notes.md,archive,a.md' && ticked() === '' && text('[data-testid="files-trash-select"]') === 'Select multiple', names());
-await click($('[data-testid="files-trash-select"]'));
-await click(rowEl('notes.md'));
-await click(rowEl('a.md'));
+await click('[data-testid="files-trash-select"]', 'Select multiple');
+await click(rowEl('notes.md'), 'the row of notes.md');
+await click(rowEl('a.md'), 'the row of a.md');
 world.files.push('a.md');   // (something of that name is there now)
 const refreshedBefore = world.refreshed;
-await click($('[data-testid="files-trash-restore-selected"]'));
-await settle(250);
+await click('[data-testid="files-trash-restore-selected"]', 'Restore for the selection');
+await until(() => confirmation() && !rowOf('notes.md'));
 check('Restore for the selection: what can go back does, and what is in the way is asked about once', world.files.includes('notes.md') && !rowOf('notes.md') && !!rowOf('a.md') && world.refreshed === refreshedBefore + 1 && !!confirmation() && /"a\.md" already exists at the top level/.test(confirmation().textContent), `${names()} | ${confirmation()?.textContent}`);
-await click($('[data-testid="confirm-cancel"]'));
-await settle();
+await click('[data-testid="confirm-cancel"]', 'Cancel in the confirmation');
+await until(() => !confirmation());
 
 // --- empty -----------------------------------------------------------------------------------------------------
 check('before: two items left, and the header says so', names() === 'archive,a.md' && text('[data-testid="files-trash-totals"]') === '2 items · 5.0 MB', text('[data-testid="files-trash-totals"]'));
-await click($('[data-testid="files-trash-empty"]'));
-await settle();
+await click('[data-testid="files-trash-empty"]', 'Empty Trash');
+await until(confirmation);
 check('Empty Trash asks first, with the count and the size', !!confirmation() && /Delete everything in the Trash permanently - 2 items, 5\.0 MB\?/.test(confirmation().textContent) && /cannot be undone/.test(confirmation().textContent) && text('[data-testid="confirm-ok"]') === 'Empty Trash' && calls('trashEmpty').length === 0, confirmation()?.textContent);
-await click($('[data-testid="confirm-cancel"]'));
-await settle();
+await click('[data-testid="confirm-cancel"]', 'Cancel in the confirmation');
+await until(() => !confirmation());
 check('Cancel: nothing is emptied', calls('trashEmpty').length === 0 && names() === 'archive,a.md');
-await click($('[data-testid="files-trash-empty"]'));
-await settle();
-await click($('[data-testid="confirm-ok"]'));
-await settle(200);
+await click('[data-testid="files-trash-empty"]', 'Empty Trash');
+await until(confirmation);
+await click('[data-testid="confirm-ok"]', 'Empty Trash in the confirmation');
+await until(() => !confirmation() && $('[data-testid="files-trash-none"]') && $('[data-testid="files-trash-message"]'));
 check('confirmed: the Trash is empty - the view says so, the header too, and Empty Trash and Select multiple have nothing to act on', calls('trashEmpty').length === 1 && !!$('[data-testid="files-trash-none"]') && trashRows().length === 0 && text('[data-testid="files-trash-totals"]') === 'Empty'
-  && $('[data-testid="files-trash-empty"]').disabled === true && $('[data-testid="files-trash-select"]').disabled === true && /Trash emptied: 2 items, 5\.0 MB/.test(text('[data-testid="files-trash-message"]')), text('[data-testid="files-trash"]'));
+  && $('[data-testid="files-trash-empty"]')?.disabled === true && $('[data-testid="files-trash-select"]')?.disabled === true && /Trash emptied: 2 items, 5\.0 MB/.test(text('[data-testid="files-trash-message"]')), text('[data-testid="files-trash"]'));
 await fire(document, 'keydown', 'KeyboardEvent', { key: 'Escape' });
-await settle();
-check('Esc closes the view when nothing is being selected', !$('[data-testid="files-trash-dialog"]'));
+await until(() => !trashDialog());
+check('Esc closes the view when nothing is being selected', !trashDialog());
 row = await openMenu();
-check('the menu\'s row says "Trash (empty)"', row.textContent === 'Trash (empty)', row.textContent);
+await until(() => $('[data-testid="files-open-trash"]')?.textContent === 'Trash (empty)');
+check('the menu\'s row says "Trash (empty)"', row?.textContent === 'Trash (empty)', row?.textContent);
 await closeMenu();
 check('the listing was read only when the view opened or changed - never for the menu', calls('trashList').length <= 2 + calls('trashRestore').length + calls('trashDelete').length + calls('trashEmpty').length && calls('trashTotals').length >= 4, JSON.stringify([calls('trashList').length, calls('trashTotals').length]));
 
 // --- the trash cannot be read --------------------------------------------------------------------------------
 await start({ ...trashBridge, trashList: async () => ({ ok: false, code: 'unreachable', message: 'The server\'s runner is not reachable.' }) });
 await openTrash();
-check('the trash cannot be read: the view says why, lists nothing and offers nothing to delete', /runner is not reachable/.test(text('[data-testid="files-trash-error"]')) && trashRows().length === 0 && $('[data-testid="files-trash-empty"]').disabled === true && !$('[data-testid="files-trash-none"]'), text('[data-testid="files-trash"]'));
+await until(() => $('[data-testid="files-trash-error"]'));
+check('the trash cannot be read: the view says why, lists nothing and offers nothing to delete', /runner is not reachable/.test(text('[data-testid="files-trash-error"]')) && trashRows().length === 0 && $('[data-testid="files-trash-empty"]')?.disabled === true && !$('[data-testid="files-trash-none"]'), text('[data-testid="files-trash"]'));
 
 await act(async () => { root.unmount(); });
 delete dom.window.__JACARIUM_TEST_FS_LIBRARY;

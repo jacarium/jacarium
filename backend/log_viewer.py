@@ -1107,19 +1107,13 @@ def log_histogram_stream():
     sources, error = adapter.sources_for(directory, paths)
     if error:
         return jsonify({"error": error}), 400
-    window = []
-    for name in ("start", "end"):
-        raw = data.get(name)
-        if raw in (None, ""):
-            window.append(None)
-            continue
-        try:
-            window.append(datetime.fromisoformat(str(raw).replace("Z", "")[:19]).replace(second=0, microsecond=0))
-        except ValueError:
-            return jsonify({"error": f"the {name} is not an ISO timestamp"}), 400
-    start, end = window
-    if start and end and end < start:
-        return jsonify({"error": "the end is before the start"}), 400
+    # the window to the time of day, both ends inclusive (parsers/log_window.py: the rule and the time zone); the
+    # engine counts in minutes and checks the seconds of the window's first and last minute
+    from parsers import log_window
+    try:
+        start, end = log_window.parse(data.get("start"), data.get("end"))
+    except log_window.InvalidWindow as e:
+        return jsonify({"error": str(e)}), 400
 
     from parsers import log_histogram as engine
     from parsers import parallel
@@ -1318,6 +1312,12 @@ def parse_log_viewer_stream():
 
     if not start_date or not end_date:
         return jsonify({"error": "Start and end dates are required."}), 400
+    # the window to the time of day, both ends inclusive (parsers/log_window.py: the rule and the time zone)
+    from parsers import log_window
+    try:
+        log_window.parse(start_date, end_date)
+    except log_window.InvalidWindow as e:
+        return jsonify({"error": str(e)}), 400
 
     # Only files inside the report directory may be opened
     log_paths = _paths_within(uploaded_dir, log_paths)
@@ -1391,6 +1391,12 @@ def parse_log_viewer_range():
 
     if not start_date or not end_date:
         return jsonify({"error": "Start and end dates are required."}), 400
+    # the window to the time of day, both ends inclusive (parsers/log_window.py: the rule and the time zone)
+    from parsers import log_window
+    try:
+        log_window.parse(start_date, end_date)
+    except log_window.InvalidWindow as e:
+        return jsonify({"error": str(e)}), 400
 
     try:
         from parsers.sosreport import log_viewer

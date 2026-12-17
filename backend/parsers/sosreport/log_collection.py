@@ -138,7 +138,7 @@ def findings_for(lc):
         out.append(finding('warn', f"{lc['unreadable']} log file{'s' if lc['unreadable'] != 1 else ''} unreadable", 'the size could not be read: a broken symlink or a permission problem in the report', count=lc['unreadable']))
     big = [r for r in lc['rows'] if (r['size'] or 0) >= 1024 ** 3]
     if big:
-        out.append(finding('info', f"{len(big)} log file{'s' if len(big) != 1 else ''} over 1 GiB", ', '.join(f"{r['name']} ({r['size_text']})" for r in big[:4]) + (' …' if len(big) > 4 else '') + ': the Log Viewer streams them, a date range narrows the read', tab='log_collection', sub_tab='log_viewer', count=len(big)))
+        out.append(finding('info', f"{len(big)} log file{'s' if len(big) != 1 else ''} over 1 GiB", ', '.join(f"{r['name']} ({r['size_text']})" for r in big[:4]) + (' …' if len(big) > 4 else '') + ': the Log Viewer streams them, a date range and its From and To times narrow the read', tab='log_collection', sub_tab='log_viewer', count=len(big)))
     if lc['capped']:
         out.append(finding('info', f"Only the first {len(lc['rows'])} files are listed", 'the report holds more under var/log'))
     if not any(f['severity'] in ('bad', 'warn') for f in out):

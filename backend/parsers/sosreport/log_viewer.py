@@ -6,6 +6,7 @@ import hashlib
 import json
 import time
 from parsers import reportfs
+from parsers import log_window
 
 # Session cache for parsed entries
 _session_cache = {}
@@ -430,6 +431,46 @@ class JournalctlParser(LogParser):
         print(f"[JournalctlParser]   Found at position {result_pos:,}: {result_ts}")
         return result_pos, result_ts
 
+    def _in_time_order(self, filepath, file_size, current_year, timestamp_pattern):
+        """Whether the log's lines are in time order, which the binary search of _read_range relies on. A log of up
+        to LOG_PARALLEL_MIN_BYTES is checked line by line (exact); a larger one at LOG_ORDER_PROBES places spread
+        evenly over it (that finds parts joined out of order, not two neighbouring lines swapped - those the
+        line-by-line window of parse_entries_streaming still keeps out, but a swapped line at the very edge of the
+        byte range can be missed)."""
+        try:
+            with reportfs.open(filepath, 'rb') as f:
+                last = None
+                if file_size <= LOG_PARALLEL_MIN_BYTES:
+                    memo = {}
+                    for line, _end in _text_lines(f, 0, file_size):
+                        m = timestamp_pattern.match(line)
+                        if not m:
+                            continue
+                        token = m.group(1)
+                        if token not in memo:
+                            try:
+                                memo[token] = self._parse_timestamp(token, current_year)
+                            except Exception:  # noqa: BLE001 - a stamp that does not parse says nothing of the order
+                                memo[token] = None
+                        ts = memo[token]
+                        if ts is None:
+                            continue
+                        if last is not None and ts < last:
+                            return False
+                        last = ts
+                    return True
+                for i in range(LOG_ORDER_PROBES):
+                    ts, _pos = self._find_timestamp_at_position(f, file_size * i // LOG_ORDER_PROBES, current_year, timestamp_pattern)
+                    if ts is None:
+                        continue
+                    if last is not None and ts < last:
+                        return False
+                    last = ts
+            return True
+        except Exception as e:  # noqa: BLE001 - when in doubt every line is read
+            print(f"[JournalctlParser] Could not check the time order of {filepath}: {e}")
+            return False
+
     def _read_range(self, filepath, start_date, end_date):
         """The byte range [start_pos, end_pos) of the lines in the date range (the binary search over the file), and
         the context of the parse: (start_pos, end_pos, current_year, reference, use_prev_year); None when no line can
@@ -442,7 +483,13 @@ class JournalctlParser(LogParser):
             # Get file size
             file_size = reportfs.getsize(filepath)
 
-            if start_date or end_date:
+            if (start_date or end_date) and not self._in_time_order(filepath, file_size, current_year, timestamp_pattern):
+                # the binary search below needs the lines in time order; this log is not (rotated files joined out
+                # of order, a clock set back, two writers): every line is read and the window decides line by line
+                print(f"[JournalctlParser] Not in time order: reading the entire file, the window filters each line")
+                start_pos = 0
+                end_pos = file_size
+            elif start_date or end_date:
                 print(f"[JournalctlParser] Using binary search to find date range: {start_date} to {end_date}")
                 print(f"[JournalctlParser] File size: {file_size:,} bytes")
 
@@ -490,6 +537,33 @@ class JournalctlParser(LogParser):
         read in worker processes, chunk_bytes (LOG_CHUNK_BYTES) at a time - the same entries in the same order, each
         yielded as soon as its chunk and every chunk before it are done. cancelled / info as in parallel.imap
         (parallel.Cancelled is raised when cancelled)."""
+        entries = self._stream_range(filepath, start_date, end_date, workers, cancelled, info, min_bytes, chunk_bytes)
+        if not start_date and not end_date:
+            yield from entries
+            return
+        # THE WINDOW, ENTRY BY ENTRY. The byte range (_read_range) only saves reading: it is right for a log in time
+        # order and a guess for any other, and until this check a log with lines out of order (var/log/secure of
+        # joined rotations) gave rows after the To and before the From. Both ends inclusive, the entry's own clock
+        # time, no zone (parsers/log_window.py) - as every other parser of this file compares its lines.
+        seen = {}
+        for entry in entries:
+            iso = entry.get('timestamp_obj')
+            inside = seen.get(iso)
+            if inside is None:
+                try:
+                    ts = datetime.fromisoformat(iso).replace(tzinfo=None)
+                    inside = not ((start_date and ts < start_date) or (end_date and ts > end_date))
+                except (TypeError, ValueError):
+                    inside = False   # no time: not in any window
+                if len(seen) >= _TS_MEMO_MAX:
+                    seen.clear()
+                seen[iso] = inside
+            if inside:
+                yield entry
+
+    def _stream_range(self, filepath, start_date, end_date, workers, cancelled, info, min_bytes, chunk_bytes):
+        """The entries of the byte range _read_range finds for the window (see parse_entries_streaming, which checks
+        each against the window)."""
         rng = self._read_range(filepath, start_date, end_date)
         if rng is None:
             return
@@ -1860,10 +1934,50 @@ PARSERS = [
 ]
 
 
+def path_in_report(filepath):
+    """The path of a report's file as the report spells it - "/var/log/secure", "/sos_commands/logs/journalctl_..." -
+    without the directories the report itself lies in: what a parser's can_parse() is asked about. The parsers tell a
+    log's kind by words in its path ("dnf", "yum", "nova", "heat", "/containers/"), and where the report was put says
+    nothing about its logs: under a folder named "yum-repos", in a temporary directory whose random name happens to
+    hold "dnf", or in macOS's ~/Library/Containers, every log of the report was taken for a DNF, an OpenStack or a
+    container log and came out empty. The report is the nearest directory above the file that holds sos_commands
+    (a sosreport's root, whatever the picked directory is called - a host named after a service included); without
+    one, the directory the request entered (reportfs: a must-gather); with neither (a path that is no report's, a
+    parser called directly) the path is returned as it is."""
+    full = os.path.abspath(filepath)
+    root = None
+    d = os.path.dirname(full)
+    while True:
+        if reportfs.isdir(os.path.join(d, 'sos_commands')):
+            root = d
+            break
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    if root is None:
+        scope = reportfs.current()
+        if scope and os.path.isabs(scope):
+            # the scope is a real path; the file's is the client's spelling (/var/... for /private/var/... on macOS):
+            # the highest directory above the file that is the scope
+            d = os.path.dirname(full)
+            while True:
+                if os.path.realpath(d) == scope:
+                    root = d
+                parent = os.path.dirname(d)
+                if parent == d:
+                    break
+                d = parent
+    if root is None:
+        return filepath
+    return '/' + os.path.relpath(full, root).replace(os.sep, '/')
+
+
 def get_parser_for_file(filepath):
-    """Get appropriate parser for a log file based on path/filename"""
+    """Get appropriate parser for a log file based on its path and filename inside the report (path_in_report)"""
+    inside = path_in_report(filepath)
     for parser in PARSERS:
-        if parser.can_parse(filepath):
+        if parser.can_parse(inside):
             return parser
     # Default to journalctl parser for unknown types
     return JournalctlParser()
@@ -1898,6 +2012,7 @@ _ISSUE_WORDS = re.compile(r'panic|memory|oom|killed process|seg|error|unreachabl
 LOG_CHUNK_BYTES = 4 << 20          # a parallel read's byte range
 LOG_FIRST_CHUNK_BYTES = 512 << 10  # ... the first one smaller (then doubling): the first rows arrive at once
 LOG_PARALLEL_MIN_BYTES = 8 << 20   # below this many bytes to read, a log is read serially (a pool costs ~0.1-0.5 s)
+LOG_ORDER_PROBES = 64              # a larger log's time order is checked at this many places (JournalctlParser._in_time_order)
 _TS_MEMO_MAX = 200000
 
 
@@ -2458,8 +2573,8 @@ def parse_date_range_stream(directory, start_date_str, end_date_str, log_paths=N
 
     Args:
         directory: sosreport directory path
-        start_date_str: start date ISO string
-        end_date_str: end date ISO string
+        start_date_str: the window's start, "YYYY-MM-DD[THH:MM[:SS]]" (inclusive; no time: the start of the day)
+        end_date_str: the window's end, the same form (inclusive; no time: the end of the day, HH:MM: of the minute)
         log_paths: list of log file paths to parse
         batch_size: number of entries per batch (default 5000)
         workers: 1 reads in this process; None (parallel.default_workers()) or more reads a journal-format log of
@@ -2469,13 +2584,11 @@ def parse_date_range_stream(directory, start_date_str, end_date_str, log_paths=N
     Yields:
         Dict containing batch of entries and stats
     """
-    # Parse start and end dates
-    try:
-        start_date = datetime.fromisoformat(start_date_str) if start_date_str else None
-        end_date = datetime.fromisoformat(end_date_str) if end_date_str else None
-    except:
-        start_date = None
-        end_date = None
+    # The window, both ends inclusive, with the time of day when the strings carry one (parsers/log_window.py has
+    # the rule: a To covers the whole of its last stated unit - the day, the minute, the second - and the times are
+    # the logs' own clock, no zone applied)
+    start_date = log_window.start_of(start_date_str) if start_date_str else None
+    end_date = log_window.end_of(end_date_str) if end_date_str else None
 
     # Handle sosreport directory structure
     entries_list = reportfs.listdir(directory)
@@ -2576,8 +2689,8 @@ def parse_date_range(directory, start_date_str, end_date_str, log_paths=None, li
 
     Args:
         directory: sosreport directory path
-        start_date_str: start date ISO string
-        end_date_str: end date ISO string
+        start_date_str: the window's start, "YYYY-MM-DD[THH:MM[:SS]]" (inclusive; no time: the start of the day)
+        end_date_str: the window's end, the same form (inclusive; no time: the end of the day, HH:MM: of the minute)
         log_paths: list of log file paths to parse
         limit: maximum number of entries to return (for pagination)
         offset: number of entries to skip (for pagination)
@@ -2598,13 +2711,11 @@ def parse_date_range(directory, start_date_str, end_date_str, log_paths=None, li
         'total_count': 0
     }
 
-    # Parse start and end dates
-    try:
-        start_date = datetime.fromisoformat(start_date_str) if start_date_str else None
-        end_date = datetime.fromisoformat(end_date_str) if end_date_str else None
-    except:
-        start_date = None
-        end_date = None
+    # The window, both ends inclusive, with the time of day when the strings carry one (parsers/log_window.py has
+    # the rule: a To covers the whole of its last stated unit - the day, the minute, the second - and the times are
+    # the logs' own clock, no zone applied)
+    start_date = log_window.start_of(start_date_str) if start_date_str else None
+    end_date = log_window.end_of(end_date_str) if end_date_str else None
 
     # Handle sosreport directory structure
     entries_list = reportfs.listdir(directory)
@@ -2731,5 +2842,5 @@ def findings_for(result):
         out.append(finding('warn', f"{len(bad)} log file{'s' if len(bad) != 1 else ''} cannot be opened", ', '.join(b.get('name', '?') for b in bad[:4]) + (' \u2026' if len(bad) > 4 else '') + ': dangling symlinks or unreadable files in the report', count=len(bad)))
     rng = result.get('date_range') or {}
     span = f", {rng['start']} to {rng['end']}" if rng.get('start') and rng.get('end') else ''
-    out.append(finding('info', f"{len(logs)} log file{'s' if len(logs) != 1 else ''} to open{span}", 'pick the files and a date range, then Load Logs; the search, the severity and the process filters work on what is loaded'))
+    out.append(finding('info', f"{len(logs)} log file{'s' if len(logs) != 1 else ''} to open{span}", 'pick the files and a date range (the From and To times read part of a day), then Load Logs; the search, the severity and the process filters work on what is loaded'))
     return sort_findings(out)

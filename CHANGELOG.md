@@ -4,6 +4,27 @@ What changed in each release of Jacarium. The app shows the same notes
 under What's New; `npm run release` adds each new version at the top
 (see [docs/HOW_TO_RELEASE.md](docs/HOW_TO_RELEASE.md)).
 
+## What's New in v4.14.1
+
+_2026-12-17_
+
+### [DIAGNOSTICS]
+
+Log Viewer: From and To times beside the Date Range (hh:mm or hh:mm:ss) read just part of a day, for the viewer and the histogram
+
+Log Viewer: Load Logs over a very large log no longer greys out or freezes the viewer; a load stops at 1,000,000 entries and says so (Limit Reached)
+
+Log Viewer: To is honoured for logs whose lines are not in time order
+
+Log Viewer: a log's parser is chosen by its path inside the report, not by the folder the report sits in
+
+Security: Open logs on a row with a time opens the log at that moment, filtered to the event
+
+### [SECURITY]
+
+semver updated to fixed versions (GHSA-rfgr-cjwv-66j6)
+
+
 ## What's New in v4.14.0
 
 _2026-12-16_

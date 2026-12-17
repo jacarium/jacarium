@@ -136,6 +136,17 @@ def mail_line(line, counter):
             _bump(counter, ('postfix', m.group(1)))
 
 
+class Stamp(str):
+    """A line's time as the log writes it, with the file the line is in: a row that states the time opens that file."""
+    file = ''
+
+
+def _event(clock, ts, note=''):
+    """item()'s at and logs of a row that is one line of the authentication log: the line's second on the Log
+    Viewer's clock, in the file that holds the line (every file read, when the stamp does not say)."""
+    return {'at': sc.at(clock(ts), note=note) if clock else None, 'logs': [ts.file] if getattr(ts, 'file', '') else None}
+
+
 def _scan(report, files):
     s = {'lines': 0, 'failed': {}, 'failed_users': {}, 'preauth': {}, 'accepted': {}, 'accepted_total': 0, 'root': [], 'after': [], 'users_added': [], 'groups_added': [], 'memberships': [],
          'sudo': [], 'first': '', 'last': '', 'files': files, 'by_account': {}, 'by_account_left': 0, 'tried': {}, 'tried_left': 0, 'locked': {}, 'pam': {}, 'mail': {}}
@@ -177,7 +188,8 @@ def _scan(report, files):
             if ('sshd' not in line and 'sudo' not in line and 'useradd' not in line and 'usermod' not in line and 'groupadd' not in line and 'su[' not in line and 'su:' not in line
                     and 'pam_' not in line and 'auth failed' not in line and 'SASL' not in line):
                 continue
-            ts = line[:15]
+            ts = Stamp(line[:15])
+            ts.file = rel
             if not s['first']:
                 s['first'] = ts
             s['last'] = ts
@@ -377,7 +389,7 @@ def sudo_rules(report):
     return out, files
 
 
-def accounts_changed(report, scan, audit, log_names, ranged):
+def accounts_changed(report, scan, audit, log_names, ranged, clock=None):
     """L6's result from its two sources. A change of the authentication log whose account or group the audit log has
     records for is listed once, with what the audit log adds; what only the audit log holds follows."""
     users = sec_selinux._account_names(report)
@@ -395,26 +407,30 @@ def accounts_changed(report, scan, audit, log_names, ranged):
     mentioned = ({('Account', n) for _t, n, _u in (scan['users_added'] if scan else ())} | {('Group', n) for _t, n in (scan['groups_added'] if scan else ())}
                  | {('Account', n) for _t, n, _g in (scan['memberships'] if scan else ())})
 
-    def add(kind, name, what):
+    def add(kind, name, what, ts):
         c = recorded.get((kind, name)) if (kind, name) not in used else None
         if c is not None:
             used.add((kind, name))
             what += f"; the audit log has it too: {said(c)}"
-        items.append(sc.item(name, what, kind=kind, where=', '.join(x for x in (log_names, audit_names if c is not None else '') if x)))
+        # each log opens at its own time: the authentication log at the line's second, the audit log over its records
+        line = _event(clock, ts)
+        at = {'log': line['at'], 'audit': sec_selinux._at_span(c['first'], c['last']) if c is not None else None}
+        logs = (line['logs'] + (audit['files'][:3] if c is not None else [])) if line['logs'] else None
+        items.append(sc.item(name, what, kind=kind, where=', '.join(x for x in (log_names, audit_names if c is not None else '') if x), at=at, logs=logs))
 
     for ts, name, uid in (scan['users_added'] if scan else ()):
-        add('Account', name, f"account created at {ts} with UID {uid}")
+        add('Account', name, f"account created at {ts} with UID {uid}", ts)
         sev = 'High' if uid == 0 else sev
     for ts, name in (scan['groups_added'] if scan else ()):
-        add('Group', name, f"group created at {ts}")
+        add('Group', name, f"group created at {ts}", ts)
     for ts, name, group in (scan['memberships'] if scan else ()):
-        add('Account', name, f"added to the group {group} at {ts}")
+        add('Account', name, f"added to the group {group} at {ts}", ts)
         sev = 'High' if group in ADMIN_GROUPS else sev
     for (kind, name), c in sorted(recorded.items(), key=lambda kv: (kv[1]['first'], kv[0])):
         if any(g in ADMIN_GROUPS for g in c['groups']):
             sev = 'High'
         if (kind, name) not in used and (kind, name) not in mentioned:
-            items.append(sc.item(name, f"in the audit log: {said(c)}", kind=kind, where=audit_names))
+            items.append(sc.item(name, f"in the audit log: {said(c)}", kind=kind, where=audit_names, at=sec_selinux._at_span(c['first'], c['last'])))
     sources = ' and '.join(x for x in (ranged, f"{human_count(audit['account_records'])} account record{'s' if audit['account_records'] != 1 else ''} of {audit_names}" if audit else '') if x)
     note = (f"no account or group change in {sources}" if not items else 'an administrative group or UID 0 is involved; ' + sources if sev else sources)
     note += '' if scan else '; no authentication log in the report: only the audit log was read'
@@ -483,7 +499,7 @@ def installed_services(report):
     return found, listed
 
 
-def brute_force(report, scan, log_names, ranged, no_log):
+def brute_force(report, scan, log_names, ranged, no_log, clock=None):
     """L11 to L14."""
     out = []
     # L11, L12: from the authentication scan
@@ -532,7 +548,8 @@ def brute_force(report, scan, log_names, ranged, no_log):
         for user, log in locked_log.items():
             if user not in listed:
                 items.append(sc.item(user, f"locked {log['n'] or 'at least 1'} time{'s' if log['n'] != 1 else ''} in the log ({', '.join(log['services'])}), the last line at {log['last']}"
-                                     + ('; not locked any more in `faillock`' if records is not None else ''), kind='Account', where=log_names))
+                                     + ('; not locked any more in `faillock`' if records is not None else ''), kind='Account', where=log_names,
+                                     **_event(clock, log['last'], 'the last line of the lock')))
         note = (f"{len(records)} account{'s' if len(records) != 1 else ''} with failures in {FAILLOCK}, deny = {deny}" if records is not None else f"`faillock` is not in the report ({FAILLOCK}: sos's pam plugin): only the log's lines were read")
         note += f"; {ranged}" if scan else '; no authentication log in the report: only `faillock` was read'
         out.append(sc.judged('L13', items, note))
@@ -546,7 +563,7 @@ def other_services(report, scan, log_names):
     """L14: failed logins per service and address - PAM's lines of the authentication log, the mail log, and the
     answers 401 and 403 the scan of the web access logs counted."""
     mail = mail_scan(report)
-    web, web_files, _haproxy = sec_web.access_scan(report)
+    web, web_files, haproxy = sec_web.access_scan(report)
     web = web if web and web['requests'] else None
     counts = {}             # (service, address) -> (failures, where): a service two logs show is counted once, by the larger number
     for source, where in ((scan['pam'] if scan else {}, log_names), (scan['mail'] if scan else {}, log_names), (mail['failures'] if mail else {}, ', '.join(mail['files'][:2]) if mail else '')):
@@ -557,7 +574,8 @@ def other_services(report, scan, log_names):
     for client, r in sorted((web['refused'] if web else {}).items(), key=lambda kv: (-(kv[1]['401'] + kv[1]['403']), kv[0])):
         items.append(sc.item(client, f"{r['minutes']} minute{'s' if r['minutes'] != 1 else ''} with {sec_web.AUTH_BURST} or more refused requests: {human_count(r['401'])} answers 401 and {human_count(r['403'])} answers 403; {r['first'] if r['first'] == r['last'] else r['first'] + ' to ' + r['last']}"
                              + ('; a private address: a proxy in front of the server, or a client of your own?' if sec_web.is_internal(client) else ''),
-                             kind='web server', where=sec_web._where(sec_web.client_files(r, web_files)), link=sec_web._client_link(client, web_files), logs=sec_web.client_files(r, web_files)))
+                             kind='web server', where=sec_web._where(sec_web.client_files(r, web_files)), link=sec_web._client_link(client, web_files), logs=sec_web.client_files(r, web_files),
+                             at=sec_web.row_window(r, web_files, haproxy, minutes=True)))
     installed, listed = installed_services(report)
     web_servers, web_listed = sec_web.servers(report)
     # which logs can show what: the authentication log shows PAM's lines; a journal or messages shows the mail services' too
@@ -583,6 +601,7 @@ def other_services(report, scan, log_names):
 
 def evaluate(directory):
     report = sc.Report(directory)
+    clock = sc.syslog_clock(report)         # a line's stamp as the Log Viewer reads it: the rows that state a time open the log there
     out = []
     scan = auth_scan(report)
     sessions, last_rel = last_sessions(report)
@@ -601,14 +620,14 @@ def evaluate(directory):
         users = sorted(scan['failed_users'].items(), key=lambda kv: -kv[1])[:5]
         out.append(sc.judged('L1', [sc.item(a, f"{n} failed logins", kind='Address', where=log_names) for a, n in loud],
                              f"{total} failed logins from {len(scan['failed'])} addresses in {ranged}" + (f"; the accounts tried most: {', '.join(u for u, _ in users)}" if users else '')))
-        out.append(sc.judged('L2', [sc.item(f"{user} from {addr}", f"logged in ({method}) at {ts} after {before} failures from that address", kind='Login', where=log_names) for ts, user, addr, before, method in scan['after']],
+        out.append(sc.judged('L2', [sc.item(f"{user} from {addr}", f"logged in ({method}) at {ts} after {before} failures from that address", kind='Login', where=log_names, term=sc.safe_term(addr), **_event(clock, ts)) for ts, user, addr, before, method in scan['after']],
                              f"{scan['accepted_total']} successful logins in {ranged}"))
 
     # L3: root over the network, from the log and from wtmp
     if not scan and last_rel is None:
         out.append(sc.missing('L3', 'No authentication log and no `last` output in this sosreport', LOOKED_LOGS + list(LAST[:2])))
     else:
-        items = [sc.item(f"root from {addr}", f"logged in ({method}) at {ts}", kind='Login', where=log_names) for ts, addr, method in (scan['root'] if scan else [])]
+        items = [sc.item(f"root from {addr}", f"logged in ({method}) at {ts}", kind='Login', where=log_names, term=sc.safe_term(addr), **_event(clock, ts)) for ts, addr, method in (scan['root'] if scan else [])]
         seen = {i['name'] for i in items}
         for user, host, when in sessions:
             if user == 'root' and f"root from {host}" not in seen:
@@ -634,7 +653,7 @@ def evaluate(directory):
     if not scan and not audit:
         out.append(sc.missing('L6', 'No authentication log and no audit log in this sosreport', LOOKED_LOGS + [sec_selinux.AUDIT_LOGS], 'sos ran without the logs and auditd plugins'))
     else:
-        out.append(accounts_changed(report, scan, audit, log_names, ranged))
+        out.append(accounts_changed(report, scan, audit, log_names, ranged, clock))
 
     # L7: sudoers
     rules, looked = sudo_rules(report)
@@ -668,8 +687,8 @@ def evaluate(directory):
     if not scan:
         out.append(no_log('L10'))
     else:
-        out.append(sc.judged('L10', [sc.item(user, f"{what} at {ts}", kind='Account', where=log_names) for ts, user, what in scan['sudo']], f"none in {ranged}" if not scan['sudo'] else ''))
-    out += brute_force(report, scan, log_names, ranged, no_log)
+        out.append(sc.judged('L10', [sc.item(user, f"{what} at {ts}", kind='Account', where=log_names, **_event(clock, ts)) for ts, user, what in scan['sudo']], f"none in {ranged}" if not scan['sudo'] else ''))
+    out += brute_force(report, scan, log_names, ranged, no_log, clock)
     order = {cid: n for n, cid in enumerate(f'L{n}' for n in range(1, 15))}
     return sorted(out, key=lambda r: order[r['id']])
 

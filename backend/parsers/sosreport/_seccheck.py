@@ -37,6 +37,7 @@ import glob
 import ipaddress
 import os
 import re
+from datetime import datetime, timedelta
 from urllib.parse import quote
 
 from parsers.findings import finding, no_data, recall, remember, sort_findings
@@ -633,7 +634,7 @@ def scan_once(kind, report, rels, compute):
 # ---------------------------------------------------------------- links to the Log Viewer
 #
 # A check that read a log links to that log, not to whatever the Log Viewer selects by itself (the journal): the query
-# is the viewer's cross-link (diagnostics-ui.js, diagLogView.applyQuery) - sources=<names>[&q=<term>]. A name is a
+# is the viewer's cross-link (diagnostics-ui.js, diagLogView.applyQuery) - sources=<names>[&from=<time>&to=<time>][&q=<term>]. A name is a
 # file as the viewer lists it (its path under var/log), * for any run of characters: "audit/audit.log*" is the audit
 # log and its rotations. "else:default" ends every list: a report whose viewer lists none of the files opens the
 # default selection instead and says so. The term is what the viewer's search matches - plain text over the line as
@@ -649,11 +650,12 @@ def log_source(rel):
     return rel[len('var/log/'):] if rel.startswith('var/log/') else rel
 
 
-def log_query(sources, term=''):
+def log_query(sources, term='', window=None):
     """The Log Viewer cross-link that selects `sources` (viewer names, * allowed; the default selection when the
-    report lists none of them) and searches for `term`."""
+    report lists none of them), opens them at `window` (at(); before the term, as the viewer reads the link) and
+    searches for `term`."""
     names = [s for s in dict.fromkeys(sources) if s and ',' not in s]
-    return 'sources=' + quote(','.join(names + ['else:default']), safe='') + (('&q=' + quote(term, safe='')) if term else '')
+    return 'sources=' + quote(','.join(names + ['else:default']), safe='') + at_query(window) + (('&q=' + quote(term, safe='')) if term else '')
 
 
 def log_action(label, sources, term, what):
@@ -662,15 +664,81 @@ def log_action(label, sources, term, what):
             'title': f"Log Collection > Log Viewer: {what}" + (f", searched for {term}" if term else '')}
 
 
-def log_link(label, sources, term, what, aria=''):
-    """The same as an item's link."""
-    return _kinds.link(label, 'log_viewer', tab='log_collection', query=log_query(sources, term), title=f"Log Collection > Log Viewer: {what}" + (f", searched for {term}" if term else ''), aria=aria)
+# A link that lands on the event: the window of the Log Viewer's cross-link (from / to, to the second, the end
+# exclusive - diagnostics-ui.js setWindow) around the time the row states. The times are the ones the viewer's
+# Timestamp column shows for that log, never a converted one (parsers/log_window.py, THE TIME ZONE): a syslog or
+# access-log line's own clock as written; an audit.log stamp (an epoch) as the local time of the machine the backend
+# runs on (audit_clock) - whatever zone the row's own words name the time in.
+def at(first, last=None, note=''):
+    """The window of a row's link: the second of `first`, or every second from `first` through `last` (naive
+    datetimes on the viewer's clock, in either order); None without a time. note: what the window is when the row
+    stands for more than it shows ("the last of 3 runs")."""
+    if first is None:
+        return None
+    last = last or first
+    first, last = min(first, last).replace(microsecond=0), max(first, last).replace(microsecond=0)
+    return {'from': first.isoformat(), 'to': (last + timedelta(seconds=1)).isoformat(), 'note': note}
+
+
+def at_text(window):
+    """The window in words, for a link's title: its last second is named, not the exclusive end."""
+    first, last = datetime.fromisoformat(window['from']), datetime.fromisoformat(window['to']) - timedelta(seconds=1)
+    if first == last:
+        words = f"the second {first:%Y-%m-%d %H:%M:%S}"
+    else:
+        words = f"{first:%Y-%m-%d %H:%M:%S} to {last:%H:%M:%S}" if first.date() == last.date() else f"{first:%Y-%m-%d %H:%M:%S} to {last:%Y-%m-%d %H:%M:%S}"
+    return words + (f" ({window['note']})" if window.get('note') else '')
+
+
+def at_query(window):
+    return f"&from={quote(window['from'], safe=':')}&to={quote(window['to'], safe=':')}" if window else ''
+
+
+def audit_clock(epoch):
+    """An audit record's time (msg=audit(<epoch>...)) as the Log Viewer shows it: the local time of the machine the
+    backend runs on (log_viewer.AuditLogParser). None for no time."""
+    try:
+        return datetime.fromtimestamp(int(epoch)) if epoch else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def syslog_clock(report):
+    """f(stamp) -> the time of a syslog line's stamp ("Oct 12 03:18:30", or an ISO one) as the Log Viewer reads it -
+    the year from the report's `date` capture, as the journal parser takes it - or None for a stamp that is none."""
+    from parsers.sosreport import log_viewer
+    taken = log_viewer.report_capture_time(report.path('date'))
+    year = taken.year if taken else None
+
+    def clock(stamp):
+        return log_viewer.parse_journal_ts(str(stamp or ''), year, taken) if stamp else None
+    return clock
+
+
+def access_clock(stamp):
+    """An access log's time ("12/Oct/2026:03:10:00 +0000", or cut to the minute) as the Log Viewer shows it: the
+    line's own clock, its offset dropped (log_viewer.AccessLogParser). None for another form."""
+    stamp = str(stamp or '').split(' ')[0].split('.')[0]
+    for form in ('%d/%b/%Y:%H:%M:%S', '%d/%b/%Y:%H:%M'):
+        try:
+            return datetime.strptime(stamp, form)
+        except ValueError:
+            continue
+    return None
+
+
+def log_link(label, sources, term, what, aria='', window=None):
+    """The same as an item's link. window: at()'s, for a link that opens the log at a time."""
+    title = f"Log Collection > Log Viewer: {what}" + (f", searched for {term}" if term else '') + (f", {at_text(window)}" if window else '')
+    return _kinds.link(label, 'log_viewer', tab='log_collection', query=log_query(sources, term, window), title=title, aria=aria)
 
 
 # The Found table's Logs column: "Open logs" per log the item was read from, when the Log Viewer lists that file -
 # never a link to a file it cannot open (a configuration file, a command's output, var/log/cron, a compressed
 # rotation). The link searches for what the item's What names, when that is a term every line the item counts holds;
-# where What names none, for the item's Name when that is one address or one account's or group's name and nothing else.
+# where What names none, for the item's Name when that is one address or one account's or group's name and nothing else;
+# a check that knows better names the term itself (item(term=)). A row that states a time opens the log at that time
+# (item(at=), see at() above): the window with the term, so the link lands on the event, not on the whole log.
 OPEN_LOGS = 'Open logs'
 _MORE = re.compile(r'(?: …| and \d+ more)$')
 _ADDRESS = re.compile(r'[0-9A-Fa-f:.]{3,}')
@@ -722,20 +790,44 @@ def sources_of(where):
     return [rel.strip() for rel in _MORE.sub('', str(where or '')).split(', ') if rel.strip()]
 
 
+AUDIT_NOTE = "audit times as the Log Viewer shows them: this machine's local time"
+
+
+def window_of(item, rel):
+    """The window of an item's link to the log `rel`: the item's own, or - for an item read from logs with different
+    clocks - the one of that log ({'audit': ..., 'log': ...}: the audit log's, the others')."""
+    window = item.get('at')
+    if isinstance(window, dict) and 'from' not in window:
+        window = window.get('audit' if '/audit/' in '/' + rel else 'log')
+    return window or None
+
+
 def open_logs(item, root):
     """An item's Logs cell: a link per log it was read from that the Log Viewer of this report (root) lists, each
-    named by its file for a screen reader and searched for What's term, else Name's (log_term, name_term); '' when it
-    was read from no such log."""
+    named by its file for a screen reader, searched for the item's term - its own, else What's, else Name's (log_term,
+    name_term) - and opened at the item's time when it has one (window_of); '' when it was read from no such log."""
     if not root:
         return ''
     from parsers.sosreport import log_viewer
-    term = log_term(item['what']) or name_term(item)
+    term = item.get('term')
+    if term is None:
+        term = log_term(item['what']) or name_term(item)
     links = []
     for rel in dict.fromkeys(item.get('logs') or sources_of(item['where'])):
         name = log_viewer.listed_name(root, rel)
         if name and ',' not in name and '*' not in name:
-            links.append(log_link(OPEN_LOGS, [name], term, rel, aria=f"{OPEN_LOGS}: {rel}"))
+            links.append(log_link(OPEN_LOGS, [name], term, rel, aria=f"{OPEN_LOGS}: {rel}", window=window_of(item, rel)))
     return _kinds.lines(links)
+
+
+_PLAIN = re.compile(r'[^\s,"\'\\]{2,80}')
+
+
+def safe_term(*words):
+    """A link's term from words a check read out of the log's own fields (a program, a module, a record type) - never
+    a command line or an argument: the words that are plain (no comma, quote or white space, 2 to 80 characters),
+    joined as the viewer's any-of list; '' when none is."""
+    return ','.join(dict.fromkeys(w for w in (str(x or '') for x in words) if _PLAIN.fullmatch(w)))
 
 
 # ---------------------------------------------------------------- a check's result
@@ -745,11 +837,18 @@ def text(value, limit=300):
     return value if len(value) <= limit else value[:limit - 1] + '…'
 
 
-def item(name, what='', kind='', where='', link=None, logs=None):
+def item(name, what='', kind='', where='', link=None, logs=None, at=None, term=None):
     """One thing a check found: a name (an account, a process, an option, a file), what is wrong with it and where
     it was read - never a secret. link: _kinds.link() to the page that shows more. logs: every file it was read from,
-    where `where` shortens the list ('and 1 more')."""
-    return {'kind': text(kind, 40), 'name': text(name, 200), 'what': text(what), 'where': text(where, 200), 'link': link, 'logs': list(logs or [])}
+    where `where` shortens the list ('and 1 more'). at: the window its Logs links open the log at (at(); or
+    {'audit': at(), 'log': at()} for an item of logs with different clocks). term: what those links search for
+    instead of What's or Name's term ('' for none) - never a secret, a command line or an argument."""
+    out = {'kind': text(kind, 40), 'name': text(name, 200), 'what': text(what), 'where': text(where, 200), 'link': link, 'logs': list(logs or [])}
+    if at:
+        out['at'] = at
+    if term is not None:
+        out['term'] = text(term, 200)
+    return out
 
 
 def violation(cid, items, note='', severity=None, total=None):

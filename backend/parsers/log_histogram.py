@@ -156,6 +156,11 @@ def plan_items(sources, start=None, end=None, workers=None):
     an even finish. The ranges do not change the result: combine() orders by position, not by schedule."""
     lo = _minute(start) if start else None
     hi = _minute(end) if end else None
+    # the window to the second (parsers/log_window.py: both ends inclusive, the times as the logs state them): the
+    # counting is by the minute, so only a first minute that starts late (lo_s: its first second inside) and a last
+    # minute that ends early (hi_s: its last second inside) need the seconds of their lines looked at
+    lo_s = start.second if start and start.second else None
+    hi_s = end.second if end and end.second < 59 else None
     n = parallel.default_workers() if workers is None else max(1, int(workers))
     total = sum(s.get('size') or 0 for s in sources)
     chunk = max(LIMITS['min_chunk_bytes'], min(LIMITS['chunk_bytes'], total // (n * 3) + 1))
@@ -163,7 +168,7 @@ def plan_items(sources, start=None, end=None, workers=None):
     for index, s in enumerate(sources):
         size = s.get('size') or 0
         base = {'path': s['path'], 'index': index, 'kind': s.get('kind') or 'auto', 'prefix': s.get('prefix') or '', 'label': s.get('label') or s['path'],
-                'link': s.get('link') or '', 'year': s.get('year'), 'ref': s.get('ref'), 'lo': lo, 'hi': hi}
+                'link': s.get('link') or '', 'year': s.get('year'), 'ref': s.get('ref'), 'lo': lo, 'hi': hi, 'lo_s': lo_s, 'hi_s': hi_s}
         if s['path'].endswith('.gz') or size <= chunk:
             items.append(dict(base, start=0, end=None, size=size))
             continue
@@ -217,6 +222,7 @@ def scan_item(item):
     year = item.get('year') or datetime.now().year
     ref = datetime.fromisoformat(item['ref']) if item.get('ref') else None
     lo, hi = item.get('lo'), item.get('hi')
+    lo_s, hi_s = item.get('lo_s'), item.get('hi_s')
     prefix, label, link, kind = item['prefix'], item['label'], item['link'], item['kind']
     max_t, max_msg, sample_chars = LIMITS['max_templates_per_item'], LIMITS['max_message'], LIMITS['sample_chars']
     templates = {}
@@ -295,6 +301,21 @@ def scan_item(item):
             if (lo is not None and minute < lo) or (hi is not None and minute > hi):
                 outside += 1
                 continue
+            if (lo_s is not None and minute == lo) or (hi_s is not None and minute == hi):
+                # a line of the window's first or last minute, the window cut within it: the line's second decides
+                if m is not None and kind == 'container':
+                    sec = line[17:19]
+                elif m is not None:
+                    sec = line[e - 2:e]
+                else:
+                    sec = ts.second
+                try:
+                    sec = int(sec)
+                except ValueError:
+                    sec = 0
+                if (lo_s is not None and minute == lo and sec < lo_s) or (hi_s is not None and minute == hi and sec > hi_s):
+                    outside += 1
+                    continue
             matched += 1
             if span_lo is None or minute < span_lo:
                 span_lo = minute

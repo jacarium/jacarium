@@ -2959,6 +2959,8 @@
     window.diagLogView.mount(root, adapter)
     adapter = {
       dateRange: { start, end } | null,          // the initial slider bounds (ISO strings)
+      (load's start / end: "YYYY-MM-DDTHH:MM[:SS]", the days of the range with the From / To times of day - both
+       inclusive, the clock as the logs state it: sourceRange.window below, backend/parsers/log_window.py)
       getRange(paths) -> Promise<{ start, end }>, // the earliest / latest timestamps of the selected sources
       load({ paths, start, end, search, expr, level, source }, onEntries(entries, totalCount), onProgress({ entries, filesDone, filesTotal })) -> { done: Promise, cancel() },
         the search field at Load Logs - search: its terms when it is only "any of these" (plain substrings), else
@@ -3115,10 +3117,17 @@
     selectedPaths()          the checked sources' paths
     updateSelectionDisplay() the picker button's text after a change from outside
     getRange()               the selection's earliest and latest timestamps into the slider (Get Date Range)
-    window()                 { start, end, known, loadsWhole, override } - the ISO minutes to read: the slider's
-                             whole days, or the minute-precise window a cross-link set until the range moves again
-    setWindow(from, to)      a cross-link's window (ISO minutes, the end exclusive): the slider moves to its days
-                             and the note under it names the window
+    window()                 { start, end, known, loadsWhole, override, invalid } - what to read, as
+                             "YYYY-MM-DDTHH:MM[:SS]": the slider's days with the From / To times of day
+                             (#range-time-from, #range-time-to; an empty one is 00:00 / 23:59, so whole days).
+                             Both ends are inclusive and the server reads a To through the end of its last unit
+                             (23:59 through 23:59:59.999999, 14:30:15 through 14:30:15.999999) - the rule and the
+                             time zone (none: the clock as the logs state it) are in backend/parsers/log_window.py.
+                             override: a time is set; invalid: the message when a time is no time of day or the
+                             To lies before the From (the caller shows it and reads nothing)
+    setWindow(from, to)      a cross-link's window (ISO minutes or seconds, the end exclusive): the slider moves to
+                             its days, From / To take its times (To: the last minute or second inside it) and the
+                             note under the slider names the window
     checkSources(wanted)     a cross-link's source list checked and nothing else (the grammar of applyQuery);
                              the number checked
     rangeDates()             { start, end }: the calendar's range (UTC dates), for a file name
@@ -3169,7 +3178,7 @@ const glob = (w) => new RegExp('^' + w.split('*').map((part) => part.replace(/[.
 
 function sourceRange(adapter, showAlert, opts) {
   opts = opts || {};
-  let override = null;   // a cross-link's minute-precise window (setWindow), until the range moves
+  let linked = false;   // the note under the slider names a cross-link's window (setWindow), until the range or a time changes
   const selectedPaths = () => Array.from(document.querySelectorAll('.log-file-checkbox:checked')).map((cb) => cb.getAttribute('data-path'));
   const getRangeBtn = document.getElementById('get-range-btn');
   const logFileDropdownBtn = document.getElementById('log-file-dropdown-btn');
@@ -3186,6 +3195,25 @@ function sourceRange(adapter, showAlert, opts) {
   const singleDateButton = document.getElementById('single-date-button');
   const singleDateDisplay = document.getElementById('single-date-display');
   const dateCalendar = document.getElementById('date-calendar');
+  // the From / To times of day on the range's first and last day (tabs/_log_view.html range_picker): 24-hour
+  // hh:mm or hh:mm:ss, empty for the whole day. They are the clock the logs state - the viewer applies no zone and
+  // shifts nothing (backend/parsers/log_window.py) - and both are inclusive: To 14:30 reads through 14:30:59.
+  const timeFrom = document.getElementById('range-time-from');
+  const timeTo = document.getElementById('range-time-to');
+  const timeError = document.getElementById('range-time-error');
+  const TIME = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
+  // a field's time: '' when empty, 'HH:MM' or 'HH:MM:SS', null when it is no time of day
+  const timeOf = (field) => {
+    const v = field ? field.value.trim() : '';
+    if (!v) return '';
+    const m = TIME.exec(v);
+    return m ? `${m[1].padStart(2, '0')}:${m[2]}${m[3] ? ':' + m[3] : ''}` : null;
+  };
+  // the error under the range ('' hides it) and the fields it is about
+  function timeProblem(text, fields) {
+    [timeFrom, timeTo].forEach((f) => { if (f) { if (text && (fields || []).includes(f)) f.setAttribute('aria-invalid', 'true'); else f.removeAttribute('aria-invalid'); } });
+    if (timeError) { timeError.textContent = text || ''; timeError.hidden = !text; }
+  }
 
   // Update selection display
   function updateSelectionDisplay() {
@@ -3341,10 +3369,13 @@ function sourceRange(adapter, showAlert, opts) {
     const slider = document.querySelector('.lv-slider');
     if (slider) slider.hidden = !on;
     if (singleDateButton) singleDateButton.hidden = !on;
+    const times = document.getElementById('range-times');
+    if (times) times.hidden = !on;
+    if (!on) timeProblem('');
   }
   function updateDateLabel() {
     if (!dateSliderStart || !dateSliderEnd) return;   // no logs, no date picker
-    if (override) { override = null; rangeNote(selectedPaths().length); }   // the range moved: whole days again
+    if (linked) { linked = false; rangeNote(selectedPaths().length); }   // the range moved: the note of a link's window goes (the times stay as the fields show them)
     const startDays = parseInt(dateSliderStart.value);
     const endDays = parseInt(dateSliderEnd.value);
 
@@ -3603,6 +3634,10 @@ function sourceRange(adapter, showAlert, opts) {
       dateSliderEnd.value = totalDays;
 
       if (picker) picker.bounds(minDate, maxDate);
+      // the whole range of the selection: whole days again
+      if (timeFrom) timeFrom.value = '';
+      if (timeTo) timeTo.value = '';
+      timeProblem('');
       updateDateLabel();
 
     } catch (error) {
@@ -3615,31 +3650,74 @@ function sourceRange(adapter, showAlert, opts) {
     }
   }
 
-  // the window to read: the slider's whole days (the calendar's range), or the minute-precise window a cross-link set
-  // (setWindow) until the range is moved again
+  // the window to read: the slider's days (the calendar's range) with the From / To times of day - an empty From is
+  // the start of its day, an empty To the end of its day. Sent as "YYYY-MM-DDTHH:MM[:SS]"; both ends are inclusive
+  // and the server reads a To through the end of its last stated unit (backend/parsers/log_window.py), so the
+  // default 00:00 - 23:59 is the whole day to its last second. No zone anywhere: the dates and times are the clock
+  // the logs state (the Date objects here are UTC only as a container that never shifts them).
   function window_() {
-    if (override) return { start: override.start, end: override.end, known: true, loadsWhole: false, override: true };
-    if (!dateRangeKnown) return { start: '', end: '', known: false, loadsWhole, override: false };
+    if (!dateRangeKnown) return { start: '', end: '', known: false, loadsWhole, override: false, invalid: '' };
     const startDays = parseInt(dateSliderStart.value);
     const endDays = parseInt(dateSliderEnd.value);
-    // Create dates in UTC to avoid timezone shifting
-    const startDate = new Date(Date.UTC(minDate.getUTCFullYear(), minDate.getUTCMonth(), minDate.getUTCDate() + startDays, 0, 0, 0, 0));
-    const endDate = new Date(Date.UTC(minDate.getUTCFullYear(), minDate.getUTCMonth(), minDate.getUTCDate() + endDays, 23, 59, 59, 999));
-    return { start: startDate.toISOString().slice(0, 16), end: endDate.toISOString().slice(0, 16), known: true, loadsWhole: false, override: false };
+    const dayOf = (days) => new Date(Date.UTC(minDate.getUTCFullYear(), minDate.getUTCMonth(), minDate.getUTCDate() + days, 0, 0, 0, 0)).toISOString().slice(0, 10);
+    const from = timeOf(timeFrom), to = timeOf(timeTo);
+    const start = `${dayOf(startDays)}T${from || '00:00'}`, end = `${dayOf(endDays)}T${to || '23:59'}`;
+    let invalid = '', bad = [];
+    const form = 'enter it as hh:mm or hh:mm:ss on the 24-hour clock';
+    if (from === null) { invalid = `The From time is not a time of day: ${form}, or leave it empty for the start of the day.`; bad = [timeFrom]; }
+    else if (to === null) { invalid = `The To time is not a time of day: ${form}, or leave it empty for the end of the day.`; bad = [timeTo]; }
+    // (a To without seconds runs to the end of its minute: 14:30 - 14:30 is that one minute)
+    else if (`${end}:59`.slice(0, 19) < `${start}:00`.slice(0, 19)) { invalid = `The To time (${to || '23:59'}) is before the From time (${from || '00:00'}) on the same day.`; bad = [timeFrom, timeTo]; }
+    timeProblem(invalid, bad);
+    return { start, end, known: true, loadsWhole: false, override: !!(from || to), invalid };
   }
-  // a cross-link's window (ISO minutes, the end exclusive): the slider covers its days, the note under it names it
+  // a time was typed: its normal form in the field (9:05 -> 09:05), the error said or cleared, a link's note gone
+  [timeFrom, timeTo].forEach((field) => {
+    if (!field) return;
+    field.addEventListener('change', () => {
+      const t = timeOf(field);
+      if (t !== null) field.value = t;
+      if (linked) { linked = false; rangeNote(selectedPaths().length); }
+      window_();
+    });
+    // while typing: an error goes as soon as the times are right again (none appears before the field is left)
+    field.addEventListener('input', () => { if (timeError && !timeError.hidden) window_(); });
+  });
+  // a cross-link's window (ISO minutes or seconds, the end exclusive): the slider covers its days, From / To take
+  // its times - To is inclusive, so it gets the last minute (or second) before the link's end - and the note under
+  // the slider names the window as the link gave it
   function setWindow(from, to) {
     const a = parseServerDate(from), b = parseServerDate(to);
     if (!a || !b || b < a || !dateSliderStart || !dateSliderEnd) return false;
-    if (!dateRangeKnown) { minDateParsed = a; maxDateParsed = b; minDate = midnightUTC(a); maxDate = midnightUTC(b); totalDays = Math.max(0, Math.ceil((maxDate - minDate) / 864e5)); dateSliderStart.max = totalDays; dateSliderEnd.max = totalDays; dateRangeKnown = true; sliderShown(true); if (picker) picker.bounds(minDate, maxDate); }
     const day = 864e5;
+    const lastDay = midnightUTC(new Date(b.getTime() - 1));
+    // a window beyond the bounds read so far (or no bounds yet): the bounds grow to hold its days
+    if (!dateRangeKnown || midnightUTC(a) < minDate || lastDay > maxDate) {
+      minDate = !dateRangeKnown || midnightUTC(a) < minDate ? midnightUTC(a) : minDate;
+      maxDate = !dateRangeKnown || lastDay > maxDate ? (lastDay < minDate ? minDate : lastDay) : maxDate;
+      minDateParsed = minDate; maxDateParsed = maxDate;
+      totalDays = Math.max(0, Math.ceil((maxDate - minDate) / day));
+      dateSliderStart.max = totalDays; dateSliderEnd.max = totalDays;
+      dateRangeKnown = true; sliderShown(true);
+      if (picker) picker.bounds(minDate, maxDate);
+    }
     const clamp = (v) => Math.max(0, Math.min(parseInt(dateSliderStart.max) || 0, v));
     dateSliderStart.value = clamp(Math.floor((midnightUTC(a) - minDate) / day));
-    dateSliderEnd.value = clamp(Math.floor((midnightUTC(new Date(b.getTime() - 1)) - minDate) / day));
+    dateSliderEnd.value = clamp(Math.floor((lastDay - minDate) / day));
     updateDateLabel();
-    override = { start: a.toISOString().slice(0, 16), end: b.toISOString().slice(0, 16) };
+    const seconds = a.getUTCSeconds() > 0 || b.getUTCSeconds() > 0;
+    const last = new Date(Math.max(a.getTime(), b.getTime() - (seconds ? 1000 : 60000)));
+    const clock = (d) => d.toISOString().slice(11, seconds ? 19 : 16);
+    if (timeFrom) timeFrom.value = clock(a);
+    if (timeTo) timeTo.value = clock(last);
+    timeProblem('');
     const note = document.getElementById('date-range-note');
-    if (note) { note.textContent = `Window ${override.start.replace('T', ' ')} - ${override.end.slice(11)}${override.end.slice(0, 10) !== override.start.slice(0, 10) ? ' (' + override.end.slice(0, 10) + ')' : ''} UTC, from a link; move the range to read whole days.`; note.hidden = false; }
+    const endDay = b.toISOString().slice(0, 10), startDay = a.toISOString().slice(0, 10);
+    if (note) {
+      note.textContent = `Window ${startDay} ${clock(a)} - ${clock(b)}${endDay !== startDay ? ' (' + endDay + ')' : ''}, from a link: the From and To times hold it (To ${clock(last)} is read to its end), as the logs state the time. Clear them to read whole days.`;
+      note.hidden = false;
+      linked = true;
+    }
     return true;
   }
   // a cross-link's source list (see diagLogView.applyQuery): the sources it names checked and nothing else
@@ -3712,6 +3790,32 @@ function mount(root, adapter) {
   let isLoading = false;
   let busyHandle = null;   // the shared busy state (diagBusy) of the running load / range read
   let currentReader = null;
+  // What a load may cost the page. The rows live in this frame: a journal of some million lines read whole used to
+  // freeze it for minutes (every chunk of 5,000 rows filtered, counted and charted ALL the rows again) and then took
+  // the frame's memory until its process was ended - the viewer's place in the page went blank. So: the rows are
+  // shown again at most every REFRESH_MIN_MS while they arrive (and never for longer than a fifth of the time), and
+  // a load stops at MAX_ROWS rows and says so - a narrower range, a level or a search (they are applied while the
+  // files are read) reaches the rest. (diagLogView.maxRows is the limit, read when a load starts.)
+  let MAX_ROWS = 1000000;
+  const REFRESH_MIN_MS = 250;
+  let refreshTimer = 0, refreshCost = 0;
+  let loadCapped = false;
+  // the load the page is on: a load that was aborted (or replaced by the next Load Logs) may still have rows on their
+  // way and its own end to come - they are not this load's, and neither touches the rows or the controls any more
+  let loadSeq = 0;
+  function refreshSoon() {
+    if (refreshTimer) return;
+    refreshTimer = setTimeout(() => {
+      refreshTimer = 0;
+      const t = performance.now();
+      applyFilters();
+      refreshCost = performance.now() - t;
+    }, Math.max(REFRESH_MIN_MS, refreshCost * 4));
+  }
+  function refreshNow() {
+    if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = 0; }
+    applyFilters();
+  }
 
   // the source picker and the date range (sourceRange, shared with the Histogram)
   const sr = sourceRange(adapter, showAlert);
@@ -3919,8 +4023,12 @@ function mount(root, adapter) {
       return;
     }
 
-    // the window: the slider's whole days, or a cross-link's minute-precise window (sourceRange.window)
+    // the window: the slider's days with the From / To times of day (sourceRange.window)
     const range = sr.window();
+    if (range.invalid) {
+      showAlert('Time Range Not Valid', range.invalid, 'warning');
+      return;
+    }
     if (!range.known && !range.loadsWhole) {
       showAlert('Date Range Unknown',
         'No timestamps could be read from the default log files. Select the log files to view and click "Get Date Range" first.',
@@ -3944,6 +4052,10 @@ function mount(root, adapter) {
     // Reset state
     allEntries = [];
     filteredEntries = [];
+    loadCapped = false;
+    MAX_ROWS = Math.max(1, Math.floor(Number(window.diagLogView && window.diagLogView.maxRows) || 1000000));
+    let stream = null;
+    const mine = ++loadSeq;
 
     try {
       // the adapter reads the selected sources for the selected dates and hands the rows over as they come
@@ -3965,10 +4077,19 @@ function mount(root, adapter) {
         level: severityFilter?.value || '', source: processFilter?.value || '',
       };
       loadScope = { filtered: !!(ast || filters.level || filters.source), files: selectedPaths.length };
-      const stream = adapter.load({ paths: selectedPaths, start: startDateStr, end: endDateStr, ...filters }, (entries, totalCount) => {
-        if (!entries || !entries.length) return;
-        allEntries.push(...entries);
-        applyFilters();
+      stream = adapter.load({ paths: selectedPaths, start: startDateStr, end: endDateStr, ...filters }, (entries, totalCount) => {
+        if (mine !== loadSeq || !entries || !entries.length || loadCapped) return;
+        // the limit: the rows up to it are kept, the read is stopped (what is still on its way is dropped)
+        const room = MAX_ROWS - allEntries.length;
+        const taken = entries.length > room ? entries.slice(0, room) : entries;
+        for (let i = 0; i < taken.length; i++) allEntries.push(taken[i]);
+        if (allEntries.length >= MAX_ROWS) {
+          loadCapped = true;
+          // (an adapter may hand over its first rows before load() has returned its handle)
+          setTimeout(() => { try { if (stream) stream.cancel(); } catch { /* the stream is over */ } }, 0);
+        }
+        // the rows as they arrive: shown again soon, not once per chunk (refreshSoon)
+        refreshSoon();
         if (loadedCount) {
           // "N / total" only when the adapter knows the total ahead (the stream's total_count); a page count is just N
           const known = totalCount && totalCount > allEntries.length;
@@ -3978,26 +4099,43 @@ function mount(root, adapter) {
       }, progress);
       currentReader = stream;   // the handle exposes .cancel() for abortLoading()
       await stream.done;
+      if (mine !== loadSeq) return;   // aborted, or replaced: the page is on another load (or on what the abort left)
       // the final render: the filters as set apply to the new rows (table, counts, export)
-      applyFilters();
-      if (loadedCount) loadedCount.textContent = `Loaded ${allEntries.length.toLocaleString()} entries`;
+      refreshNow();
+      if (loadedCount) {
+        loadedCount.textContent = loadCapped
+          ? `Loaded the first ${allEntries.length.toLocaleString()} entries (the limit)`
+          : `Loaded ${allEntries.length.toLocaleString()} entries`;
+        logsLoadedInfo?.classList.remove('hidden');
+      }
+      if (loadCapped) {
+        showAlert('Limit Reached',
+          `The Log Viewer shows at most ${MAX_ROWS.toLocaleString()} entries at a time: the first ${allEntries.length.toLocaleString()} of this selection are loaded, the rest was not read. Narrow the date range or set the From and To times beside it (for example 14:00 to 14:30), or enter a search, a level or a process, and click Load Logs again - they are applied while the files are read, across all of them.`,
+          'warning');
+      }
     } catch (error) {
+      if (mine !== loadSeq) return;
       console.error('Error loading logs:', error);
       if (error.name !== 'AbortError') {
         showAlert('Error Loading Logs', error.message, 'error');
       }
     } finally {
-      isLoading = false;
-      currentReader = null;
-      loadLogsBtn.textContent = 'Load Logs';
-      loadLogsBtn.classList.remove('btn-danger-solid'); loadLogsBtn.classList.add('btn-primary');
-      loadingIndicator?.classList.add('hidden');
-      if (busyHandle) { busyHandle.done(allEntries.length ? `${allEntries.length.toLocaleString()} entries loaded` : 'No entries'); busyHandle = null; }
+      // a load that was aborted or replaced leaves all of this alone: the page is on another load (or on what the abort left)
+      if (mine === loadSeq) {
+        if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = 0; }
+        isLoading = false;
+        currentReader = null;
+        loadLogsBtn.textContent = 'Load Logs';
+        loadLogsBtn.classList.remove('btn-danger-solid'); loadLogsBtn.classList.add('btn-primary');
+        loadingIndicator?.classList.add('hidden');
+        if (busyHandle) { busyHandle.done(allEntries.length ? `${allEntries.length.toLocaleString()} entries loaded` : 'No entries'); busyHandle = null; }
+      }
     }
   }
 
   function abortLoading() {
     if (currentReader) {
+      loadSeq += 1;   // the aborted load is no longer the page's: its late rows and its end are ignored
       currentReader.cancel();
       currentReader = null;
       isLoading = false;
@@ -4008,7 +4146,7 @@ function mount(root, adapter) {
 
       if (allEntries.length > 0) {
         // the filters as set apply to what was loaded before the abort
-        applyFilters();
+        refreshNow();
 
         if (loadedCount) {
           loadedCount.textContent = `Loaded ${allEntries.length.toLocaleString()} entries (aborted)`;
@@ -4230,6 +4368,10 @@ function mount(root, adapter) {
       loadLogs();
     }
   });
+  // Enter in a From / To time reads the window (as Load Logs does; a running load is left alone)
+  ['range-time-from', 'range-time-to'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !isLoading) { e.preventDefault(); loadLogs(); } });
+  });
 
   // Export CSV functionality
   const exportCsvBtn = document.getElementById('export-csv-btn');
@@ -4324,6 +4466,8 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
     return true;
   }
   window.diagLogView = { mount: mount, adapters: adapters, sseReader: sseReader, applyQuery: applyQueryWhenMounted, sourceRange: sourceRange, QUERY: QUERY, alerter: alerter };
+  // the most rows a load keeps in the page (mount: MAX_ROWS)
+  window.diagLogView.maxRows = 1000000;
 })();
 
 /*
@@ -4398,6 +4542,7 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
       const paths = sr.selectedPaths();
       if (!paths.length) { showAlert('No Logs Selected', 'Select at least one log to analyze.', 'warning'); return; }
       const w = sr.window();
+      if (w.invalid) { showAlert('Time Range Not Valid', w.invalid, 'warning'); return; }
       if (!w.known && !w.loadsWhole) { showAlert('Date Range Unknown', 'No timestamps could be read from the selected logs. Select the logs and click "Get Date Range" first.', 'warning'); return; }
       const body = { directory: opts.directory, report_type: opts.reportType, paths, start: w.start || null, end: w.end || null };
       const busy = window.diagBusy ? window.diagBusy.start(null, { label: 'Analyzing…', bar: toolbar, table: results.hidden ? null : results, cancel }) : null;
@@ -4453,6 +4598,11 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
       });
     }
     analyzeBtn.addEventListener('click', analyze);
+    // Enter in a From / To time analyses the window (a running analysis is left alone)
+    ['range-time-from', 'range-time-to'].forEach((id) => {
+      const field = document.getElementById(id);
+      if (field) field.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !running) { e.preventDefault(); analyze(); } });
+    });
 
     // ---- the result
     function link(query, label) {

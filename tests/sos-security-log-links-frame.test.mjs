@@ -30,6 +30,15 @@
  * unfiltered where neither names a term (L2: "svcuser from 203.0.113.99"). A row read from a command's output has an
  * empty cell (A15), a check read from configuration no such column (S1): never a dead link.
  *
+ * A row that states a time lands on the event (THE BUG: A11's "Open logs" opened the whole audit log, and the event -
+ * "bash: opens a network connection through /dev/tcp ... 2026-10-12 03:18:30 UTC" - had to be hunted for): the link
+ * carries the window (from / to, to the second, on the clock the viewer's Timestamp column shows: an audit record's
+ * time is this machine's local time, whatever the row's UTC words say) and a term that is a field of the record (the
+ * program) - never the command line. The click opens the audit log with From and To on the event's second and
+ * "bash" in the search: the table shows the event's records, each stamped with that second, and a reload without
+ * the term shows every record of the second and nothing else of the log. L2 opens the secure log at the login's
+ * second searched for the address; W1 the access log from the client's first request to its last.
+ *
  * Nothing here copies to the clipboard; the only processes started are this test's own Vite, Chromium and the
  * loopback API helper, which it ends itself.
  *
@@ -195,6 +204,16 @@ const viewer = (frame) => frame.evaluate(() => {
 const waitLoaded = async (frame) => { for (let i = 0; i < 120; i++) { const s = await viewer(frame); if (/^Loaded [\d,]+ entries$/.test(s.loaded) && s.loadLabel === 'Load Logs') return s; await sleep(250); } return viewer(frame); };
 // the viewer a click on a link lands on: the frame of the Log Viewer, once the link's sources are loaded
 const landed = async (page) => { const f = await frameFor(page, 'log_viewer'); if (!f) return { frame: null, s: { checked: [], rows: 0, messages: [] } }; await sleep(1200); return { frame: f, s: await waitLoaded(f) }; };
+// the window the viewer holds: the From / To times, the note under the range, the Timestamp cell of every row
+const times = (frame) => frame.evaluate(() => {
+  const v = (id) => (document.getElementById(id) || {}).value || '';
+  const note = document.getElementById('date-range-note');
+  return { from: v('range-time-from'), to: v('range-time-to'), note: note && !note.hidden ? note.textContent : '', stamps: Array.from(document.querySelectorAll('#log-table-body tr')).map((r) => r.cells[0].textContent.trim()) };
+});
+const two = (n) => String(n).padStart(2, '0');
+// an audit record's time as the Log Viewer shows it: the epoch as the local time of the machine the backend runs on (this one)
+const auditClock = (epoch) => { const d = new Date(epoch * 1000); return { day: `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`, time: `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}` }; };
+const AUDIT_EPOCH = 1791774300;          // tests/fixtures/diagnostics-mock/mock_sos_security.py
 const shot = async (page, name) => { if (OUT) await page.screenshot({ path: path.join(OUT, name), fullPage: false }); };
 
 try {
@@ -304,12 +323,22 @@ try {
         };
       });
       const back = async (f) => { await f.evaluate(() => { const b = document.querySelector('.ui-detail:not([hidden]) .ui-detail-back'); if (b) b.click(); }); await sleep(150); };
-      const lg = await openTab(page, 'Logins & Accounts', 'sec_logins');
+      let lg = await openTab(page, 'Logins & Accounts', 'sec_logins');
       await back(lg);
-      // L2: neither What ("logged in (password) at ...") nor Name ("svcuser from 203.0.113.99": words around the address) names a term
+      // L2: the row states the time of the login and the address is in its Name ("svcuser from 203.0.113.99"): the second of the line, searched for the address
       const l2 = lg && await openDetail(lg, 'L2') ? await found(lg) : null;
-      check(`${theme}: L2 (Name "${l2 && l2.rows[0] && l2.rows[0].name}": free text) opens its log unfiltered - no &q= in any row's link`,
-        !!l2 && l2.rows.length > 0 && l2.rows.every((r) => / from /.test(r.name) && r.logs && r.logs.length === 1 && r.logs[0].query === 'sources=secure%2Celse%3Adefault'), JSON.stringify(l2 && l2.rows.map((r) => [r.name, r.logs && r.logs.map((b) => b.query)])));
+      check(`${theme}: L2 (Name "${l2 && l2.rows[0] && l2.rows[0].name}", What "... at Oct 12 03:04:07 ...") opens its log at the second of the login, searched for the address`,
+        !!l2 && l2.rows.length > 0 && l2.rows.every((r) => / from /.test(r.name) && r.logs && r.logs.length === 1 && /^sources=secure%2Celse%3Adefault&from=2026-10-12T03:0\d:\d\d&to=2026-10-12T03:0\d:\d\d&q=203\.0\.113\.99$/.test(r.logs[0].query))
+        && l2.rows[0].logs[0].query === 'sources=secure%2Celse%3Adefault&from=2026-10-12T03:04:07&to=2026-10-12T03:04:08&q=203.0.113.99', JSON.stringify(l2 && l2.rows.map((r) => [r.name, r.logs && r.logs.map((b) => b.query)])));
+      {
+        const went = l2 ? await lg.evaluate(() => { const b = document.querySelector('.ui-detail:not([hidden]) table.ui-table button.ui-link[aria-label="Open logs: var/log/secure"]'); b.scrollIntoView({ block: 'center' }); b.click(); return true; }) : false;
+        const k2 = went ? await landed(page) : { frame: null, s: { checked: [], rows: 0, messages: [] } };
+        const t2 = k2.frame ? await times(k2.frame) : {};
+        check(`${theme}: the click lands on the login: var/log/secure, From and To 03:04:07, the address in the search, and the table shows the Accepted line of that second alone (${k2.s.rows} row, "${(k2.s.messages[0] || '').slice(0, 60)}")`,
+          !!k2.frame && k2.s.checked.join() === 'secure' && k2.s.search === '203.0.113.99' && t2.from === '03:04:07' && t2.to === '03:04:07' && k2.s.rows === 1 && /^Accepted password for svcuser from 203\.0\.113\.99/.test(k2.s.messages[0])
+          && t2.stamps.every((x) => x.endsWith('03:04:07')) && /^Window 2026-10-12 03:04:07 - 03:04:08, from a link/.test(t2.note) && !k2.s.modal, JSON.stringify({ s: k2.s, t2 }));
+        lg = await openTab(page, 'Logins & Accounts', 'sec_logins');
+      }
       await back(lg);
       // L1: one log, What only describes ("240 failed logins"), Name is the address: the filter
       const l1 = lg && await openDetail(lg, 'L1') ? await found(lg) : null;
@@ -349,7 +378,7 @@ try {
       await back(sel2);
       const a15 = sel2 && await openDetail(sel2, 'A15') ? await found(sel2) : null;
       const cmd = a15 ? a15.rows.find((r) => r.from === 'sos_commands/auditd/auditctl_-s') : null, logRow = a15 ? a15.rows.find((r) => / ?var\/log\/audit\/audit\.log$/.test(r.from)) : null;
-      check(`${theme}: A15: the row read from the audit log has the link, the row read from \`auditctl -s\` an empty Logs cell - no dead link`, !!cmd && !!logRow && cmd.logs.length === 0 && cmd.cell === '' && logRow.logs.length === 2 && logRow.logs.every((b) => b.text === 'Open logs'), JSON.stringify({ cmd, logRow }));
+      check(`${theme}: A15: the row read from the audit log has the link, the row read from \`auditctl -s\` an empty Logs cell - no dead link`, !!cmd && !!logRow && cmd.logs.length === 0 && cmd.cell === '' && logRow.logs.length === 1 && logRow.logs.every((b) => b.text === 'Open logs' && b.aria === 'Open logs: var/log/audit/audit.log' && /&from=[^&]+&to=[^&]+&q=DAEMON_(END|ABORT)$/.test(b.query)), JSON.stringify({ cmd, logRow }));
 
       // L6: several logs, a link each; W1: the link's colour is the Name link's
       const lg2 = await openTab(page, 'Logins & Accounts', 'sec_logins');
@@ -363,10 +392,51 @@ try {
       const w1 = wb && await openDetail(wb, 'W1') ? await found(wb) : null;
       const w = w1 && w1.rows[0] ? w1.rows[0] : null;
       check(`${theme}: W1: the client ${w && w.name} was found in one of the three access logs the scan read: Read from names that log alone (${w && w.from}) and the one link opens it, filtered by the address; in the colour of the table's other link (${w && w.logs[0] && w.logs[0].color})`,
-        !!w && w.name === '203.0.113.50' && w.from === 'var/log/httpd/access_log' && JSON.stringify(w.logs.map((b) => [b.aria, b.query])) === JSON.stringify([['Open logs: var/log/httpd/access_log', 'sources=httpd%2Faccess_log%2Celse%3Adefault&q=203.0.113.50']])
+        !!w && w.name === '203.0.113.50' && w.from === 'var/log/httpd/access_log' && JSON.stringify(w.logs.map((b) => [b.aria, b.query])) === JSON.stringify([['Open logs: var/log/httpd/access_log', 'sources=httpd%2Faccess_log%2Celse%3Adefault&from=2026-10-12T03:09:00&to=2026-10-12T03:09:54&q=203.0.113.50']])
         && w1.rows.every((r) => r.logs.length >= 1 && r.from.split(', ').length === r.logs.length)
         && !!w1.nameLink && w.logs.every((b) => b.color === w1.nameLink && b.cls === 'ui-link'), JSON.stringify({ w, name: w1 && w1.nameLink }));
       await shot(page, `loglink-openlogs-w1-${theme}.png`);
+
+      // ---- A11: the reported row lands on its event
+      {
+        const sel3 = await openTab(page, 'SELinux & Audit', 'sec_selinux');
+        await back(sel3);
+        const a11 = sel3 && await openDetail(sel3, 'A11') ? await found(sel3) : null;
+        const what = sel3 ? await sel3.evaluate(() => Array.from(document.querySelectorAll('.ui-detail:not([hidden]) table.ui-table tbody tr')).map((tr) => tr.cells[1].textContent.trim() + ' | ' + tr.cells[2].textContent.trim()).find((t) => /^bash \| opens a network connection through \/dev\/tcp/.test(t)) || '') : '';
+        const row = a11 ? a11.rows.find((r) => r.name === 'bash') : null;
+        const at = auditClock(AUDIT_EPOCH + 810), next = auditClock(AUDIT_EPOCH + 811);
+        const want = `sources=audit%2Faudit.log%2Celse%3Adefault&from=${at.day}T${at.time}&to=${next.day}T${next.time}&q=bash`;
+        check(`${theme}: A11's row "bash - opens a network connection through /dev/tcp; ... 2026-10-12 03:18:30 UTC" (read from ${row && row.from}) has one "Open logs", to the file that holds the event, with the event's second as the window (${at.day} ${at.time} on this machine's clock) and the program as the term`,
+          !!row && /2026-10-12 03:18:30 UTC$/.test(what) && row.from === 'var/log/audit/audit.log.1, var/log/audit/audit.log' && row.logs.length === 1 && row.logs[0].aria === 'Open logs: var/log/audit/audit.log' && row.logs[0].query === want, JSON.stringify({ what, row, want }));
+        const all = a11 ? a11.rows.flatMap((r) => r.logs.map((b) => decodeURIComponent(b.query))) : [];
+        check(`${theme}: no link of A11 holds a command line or an argument (the planted secret, the peer's address, /dev/tcp, an option) - ${all.length} links, each sources + window + the program`,
+          all.length === 4 && all.every((q) => /^sources=audit\/audit\.log,else:default&from=[\dT:-]+&to=[\dT:-]+&q=[\w.]+$/.test(q)) && !all.some((q) => /PLANTED|203\.0\.113\.66|dev\/tcp|base64|curl|token/.test(q)), JSON.stringify(all));
+        await shot(page, `loglink-a11-row-${theme}.png`);
+        const went = row ? await sel3.evaluate(() => { const tr = Array.from(document.querySelectorAll('.ui-detail:not([hidden]) table.ui-table tbody tr')).find((r) => r.cells[1].textContent.trim() === 'bash'); const b = tr.querySelector('button.ui-link[data-sub-tab="log_viewer"]'); b.scrollIntoView({ block: 'center' }); b.click(); return true; }) : false;
+        const e = went ? await landed(page) : { frame: null, s: { checked: [], rows: 0, messages: [] } };
+        const t = e.frame ? await times(e.frame) : { stamps: [] };
+        check(`${theme}: the click lands on the event: audit/audit.log alone (${e.s.checked.join(', ')}), From ${t.from} and To ${t.to} - the event's second -, "bash" in the search, and the table shows the event's records (${e.s.rows} rows: ${e.s.messages.map((m) => m.split(' ')[0]).join(' ')}), each stamped ${at.time}; the note names the window; no alert`,
+          !!e.frame && e.s.checked.join() === 'audit/audit.log' && e.s.search === 'bash' && t.from === at.time && t.to === at.time && e.s.rows === 2 && e.s.messages[0].startsWith('[SYSCALL]') && /pid=9988 /.test(e.s.messages[0]) && e.s.messages[1].startsWith('[EXECVE]')
+          && t.stamps.length === 2 && t.stamps.every((x) => x.endsWith(at.time)) && t.note.startsWith(`Window ${at.day} ${at.time} - ${next.time}, from a link`) && !e.s.note && !e.s.modal, JSON.stringify({ s: e.s, t }));
+        if (e.frame) { await e.frame.evaluate(() => document.getElementById('log-table-body').scrollIntoView({ block: 'center' })); await sleep(300); await shot(page, `loglink-a11-event-${theme}.png`); await e.frame.evaluate(() => window.scrollTo(0, 0)); }
+        // the window alone: the search cleared and the logs loaded again - every record of that second, nothing else of the log
+        let around = { rows: -1, messages: [] }, ta = { stamps: [] };
+        if (e.frame) {
+          await e.frame.evaluate(() => { const i = document.getElementById('log-search'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('load-logs-btn').click(); });
+          await sleep(900); around = await waitLoaded(e.frame); ta = await times(e.frame);
+        }
+        check(`${theme}: without the term the window still holds: the three records of the event (SYSCALL and its two EXECVE records) and no other line of the audit log - not the commands 10 seconds before and after (${around.rows} rows, ${around.loaded})`,
+          around.rows === 3 && JSON.stringify(around.messages.map((m) => m.split(' ')[0]).sort()) === JSON.stringify(['[EXECVE]', '[EXECVE]', '[SYSCALL]']) && ta.stamps.every((x) => x.endsWith(at.time)) && ta.from === at.time && ta.to === at.time, JSON.stringify({ around, ta }));
+        // W1's row: the access log from the client's first request to its last
+        const wb2 = await openTab(page, 'Web Access Logs', 'sec_web');
+        await back(wb2);
+        const shownW = wb2 ? await openDetail(wb2, 'W1') : false;
+        const wentW = shownW ? await wb2.evaluate(() => { const b = document.querySelector('.ui-detail:not([hidden]) table.ui-table button.ui-link[aria-label="Open logs: var/log/httpd/access_log"]'); b.scrollIntoView({ block: 'center' }); b.click(); return true; }) : false;
+        const ew = wentW ? await landed(page) : { frame: null, s: { checked: [], rows: 0, messages: [] } };
+        const tw = ew.frame ? await times(ew.frame) : { stamps: [] };
+        check(`${theme}: W1's "Open logs" of 203.0.113.50 (15 requests, 03:09:00 to 03:09:53) lands on them: httpd/access_log, From 03:09:00, To 03:09:53, the address in the search, its 15 requests in the table`,
+          !!ew.frame && ew.s.checked.join() === 'httpd/access_log' && ew.s.search === '203.0.113.50' && tw.from === '03:09:00' && tw.to === '03:09:53' && ew.s.rows === 15 && ew.s.messages.every((m) => m.includes('203.0.113.50')) && !ew.s.modal, JSON.stringify({ s: { ...ew.s, messages: ew.s.messages.slice(0, 2) }, from: tw.from, to: tw.to }));
+      }
 
       // S1: read from configuration - no Logs column, no link to the Log Viewer
       const ssh = await openTab(page, 'SSH & Authentication', 'sec_ssh');

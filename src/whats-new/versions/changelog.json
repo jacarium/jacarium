@@ -1,5 +1,27 @@
 [
   {
+    "version": "4.14.1",
+    "date": "2026-12-17",
+    "features": [
+      {
+        "category": "DIAGNOSTICS",
+        "description": [
+          "Log Viewer: From and To times beside the Date Range (hh:mm or hh:mm:ss) read just part of a day, for the viewer and the histogram",
+          "Log Viewer: Load Logs over a very large log no longer greys out or freezes the viewer; a load stops at 1,000,000 entries and says so (Limit Reached)",
+          "Log Viewer: To is honoured for logs whose lines are not in time order",
+          "Log Viewer: a log's parser is chosen by its path inside the report, not by the folder the report sits in",
+          "Security: Open logs on a row with a time opens the log at that moment, filtered to the event"
+        ]
+      },
+      {
+        "category": "SECURITY",
+        "description": [
+          "semver updated to fixed versions (GHSA-rfgr-cjwv-66j6)"
+        ]
+      }
+    ]
+  },
+  {
     "version": "4.14.0",
     "date": "2026-12-16",
     "features": [

@@ -277,7 +277,7 @@ try {
       }
     }
     check(`${theme}: Open in Log Viewer: the Log Viewer opens with the term in the search and the minute window named under the range`, !!v && landed && /not responding/i.test(landed.search || '') && !landed.noteHidden && /Window 2026-10-12 14:00 - 14:20/.test(landed.note), JSON.stringify(landed).slice(0, 400) + ' q=' + q);
-    check(`${theme}: ... the read is that window (from 14:00 to 14:20) and the rows loaded are the burst's lines`, calls.lastViewer && calls.lastViewer.start_date === '2026-10-12T14:00' && calls.lastViewer.end_date === '2026-10-12T14:20' && landed && /^Loaded (\d{3,})/.test(landed.loaded) && landed.rows.length > 0 && landed.rows.every((t) => /Oct 12 14:(0|1)\d/.test(t)), JSON.stringify({ last: calls.lastViewer, loaded: landed && landed.loaded, first: landed && landed.rows.slice(0, 3) }));
+    check(`${theme}: ... the read is that window (from 14:00 to 14:20, the end exclusive: asked as To 14:19, read through 14:19:59) and the rows loaded are the burst's lines`, calls.lastViewer && calls.lastViewer.start_date === '2026-10-12T14:00' && calls.lastViewer.end_date === '2026-10-12T14:19' && landed && /^Loaded (\d{3,})/.test(landed.loaded) && landed.rows.length > 0 && landed.rows.every((t) => /Oct 12 14:(0|1)\d/.test(t)), JSON.stringify({ last: calls.lastViewer, loaded: landed && landed.loaded, first: landed && landed.rows.slice(0, 3) }));
     // ---- the must-gather
     await pg.evaluate(() => { const b = Array.from(document.querySelectorAll('button')).find((el) => /Load different report/.test(el.textContent) && el.offsetParent); if (b) b.click(); });
     await sleep(600);

@@ -16,7 +16,7 @@ from parsers.sosreport import log_viewer as lv
 
 
 def _container_log(path):
-    return lv.ContainerLogParser().can_parse(path)
+    return lv.ContainerLogParser().can_parse(lv.path_in_report(path))
 
 
 def parse(directory):

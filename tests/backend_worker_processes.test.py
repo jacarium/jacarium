@@ -241,7 +241,8 @@ def run_target(label, argv, cwd, extra_env=None):
         from datetime import datetime
         from parsers.sosreport import log_viewer as slv
         with contextlib.redirect_stdout(io.StringIO()):
-            serial = list(slv.JournalctlParser().parse_entries_streaming(journal, datetime(2026, 10, 12, 0, 0), datetime(2026, 10, 12, 23, 59)))
+            # (a To of 23:59 is read through the end of its minute: parsers/log_window.py)
+            serial = list(slv.JournalctlParser().parse_entries_streaming(journal, datetime(2026, 10, 12, 0, 0), datetime(2026, 10, 12, 23, 59, 59, 999999)))
         check(f"{label}: the Log Viewer stream sends exactly the rows of a serial parse ({len(serial):,}), in order, then done", rows == serial and ev and ev[-1].get("done") is True, (len(rows), len(serial)))
         seen = {}
         for snap in samples:

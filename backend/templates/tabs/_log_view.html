@@ -48,7 +48,7 @@
         <button id="get-range-btn" type="button" class="btn btn-secondary btn-sm lv-control lv-button" title="Read the earliest and latest timestamps of the selected files into the slider">
           Get Date Range
         </button>
-        <button id="load-logs-btn" type="button" class="btn btn-primary btn-sm lv-control lv-button lv-primary" title="Read the selected files for the selected dates">
+        <button id="load-logs-btn" type="button" class="btn btn-primary btn-sm lv-control lv-button lv-primary" title="Read the selected files for the selected dates (and the From / To times, when set)">
           Load Logs
         </button>
         <button id="export-csv-btn" type="button" class="btn btn-secondary btn-sm lv-control lv-button" disabled title="Download the rows the filters currently show, as CSV">
@@ -97,6 +97,7 @@
           <div><dt>Phrase</dt><dd><code class="ui-mono">&quot;connection refused&quot;</code><div class="ui-muted">exactly this text; spaces, commas and operators inside quotes are text</div></dd></div>
           <div><dt>Group</dt><dd><code class="ui-mono">(failed OR denied) -sshd</code><div class="ui-muted">parentheses group; NOT binds first, then AND, then OR and the comma</div></dd></div>
           <div><dt>Time</dt><dd><code class="ui-mono">&quot;Oct 20 15:4&quot;</code><div class="ui-muted">the Timestamp column as shown, in quotes: here ten minutes; also <code class="ui-mono">&quot;Oct 20&quot; -sshd</code>, <code class="ui-mono">15:46</code>, <code class="ui-mono">&quot;Oct 5&quot;</code>, <code class="ui-mono">2026-10-20</code>. Without quotes <code class="ui-mono">Oct 20 15:46</code> is three words anywhere on the line</div></dd></div>
+          <div><dt>Time range</dt><dd><code class="ui-mono">From 14:00</code> <code class="ui-mono">To 14:30</code><div class="ui-muted">not a search: the From and To fields beside the Date Range read only that part of the days chosen, before any search - 24-hour <code class="ui-mono">hh:mm</code> or <code class="ui-mono">hh:mm:ss</code>, both ends included (To 14:30 reads through 14:30:59), the clock as the logs state it. Empty: the whole day</div></dd></div>
           <div><dt>Literal</dt><dd><code class="ui-mono">&quot;OR&quot;</code> <code class="ui-mono">\-v</code><div class="ui-muted">quotes or a backslash make an operator plain text; OR, AND and NOT count only in capitals</div></dd></div>
           <div><dt>Matching</dt><dd><div class="ui-muted">plain text, no patterns; case is ignored, every column is searched, the terms found are marked in the rows</div></dd></div>
         </dl>
@@ -205,15 +206,26 @@
   </div>
 {%- endmacro %}
 
-{# The date range of a Log Collection page (the Log Viewer, the Histogram): the label, the calendar (the shared
-   diagDateRange picker) and the dual slider over the days of date_range ({start, end} ISO or null). The ids are the
+{# The date range of a Log Collection page (the Log Viewer, the Histogram): the label, the From / To times of day
+   (shared ui-input fields; empty: whole days), the calendar (the shared diagDateRange picker) and the dual slider
+   over the days of date_range ({start, end} ISO or null). The ids are the
    contract with diagLogView.sourceRange (diagnostics-ui.js), which drives it on both pages. #}
 {% macro range_picker(date_range=None) -%}
   <!-- Date Range Slider -->
   <div class="mb-4">
     <div class="flex items-center justify-between mb-2">
       <label class="block text-xs font-medium">Date Range</label>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 lv-range-controls">
+        {# the time of day on the range's first and last day (24-hour hh:mm or hh:mm:ss, the clock the logs state -
+           no zone is applied); empty: the whole day. diagLogView.sourceRange reads them into the window. #}
+        <span id="range-times" class="lv-times" role="group" aria-label="Time of day">
+          <label class="lv-time" title="The time on the first day to read from, as the logs state it: 24-hour hh:mm or hh:mm:ss. Empty: the start of the day.">From
+            <input type="text" id="range-time-from" class="ui-input" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="8" placeholder="00:00" aria-label="From time (hh:mm or hh:mm:ss), empty for the start of the day" aria-describedby="range-time-error" />
+          </label>
+          <label class="lv-time" title="The time on the last day to read to, as the logs state it and included: 24-hour hh:mm (through the end of that minute) or hh:mm:ss. Empty: the end of the day.">To
+            <input type="text" id="range-time-to" class="ui-input" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="8" placeholder="23:59" aria-label="To time (hh:mm or hh:mm:ss), empty for the end of the day" aria-describedby="range-time-error" />
+          </label>
+        </span>
         <div class="relative">
           <button
             id="single-date-button"
@@ -239,6 +251,7 @@
         </div>
       </div>
     </div>
+    <p id="range-time-error" class="ui-note ui-note-bad lv-range-error" role="alert" hidden></p>
     <p id="date-range-note" class="lv-range-note" hidden></p>
     <p id="log-link-note" class="lv-range-note" role="status" hidden></p>
     <div class="lv-slider">

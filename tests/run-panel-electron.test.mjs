@@ -315,9 +315,23 @@ try {
   await waitFor(async () => (await tid('settings-modal').count()) === 0);
 
   // --- a code file: the code toolbar's Run, the interpreter next to the language ----------------------------------------
+  // Typed text goes where the BROWSER's caret is, and the editor's own selection is only where it will be once the
+  // browser's has followed: a click outside the editor just before (the rail, a menu) leaves a selection change on
+  // its way, and text inserted before that has settled lands where the browser put the caret on focus - the start
+  // of the file. So the text is inserted only once the editor has the focus and both carets are at the end (asked
+  // again until they are), and the helper returns when the text is the end of the file.
   const typeAtEnd = async (text) => {
-    await page.evaluate(() => { const s = document.querySelector('[data-testid="documents-pane-left"] .sc-editor-cm').editorSurface; s.focus(); const end = s.value.length; s.setSelectionRange(end, end); });
+    const atEnd = await waitFor(() => page.evaluate(() => {
+      const s = document.querySelector('[data-testid="documents-pane-left"] .sc-editor-cm').editorSurface;
+      const view = s.view, end = s.value.length, sel = document.getSelection();
+      const settled = document.activeElement === view.contentDOM && s.selectionStart === end && s.selectionEnd === end
+        && !!sel && sel.rangeCount === 1 && sel.isCollapsed && view.contentDOM.contains(sel.anchorNode) && view.posAtDOM(sel.anchorNode, sel.anchorOffset) === end;
+      if (!settled) { s.focus(); s.setSelectionRange(end, end); }
+      return settled;
+    }), 10000, 50);
+    if (!atEnd) throw new Error('the caret did not settle at the end of the file');
     await page.keyboard.insertText(text);
+    if (!(await waitFor(async () => (await editorValue()).endsWith(text), 5000, 50))) throw new Error(`the typed text is not the end of the file: ${JSON.stringify(await editorValue())}`);
   };
   const openFile = async (rel, expected) => { await fileRow(rel).click(); await waitFor(async () => (await editorValue()) === expected); };
   const leftTab = (name) => page.locator('[data-testid="documents-pane-left"] [data-testid="document-tab"]').filter({ hasText: name }).first();

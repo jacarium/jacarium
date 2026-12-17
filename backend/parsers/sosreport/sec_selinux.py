@@ -280,6 +280,7 @@ def _scan(report, files):
     # the event being read (its records follow each other): A9's kinds of secret files, A11's arguments, A12's module, A13's clock records
     event = {'id': None, 'ts': 0, 'syscall': '', 'kinds': set(), 'args': None, 'size': 0, 'module': None, 'time': None, 'step': None}
     why_of = {}             # command line -> why it is suspicious: most commands of a log repeat
+    now = {'file': ''}      # the file being read: a row's link opens the file its (last) event is in
 
     def why(command):
         got = why_of.get(command)
@@ -300,9 +301,11 @@ def _scan(report, files):
             if len(s['commands']) >= TRACK_MAX:
                 s['commands_left'] += 1
                 return
-            c = s['commands'][key] = {'n': 0, 'refused': 0, 'first': ts, 'last': ts}
+            c = s['commands'][key] = {'n': 0, 'refused': 0, 'first': ts, 'last': ts, 'file': now['file']}
         c['n'] += 1
         c['refused'] += 1 if refused else 0
+        if ts >= c['last']:
+            c['file'] = now['file']
         c['first'], c['last'] = min(c['first'], ts), max(c['last'], ts)
 
     def counted(table, key, ts):
@@ -310,8 +313,10 @@ def _scan(report, files):
         if c is None:
             if len(table) >= TRACK_MAX:
                 return None
-            c = table[key] = {'n': 0, 'first': ts, 'last': ts}
+            c = table[key] = {'n': 0, 'first': ts, 'last': ts, 'file': now['file']}
         c['n'] += 1
+        if ts >= c['last']:
+            c['file'] = now['file']
         c['first'], c['last'] = min(c['first'], ts), max(c['last'], ts)
         return c
 
@@ -354,6 +359,7 @@ def _scan(report, files):
         event.update(id=None, syscall='', kinds=set(), args=None, size=0, module=None, time=None, step=None)
 
     for rel in files:
+        now['file'] = rel
         for line in report.lines(rel):
             s['lines'] += 1
             m = RE_TYPE.match(line)
@@ -423,15 +429,15 @@ def _scan(report, files):
                     _bump(s['daemon_counts'], 'by systemd')
                 elif kind != 'DAEMON_START' and len(s['daemon']) < DAEMON_MAX:
                     e, op = RE_EVENT.search(line), RE_OP.search(line)
-                    s['daemon'].append((kind, int(e.group(1)) if e else 0, op.group(1)[:40] if op else '', auid.group(1) if auid else '?', pid.group(1) if pid else '?'))
+                    s['daemon'].append((kind, int(e.group(1)) if e else 0, op.group(1)[:40] if op else '', auid.group(1) if auid else '?', pid.group(1) if pid else '?', rel))
             elif kind == 'MAC_STATUS':
                 if 'enforcing=0' in line and 'old_enforcing=1' in line and len(s['setenforce']) < 50:
-                    auid = RE_AUID.search(line)
-                    s['setenforce'].append(auid.group(1) if auid else '?')
+                    auid, e = RE_AUID.search(line), RE_EVENT.search(line)
+                    s['setenforce'].append((auid.group(1) if auid else '?', int(e.group(1)) if e else 0, rel))
             elif kind == 'CONFIG_CHANGE':
                 if ('audit_enabled=0' in line or 'op=remove_rule' in line or 'op="remove_rule"' in line) and len(s['config']) < 50:
-                    auid = RE_AUID.search(line)
-                    s['config'].append(('auditing switched off (audit_enabled=0)' if 'audit_enabled=0' in line else 'an audit rule removed', auid.group(1) if auid else '?'))
+                    auid, e = RE_AUID.search(line), RE_EVENT.search(line)
+                    s['config'].append(('auditing switched off (audit_enabled=0)' if 'audit_enabled=0' in line else 'an audit rule removed', auid.group(1) if auid else '?', int(e.group(1)) if e else 0, rel))
         close_event()
     # only the programs that were listed leave the scan: the rest of the table is not kept
     s['secret'] = {key: {'kinds': sorted(st['hit']['kinds']), 'first': st['hit']['first'], 'last': st['hit']['last'], 'events': st['events'], 'denied': st['denied']} for key, st in s['secret'].items() if st['hit']}
@@ -452,6 +458,26 @@ def _utc(ts):
     return time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(ts))
 
 
+# The Logs links of the rows that state a time open the audit log at that time. A row's words say the time in UTC;
+# the link's window is the same instant on the Log Viewer's clock (sc.audit_clock: the local time of the machine the
+# backend runs on, as the viewer's Timestamp column shows an audit record), so the window holds the event whatever
+# zone that machine is in. The term is a field of the records themselves (the program, the module, the record type) -
+# never a command line or one of its arguments: those can hold a secret.
+def _at_event(ts, n=1, what='runs'):
+    """The window of one event: its second; of a row that counts several, the last one's."""
+    return sc.at(sc.audit_clock(ts), note=(f"the last of {human_count(n)} {what}; " if n > 1 else '') + sc.AUDIT_NOTE)
+
+
+def _at_span(first, last):
+    """The window of a row that is a span of time: from its first record through its last."""
+    return sc.at(sc.audit_clock(first), sc.audit_clock(last), note=sc.AUDIT_NOTE) if first and last else None
+
+
+def _file(c):
+    """The one file a row's (last) event is in, as the item's logs; None for all the files read."""
+    return [c['file']] if isinstance(c, dict) and c.get('file') else ([c] if isinstance(c, str) and c else None)
+
+
 def secret_reads(report, scan, names):
     """A9's result from the audit scan (which holds the audit log itself, not sos's ausearch capture)."""
     if not scan['paths']:
@@ -465,7 +491,8 @@ def secret_reads(report, scan, names):
     items = []
     for (exe, auid, uid), hit in sorted(scan['secret'].items(), key=lambda kv: (-len(kv[1]['kinds']), kv[1]['first'])):
         items.append(sc.item(exe, f"{len(hit['kinds'])} kinds of secret files within {SECRET_WINDOW // 60} minutes: {', '.join(hit['kinds'])}; {_utc(hit['first'])} to {_utc(hit['last'])} UTC; "
-                                  f"{hit['events']} recorded accesses, {hit['denied']} refused; uid {who(uid)}, login uid {who(auid)}", kind='Program', where=names))
+                                  f"{hit['events']} recorded accesses, {hit['denied']} refused; uid {who(uid)}, login uid {who(auid)}", kind='Program', where=names,
+                             at=_at_span(hit['first'], hit['last']), term=sc.safe_term(exe)))
     return sc.judged('A9', items, f"{human_count(scan['paths'])} PATH records in {names}; only what an audit rule records is in the log: a pass does not show that nothing was read")
 
 
@@ -577,7 +604,8 @@ def recorded_checks(report, scan, names):
     else:
         ranked = sorted(scan['commands'].items(), key=lambda kv: (kv[1]['first'], kv[0]))
         items = [sc.item(program, f"{reason}; {'run through sudo' if via == 'sudo' else 'run'} {_times(c['n'])}" + (f", {c['refused']} of them refused" if c['refused'] else '') + f", {_who(auid, users)}; {_span(c['first'], c['last'])}",
-                         kind='sudo command' if via == 'sudo' else 'Command', where=names) for (program, reason, via, auid), c in ranked]
+                         kind='sudo command' if via == 'sudo' else 'Command', where=names, logs=_file(c), at=_at_event(c['last'], c['n']), term=sc.safe_term(program))
+                 for (program, reason, via, auid), c in ranked]
         seen = f"{human_count(scan['execve'])} EXECVE and {human_count(scan['user_cmd'])} USER_CMD (sudo) records in {names}"
         if not scan['execve']:
             seen += '; an audit rule records execve, but the log holds no EXECVE record' if execve_rule else '; no audit rule records execve: only what ran through sudo is seen'
@@ -595,7 +623,8 @@ def recorded_checks(report, scan, names):
         ranked = sorted(scan['modules'].items(), key=lambda kv: (kv[1]['first'], kv[0]))
         items = [sc.item(module, f"loaded {_times(c['n'])} with {comm} ({call}), {_who(auid, users)}; {_span(c['first'], c['last'])}"
                          + ('; insmod and init_module load a file from anywhere, not the module directory of the kernel' if comm == 'insmod' or call == 'init_module' else ''),
-                         kind='Kernel module', where=names) for (module, comm, auid, call), c in ranked]
+                         kind='Kernel module', where=names, logs=_file(c), at=_at_event(c['last'], c['n'], 'loads'), term=sc.safe_term(module, comm))
+                 for (module, comm, auid, call), c in ranked]
         system = scan['module_system']
         seen = (f"{human_count(loads)} module load{'s' if loads != 1 else ''} in {names}"
                 + (f"; {human_count(sum(system.values()))} by the system itself (no login uid, not insmod), not listed: {', '.join(sorted(system)[:8])}{' …' if len(system) > 8 else ''}" if system else '')
@@ -614,7 +643,8 @@ def recorded_checks(report, scan, names):
             step = c.get('step')
             items.append(sc.item(exe, ('set the clock ' if what == 'set' else 'adjusted the clock\'s NTP values ') + _times(c['n'])
                                  + (f", by up to {abs(step):,.0f} seconds {'back' if step < 0 else 'forward'}" if step is not None and abs(step) >= 1 else '')
-                                 + f", {_who(auid, users)}; {_span(c['first'], c['last'])}", kind='Program', where=names))
+                                 + f", {_who(auid, users)}; {_span(c['first'], c['last'])}", kind='Program', where=names,
+                                 logs=_file(c), at=_at_event(c['last'], c['n'], 'changes'), term=sc.safe_term(exe, 'TIME_')))
         services = scan['time_services']
         seen = (f"{human_count(scan['time_events'])} clock change{'s' if scan['time_events'] != 1 else ''} in {names}"
                 + (f"; by the time services, not listed: {_top(services)}" if services else ''))
@@ -645,10 +675,10 @@ def audit_gaps(report, scan):
     items, parts, tamper = [], [], False
     if judged_log:
         names = ', '.join(scan['files'][:3]) + (' …' if len(scan['files']) > 3 else '')
-        for kind, ts, op, auid, pid in scan['daemon']:
+        for kind, ts, op, auid, pid, rel in scan['daemon']:
             tamper = True
             what = {'DAEMON_END': 'the audit daemon was ended by a signal that did not come from systemd', 'DAEMON_ABORT': 'the audit daemon stopped on an error', 'DAEMON_ERR': 'the audit daemon reported an error'}[kind]
-            items.append(sc.item(kind, f"{what}{f' ({op})' if op else ''}: sent by pid {pid}, {_who(auid, users)}; {_utc(ts)} UTC; nothing was written until it started again", kind='Audit record', where=names))
+            items.append(sc.item(kind, f"{what}{f' ({op})' if op else ''}: sent by pid {pid}, {_who(auid, users)}; {_utc(ts)} UTC; nothing was written until it started again", kind='Audit record', where=names, logs=_file(rel), at=_at_event(ts), term=kind))
         counts = scan['daemon_counts']
         parts.append(f"{names}: the audit daemon started {_times(counts.get('DAEMON_START', 0)) if counts.get('DAEMON_START') else 'never'} and was stopped by systemd {_times(counts.get('by systemd', 0)) if counts.get('by systemd') else 'never'} (a shutdown or a restart of the service: not listed)")
     else:
@@ -760,8 +790,8 @@ def evaluate(directory):
             loud = sorted(((k, n) for k, n in scan['auth_failed'].items() if n >= AUTH_FAILURES), key=lambda kv: -kv[1])
             out.append(sc.judged('A6', [sc.item(acct, f"{n} failed authentications from {addr}", kind='Account', where=names) for (acct, addr), n in loud],
                                  f"{sum(scan['auth_failed'].values())} failed authentications in {note}"))
-            out.append(sc.judged('A7', [sc.item(what, f"by the login uid {auid}", kind='Audit record', where=names) for what, auid in scan['config']], note))
-            out.append(sc.judged('A8', [sc.item('setenforce 0', f"by the login uid {auid}", kind='Audit record', where=names) for auid in scan['setenforce']], note))
+            out.append(sc.judged('A7', [sc.item(what, f"by the login uid {auid}", kind='Audit record', where=names, logs=_file(rel), at=_at_event(ts)) for what, auid, ts, rel in scan['config']], note))
+            out.append(sc.judged('A8', [sc.item('setenforce 0', f"by the login uid {auid}", kind='Audit record', where=names, logs=_file(rel), at=_at_event(ts)) for auid, ts, rel in scan['setenforce']], note))
             out.append(secret_reads(report, scan, names))
             out += recorded_checks(report, scan, names)
     out.append(audit_gaps(report, scan))

@@ -280,7 +280,7 @@ try {
       check(`${theme}: detail: Nodes, Members and Log warnings in the shared table; a pod and a log row are links`,
         (d.tables.Nodes || [])[0] === 'master-0|7|-|-|etcd-master-0|Running|0' && /^master-0\|https:\/\/[0-9.]+:2379\|healthy, 9\.123ms\|leader\|6\.5 GiB\|3\.0 GiB\|51234567$/.test((d.tables.Members || [])[0] || '')
         && (d.tables['Log warnings'] || []).includes('etcd-master-1|Late heartbeat|6|Open logs') && d.links.includes('etcd-master-0|workloads|pod|detail=openshift-etcd/etcd-master-0')
-        && d.links.includes('Open logs|log_collection|log_viewer|sources=openshift-etcd%2Fetcd-master-1%2Fetcd&q=failed%20to%20send%20out%20heartbeat'), JSON.stringify({ t: d.tables, l: d.links.slice(0, 6) }));
+        && d.links.some((l) => /^Open logs\|log_collection\|log_viewer\|sources=openshift-etcd%2Fetcd-master-1%2Fetcd&from=2026-\d\d-\d\dT\d\d:\d\d:\d\d&to=2026-\d\d-\d\dT\d\d:\d\d:\d\d&q=failed%20to%20send%20out%20heartbeat$/.test(l)), JSON.stringify({ t: d.tables, l: d.links.slice(0, 6) }));
       const text = await jsonText(frame, `${KIND} JSON`);
       check(`${theme}: detail: the JSON viewer shows the ClusterOperator as the gather holds it and none of the parser's own keys`,
         text.startsWith('{') && text.includes('"kind": "ClusterOperator"') && text.includes('"name": "etcd"') && !/\n {2}"_/.test(text), text.slice(0, 300));
@@ -317,12 +317,16 @@ try {
       frame = await openTab(page, 'Cluster', TAB, KEY);
       if (frame) {
         await openDetail(frame, 'etcd', 'etcd');
-        const toLogs = await follow(page, frame, 'details.ui-detail-section button.ui-link[data-query="sources=openshift-etcd%2Fetcd-master-1%2Fetcd&q=slow%20fdatasync"]', 'log_viewer');
+        const toLogs = await follow(page, frame, 'details.ui-detail-section button.ui-link[data-query^="sources=openshift-etcd%2Fetcd-master-1%2Fetcd&from="][data-query$="&q=slow%20fdatasync"]', 'log_viewer');
         let lv = null;
         if (toLogs.landed) {
           await toLogs.frame.waitForFunction(() => { const s = document.querySelector('#log-search-input, [data-ui-search]'); return !!s && s.value === '"slow fdatasync"'; }, null, { timeout: 15000 }).catch(() => {});
-          lv = await toLogs.frame.evaluate(() => ({ checked: Array.from(document.querySelectorAll('.log-file-checkbox:checked')).map((c) => c.getAttribute('data-name')), search: Array.from(document.querySelectorAll('input[type="search"], input[type="text"]')).map((i) => i.value).filter(Boolean) }));
+          // the link's window (the message's first line to its last) is in the From / To times, and the note under the range names it
+          await toLogs.frame.waitForFunction(() => { const f = document.getElementById('range-time-from'); return !!f && /^\d\d:\d\d:\d\d$/.test(f.value); }, null, { timeout: 15000 }).catch(() => {});
+          lv = await toLogs.frame.evaluate(() => ({ from: (document.getElementById('range-time-from') || {}).value || '', to: (document.getElementById('range-time-to') || {}).value || '', note: (document.getElementById('date-range-note') || {}).textContent || '', checked: Array.from(document.querySelectorAll('.log-file-checkbox:checked')).map((c) => c.getAttribute('data-name')), search: Array.from(document.querySelectorAll('input[type="search"], input[type="text"]')).map((i) => i.value).filter(Boolean) }));
         }
+        check(`${theme}: detail: a log row's link lands on the message: From ${lv && lv.from} and To ${lv && lv.to} hold the window from its first line to its last ("${lv && lv.note.slice(0, 60)}")`,
+          !!lv && /^\d\d:\d\d:\d\d$/.test(lv.from) && /^\d\d:\d\d:\d\d$/.test(lv.to) && lv.from <= lv.to && /^Window 2026-\d\d-\d\d \d\d:\d\d:\d\d - \d\d:\d\d:\d\d.*from a link/.test(lv.note), JSON.stringify(lv));
         check(`${theme}: detail: a log row's link opens the Log Viewer with that member's etcd log and its rotated files checked and the message as the search`,
           toLogs.clicked && toLogs.landed && !!lv && lv.checked.join() === 'openshift-etcd/etcd-master-1/etcd (current),openshift-etcd/etcd-master-1/etcd (rotated 20261012-114012),openshift-etcd/etcd-master-1/etcd (rotated 20261012-124012)' && lv.search.includes('"slow fdatasync"'), JSON.stringify(lv || toLogs));
       }

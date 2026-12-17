@@ -3274,6 +3274,7 @@ html.ra-app, html.ra-app body { height: 100%; overflow: hidden; }
 .ra-app #diagnostics-content .lv-files-name { font-size: calc(0.75rem * var(--ra-reading-scale, 1)); }
 .ra-app #diagnostics-content .lv-files-size { font-size: calc(0.75rem * var(--ra-reading-scale, 1)); }
 .ra-app #diagnostics-content .lv-range-note { font-size: calc(0.75rem * var(--ra-reading-scale, 1)); }
+.ra-app #diagnostics-content .lv-time { font-size: calc(0.75rem * var(--ra-reading-scale, 1)); }
 .ra-app #diagnostics-content .ui-modal-card h3 { font-size: calc(1.125rem * var(--ra-reading-scale, 1)); }
 .ra-app #diagnostics-content .ui-modal-card p { font-size: calc(0.8125rem * var(--ra-reading-scale, 1)); }
 .ra-app #diagnostics-content .ui-modal-icon { font-size: calc(2.5rem * var(--ra-reading-scale, 1)); }

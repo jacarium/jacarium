@@ -32,7 +32,7 @@ whether an attack succeeded, the error log, logs of an application server behind
 document root (sos does not copy it)."""
 import ipaddress
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from parsers.findings import human_count
 
@@ -294,6 +294,20 @@ def _client_link(client, files=()):
     return sc.log_link(client, [sc.log_source(f) for f in files] or ACCESS_SOURCES, client, 'the web access logs')
 
 
+def row_window(found, files, haproxy, minutes=False):
+    """The window a row's Logs links open the access logs at: from its first request (or minute) through its last, on
+    the line's own clock as the Log Viewer shows an access log (sc.access_clock). None for a row read from an HAProxy
+    log: the viewer lists that one by the time syslog wrote the line, which is after the time of the request the row
+    states - a window of the request's times could leave its lines out."""
+    if any(f in haproxy for f in client_files(found, files)):
+        return None
+    first, last = sc.access_clock(found.get('first')), sc.access_clock(found.get('last'))
+    if not first or not last:
+        return None
+    first, last = min(first, last), max(first, last)
+    return sc.at(first, last + timedelta(seconds=59) if minutes else last)
+
+
 def _where(files):
     return ', '.join(files[:2]) + (f" and {len(files) - 2} more" if len(files) > 2 else '')
 
@@ -326,7 +340,8 @@ def evaluate(directory):
         ranked = sorted(scan['agents'].items(), key=lambda kv: (kv[0][0] != ARTEX, -kv[1]['requests'], kv[0][1]))
         items = [sc.item(client, f"{human_count(a['requests'])} request{'s' if a['requests'] != 1 else ''} with " + ("ARTEX's default user agent" if tool == ARTEX else f"the user agent of {tool}")
                          + f", {a['first']} to {a['last']}; status {_statuses(a['statuses'])}" + ('; a private address: a scanner of your own?' if is_internal(client) else ''),
-                         kind=tool, where=_where(client_files(a, files)), link=_client_link(client, files), logs=client_files(a, files)) for (tool, client), a in ranked]
+                         kind=tool, where=_where(client_files(a, files)), link=_client_link(client, files), logs=client_files(a, files), at=row_window(a, files, haproxy))
+                 for (tool, client), a in ranked]
         outside = [key for key in scan['agents'] if not is_internal(key[1])]
         severity = 'Medium' if any(tool == ARTEX for tool, _c in outside) else (None if outside or not items else 'Info')
         out.append(sc.judged('W1', items, note + '; a user agent is what the client chose to send' + (f"; {scan['agents_left']} more requests of such tools from clients past the first {TRACK_MAX} are not listed" if scan['agents_left'] else ''),
@@ -337,7 +352,8 @@ def evaluate(directory):
     items = [sc.item(client, f"{b['minutes']} minute{'s' if b['minutes'] != 1 else ''} with {BURST_PATHS} or more distinct paths and {BURST_ERRORS} or more 4xx answers: up to {human_count(b['paths'])} paths a minute, "
                              f"{human_count(b['requests'])} requests, {human_count(b['errors'])} of them 4xx; {b['first']} to {b['last']}; status {_statuses(b['statuses'])}"
                      + ('; a private address: a scanner of your own, or a proxy in front of the server?' if is_internal(client) else ''),
-                     kind='Client', where=_where(client_files(b, files)), link=_client_link(client, files), logs=client_files(b, files)) for client, b in ranked]
+                     kind='Client', where=_where(client_files(b, files)), link=_client_link(client, files), logs=client_files(b, files), at=row_window(b, files, haproxy, minutes=True))
+             for client, b in ranked]
     severity = None if any(not is_internal(client) for client in scan['bursts']) or not items else 'Low'
     out.append(sc.judged('W2', items, note + (f"; {scan['bursts_left']} more such clients are not listed" if scan['bursts_left'] else ''), severity=severity))
     return out

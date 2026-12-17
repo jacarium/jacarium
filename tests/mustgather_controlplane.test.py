@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timedelta
 from urllib.parse import unquote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -131,8 +132,42 @@ check("Log warnings: the lines per member and message",
                                              ("etcd-master-1", "Slow request"): "12", ("etcd-master-1", "Slow disk sync"): "7", ("etcd-master-1", "Late heartbeat"): "6", ("etcd-master-1", "Clock drift"): "3",
                                              ("etcd-master-2", "Slow request"): "12", ("etcd-master-2", "Leader changed"): "1", ("etcd-master-2", "Leader lost"): "1"}, {k: v[2] for k, v in rows.items()})
 link = rows[("etcd-master-1", "Late heartbeat")][3]["link"]
-check("a row links into the Log Viewer: the member's etcd container, searched for the message",
-      link["tab"] == "log_collection" and link["sub_tab"] == "log_viewer" and link["query"] == "sources=openshift-etcd%2Fetcd-master-1%2Fetcd&q=failed%20to%20send%20out%20heartbeat", link)
+check("a row links into the Log Viewer: the member's etcd container, the window from the message's first line to its last (to the second, the end exclusive, before the term), searched for the message",
+      link["tab"] == "log_collection" and link["sub_tab"] == "log_viewer" and re.fullmatch(r"sources=openshift-etcd%2Fetcd-master-1%2Fetcd&from=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d&to=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d&q=failed%20to%20send%20out%20heartbeat", link["query"])
+      and "its first line to its last" in link["title"], link)
+
+
+def opened(query, with_term=True):
+    """The rows the Log Viewer shows for a link: its sources, its window as the viewer takes it (To is inclusive: the
+    second before the link's end), its term."""
+    m = QUERY.match(query)
+    opt = dict(kv.split("=", 1) for kv in m.group(2).split("&") if kv)
+    want = set(unquote(m.group(1)).split(","))
+    paths = [x["path"] for x in lv.sources_of(GATHER) if x["type"] == "container" and f"{x['namespace']}/{x['pod']}/{x['container']}" in want]
+    params = {"paths": paths, "limit": 5000}
+    if opt:
+        params["start"], params["end"] = opt["from"], (datetime.fromisoformat(opt["to"]) - timedelta(seconds=1)).isoformat()
+    if with_term and m.group(3):
+        params["query"] = [unquote(m.group(3))]
+    q, err = lv.validate(params, GATHER)
+    assert not err, err
+    return lv.search(GATHER, q, workers=1)["entries"]
+
+
+beats, around, whole = opened(link["query"]), opened(link["query"], with_term=False), opened(link["query"].replace("&from=", "&x1=").replace("&to=", "&x2=").split("&x1=")[0])
+check("the link lands on the message: its window holds every counted line (6 late heartbeats) and only lines from the first to the last of them - a small part of the member's log",
+      len(beats) == 6 and all("failed to send out heartbeat" in e["message"] for e in beats) and 6 <= len(around) < len(whole)
+      and min(e["timestamp_obj"] for e in around)[:19] == min(e["timestamp_obj"] for e in beats)[:19] and max(e["timestamp_obj"] for e in around)[:19] == max(e["timestamp_obj"] for e in beats)[:19],
+      (len(beats), len(around), len(whole)))
+spans = cp.log_counts(GATHER)["etcd-master-1"]["spans"]
+check("log_counts: a pattern's span is the first and the last time of its lines as the viewer shows them (the rotated files too); a pattern with no line has none; log_link without a span is the search alone",
+      spans["heartbeat"][0][:19] == min(e["timestamp_obj"] for e in beats)[:19] and spans["heartbeat"][1][:19] == max(e["timestamp_obj"] for e in beats)[:19] and "space" not in spans and spans["fsync"][0] < spans["fsync"][1]
+      and cp.log_link(["etcd-m0"], "slow fdatasync") == "sources=openshift-etcd%2Fetcd-m0%2Fetcd&q=slow%20fdatasync" and cp.log_link(["etcd-m0"], "x", ("not a time", "")) == "sources=openshift-etcd%2Fetcd-m0%2Fetcd&q=x"
+      and cp.log_link(["etcd-m0"], "x", ("2026-10-12T03:04:05.250000", "2026-10-12T03:04:05.900000")) == "sources=openshift-etcd%2Fetcd-m0%2Fetcd&from=2026-10-12T03:04:05&to=2026-10-12T03:04:06&q=x", spans)
+windowed = [r["cells"][3]["link"]["query"] for r in logs["rows"]] + [f["link"]["query"] for f in fs if (f.get("link") or {}).get("sub_tab") == "log_viewer"]
+check("every row's and every Findings line's link has the window, and it holds exactly the lines the row counts",
+      all("&from=" in x and "&to=" in x for x in windowed) and [len(opened(r["cells"][3]["link"]["query"])) for r in logs["rows"]] == [int(r["cells"][2]) for r in logs["rows"]],
+      [(r["cells"][0], r["cells"][1], r["cells"][2], len(opened(r["cells"][3]["link"]["query"]))) for r in logs["rows"]])
 listed = {f"{s['namespace']}/{s['pod']}/{s['container']}" for s in lv.sources_of(GATHER) if s["type"] == "container"}
 links = [r["cells"][3]["link"]["query"] for r in logs["rows"]] + [f["link"]["query"] for f in fs if (f.get("link") or {}).get("sub_tab") == "log_viewer"] + [a["query"] for a in objs["etcd"]["_detail"]["actions"] if a["sub_tab"] == "log_viewer"]
 check("every Log Viewer link is the viewer's grammar and names sources the viewer lists",

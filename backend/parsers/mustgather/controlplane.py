@@ -35,6 +35,7 @@ were counted. At most LOG_SCAN_MAX bytes of a member's logs are read; the page s
 import glob
 import json
 import os
+from datetime import datetime, timedelta
 from urllib.parse import quote
 
 from parsers.findings import finding, human_bytes, level, no_data, sort_findings
@@ -113,9 +114,43 @@ def _cluster_objects(directory, plural, kind, group):
     return got.get('') or {}, got.get('_unreadable') or []
 
 
-def log_link(pods, term=''):
-    """The Log Viewer's cross-link to the etcd container of these pods, searched for term."""
-    return 'sources=' + quote(','.join(f'{ETCD_NS}/{p}/etcd' for p in pods), safe='') + (('&q=' + quote(term, safe='')) if term else '')
+def log_link(pods, term='', span=None):
+    """The Log Viewer's cross-link to the etcd container of these pods, searched for term; span: (first, last) time of
+    the lines the link is for - the viewer opens the logs at that window (to the second, the end exclusive), so the
+    link lands on the messages instead of the whole log."""
+    return 'sources=' + quote(','.join(f'{ETCD_NS}/{p}/etcd' for p in pods), safe='') + _window(span) + (('&q=' + quote(term, safe='')) if term else '')
+
+
+def _window(span):
+    try:
+        first, last = (datetime.fromisoformat(t).replace(microsecond=0) for t in span)
+    except (TypeError, ValueError):
+        return ''
+    return f"&from={min(first, last).isoformat()}&to={(max(first, last) + timedelta(seconds=1)).isoformat()}"
+
+
+def span_text(span):
+    """A span in words, for a link's title."""
+    return f"{span[0][:19].replace('T', ' ')} to {span[1][:19].replace('T', ' ')}" if span else ''
+
+
+def span_of(spans):
+    """The span that holds every one of these (first, last) spans; None for none."""
+    spans = [x for x in spans if x]
+    return (min(a for a, _b in spans), max(b for _a, b in spans)) if spans else None
+
+
+def _line_time(lv, block, pos):
+    """The time of the line that holds block[pos], as the Log Viewer's Timestamp column shows that line (ISO, no
+    zone); '' when the line states none."""
+    start = block.rfind(b'\n', 0, pos) + 1
+    end = block.find(b'\n', pos)
+    line = block[start:end if end >= 0 else len(block)][:8192].decode('utf-8', 'ignore').rstrip('\r')
+    try:
+        row = lv._row(line, {'type': 'container', 'kind': 'current', 'namespace': ETCD_NS, 'pod': '', 'container': 'etcd'}, None)
+    except Exception:  # noqa: BLE001 - a line whose time cannot be read gives no window: the link then searches the whole log
+        return ''
+    return (row or {}).get('timestamp_obj') or ''
 
 
 # ---------------------------------------------------------------- reading
@@ -244,9 +279,11 @@ def quota_of(pods, members=()):
 
 
 def log_counts(directory):
-    """{etcd pod: {'counts': {pattern key: lines}, 'bytes', 'cut'}} for every etcd pod directory with an etcd container
-    log: the files the Log Viewer lists for it (current, previous, the rotated ones). A pattern is counted once per
-    occurrence, case ignored."""
+    """{etcd pod: {'counts': {pattern key: lines}, 'spans': {pattern key: (first, last) time of its lines}, 'bytes',
+    'cut'}} for every etcd pod directory with an etcd container log: the files the Log Viewer lists for it (current,
+    previous, the rotated ones). A pattern is counted once per occurrence, case ignored; its span is the earliest and
+    the latest time of the lines that hold it (of each block read, the first and the last such line), as the viewer
+    shows them - a pattern whose lines state no time has none."""
     from parsers.mustgather import log_viewer as lv
     root = _objects.root_of(directory)
     out = {}
@@ -254,7 +291,7 @@ def log_counts(directory):
         pod = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(logs))))
         if pod.startswith('etcd-guard-'):
             continue
-        rec = {'counts': {p[0]: 0 for p in LOG_PATTERNS}, 'bytes': 0, 'cut': False}
+        rec = {'counts': {p[0]: 0 for p in LOG_PATTERNS}, 'spans': {}, 'bytes': 0, 'cut': False}
         names = [path for _kind, path in lv.container_logs(logs)]
         for path in names:
             if not _objects.inside(root, path):
@@ -270,9 +307,16 @@ def log_counts(directory):
                             break
                         block += f.readline()      # to the end of the line: a pattern is never split
                         rec['bytes'] += len(block)
-                        block = block.lower()
+                        low = block.lower()
                         for key, term in TERMS:
-                            rec['counts'][key] += block.count(term)
+                            n = low.count(term)
+                            if not n:
+                                continue
+                            rec['counts'][key] += n
+                            times = [t for t in {_line_time(lv, block, low.find(term)), _line_time(lv, block, low.rfind(term))} if t]
+                            if times:
+                                had = rec['spans'].get(key)
+                                rec['spans'][key] = (min(times + [had[0]] if had else times), max(times + [had[1]] if had else times))
             except Exception:  # noqa: BLE001 - a log that cannot be read (a broken .gz) is counted as far as it was read
                 continue
         if names:
@@ -387,7 +431,7 @@ def etcd_problems(members, alarms, quota, logs):
         if key == 'slow' and per[0][0] < SLOW_FLOOR:
             severity = 'info'
         out.append(_problem(severity, _label, f'{_kinds.plural_s(total, words)} logged', ', '.join(f'{pod} {n}' for n, pod in per) + '.',
-                            tab='log_collection', sub_tab='log_viewer', query=log_link([pod for _n, pod in per], term), count=total))
+                            tab='log_collection', sub_tab='log_viewer', query=log_link([pod for _n, pod in per], term, span_of(logs[pod].get('spans', {}).get(key) for _n, pod in per)), count=total))
     return out
 
 
@@ -437,7 +481,9 @@ def describe_etcd(d, members, alarms, quota, logs, info):
         for key, label, term, severity, _words in LOG_PATTERNS:
             n = rec['counts'][key]
             if n:
-                rows.append({'cells': [pod, label, text(n), _kinds.link('Open logs', 'log_viewer', tab='log_collection', query=log_link([pod], term), title='Log Viewer, this member, searched for the message')],
+                span = rec.get('spans', {}).get(key)
+                rows.append({'cells': [pod, label, text(n), _kinds.link('Open logs', 'log_viewer', tab='log_collection', query=log_link([pod], term, span),
+                                                                         title='Log Viewer, this member, searched for the message' + (f', {span_text(span)} (its first line to its last)' if span else ''))],
                              'cls': 'ui-row-bad' if severity == 'bad' else ''})
     cut = sorted(pod for pod, rec in logs.items() if rec['cut'])
     empty = 'etcd logs not collected.' if not logs else 'No known warning in the etcd logs.'

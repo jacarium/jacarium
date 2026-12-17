@@ -40,6 +40,7 @@ import time
 from datetime import datetime
 
 from parsers import log_query
+from parsers import log_window
 from parsers.findings import finding, no_data, recall, remember, sort_findings
 from parsers.mustgather._common import resolve_data_dir, collection_time
 from parsers.sosreport.log_viewer import classify_severity, parse_journal_line
@@ -342,7 +343,7 @@ def findings_for(result):
         parts.append(f"{c['network']} network log{'s' if c['network'] != 1 else ''}")
     rng = result['date_range']
     span = f", {rng['start'][:16].replace('T', ' ')} to {rng['end'][:16].replace('T', ' ')}" if rng.get('start') and rng.get('end') else ''
-    out.append(finding('info', ', '.join(parts) + span, 'pick the logs (a failing pod\'s previous log first) and a date range, then Load Logs; the search, the level and the container filters work on what is loaded'))
+    out.append(finding('info', ', '.join(parts) + span, 'pick the logs (a failing pod\'s previous log first) and a date range (the From and To times read part of a day), then Load Logs; the search, the level and the container filters work on what is loaded'))
     if result.get('capped'):
         out.append(finding('info', f"{result['capped']} smaller container logs not listed", f'the picker shows the largest {MAX_SOURCES}; the Log Collection page lists every file'))
     out.append(finding('info', 'The API audit logs are on the Audit page', 'audit_logs/ is searched there, by user, verb, resource and time', tab='audit'))
@@ -367,6 +368,7 @@ def cancel(directory):
 
 
 def _parse_iso(s):
+    """A stored instant (a datetime's isoformat) back as a datetime."""
     if not s:
         return None
     try:
@@ -448,7 +450,9 @@ def validate(params, directory):
     chosen, err = chosen_sources(params.get('paths') or params.get('log_paths') or [], directory)
     if err:
         return None, err
-    start, end = _parse_iso(params.get('start') or params.get('start_date')), _parse_iso(params.get('end') or params.get('end_date'))
+    # the window, both ends inclusive, to the time of day (parsers/log_window.py has the rule: a To covers the whole
+    # of its last stated unit - the day, the minute, the second; the times are the logs' own clock, no zone applied)
+    start, end = log_window.start_of(params.get('start') or params.get('start_date')), log_window.end_of(params.get('end') or params.get('end_date'))
     if (params.get('start') or params.get('start_date')) and not start:
         return None, 'the start date is not an ISO timestamp'
     if (params.get('end') or params.get('end_date')) and not end:

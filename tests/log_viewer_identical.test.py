@@ -163,16 +163,31 @@ if os.environ.get("LOG_VIEWER_IDENTICAL_BIG") == "1":
 
 # ---------------------------------------------------------------- entries: serial and parallel against the old parse
 RANGES = [(None, None)]
+IN_ORDER, EVERYTHING = {}, {}   # per journal: whether its lines are in time order, and the old parse of the whole file
 for name, root, path in JOURNALS:
     ranges = [(None, None)]
     first, last, _ = quiet(lv.extract_date_range, path)
     if first and last:
         span = (last - first) / 5
         ranges += [(first + span, first + 3 * span), (first + span * 2, None), (None, first + span)]
+    # A date range over a journal whose lines are NOT in time order (the tricky one: its forms of timestamp follow
+    # each other out of order) is the one place the rows differ from the old parse, on purpose: the old read took
+    # the byte range its binary search settled on - right only for a file in time order - and gave rows outside the
+    # range or none at all. The read is now whole and each entry is checked against the range, so the expectation
+    # there is the old parse of the whole file, the rows inside the range (both ends inclusive).
+    everything = quiet(lambda: list(legacy.legacy_parse_entries_streaming(lv.JournalctlParser(), path, None, None)))
+    stamps = [e['timestamp_obj'] for e in everything]
+    in_order = all(datetime.fromisoformat(a) <= datetime.fromisoformat(b) for a, b in zip(stamps, stamps[1:]))
+    IN_ORDER[name], EVERYTHING[name] = in_order, everything
+    if name == "tricky":
+        check("the tricky journal's lines are not in time order (its date ranges are compared with the old parse of the whole file, the rows inside the range)", not in_order)
     for rng in ranges:
         tag = f"{name} {('all' if rng == (None, None) else str(rng[0])[:16] + '..' + str(rng[1])[:16])}"
         t = time.perf_counter()
-        old = quiet(lambda: list(legacy.legacy_parse_entries_streaming(lv.JournalctlParser(), path, *rng)))
+        if in_order or rng == (None, None):
+            old = quiet(lambda: list(legacy.legacy_parse_entries_streaming(lv.JournalctlParser(), path, *rng)))
+        else:
+            old = [e for e in everything if not ((rng[0] and datetime.fromisoformat(e['timestamp_obj']) < rng[0]) or (rng[1] and datetime.fromisoformat(e['timestamp_obj']) > rng[1]))]
         t_old = time.perf_counter() - t
         t = time.perf_counter()
         new = quiet(lambda: list(lv.JournalctlParser().parse_entries_streaming(path, *rng)))
@@ -221,12 +236,14 @@ for w in (2, 4, 7):
 first, last, _ = quiet(lv.extract_date_range, CR)
 span = (last - first) / 5
 for rng in ((first + span, first + 3 * span), (first + 2 * span, None)):
-    exp = quiet(lambda: list(legacy.legacy_parse_entries_streaming(lv.JournalctlParser(), VARIANT, *rng)))
+    # (the file is not in time order: the old parse of the whole file, the rows inside the range - see the ranges above)
+    exp = [dict(e) for e in quiet(lambda: list(legacy.legacy_parse_entries_streaming(lv.JournalctlParser(), VARIANT, None, None)))
+           if not (datetime.fromisoformat(e['timestamp_obj']) < rng[0] or (rng[1] and datetime.fromisoformat(e['timestamp_obj']) > rng[1]))]
     for e in exp:
         e["message"] = e["message"].replace("segfault and the Kelvin", "\u017fegfault and the Kelvin")
     got = quiet(lambda: list(lv.JournalctlParser().parse_entries_streaming(CR, *rng)))
     got4 = quiet(lambda: list(lv.JournalctlParser().parse_entries_streaming(CR, *rng, workers=4, min_bytes=0, chunk_bytes=64 << 10)))
-    check(f"... over {str(rng[0])[:16]}..{str(rng[1])[:16]} (the binary search over the same lines): the same rows, serially and in 4 worker processes ({len(exp):,})", len(exp) > 0 and got == exp == got4, first_diff(exp, got))
+    check(f"... over {str(rng[0])[:16]}..{str(rng[1])[:16]} (a file not in time order: read whole, each entry checked): the same rows, serially and in 4 worker processes ({len(exp):,})", len(exp) > 0 and got == exp == got4, first_diff(exp, got))
 small = os.path.join(WORK, "small-cr.log")
 with open(small, "wb") as f:
     f.write(b"Oct 12 10:00:00 node-01.example.test app[1]: before\n")
@@ -253,7 +270,14 @@ for name, root, path in JOURNALS[:3]:
     check(f"{name}: the stream's batches (entries, stats, counts, file numbers) are the same, serially and in 3 worker processes ({len(old)} batches)", old == ser == par, (first_diff(old, ser), first_diff(old, par)))
     sev = quiet(lambda: list(lv.parse_date_range_stream(root, "2026-01-02T00:00", "2026-01-02T23:59", paths)))
     sev_old = quiet(lambda: list(legacy.legacy_parse_date_range_stream(root, "2026-01-02T00:00", "2026-01-02T23:59", paths)))
-    check(f"{name}: the stream over a date range is the same", sev == sev_old)
+    if IN_ORDER[name]:
+        check(f"{name}: the stream over a date range is the same", sev == sev_old)
+    else:
+        # (not in time order: the old parse of the whole file, the rows of the day - see the ranges above)
+        lo, hi = datetime(2026, 1, 2), datetime(2026, 1, 2, 23, 59, 59, 999999)
+        want = [e for e in EVERYTHING[name] if lo <= datetime.fromisoformat(e['timestamp_obj']) <= hi]
+        got = [e for b in sev for e in b['entries']]
+        check(f"{name}: the stream over a date range is the old parse of the whole file, the rows inside the range ({len(want):,})", got == want and sev[-1]['done'] and sev[-1]['total_count'] == len(want), first_diff(want, got))
 
 # ---------------------------------------------------------------- the must-gather search, page by page
 import parsers.mustgather.log_viewer as mglv  # noqa: E402

@@ -58,6 +58,7 @@ if (!Object.keys(browsers).length) { console.log('SKIP: no browser engine could 
 // (the dev server is this test's own child: stopped through its handle below, and with this process however it ends)
 const vite = reapOnExit(spawn(process.execPath, [path.join(REPO, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', String(PORT), '--strictPort'], { cwd: REPO, stdio: 'ignore' }));
 const URL_ = `http://localhost:${PORT}/`;
+const BLANK_URL = `${URL_}__blank-for-storage`;   // an empty page of the app's origin (answered by the test, never by the dev server)
 let ready = false;
 for (let i = 0; i < 240 && !ready; i++) { try { ready = (await fetch(URL_)).ok; } catch { await sleep(250); } }
 const stop = async () => { for (const b of Object.values(browsers)) { try { await b.close(); } catch { /* gone */ } } try { vite.kill('SIGTERM'); } catch { /* gone */ } };
@@ -116,8 +117,20 @@ try {
     } else {
       const phoneIds = await seed(page);
       // a side preview stored by the desktop layout of the same browser profile must not be shown on the phone
+      // (it is stored while no page of the app is open, from an empty page of the same origin: written under a
+      // running page and followed by a reload, it was sometimes lost to that page - Chromium can drop the
+      // emulated coarse pointer from a page as its reload begins, the page is in the desktop layout for its last
+      // moment and stores the side previews it holds, none, over the value written here)
+      await context.route(BLANK_URL, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>blank</title>' }));
+      await page.goto(BLANK_URL, { waitUntil: 'load' });
       await page.evaluate((id) => localStorage.setItem('documentSidePreviews', JSON.stringify({ left: { ids: [], active: null, over: null }, right: { ids: [id], active: id, over: null } })), phoneIds.alpha);
-      await page.reload({ waitUntil: 'load' }); await sleep(2200);
+      await page.goto(URL_, { waitUntil: 'load' });
+      // the phone layout is up once it shows the open document in its editor
+      const up = await page.waitForFunction(() => {
+        const cm = document.querySelector('.sc-editor-cm');
+        return document.documentElement.getAttribute('data-mobile') === 'true' && !!cm && !!cm.editorSurface && cm.editorSurface.value.length > 0;
+      }, null, { timeout: 60000 }).then(() => true, () => false);
+      if (!up) check(`${engine}, phone layout: it came up with the open document in its editor`, false, 'not within 60 s');
       s = await state(page);
       const phone = await page.evaluate(() => ({
         strip: document.querySelectorAll('[data-testid="document-tabs"]').length,
