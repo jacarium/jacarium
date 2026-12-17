@@ -150,11 +150,44 @@ async function run(engine, browser) {
   // 6. a document that cannot be split (a raw HTML table): updated while typing all the same, when a whole render is cheap
   ({ context, page, errors } = await openWith(browser, previewPerfFixture({ rawTable: true })));
   await caret(page, 'EDITMARK-20-2');
+  // The pace of a change is set by what the LAST update cost (sidePreviewSchedule), so one update over the app's
+  // limit - a busy machine does that to a 20 ms render - holds the preview back until the next pause, and the
+  // update after that pause may be cheap again: the cost read after a burst is not the cost that set its pace.
+  // So the costs are read where the app reads them (a listener beside the preview's own, at every change), the
+  // limit is the app's own, and the count is asserted of a burst every change of which was paced by a cost under
+  // that limit (a few bursts at most; a machine too busy for one: nothing to assert about the count).
+  const limit = await page.evaluate(async () => {
+    const sp = await import('/src/utils/sidePreview.js'); const ps = await import('/src/utils/performanceSettings.js');
+    const id = Number(document.querySelector('[data-testid="side-preview"]').getAttribute('data-preview-of'));
+    window.__paced = [];
+    window.__costNow = () => sp.sideRenderCost(id);
+    window.__costSay = (ms) => sp.reportSideRenderCost(id, ms);
+    sp.subscribeLive(id, (event) => { if (event.type !== 'scroll' && event.type !== 'source') window.__paced.push(sp.sideRenderCost(id)); });
+    return ps.performanceSettings().paceHeavyCostMs;
+  });
   await typeBurst(page, ' warm up the measurement', 60);
-  const whole = await typeBurst(page, ' typing in a document that is rendered whole');
-  const cost = await page.evaluate(async () => { const id = Number(document.querySelector('[data-testid="side-preview"]').getAttribute('data-preview-of')); const sp = await import('/src/utils/sidePreview.js'); return sp.sideRenderCost(id); });
-  console.log(`INFO (${engine}): raw-table document (rendered whole): one update costs ${cost === null ? 'unmeasured' : Math.round(cost) + ' ms'}; ${whole} updates while typing`);
-  check(`${engine}: a document that is still rendered whole (a raw HTML table) is updated while typing too when that render is cheap (${whole} updates; measured ${cost === null ? 'nothing' : Math.round(cost) + ' ms'} per update): the pace follows the cost`, cost !== null && (cost > 30 ? whole >= 0 : whole >= 3), JSON.stringify({ cost, whole }));   // (within a quarter of the 40 ms limit single updates cross it and the preview waits for the pause: nothing to assert about the count)
+  // ... the other way round first: one update said to have cost three times the limit, and the preview waits for
+  // the pause; the update after the pause is measured again, so the dear one does not hold the bursts that follow
+  const dear = limit * 3;
+  await page.evaluate((ms) => window.__costSay(ms), dear);
+  const heldBack = await typeBurst(page, ' typing after an update that was dear');
+  // (the wait after a dear update grows with its cost - longer than the burst's own rest: until the text is shown)
+  const shown = await page.waitForFunction((vsel) => document.querySelector(vsel).textContent.includes('typing after an update that was dear'), VIEW, { timeout: 20000 }).then(() => true, () => false);
+  const after = await page.evaluate(([esel, isShown]) => ({ cost: window.__costNow(), shown: isShown, typed: document.querySelector(esel).editorSurface.value.includes('typing after an update that was dear') }), [EDITOR, shown]);
+  check(`${engine}: after an update that cost ${dear} ms (over the ${limit} ms limit) the preview waits for the pause (${heldBack} updates while typing), shows the text then, and that update is measured anew (${after.cost === null ? 'nothing' : Math.round(after.cost) + ' ms'}): one dear update does not hold the preview back for good`, heldBack === 0 && after.typed && after.shown && after.cost !== null && after.cost !== dear, JSON.stringify({ heldBack, after }));
+  const bursts = [];
+  for (let i = 0; i < 6 && !(bursts.length && bursts[bursts.length - 1].live); i++) {
+    await page.evaluate(() => { window.__paced = []; });
+    const updates = await typeBurst(page, ` typing in a document that is rendered whole (${i + 1})`);
+    const paced = await page.evaluate(() => window.__paced.slice());
+    const measured = paced.filter((c) => c !== null);
+    const worst = measured.length ? Math.max(...measured) : null;
+    bursts.push({ updates, changes: paced.length, worst: worst === null ? null : Math.round(worst), live: paced.length > 0 && measured.length === paced.length && worst <= limit });
+  }
+  const last = bursts[bursts.length - 1];
+  const cost = await page.evaluate(() => window.__costNow());
+  console.log(`INFO (${engine}): raw-table document (rendered whole): ${bursts.map((b) => `${b.updates} updates while typing (the dearest update that set its pace: ${b.worst === null ? 'unmeasured' : b.worst + ' ms'})`).join('; ')}; the limit is ${limit} ms`);
+  check(`${engine}: a document that is still rendered whole (a raw HTML table) is updated while typing too when that render is cheap (${last.live ? `${last.updates} updates in a burst whose pace was set by updates of at most ${last.worst} ms` : `no burst of ${bursts.length} was paced by updates under the limit: no count to hold`}; the limit is ${limit} ms): the pace follows the cost`, cost !== null && bursts.every((b) => b.changes > 0) && (!last.live || last.updates >= 3), JSON.stringify({ limit, cost, bursts }));
   check(`${engine}: ... and its preview is the whole render's`, await sameAsWhole(page));
   check(`${engine}, whole-rendered document: no page error`, errors.length === 0, errors.join(' || '));
   await context.close();

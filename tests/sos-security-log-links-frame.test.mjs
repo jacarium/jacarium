@@ -51,6 +51,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { startDiagnosticsApi } from './helpers/diagnostics-api-server.mjs';
+import { alertState, closeAlert } from './helpers/diagnostics-alert.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(path.join(REPO, 'package.json'));
@@ -189,8 +190,8 @@ const openDetail = async (frame, key) => { const cell = frame.locator(`tr[data-d
 // a check's button by its label: its query, and a real click on it
 const action = (frame, label) => frame.evaluate((label) => { const b = Array.from(document.querySelectorAll('.ui-detail:not([hidden]) .ui-detail-actions button')).find((x) => x.textContent.trim() === label); return b ? { query: b.getAttribute('data-query'), tab: b.getAttribute('data-tab'), subTab: b.getAttribute('data-sub-tab'), title: b.title } : null; }, label);
 const clickAction = async (frame, label) => { const b = frame.locator('.ui-detail:not([hidden]) .ui-detail-actions button', { hasText: label }).first(); if (!(await b.count())) return false; await b.scrollIntoViewIfNeeded(); await b.click(); return true; };
-// the Log Viewer as the user reads it
-const viewer = (frame) => frame.evaluate(() => {
+// the Log Viewer as the user reads it (its message box is the app's dialog: helpers/diagnostics-alert.mjs)
+const viewerIn = (frame) => frame.evaluate(() => {
   const t = (id) => (document.getElementById(id) || {}).textContent || '';
   const rows = Array.from(document.querySelectorAll('#log-table-body tr'));
   const note = document.getElementById('log-link-note');
@@ -198,9 +199,10 @@ const viewer = (frame) => frame.evaluate(() => {
     checked: Array.from(document.querySelectorAll('.log-file-checkbox:checked')).map((c) => c.getAttribute('data-name')),
     display: t('log-file-selection-display').trim(), search: (document.getElementById('log-search') || {}).value, loaded: t('loaded-count').trim(), loadLabel: t('load-logs-btn').trim(),
     rows: rows.length, messages: rows.slice(0, 200).map((r) => r.cells[r.cells.length - 1].textContent.trim().slice(0, 160)),
-    note: note && !note.hidden ? note.textContent : '', noteColor: note ? getComputedStyle(note).color : '', modal: !(document.getElementById('alert-modal') || { classList: { contains: () => true } }).classList.contains('hidden'),
+    note: note && !note.hidden ? note.textContent : '', noteColor: note ? getComputedStyle(note).color : '',
   };
 });
+const viewer = async (frame) => ({ ...(await viewerIn(frame)), ...(await alertState(frame)) });
 const waitLoaded = async (frame) => { for (let i = 0; i < 120; i++) { const s = await viewer(frame); if (/^Loaded [\d,]+ entries$/.test(s.loaded) && s.loadLabel === 'Load Logs') return s; await sleep(250); } return viewer(frame); };
 // the viewer a click on a link lands on: the frame of the Log Viewer, once the link's sources are loaded
 const landed = async (page) => { const f = await frameFor(page, 'log_viewer'); if (!f) return { frame: null, s: { checked: [], rows: 0, messages: [] } }; await sleep(1200); return { frame: f, s: await waitLoaded(f) }; };
@@ -464,7 +466,8 @@ try {
       const after = v ? await v.evaluate(() => { const c = document.querySelector('.log-file-checkbox:not(:checked)'); c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); return document.getElementById('log-link-note').hidden; }) : false;
       check(`${theme}: the note goes when the selection is changed by hand`, after === true);
       // a link without the fallback keeps the alert
-      const none = v ? await v.evaluate(async () => { window.diagLinks.applyQuery('sources=nowhere*'); await new Promise((r) => setTimeout(r, 400)); const m = document.getElementById('alert-modal'); const out = { modal: !m.classList.contains('hidden'), title: document.getElementById('alert-modal-title').textContent, checked: document.querySelectorAll('.log-file-checkbox:checked').length }; document.getElementById('alert-modal-ok').click(); return out; }) : {};
+      const none = v ? await v.evaluate(async () => { window.diagLinks.applyQuery('sources=nowhere*'); await new Promise((r) => setTimeout(r, 400)); return { checked: document.querySelectorAll('.log-file-checkbox:checked').length }; }) : {};
+      if (v) { const a = await alertState(v); none.modal = a.modal; none.title = a.alert; await closeAlert(v); }
       check(`${theme}: a link that names no listed log and has no fallback still says so ("${none.title}") and checks nothing`, none.modal === true && none.title === 'No Matching Logs' && none.checked === 0, JSON.stringify(none));
       check(`${theme}: no page error in the report without the secure log`, b.errors.length === 0, b.errors.join(' | '));
       await b.context.close();

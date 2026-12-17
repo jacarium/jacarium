@@ -1130,6 +1130,28 @@ decisions:
       through this module.
     decided_by: maintainer
     decided_on: 2026-11-22
+  # GO-2026-6813 (the Go vulnerability database, published 2026-12-09; Grype reports it from its database of
+  # 2026-12-16 on the 4.14.1 image): one record for two of the flaws above - the deeply nested JSON of
+  # GHSA-vvm8-gf78-28g4 and the CBC-HMAC panic of GHSA-4w3g-jfj2-cw2q - under an id of its own. Its one alias in
+  # that database is GHSA-6mp9-8xrw-74r4 (the go-jose repository's advisory), none of the three ids above, so it
+  # is a statement of its own and not an alias of theirs. No fixed v3 either (the fix it names is v4.1.5). The
+  # module, its version and what links it are unchanged since 2026-11-22 (v3.0.5, in /usr/local/bin/caddy), and
+  # so is deploy/Caddyfile: the same reasoning, the maintainer's decision of 2026-12-17.
+  - id: GO-2026-6813
+    aliases: [GHSA-6mp9-8xrw-74r4]
+    status: not_affected
+    justification: vulnerable_code_not_in_execute_path
+    versions: ['>=4.4.4']
+    products: [image]
+    components: [pkg:golang/github.com/go-jose/go-jose/v3@v3.0.5]
+    impact: >-
+      The flaws are a stack overflow while parsing deeply nested JSON and a panic while decrypting a CBC-HMAC JWE in go-jose, both reached by parsing attacker-supplied JOSE input. In the Caddy binary v3 is
+      linked only through go.step.sm/crypto/jose for smallstep's certificate authority (Caddy's internal CA and
+      its acme_server handler). deploy/Caddyfile configures neither - certificates come from files, auto_https
+      and the admin API are off - so the authority is never provisioned and nothing parses a JWK, JWS or JWE
+      through this module.
+    decided_by: maintainer
+    decided_on: 2026-12-17
 
   # ---- CPython 3.14.10 in the Linux installers' frozen backend (Syft lists pkg:generic/python@3.14.10 from
   # libpython3.14.so; the macOS bundle's Python is not catalogued): CVE-2026-119170, a regression in 3.14.10 only

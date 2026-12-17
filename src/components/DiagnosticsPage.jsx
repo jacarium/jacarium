@@ -7,6 +7,7 @@ import { useMobile } from '../contexts/MobileContext';
 import MobilePageHeader from './mobile/MobilePageHeader';
 import DiagnosticsSidebar from './features/diagnostics/DiagnosticsSidebar';
 import BrowseDirectoryModal from './features/diagnostics/BrowseDirectoryModal';
+import ConfirmationModal from './common/modals/ConfirmationModal';
 import { buildDiagnosticsFrameStyles } from './features/diagnostics/diagnosticsFrameStyles';
 import LoadingGame from './LoadingGame';
 import { getBackendUrl, apiFetch } from '../utils/backendUrl';
@@ -335,6 +336,13 @@ ${getDiagnosticsCodeScriptTags()}
   window.diagnosticsScrollTo = function (y) {
     parent.postMessage({ __diagnosticsApi: true, dir: 'up', type: 'scroll-to', y: Number(y) || 0 }, '*');
   };
+  // A message box (a page's showAlert: Limit Reached, Error Loading Logs, ...). The frame is as tall as its
+  // content and never scrolls, so a fixed box of its own is centred in the whole page - below the fold of a long
+  // one - and can only dim the frame. The app shows it instead: its own dialog over the whole window, plain text
+  // only. type: info / warning / error / success.
+  window.diagnosticsAlert = function (title, message, type) {
+    parent.postMessage({ __diagnosticsApi: true, dir: 'up', type: 'alert', title: String(title == null ? '' : title).slice(0, 200), message: String(message == null ? '' : message).slice(0, 4000), kind: String(type || 'info') }, '*');
+  };
   // Streamed authenticated POST. onText is called with each decoded text chunk;
   // returns { done: Promise, cancel: fn } so callers can await completion and
   // abort mid-stream (parent cancels the underlying reader).
@@ -557,6 +565,7 @@ export default function DiagnosticsPage() {
   const [loadingTabs, setLoadingTabs] = useState(false);
   const [error, setError] = useState('');
   const [showBrowseDirectory, setShowBrowseDirectory] = useState(false);
+  const [frameAlert, setFrameAlert] = useState(null);   // a message box the frame asked for (diagnosticsAlert): { title, message, type }
   const [backendStatus, setBackendStatus] = useState('checking'); // 'checking', 'online', 'offline'
   const [checkingBackend, setCheckingBackend] = useState(false);
   const [backendBannerDismissed, setBackendBannerDismissed] = useState(false);
@@ -815,6 +824,15 @@ export default function DiagnosticsPage() {
         setExpandedTabs(prev => (prev.includes(tab) ? prev : [...prev, tab]));
         pendingQueryRef.current = typeof d.query === 'string' && d.query ? { query: d.query.slice(0, 2000), key: subTab || tab } : null;
         loadTabRef.current(tab, subTab);
+        return;
+      }
+      if (type === 'alert') {
+        // A page's message box, shown by the app over the whole window (the frame cannot: see diagnosticsAlert).
+        // Text only, of a bounded length, in one of the dialog's types; a newer one replaces the one shown.
+        const title = typeof d.title === 'string' ? d.title.slice(0, 200) : '';
+        const message = typeof d.message === 'string' ? d.message.slice(0, 4000) : '';
+        if (!title && !message) return;
+        setFrameAlert({ title, message, type: ['info', 'warning', 'error', 'success'].includes(d.kind) ? d.kind : 'info' });
         return;
       }
       if (type === 'scroll-to') {
@@ -1473,6 +1491,17 @@ export default function DiagnosticsPage() {
         currentDirectory={reportsDirectory}
         onConfirm={handleConfirmDirectory}
         onCancel={() => setShowBrowseDirectory(false)}
+      />
+
+      {/* A message box of the page in the frame (diagnosticsAlert): the app's dialog, over the whole window */}
+      <ConfirmationModal
+        alert
+        isOpen={!!frameAlert}
+        type={frameAlert?.type}
+        title={frameAlert?.title}
+        message={<span className="whitespace-pre-wrap wrap-anywhere" data-testid="diagnostics-alert-message">{frameAlert?.message}</span>}
+        onConfirm={() => setFrameAlert(null)}
+        returnFocusTo={() => iframeRef.current}
       />
     </div>
   );

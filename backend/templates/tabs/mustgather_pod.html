@@ -493,6 +493,7 @@
  stacks: phases.map((p) => ({ key: p, label: p, role: PHASE_ROLE[p] })),
  value: (r, k) => r.values[k] || 0,
  capacity: (r) => r.capacity,
+ rowsLabel: 'nodes',   // a large cluster: the rows scroll inside the chart (diagChart's row window), every node at the same pitch
  tooltip: (r) => [r.count + ' pods on ' + r.node],
  onRow: (r) => { filterNode.value = r.node; filterNode.dispatchEvent(new Event('change')); },   // r.key = r.node (the select's value), set where the rows are built
  });

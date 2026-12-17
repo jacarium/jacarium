@@ -36,6 +36,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { startDiagnosticsApi } from './helpers/diagnostics-api-server.mjs';
+import { alertState, closeAlert } from './helpers/diagnostics-alert.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(path.join(REPO, 'package.json'));
@@ -179,15 +180,14 @@ async function openTab(page, label, key) {
   if (frame) await sleep(900);
   return frame;
 }
-// the Log Viewer as the user reads it
-const viewer = (frame) => frame.evaluate(() => {
+// the Log Viewer as the user reads it (its message box is the app's dialog: helpers/diagnostics-alert.mjs)
+const viewerIn = (frame) => frame.evaluate(() => {
   const t = (id) => (document.getElementById(id) || {}).textContent || '';
   const rows = Array.from(document.querySelectorAll('#log-table-body tr'));
   const note = document.getElementById('log-link-note');
   return {
     checked: Array.from(document.querySelectorAll('.log-file-checkbox:checked')).map((c) => c.getAttribute('data-name')),
     display: t('log-file-selection-display').trim(), search: (document.getElementById('log-search') || {}).value, loaded: t('loaded-count').trim(), loadLabel: t('load-logs-btn').trim(),
-    alert: t('alert-modal-title').trim(), alertText: t('alert-modal-message').trim(),
     rows: rows.length, messages: rows.slice(0, 200).map((r) => r.cells[r.cells.length - 1].textContent.trim().slice(0, 160)),
     from: (document.getElementById('range-time-from') || {}).value, to: (document.getElementById('range-time-to') || {}).value,
     timeError: (() => { const e = document.getElementById('range-time-error'); return e && !e.hidden ? e.textContent : ''; })(),
@@ -195,15 +195,15 @@ const viewer = (frame) => frame.evaluate(() => {
     stamps: rows.map((r) => r.cells[0].textContent.trim()),
     rangeNote: (() => { const e = document.getElementById('date-range-note'); return e && !e.hidden ? e.textContent : ''; })(),
     labels: [(document.getElementById('date-start-label') || {}).textContent, (document.getElementById('date-end-label') || {}).textContent],
-    note: note && !note.hidden ? note.textContent : '', noteColor: note ? getComputedStyle(note).color : '', modal: !(document.getElementById('alert-modal') || { classList: { contains: () => true } }).classList.contains('hidden'),
+    note: note && !note.hidden ? note.textContent : '', noteColor: note ? getComputedStyle(note).color : '',
   };
 });
+const viewer = async (frame) => ({ ...(await viewerIn(frame)), ...(await alertState(frame)) });
 const waitLoaded = async (frame) => { for (let i = 0; i < 120; i++) { const s = await viewer(frame); if (/^Loaded [\d,]+ entries$/.test(s.loaded) && s.loadLabel === 'Load Logs') return s; await sleep(250); } return viewer(frame); };
 const shot = async (page, name) => { if (OUT) await page.screenshot({ path: path.join(OUT, name), fullPage: false }); };
 const waitFor = async (fn, ms = 120000, step = 200) => { const end = Date.now() + ms; let last; while (Date.now() < end) { last = await fn(); if (last) return last; await sleep(step); } return last; };
 // the load is over: the button is Load Logs again and the count is a final one (no "…", no "N / total")
 const ended = (frame, ms) => waitFor(async () => { const s = await viewer(frame); return s.loadLabel === 'Load Logs' && /^Loaded (the first )?[\d,]+ entries( \(the limit\)| \(aborted\))?$/.test(s.loaded) ? s : null; }, ms);
-const closeAlert = (frame) => frame.evaluate(() => { const b = document.getElementById('alert-modal-ok'); if (b) b.click(); });
 // the frame is a page: its document answers, the viewer is in it, and the parent gives it room
 const alive = async (page, frame) => {
   const inside = await Promise.race([frame.evaluate(() => !!document.getElementById('log-view') && document.body.scrollHeight), sleep(10000).then(() => 0)]).catch(() => 0);

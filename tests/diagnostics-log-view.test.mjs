@@ -27,6 +27,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { alertState, closeAlert, alertBox } from './helpers/diagnostics-alert.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(path.join(REPO, 'package.json'));
@@ -312,8 +313,8 @@ async function exercise(page, frame, type, theme, errors) {
       check(`${tag}: one container (its three logs) and one host file by name (${mix.length} sources: ${mix.join(', ')})`, mix.length === 4 && mix.filter((n) => /\/worker \(/.test(n)).length === 3 && mix.includes('masters/kubelet_service.log'), JSON.stringify(mix));
     }
     await frame.evaluate(() => window.diagLinks.applyQuery('sources=nowhere/nothing')); await sleep(400);
-    const none = await frame.evaluate(() => ({ modal: !document.getElementById('alert-modal').classList.contains('hidden'), title: document.getElementById('alert-modal-title').textContent, checked: document.querySelectorAll('.log-file-checkbox:checked').length }));
-    await frame.evaluate(() => document.getElementById('alert-modal-ok').click()); await sleep(100);
+    const none = { ...(await alertState(frame)), checked: await frame.evaluate(() => document.querySelectorAll('.log-file-checkbox:checked').length) }; none.title = none.alert;
+    await closeAlert(frame); await sleep(100);
     check(`${tag}: a source list nothing matches says so ("${none.title}") and checks nothing`, none.modal && none.title === 'No Matching Logs' && none.checked === 0, JSON.stringify(none));
     await page.screenshot({ path: path.join(OUT, `logview-deeplink-${type}-${theme}.png`), fullPage: false });
     // the picker as the next steps expect it: nothing picked on the must-gather (they pick), the journal on the sosreport
@@ -358,10 +359,12 @@ async function exercise(page, frame, type, theme, errors) {
   // the message box: Load Logs with nothing picked opens the alert dialog, its OK button the primary role (never the brand purple)
   if (MG) {
     await frame.evaluate(() => document.getElementById('load-logs-btn').click()); await sleep(300);
-    const dlg = await frame.evaluate(() => { const m = document.getElementById('alert-modal'); const ok = document.getElementById('alert-modal-ok'); const load = document.getElementById('load-logs-btn'); const cs = getComputedStyle(ok); return { open: !m.classList.contains('hidden'), title: document.getElementById('alert-modal-title').textContent, cls: ok.className, bg: cs.backgroundColor, loadBg: getComputedStyle(load).backgroundColor, role: m.getAttribute('role'), card: !!m.querySelector('.ui-modal-card') }; });
-    await frame.evaluate(() => document.getElementById('alert-modal-ok').click()); await sleep(200);
-    const closed = await frame.evaluate(() => document.getElementById('alert-modal').classList.contains('hidden'));
-    check(`${tag}: the alert dialog ("${dlg.title}") is the shared modal with OK on the primary button role, the same colour as Load Logs; OK closes it`, dlg.open && dlg.title === 'No Files Selected' && dlg.cls === 'btn btn-primary' && dlg.bg === dlg.loadBg && dlg.role === 'dialog' && dlg.card && closed, JSON.stringify(dlg));
+    const dlg = { ...(await alertState(frame)), ...((await alertBox(frame)) || {}) };
+    dlg.okClass = await page.evaluate(() => { const ok = document.querySelector('[data-testid="confirmation-modal"] [data-testid="confirm-ok"]'); return ok ? ok.className : ''; });
+    dlg.inFrame = await frame.evaluate(() => !document.getElementById('alert-modal').classList.contains('hidden'));
+    await closeAlert(frame); await sleep(200);
+    const closed = !(await alertState(frame)).modal;
+    check(`${tag}: the alert dialog ("${dlg.alert}") is the app's dialog over the whole window (not a box inside the frame), OK focused on the primary button role (never the brand purple); OK closes it`, dlg.modal && dlg.alert === 'No Files Selected' && /\bbtn-primary\b/.test(dlg.okClass) && !/btn-brand/.test(dlg.okClass) && dlg.role === 'dialog' && dlg.ariaModal === 'true' && dlg.okFocused && dlg.okOnTop && !dlg.inFrame && String(dlg.backdrop) === String([0, 0, ...dlg.view]) && closed, JSON.stringify(dlg));
   }
   // the sources to read: the must-gather picks the crash pod's previous log and the masters' kubelet journal
   if (MG) {
@@ -523,7 +526,7 @@ async function exercise(page, frame, type, theme, errors) {
   const csv = csvPath ? fs.readFileSync(csvPath, 'utf8') : '';
   const want = MG ? 10 : expectRows({ process: 'kernel' }).length;
   check(`${tag}: Export CSV downloads the ${want} filtered rows with the header, named ${MG ? 'mustgather-logs' : 'logs'}_<from>_to_<to>_<n>entries.csv`, !!download && new RegExp(`^${MG ? 'mustgather-logs' : 'logs'}_\\d{4}-\\d{2}-\\d{2}_to_\\d{4}-\\d{2}-\\d{2}_${want}entries\\.csv$`).test(download.suggestedFilename()) && csv.split('\n')[0] === '"Timestamp","Level","Hostname","Process","PID","Message"' && csv.trim().split('\n').length === want + 1, download ? download.suggestedFilename() + ' ' + csv.split('\n').length : 'no download');
-  await frame.evaluate(() => { const m = document.getElementById('alert-modal'); m && m.classList.add('hidden'); });
+  await closeAlert(frame);
   await setSelect('process-filter', '');
   // the filters go with the load: a term in the search at Load Logs is applied server-side (plain substrings, the
   // comma / quoted OR), the rows that arrive are the matches across every selected file, and the status says so
@@ -582,7 +585,7 @@ async function exercise(page, frame, type, theme, errors) {
   if (MG) {
     // Get Date Range over the container logs real gathers carry: a raw RFC3339 log (no CRI prefix) and one without timestamps
     const pick = async (src) => { await frame.evaluate((src) => { const re = new RegExp(src); document.querySelectorAll('.log-file-checkbox').forEach((c) => { c.checked = re.test(c.getAttribute('data-name')); c.dispatchEvent(new Event('change', { bubbles: true })); }); }, src); await sleep(200); };
-    const rangeState = () => frame.evaluate(() => ({ labels: [document.getElementById('date-start-label').textContent, document.getElementById('date-end-label').textContent], note: (document.getElementById('date-range-note') || {}).textContent || '', noteHidden: !!(document.getElementById('date-range-note') || {}).hidden, sliderHidden: !!document.querySelector('.lv-slider').hidden, modal: !document.getElementById('alert-modal').classList.contains('hidden'), modalTitle: document.getElementById('alert-modal-title').textContent, picked: document.querySelectorAll('.log-file-checkbox:checked').length }));
+    const rangeState = async () => ({ ...(await frame.evaluate(() => ({ labels: [document.getElementById('date-start-label').textContent, document.getElementById('date-end-label').textContent], note: (document.getElementById('date-range-note') || {}).textContent || '', noteHidden: !!(document.getElementById('date-range-note') || {}).hidden, sliderHidden: !!document.querySelector('.lv-slider').hidden, picked: document.querySelectorAll('.log-file-checkbox:checked').length }))), ...(await alertState(frame).then((a) => ({ modal: a.modal, modalTitle: a.alert }))) });
     const getRange = async () => { const r0 = calls.range; await frame.evaluate(() => document.getElementById('get-range-btn').click()); for (let i = 0; i < 60 && calls.range === r0; i++) await sleep(100); await sleep(700); return calls.range > r0; };
     await pick('demo-cache-6c8d7f9b4-pqrst\\/cache \\(previous\\)$|demo-web-7d9f8b6c5-klmno\\/envoy \\(current\\)$');
     let called = await getRange();

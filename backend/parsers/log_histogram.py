@@ -545,7 +545,9 @@ def analyse(items, start=None, end=None, cancelled=None, progress=None, workers=
         result.update({'timeline': None, 'anomalies': [], 'templates': [], 'groups': [], 'findings': _findings(result)})
         return result
     minutes = sorted({m for t in templates for m in t.minutes})
-    plan = bucket_plan([_dt(m) for m in minutes], max_buckets=LIMITS['max_buckets'], min_step=60)
+    # the buckets on the round times of their step (a day at midnight, an hour on the hour): a bar of the chart is
+    # then an interval a reader can name, whatever minute the log or the window's From begins at
+    plan = bucket_plan([_dt(m) for m in minutes], max_buckets=LIMITS['max_buckets'], min_step=60, align=True)
     step_min = plan['step_seconds'] // 60
     items_axis = plan['items']
     index_of = {}

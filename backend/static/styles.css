@@ -358,6 +358,14 @@
 #diagnostics-content .ui-chart { position: relative; width: 100%; min-width: 0; overflow: hidden; }
 #diagnostics-content .ui-chart canvas { width: 100% !important; max-height: 100% !important; }
 #diagnostics-content .ui-chart[hidden], #diagnostics-content [data-chart-card][hidden] { display: none; }
+/* a category-bar chart with more rows than fit (diagChart.categoryBars, from 25 rows): the box keeps its height and stays
+   at the top of this scroll box, whose pad is as tall as the rows out of view; scrolling it moves the chart's row window,
+   so every row keeps its 22px and its label */
+#diagnostics-content .ui-chart-scroll { position: relative; flex: none; width: 100%; min-width: 0; overflow-x: hidden; overflow-y: auto; border-radius: 4px; }   /* exactly the chart's height: the pad's height is the scroll range */
+#diagnostics-content .ui-chart-scroll[hidden] { display: none; }
+#diagnostics-content .ui-chart-scroll > .ui-chart { position: sticky; top: 0; }
+#diagnostics-content .ui-chart-scroll > .ui-chart-scroll-pad { pointer-events: none; }
+#diagnostics-content .ui-chart-scroll:focus-visible { outline: 2px solid var(--os-blue); outline-offset: -2px; }
 #diagnostics-content .ui-chart-note { position: absolute; top: 2px; right: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--os-text-secondary); pointer-events: none; }
 /* several chart cards side by side: three columns on a wide pane, two on a medium one, one under 720px; equal heights */
 /* the chart grid: as many 300 px columns as the pane holds (three cards share one row from ~1000 px), never a lone

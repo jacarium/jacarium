@@ -220,8 +220,8 @@ try:
           [(d['id'], d['status'], d.get('versions')) for d in krb + rpmd][:6])
     caddyfile = open(os.path.join(REPO, 'deploy', 'Caddyfile')).read()
     jose3 = [d for d in decisions if any('go-jose/go-jose/v3@' in c for c in d.get('components') or [])]
-    check('go-jose v3 (no fixed release): the three advisories not_affected - linked only for the internal CA / acme_server, which the Caddyfile does not configure',
-          sorted(d['id'] for d in jose3) == ['GHSA-4w3g-jfj2-cw2q', 'GHSA-mgcc-cww5-fp2q', 'GHSA-vvm8-gf78-28g4'] and all(d['status'] == 'not_affected' and d.get('versions') == ['>=4.4.4'] and d['justification'] == 'vulnerable_code_not_in_execute_path' and 'Caddyfile' in d['impact'] for d in jose3)
+    check('go-jose v3 (no fixed release): the three advisories and GO-2026-6813 (the Go database\'s record of two of them, alias GHSA-6mp9-8xrw-74r4) not_affected - linked only for the internal CA / acme_server, which the Caddyfile does not configure',
+          sorted(d['id'] for d in jose3) == ['GHSA-4w3g-jfj2-cw2q', 'GHSA-mgcc-cww5-fp2q', 'GHSA-vvm8-gf78-28g4', 'GO-2026-6813'] and [d.get('aliases') for d in jose3 if d['id'] == 'GO-2026-6813'] == [['GHSA-6mp9-8xrw-74r4']] and all(d['status'] == 'not_affected' and d.get('versions') == ['>=4.4.4'] and d['justification'] == 'vulnerable_code_not_in_execute_path' and 'Caddyfile' in d['impact'] for d in jose3)
           and not any(w in caddyfile for w in ('acme_server', 'tls internal', 'pki {', 'issuer internal')) and 'auto_https off' in caddyfile and 'admin off' in caddyfile, jose3)
     py = [d for d in decisions if d['id'] == 'CVE-2026-119170']
     check('CPython 3.14.10 in the Linux installers, CVE-2026-119170 (FIPS-mode hashlib): not_affected for the desktop product, named as Syft names it',

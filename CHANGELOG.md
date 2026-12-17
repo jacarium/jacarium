@@ -4,6 +4,25 @@ What changed in each release of Jacarium. The app shows the same notes
 under What's New; `npm run release` adds each new version at the top
 (see [docs/HOW_TO_RELEASE.md](docs/HOW_TO_RELEASE.md)).
 
+## What's New in v4.14.2
+
+_2026-12-18_
+
+### [DIAGNOSTICS]
+
+Log Viewer and Histogram: messages such as Limit Reached open over the whole window, centred, instead of far down a long log
+
+Histogram: clicking a bar names its period (the day, or the date and time), a bar with no anomaly says so, and bars start on round times
+
+must-gather Pods per Node: a large cluster's nodes scroll inside the chart, every node name readable
+
+### [SECURITY]
+
+Container image: gnupg2 updated (RHSA-2026:113965, CVE-2026-105712)
+
+Caddy's go-jose v3 GO-2026-6813 recorded as not affected (the code is never used by Jacarium's Caddy configuration)
+
+
 ## What's New in v4.14.1
 
 _2026-12-17_

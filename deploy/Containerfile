@@ -212,7 +212,8 @@ RUN printf '%s\n' 'package main' '' 'import (' '	caddycmd "github.com/caddyserve
 # base-image bump (no blanket update in the build: the image stays
 # reproducible from the pinned digest); a package raised past the base by the
 # security lane is pinned by name and exact build in SECURITY_LANE_EVRS below
-# (empty since 2026-12-11; the base carries every build the lane had
+# (gnupg2 2.3.3-6.el9_9 since 2026-12-17, taken at 3.0 days; the
+# base carries every other build the lane had
 # verified - glibc, util-linux 2.37.4-28.el9_9.1, krb5-libs,
 # rpm, curl, sqlite-libs, json-glib and libzstd -
 # docs/security/urgent-updates.md).
@@ -251,7 +252,7 @@ LABEL org.opencontainers.image.title="Jacarium" \
 # whatever the repositories' newest is, and when the repositories stop serving it the build fails here, in one
 # place, with the name of the missing build - never silently with a newer, unvetted one (UBI's move from RHEL
 # 9.8 to 9.9 on 2026-11-11 dropped glibc 2.34-284.el9_8.4 and failed the 4.4.0 build that way). The
-# list is empty with the 9.9-1796881798 base, as with 9.9-1796753429 before it (since 2026-12-11), as it was with the 9.9-1796160797 base from 2026-12-03 to 2026-12-08 (libzstd, below) and with 9.9-1795198179: it carries the builds the lane had raised past
+# list was empty with the 9.9-1796881798 base from 2026-12-12 to 2026-12-17 (gnupg2, below), as with 9.9-1796753429 before it (since 2026-12-11), as it was with the 9.9-1796160797 base from 2026-12-03 to 2026-12-08 (libzstd, below) and with 9.9-1795198179: it carries the builds the lane had raised past
 # 9.9-1794467051 on 2026-11-22 - krb5-libs 1.21.1-10.el9_9.2 (RHSA-2026:99715), rpm / rpm-libs
 # 4.16.1.3-43.el9_9 (RHSA-2026:99593; superseded in the base by 4.16.1.3-45.el9_9), curl-minimal / libcurl-minimal 7.76.1-44.el9_9.1 (RHSA-2026:100686) -
 # as it carries glibc (2.34-290.el9_9.2 now) and the util-linux libraries 2.37.4-28.el9_9.1; LANE_BASE_EVRS asserts
@@ -274,7 +275,18 @@ LABEL org.opencontainers.image.title="Jacarium" \
 # urllib3 decodes a zstd response with it, for requests to addresses an account names. The build is Red Hat's,
 # signed, served for both architectures (docs/security/urgent-updates.md, 2026-12-08). The 9.9-1796753429 base
 # carries it, so it is asserted below (docs/security/urgent-updates.md, 2026-12-11).
-ARG SECURITY_LANE_EVRS=""
+#
+# gnupg2 2.3.3-6.el9_9 (RHSA-2026:113965, Low, CVE-2026-105712 - gpgtar follows a symlink that already exists in
+# the directory it extracts into and writes outside it) is in the list since 2026-12-17, raised past the
+# 9.9-1796881798 base, which has 2.3.3-5.el9_7. The erratum was released 2026-12-14 05:51:17 UTC (two days old on
+# 2026-12-16 05:51:17 UTC) and was 3.0 days old when taken on 2026-12-17, past the lane's floor: the erratum's
+# release is the lane's clock (the maintainer's word of 2026-12-17), and the 2026-12-16 Grype shows for the fix
+# is only the day its database first observed the fixed build. The build is
+# Red Hat's, signed by the release key, served for both architectures, and the one package the upgrade changes
+# (gnupg2-smime is not in the image; gpgme, which requires gnupg2, stays) - docs/security/urgent-updates.md,
+# 2026-12-17. Nothing in Jacarium runs gpg or gpgtar: the package is in the base for microdnf (gpgme). To come out
+# of the list, into LANE_BASE_EVRS, with the base image that carries it.
+ARG SECURITY_LANE_EVRS="gnupg2-2.3.3-6.el9_9"
 # The lane's builds that the base now carries: asserted, never installed (rpm -q fails the build by name when the
 # base in use does not have exactly these). With the 9.9-1796881798 base (2026-12-12) the list also names the three
 # errata that base was taken for, none of which the lane ever raised by itself: glibc / glibc-common /

@@ -3215,3 +3215,108 @@ own commit on this branch); it was not run again after the change. tests/diagnos
 interactive diagnostics tool, launches Electron the same unprotected way (line 89) and is left as it is.
 Every other test of this round that opens a browser does so through playwright-core's headless Chromium, on
 a temporary profile with the mock keychain.
+
+## 2026-12-17 - go-jose v3 GO-2026-6813 in Caddy's build: a fourth not_affected statement, nothing to install
+
+Grype (0.121.0, the database built 2026-12-16 06:19:50 UTC) on the 4.14.1 image, both architectures, with
+`--vex vex/jacarium-4.14.1.openvex.json --ignore-states not-fixed,wont-fix` lists **GO-2026-6813** for
+github.com/go-jose/go-jose/v3 v3.0.5 in /usr/local/bin/caddy: severity "Unknown", no fixed version, so it never
+gated (the entries of 2026-12-11 and 2026-12-12 left it as "not gating"), but it stood in every scan with no
+decision behind it.
+
+- **What it is**, from the database Grype already holds (`grype db search vuln GO-2026-6813`; nothing was
+  downloaded): the Go vulnerability database's record, published 2026-12-09 23:02:18 UTC - "Parsing deeply
+  nested JSON structures can exceed Go's stack limit, and decrypting a ciphertext with A128CBC-HS256,
+  A192CBC-HS384, or A256CBC-HS512 can panic on untrusted input". Its one alias there is
+  **GHSA-6mp9-8xrw-74r4**, the go-jose repository's own advisory; the fix it names is v4.1.5, and there is no
+  fixed v3. The symbols Grype matched are go-jose/v3's `json` scanner and decoder and `cipher.cbcAEAD.Open` /
+  `NewCBCHMAC` / `unpadBuffer`.
+- **It is not an alias of a decided advisory.** The two flaws read like those of GHSA-vvm8-gf78-28g4
+  (CVE-2026-116586, "Panics in JSON parsing") and GHSA-4w3g-jfj2-cw2q (CVE-2026-116585, "Panic during CBC-HMAC
+  processing"), decided on 2026-11-22, but the database ties GO-2026-6813 to neither id, and Grype does not
+  suppress it through them (the three statements are applied, this finding stays open). So it gets a statement
+  of its own and the three entries are left as they are.
+- **The decision** (the maintainer's, 2026-12-17): `not_affected`, `vulnerable_code_not_in_execute_path`, from
+  4.4.4, component `pkg:golang/github.com/go-jose/go-jose/v3@v3.0.5` - the reasoning of 2026-11-22, which still
+  holds as written: v3 is linked only through go.step.sm/crypto/jose for smallstep's certificate authority
+  (Caddy's internal CA and the acme_server handler); deploy/Caddyfile has `admin off`, `auto_https off`, its
+  certificate from files and no `tls internal`, `pki` or `acme_server` (tests/vex.test.py checks those lines
+  with the statements), so the authority is never provisioned and nothing parses JOSE through this module. The
+  module and its version are the ones of 2026-11-22 (v3.0.5; the Caddy stage is unchanged since Go 1.27.5 on
+  2026-12-11). Not re-run here: `go mod why -m` in the Caddy stage, and whether smallstep/certificates has a
+  release on go-jose v4 by now.
+- **Generated files.** vex/jacarium-4.14.1.openvex.json is the released document and is not touched; the next
+  release's document is written by scripts/release.cjs. osv-scanner.toml holds npm components only: a fresh
+  `scripts/vex.py --osv-lock-config` is byte-identical to the committed file.
+- **Checked.** A document generated for 4.14.1 from the decisions as they now are (85 statements, written
+  outside the repository, `scripts/vex.py --check`: valid) against the two 4.14.1 archives: GO-2026-6813 is among
+  the suppressed matches (four for go-jose/v3, three before) and no longer in the table; the gate
+  (`--fail-on high`) exits 0 on arm64 and amd64, as it did before. What is left in that table is gnupg2
+  CVE-2026-105712 (the next entry). tests/vex.test.py (66 checks; the go-jose check names the four ids and the
+  alias) and tests/apply_vex.test.py pass.
+
+## 2026-12-17 - gnupg2 2.3.3-6.el9_9 through the security lane at 3.0 days (RHSA-2026:113965, CVE-2026-105712, Low)
+
+Grype (0.121.0, the database built 2026-12-16 06:19:50 UTC) on the 4.14.1 image, both architectures, lists
+**gnupg2 2.3.3-5.el9_7**, CVE-2026-105712, Low, fixed in 0:2.3.3-6.el9_9 ("first observed" 2026-12-16 in that
+database). Not gating (`--fail-on high`), and the 4.14.1 gate passed with it; it is the one fixable finding left
+in the table.
+
+**The age.** The erratum was released 2026-12-14 05:51:17 UTC: two days old on 2026-12-16 05:51:17 UTC, **3.0
+days old when taken on 2026-12-17**, so the build comes through the lane with no exception. The 2026-12-16 that
+Grype shows beside the fix is only the day its database first observed the fixed build, not the erratum's date.
+The lane's clock is the erratum's first release - what scripts/verify-rpm-update.sh measures and the earlier
+entries here use - which the maintainer confirmed for this build on 2026-12-17.
+
+**The erratum** (`scripts/verify-rpm-update.sh --cve CVE-2026-105712 gnupg2-2.3.3-6.el9_9`, 2026-12-17 05:02
+UTC):
+
+    == CVE-2026-105712: public 2026-10-05T18:53:09Z severity Low
+       Red Hat Enterprise Linux 9: RHSA-2026:113965 2026-12-14T00:00:00Z gnupg2-0:2.3.3-6.el9_9
+    == RHSA-2026:113965: Red Hat Security Advisory: gnupg2 security, bug fix, and enhancement update
+       released 2026-12-14T05:51:17+00:00 severity Low cves CVE-2026-105712
+       age 3.0 days
+       fixed: gnupg2-2.3.3-6.el9_9: aarch64, ppc64le, s390x, src, x86_64
+    == registry.access.redhat.com/ubi9-minimal:9.9-1796881798@sha256:969c614c9128a36df6652a1b2a4e8cd20f3bb8ee0e95b4a2942389d374e82d74: microdnf upgrade gnupg2
+       gnupg2-2.3.3-6.el9_9.aarch64: signature RSA/SHA256, Thu Dec  3 09:07:19 2026, Key ID 199e2f91fd431d51
+       vendor Red Hat, Inc., built Tue Dec  1 18:40:06 2026, source gnupg2-2.3.3-6.el9_9.src.rpm
+
+    no red flag
+
+- **RHSA-2026:113965**, gnupg2, Low, CVE-2026-105712 alone, released **2026-12-14 05:51:17 UTC - 3.0 days old**
+  at the check. gnupg2-2.3.3-6.el9_9 is among the erratum's fixed packages; `microdnf upgrade` in the pinned
+  base (9.9-1796881798, gpgcheck on) installs exactly that build from ubi-9-baseos-rpms, signed RSA/SHA256 by Red
+  Hat's release key (199e2f91fd431d51), vendor Red Hat, Inc., built 2026-12-01, source
+  gnupg2-2.3.3-6.el9_9.src.rpm; `rpm -V gnupg2` is clean afterwards. The package's changelog for 2.3.3-6
+  (2026-11-25) names two fixes: CVE-2026-105712 (RHEL-276533) and CVE-2025-30258 (RHEL-306389) - the second is
+  not in the erratum's CVE list, and Grype still reports it as not fixed for the new build.
+- **Both architectures, one package.** `microdnf repoquery` in the pinned base lists gnupg2-2.3.3-6.el9_9 (and
+  gnupg2-smime at the same build) for aarch64 and for x86_64, and `microdnf upgrade gnupg2-2.3.3-6.el9_9`
+  replaces 2.3.3-5.el9_7 with it in both - "Upgrading: 1 packages", nothing installed or removed. gnupg2-smime
+  is not in the image, and the one package that requires gnupg2, gpgme 1.15.1-6.el9, stays at its build: no
+  companion moves with it. 9.9-1796881798 has 2.3.3-5.el9_7; whether a newer base carries the new build was not
+  looked up.
+- **The flaw**: gpgtar, extracting with `--directory` into a directory that already holds a symlink, follows it
+  and creates or overwrites a file outside that directory, with the extracting user's permissions (CWE-61;
+  CVSS 3.6, AV:L/AC:H/UI:R). /usr/bin/gpgtar is in the image because the base ships gnupg2 for microdnf's
+  signature checks (through gpgme), which run while the image is built. No Jacarium code runs gpg or gpgtar
+  (backend, central server, runner supervisor, entrypoint: no call). A person with a runner terminal could run
+  gpgtar there by hand, as their own uid in their own files. No `not_affected` statement is written: the fix is
+  a signed build that is there to be taken.
+
+**The change.** deploy/Containerfile: `SECURITY_LANE_EVRS="gnupg2-2.3.3-6.el9_9"` - microdnf upgrades to exactly
+that build and `rpm -q` asserts it; the comment above the line carries the erratum, its date and its age.
+`LANE_BASE_EVRS` and `UTIL_LINUX_MIN` are unchanged. tests/container_reproducible.test.py: the label names the
+build. The list is to be emptied again by the base image that carries the build (gnupg2 then moves to
+`LANE_BASE_EVRS`).
+
+**Built and scanned** (linux/arm64, this change in the worktree, `podman build --platform linux/arm64 --format
+docker --timestamp <the commit's time> -f deploy/Containerfile`, under a test tag that is no release's and was
+removed afterwards): the lane step replaces gnupg2 2.3.3-5.el9_7 with 2.3.3-6.el9_9 and nothing else, the
+assert passes, `rpm -q gnupg2` in the finished image answers gnupg2-2.3.3-6.el9_9.aarch64, and its `rpm -qa`
+(136 packages) differs from the 4.14.1 image's in that one line. Grype on the saved archive, with a document
+generated from vex/decisions.yaml as it is after the entry above and `--ignore-states not-fixed,wont-fix
+--fail-on high`: "No vulnerabilities found", exit 0 - CVE-2026-105712 is gone and GO-2026-6813 is suppressed.
+Before, on the 4.14.1 archives with the released document: the two rows, exit 0. linux/amd64 was not built; the
+repositories serve the build for it and the upgrade was tried in the amd64 base (above). tests/container_reproducible.test.py,
+tests/verify_rpm_update.test.py (20) and tests/vex.test.py (66) pass; tests/run-all.sh was not run.

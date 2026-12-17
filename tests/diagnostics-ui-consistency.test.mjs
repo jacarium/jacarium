@@ -341,8 +341,17 @@ async function clickChecks(frame, page) {
         if (!rows.length || bad.length) out.push(`${ch.id}: after "${bar.label}" the table shows ${rows.length} rows, ${bad.length} not matching ${JSON.stringify(bar.key)} (${bad.slice(0, 3).join(', ')})`);
       } else if (spec.chip) {
         const chips = await frame.evaluate(() => Array.from(document.querySelectorAll('.ui-chip.ui-on')).map((c) => ({ key: (c.querySelector('.ui-chip-key') || {}).textContent || '', text: (c.querySelector('.ui-chip-text') || {}).textContent || '' })));
-        if (!chips.some((c) => c.text.trim() === String(bar.key))) out.push(`${ch.id}: after "${bar.label}" no active chip carries ${JSON.stringify(bar.key)} (${chips.map((c) => c.key + c.text).join(', ')})`);
-        await frame.evaluate((k) => { const c = Array.from(document.querySelectorAll('.ui-chip.ui-on')).find((x) => ((x.querySelector('.ui-chip-text') || {}).textContent || '').trim() === k); if (c) c.click(); }, String(bar.key));
+        // the Histogram's "Window:" chip names the bar's interval, not its key (the bucket's time of day, which repeats
+        // every day): the day of a bar of a day, else the date with both times, the end's date too when it differs
+        const want = spec.chip !== 'window' ? String(bar.key) : await frame.evaluate((id) => {
+          const c = window.diagChart.charts().find((x) => x.canvas && x.canvas.id === id);
+          const t = document.getElementById(id).$lastPick.raw.bucket.t, step = c.$axis.step;
+          const from = t.slice(0, 16), to = new Date(Date.parse(t + 'Z') + step * 1000).toISOString().slice(0, 16);
+          if (step === 86400 && from.endsWith('T00:00')) return from.slice(0, 10);
+          return `${from.slice(0, 10)} ${from.slice(11)} - ${to.slice(0, 10) === from.slice(0, 10) ? '' : to.slice(0, 10) + ' '}${to.slice(11)}`;
+        }, ch.id);
+        if (!chips.some((c) => c.text.trim() === want)) out.push(`${ch.id}: after "${bar.label}" no active chip carries ${JSON.stringify(want)} (${chips.map((c) => c.key + c.text).join(', ')})`);
+        await frame.evaluate((k) => { const c = Array.from(document.querySelectorAll('.ui-chip.ui-on')).find((x) => ((x.querySelector('.ui-chip-text') || {}).textContent || '').trim() === k); if (c) c.click(); }, want);
         await sleep(300);
       }
       // the filter back to all (a second click toggles on the severity chart; the selects take ''; clear: a text field the pick filled, emptied again)

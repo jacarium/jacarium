@@ -57,8 +57,9 @@
       bucket indexes, both ends included; the Log Collection Histogram's
       anomalies), activeBand the id drawn stronger - change chart.$diagBands /
       chart.$diagActiveBand and call chart.update('none') to redraw
-    diagChart.categoryBars(canvas, rows, { colour, onRow, stacked })
+    diagChart.categoryBars(canvas, rows, { colour, onRow, stacked, rowsLabel })
       rows: [{ name (shown), key (the exact filter value, else the name), count, other (not clickable) }]
+      more than ROWS_FIT (24) rows: the chart keeps its height and its rows scroll (.ui-chart-scroll), ROW_PX each
     make(canvas, { ..., onPick(pick) })  the one click resolver of a chart: pick = { index, label, key, value,
       datasetLabel, row } from Chart.js's own hit test on the orientation's axis; data.keys[i] holds the filter
       value beside each label, data.others[i] marks a bucket that is not clickable; the pointer shows only there
@@ -1109,6 +1110,7 @@
     });
   }
   var CHART_MIN = 180, CHART_MAX = 480, CHART_DEFAULT = 280, CHART_RADIAL = 240, ROW_PX = 22;
+  var ROWS_FIT = 24;   // the rows a category-bar chart shows at once at a readable pitch: with more, the chart keeps its height and its rows scroll (rowWindow)
   // The one bar sizing of every bar chart (vertical, horizontal, stacked, the histogram): the thickness follows the
   // category count so three bars are not matchsticks and 256 are not a wall, every bar keeps at least 2 px of length
   // (a 1 next to a 100,000 still shows), and no template sets barThickness / barPercentage of its own.
@@ -1124,7 +1126,7 @@
     var type = config.type || 'bar';
     var horizontal = config.options && config.options.indexAxis === 'y';
     var n = ((config.data && config.data.labels) || []).length || ((config.data && config.data.datasets && config.data.datasets[0] && config.data.datasets[0].data) || []).length;
-    var sizing = barSizing(n, horizontal);
+    var sizing = barSizing(config.rowWindow ? Math.min(n, ROWS_FIT) : n, horizontal);   // a scrolling chart: by the rows on screen, not by all of them
     (config.data && config.data.datasets || []).forEach(function (ds) {
       if (ds.type && ds.type !== 'bar') return;
       if (type !== 'bar' && !ds.type) return;
@@ -1169,6 +1171,16 @@
     box.style.minHeight = '0';
     box.style.overflow = 'hidden';   // the safety net: the canvas can never paint past its box
     box.dataset.diagHeight = String(h);
+    // more rows than fit (config.rowWindow): the box sits in a .ui-chart-scroll of the same height, sticky at its top,
+    // over a pad as tall as the rows out of view - the wrapper's own scrollbar moves the chart's row window
+    // (rowWindow below); a chart with few rows again leaves the wrapper without a pad, so nothing scrolls
+    var wrap = box.parentElement && box.parentElement.classList.contains('ui-chart-scroll') ? box.parentElement : null;
+    if (config.rowWindow && !wrap && box.parentElement) { wrap = el('div', 'ui-chart-scroll'); box.parentElement.insertBefore(wrap, box); wrap.appendChild(box); wrap.appendChild(el('div', 'ui-chart-scroll-pad')); }
+    if (wrap) {
+      wrap.style.height = h + 'px';
+      if (wrap.$diagOnScroll) { wrap.removeEventListener('scroll', wrap.$diagOnScroll); wrap.$diagOnScroll = null; }
+      if (!config.rowWindow) { wrap.lastElementChild.style.height = '0px'; wrap.removeAttribute('tabindex'); wrap.removeAttribute('role'); wrap.removeAttribute('aria-label'); }
+    }
     return box;
   }
   // no data: the box and its card (the closest [data-chart-card]) are hidden - the Findings strip says why; a chart
@@ -1177,6 +1189,7 @@
     var box = canvas.closest('.ui-chart') || canvas.parentElement; if (!box) return;
     var card = box.closest('[data-chart-card]');
     box.hidden = !!empty;
+    if (box.parentElement && box.parentElement.classList.contains('ui-chart-scroll')) box.parentElement.hidden = !!empty;
     if (card) card.hidden = !!empty;
     canvas.style.visibility = empty ? 'hidden' : '';
   }
@@ -1216,6 +1229,7 @@
       var meta = chart.getDatasetMeta(di); if (meta.hidden) return;
       meta.data.forEach(function (bar, i) {
         var v = ds.data[i]; if (v === null || v === undefined || v === 0) return;
+        if (horizontal && (bar.y < ca.top || bar.y > ca.bottom)) return;   // a row scrolled out of a row window
         var label = fmt.num(typeof v === 'object' ? (v.y !== undefined ? v.y : v.x) : v);
         if (horizontal) { ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; var x = Math.min(bar.x + 4, ca.right - ctx.measureText(label).width - 2); ctx.fillText(label, x, bar.y); }
         else { ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; var y = Math.max(bar.y - 2, ca.top + 10); ctx.fillText(label, bar.x, y); }
@@ -1515,7 +1529,7 @@
     ctx.save(); ctx.font = '10px ' + sans(); ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     rows.forEach(function (r, i) {
       var cap = capOf(r);
-      if (!cap) return;
+      if (!cap || i < y.min || i > y.max) return;   // (a row scrolled out of a row window draws nothing)
       var yc = y.getPixelForValue(i), pct = 100 * (r.count || 0) / cap;
       var col = pct >= 95 ? p.bad : pct >= 80 ? p.warn : muted();
       // the tick at the capacity when it falls inside the axis (a near-full node); the label after the bar always
@@ -1524,10 +1538,46 @@
     });
     ctx.restore();
   } };
+  // The row window of a category-bar chart with more rows than fit (ROWS_FIT): the chart keeps its height, its axis and
+  // its legend, and shows as many rows as its plot holds at ROW_PX each; the .ui-chart-scroll around the box (ensureBox)
+  // scrolls natively (wheel, touch, keyboard, the scrollbar) and its position picks the first row shown (the category
+  // axis's min / max), so every row is drawn at the same readable pitch however many there are, on a canvas that
+  // never grows. The value axis is held at the largest row's total (bars do not rescale while scrolling) and its
+  // title says which rows are in view.
+  var rowWindowPlugin = { id: 'diagRowWindow', afterLayout: function (chart) {
+    var w = chart.$diagWindow;
+    if (!w || !chart.chartArea || w.pending) return;
+    var fit = Math.max(1, Math.floor(chart.chartArea.height / ROW_PX));
+    if (fit === w.visible) return;
+    w.pending = true;
+    setTimeout(function () { w.pending = false; w.visible = fit; try { w.apply(); } catch { /* gone */ } }, 0);
+  } };
+  function rowWindow(chart, total, unit) {
+    var box = chart.$diag && chart.$diag.box, wrap = box && box.parentElement;
+    if (!wrap || !wrap.classList.contains('ui-chart-scroll')) return;
+    var pad = wrap.lastElementChild;
+    var w = chart.$diagWindow = { visible: Math.min(total, ROWS_FIT), first: 0, total: total, pending: false };
+    w.apply = function () {
+      if (!chart.canvas || !chart.canvas.isConnected) return;
+      var visible = Math.min(w.visible, total);
+      pad.style.height = (total - visible) * ROW_PX + 'px';
+      w.first = Math.max(0, Math.min(total - visible, Math.round(wrap.scrollTop / ROW_PX)));
+      var y = chart.options.scales.y, x = chart.options.scales.x;
+      y.min = w.first; y.max = w.first + visible - 1;
+      x.title.text = unit + ' ' + fmt.num(w.first + 1) + '\u2013' + fmt.num(w.first + visible) + ' of ' + fmt.num(total) + (w.first + visible < total ? ' \u00b7 scroll for more' : '');
+      chart.update('none');
+    };
+    var frame = 0;
+    wrap.$diagOnScroll = function () { if (frame) return; frame = requestAnimationFrame(function () { frame = 0; try { w.apply(); } catch { /* gone */ } }); };
+    wrap.addEventListener('scroll', wrap.$diagOnScroll, { passive: true });
+    wrap.setAttribute('tabindex', '0'); wrap.setAttribute('role', 'group'); wrap.setAttribute('aria-label', fmt.num(total) + ' ' + unit + ', scrollable');
+    w.apply();
+  }
   // Horizontal bars, one row per entry ({name, count, title?, role?, errors?, values?}), ROW_PX per row: the rows'
   // own roles colour the bars (opts.colour(row) overrides), opts.stacks = [{key, label, role}] stacks one dataset per
   // key (row.values[key], or opts.valueOf(row, key)) with the totals in the legend, opts.capacity(row) draws the
   // capacity marker, opts.onRow(row) runs on a click (the tooltip says so), opts.format(value) prints the numbers.
+  // More than ROWS_FIT rows scroll inside the chart's own height (rowWindow; opts.rowsLabel names them: 'nodes').
   function categoryBars(target, rows, opts) {
     var canvas = canvasOf(target);
     opts = opts || {};
@@ -1552,11 +1602,14 @@
     var onRow = opts.onRow;
     var format = opts.format || function (v) { return fmt.num(v); };
     var capOf = opts.capacity || null;
+    var windowed = rows.length > ROWS_FIT;
+    var top = !windowed ? undefined : rows.reduce(function (m, r) { var v = stacks ? stacks.reduce(function (acc, st) { return acc + (Number(valueOf(r, st.key)) || 0); }, 0) : Number(r.count) || 0; return Math.max(m, v); }, 0);
     var chart = make(canvas, {
       type: 'bar',
       rows: rows.length,
+      rowWindow: windowed,
       height: opts.height,
-      plugins: capOf ? [capacityPlugin] : [],
+      plugins: (capOf ? [capacityPlugin] : []).concat(windowed ? [rowWindowPlugin] : []),
       onPick: onRow ? function (p) { onRow(rows[p.index], p); } : null,
       data: { labels: rows.map(function (r) { return r.name; }), keys: rows.map(function (r) { return r.key !== undefined ? r.key : r.name; }), others: rows.map(function (r) { return !!r.other; }), datasets: datasets },
       options: { indexAxis: 'y',
@@ -1565,16 +1618,18 @@
           title: function (items) { var r = rows[items[0].dataIndex] || {}; return r.title || r.name; },
           label: function (item) { if (stacks && !item.raw) return null; var r = rows[item.dataIndex] || {}; var lab = item.dataset.$label || item.dataset.label; return (lab ? lab + ': ' : '') + format(item.raw, r); },
           afterBody: function (items) { var r = rows[items[0].dataIndex] || {}; var lines = opts.tooltip ? (opts.tooltip(r) || []) : []; if (capOf && capOf(r)) lines = lines.concat(['capacity ' + fmt.num(capOf(r)) + ' pods (' + Math.round(100 * (r.count || 0) / capOf(r)) + '%)']); if (onRow) lines = lines.concat(['click: filter to this']); return lines; } } } },
-        scales: { x: { stacked: stacked, beginAtZero: true, ticks: { font: { size: 10 }, maxTicksLimit: 5, precision: 0, callback: function (v) { return format(v); } } },
+        scales: { x: merge({ stacked: stacked, beginAtZero: true, ticks: { font: { size: 10 }, maxTicksLimit: 5, precision: 0, callback: function (v) { return format(v); } } },
+          windowed ? { suggestedMax: top, title: { display: true, text: '', color: muted(), font: { size: 10, family: sans() }, padding: { top: 2, bottom: 0 } } } : {}),
           // the category axis: as wide as its longest label up to 40% of the chart; a longer label is cut with an ellipsis
           // (its whole name is the tooltip's title), so no label ever loses its first letters at the canvas edge
           y: { stacked: stacked, grid: { display: false }, afterFit: function (s) { var cap = Math.round((s.chart.width || 600) * 0.4); if (s.width > cap) s.width = cap; },
             ticks: { font: { size: 10.5, family: mono() }, callback: function (v) { var label = String(this.getLabelForValue(v)); var cap = Math.max(6, Math.floor(((this.chart.width || 600) * 0.4 - 16) / 6.5)); return label.length > cap ? label.slice(0, cap - 1) + '\u2026' : label; } } } } },
     });
+    if (chart && windowed) rowWindow(chart, rows.length, opts.rowsLabel || 'rows');
     if (chart) { chart.$diagRows = rows; chart.$diagCapacity = capOf; if (opts.valueLabels) { chart.$diag.valueLabels = true; chart.options.plugins.diagValueLabels = { on: true }; chart.update('none'); } }
     return chart;
   }
-  window.diagChart = { barSizing: barSizing, make: make, timeSeries: timeSeries, timeTicks: timeTicks, categoryBars: categoryBars, retheme: retheme, axis: axis, palette: palette, roleColor: roleColor, fmt: fmt, norm: norm, rgba: rgba, token: token, theme: themeColor, accent: accent, text: text, muted: muted, grid: grid, BREAK_PX: BREAK_PX, charts: function () { return registry.slice(); }, truncate: truncate, CHART_MIN: CHART_MIN, CHART_MAX: CHART_MAX, ROW_PX: ROW_PX };
+  window.diagChart = { barSizing: barSizing, make: make, timeSeries: timeSeries, timeTicks: timeTicks, categoryBars: categoryBars, retheme: retheme, axis: axis, palette: palette, roleColor: roleColor, fmt: fmt, norm: norm, rgba: rgba, token: token, theme: themeColor, accent: accent, text: text, muted: muted, grid: grid, BREAK_PX: BREAK_PX, charts: function () { return registry.slice(); }, truncate: truncate, CHART_MIN: CHART_MIN, CHART_MAX: CHART_MAX, ROW_PX: ROW_PX, ROWS_FIT: ROWS_FIT };
   try { window.diagTables.sizes(); } catch { /* no tables */ }   // the size cells wait for the formatter above when the frame's document was already parsed
 })();
 
@@ -3132,10 +3187,14 @@
                              the number checked
     rangeDates()             { start, end }: the calendar's range (UTC dates), for a file name
 */
-// the alert modal of a Log Collection page (tabs/_log_view.html alert_modal()): showAlert(title, message, type) with
-// type info / warning / error / success; OK or a click beside the card closes it. Shared by the Log Viewer and the
-// Histogram.
+// the message box of a Log Collection page: showAlert(title, message, type) with type info / warning / error /
+// success. Shared by the Log Viewer and the Histogram. In the app the box is the app's own dialog
+// (window.diagnosticsAlert, src/components/DiagnosticsPage.jsx): the page lives in a frame as tall as its content,
+// so a fixed box in here would be centred in the whole page - out of sight below a long table - and dim the frame
+// only. Without the app around it (the page on its own) it is the page's modal (tabs/_log_view.html alert_modal()):
+// OK, Escape or a click beside the card closes it.
 function alerter() {
+  if (typeof window.diagnosticsAlert === 'function') return (title, message, type = 'info') => window.diagnosticsAlert(title, message, type);
   const alertModal = document.getElementById('alert-modal');
   const alertModalIcon = document.getElementById('alert-modal-icon');
   const alertModalTitle = document.getElementById('alert-modal-title');
@@ -3151,19 +3210,26 @@ function alerter() {
     alertModalIcon.className = 'fas ui-modal-icon ' + ({ error: 'fa-circle-exclamation', warning: 'fa-triangle-exclamation', success: 'fa-circle-check' }[type] || 'fa-circle-info');
     alertModalIcon.style.color = ({ error: 'var(--chart-bad)', warning: 'var(--chart-warn)', success: 'var(--chart-good)' })[type] || 'var(--os-blue)';
 
+    opener = document.activeElement;
     alertModal.classList.remove('hidden');
+    try { alertModalOk.focus({ preventScroll: true }); } catch { alertModalOk.focus(); }
   }
 
-  // Close modal
-  alertModalOk?.addEventListener('click', () => {
+  // closed: the focus goes back to where it was
+  let opener = null;
+  function close() {
+    if (alertModal.classList.contains('hidden')) return;
     alertModal.classList.add('hidden');
-  });
-
-  // Close modal on background click
-  alertModal?.addEventListener('click', (e) => {
-    if (e.target === alertModal) {
-      alertModal.classList.add('hidden');
-    }
+    if (opener && document.contains(opener)) { try { opener.focus({ preventScroll: true }); } catch { opener.focus(); } }
+    opener = null;
+  }
+  alertModalOk?.addEventListener('click', close);
+  // a click beside the card
+  alertModal?.addEventListener('click', (e) => { if (e.target === alertModal) close(); });
+  // Escape closes it; Tab stays on its one button
+  alertModal?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === 'Tab') { e.preventDefault(); alertModalOk.focus(); }
   });
 
   return showAlert;
@@ -4627,7 +4693,7 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
     function render(res) {
       result = res;
       results.hidden = false;
-      view.window = null; view.aPage = 1; view.tPage = 1;
+      clearWindow(); view.tPage = 1;   // a new analysis: the tag of a bar of the chart before goes with its filter
       D.findings(document.getElementById('lh-findings'), res.findings || []);
       const st = res.stats || {};
       const tl = res.timeline;
@@ -4678,24 +4744,47 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
       // a click on a source lists its messages (every source has some; not every one has an anomaly)
       charts.groups = window.diagChart.categoryBars(canvas, result.groups, { onRow: (row) => { $('lh-template-source').value = row.key; view.tSource = row.key; view.tPage = 1; renderTemplates(); } });
     }
+    // a time window in words, the end exclusive (ISO minutes, the clock the logs state): a whole day is its date,
+    // a window inside one day the date with both times, any other both dates with their times (the anomalies' When
+    // column) - nothing left out: a bar of a day read "03:17", one of several days' hours did not say which day
+    function windowText(from, to) {
+      const day = from.slice(0, 10), endDay = to.slice(0, 10);
+      const midnight = (iso) => iso.slice(11, 16) === '00:00';
+      if (midnight(from) && midnight(to) && Date.parse(to + ':00Z') - Date.parse(from + ':00Z') === 864e5) return day;
+      return `${day} ${from.slice(11, 16)} - ${endDay === day ? '' : endDay + ' '}${to.slice(11, 16)}`;
+    }
+    // a click on a bar: the anomalies of that bar's interval - from its start (the bucket's t) to its start + the
+    // chart's step, the end exclusive: the day, the hour or the minutes the bar counts and nothing beside them
     function setWindow(bucket) {
       if (!bucket || !bucket.t) return;
       const step = (result.timeline.step_seconds || 60) * 1000;
       const from = bucket.t.slice(0, 16);
       const to = new Date(new Date(bucket.t + 'Z').getTime() + step).toISOString().slice(0, 16);
-      view.window = { from, to };
+      view.window = { from, to, text: windowText(from, to) };
       view.aPage = 1;
-      // the shared filter chip: "Window: <the bucket's label> x", the whole range in its tooltip
+      // the shared filter chip: "Window: <the interval> x"
       const chip = $('lh-window-chip');
       chip.textContent = '';
       chip.appendChild(el('span', 'ui-chip-key', 'Window: '));
-      chip.appendChild(el('span', 'ui-chip-text', bucket.label || from.slice(11)));
+      chip.appendChild(el('span', 'ui-chip-text', view.window.text));
       chip.appendChild(el('span', 'ui-chip-x', '×'));
-      chip.title = `${when(from)} - ${to.slice(11)} UTC: click to show every anomaly again`;
+      chip.title = `${view.window.text}: the anomalies of this bar of the chart, the time as the logs state it. Click to show every anomaly again`;
       chip.hidden = false;
       renderAnomalies();
     }
-    $('lh-window-chip').addEventListener('click', () => { view.window = null; $('lh-window-chip').hidden = true; view.aPage = 1; renderAnomalies(); });
+    function clearWindow() { view.window = null; $('lh-window-chip').hidden = true; view.aPage = 1; }
+    // the row of a table with nothing to list: one cell over every column - the shared no-match cell (td.ui-match-none,
+    // whose span diagTables.fit keeps at the visible columns). It was a td.ui-status: .ui-status is a flex box, a flex
+    // cell is no table cell, so the span was ignored and the words stood letter under letter in the first column
+    function noneRow(table, text) {
+      const tr = el('tr');
+      const c = el('td', 'ui-match-none', text);
+      c.colSpan = Math.max(1, table.tHead && table.tHead.rows[0] ? table.tHead.rows[0].cells.length : 1);
+      c.setAttribute('data-label', '');
+      tr.appendChild(c);
+      return tr;
+    }
+    $('lh-window-chip').addEventListener('click', () => { clearWindow(); renderAnomalies(); });
     [['lh-kind', 'kind'], ['lh-level', 'level'], ['lh-source', 'source']].forEach(([id, key]) => $(id).addEventListener('change', (e) => { view[key] = e.target.value; view.aPage = 1; renderAnomalies(); }));
     $('lh-anomalies-rows').addEventListener('change', (e) => { view.aSize = Number(e.target.value); view.aPage = 1; renderAnomalies(); });
     $('lh-templates-rows').addEventListener('change', (e) => { view.tSize = Number(e.target.value); view.tPage = 1; renderTemplates(); });
@@ -4732,7 +4821,9 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
       const body = $('lh-anomalies-body');
       body.textContent = '';
       if (!list.length) {
-        const tr = el('tr'); const c = td(all.length ? 'No anomaly matches these filters.' : 'No anomaly by the thresholds: nothing stands out in these logs for these dates.'); c.colSpan = 8; c.className = 'ui-status'; tr.appendChild(c); body.appendChild(tr);
+        body.appendChild(noneRow($('lh-anomalies'), !all.length ? 'No anomaly by the thresholds: nothing stands out in these logs for these dates.'
+          : view.window && !view.kind && !view.level && !view.source ? `No anomaly in ${view.window.text}: nothing stands out in this bar of the chart. Click the Window tag to list every anomaly again.`
+            : 'No anomaly matches these filters.'));
       }
       pg.rows.forEach((a) => {
         const tr = el('tr', 'ui-xrow' + (a.severity === 'critical' || a.severity === 'error' || a.kind === 'errors' ? ' ui-row-bad' : ''));
@@ -4767,7 +4858,7 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
         window.diagPager.render($('lh-anomalies-pager'), { page: pg.page, total: pg.total, pageSize: pg.size, go: (p) => { view.aPage = p; renderAnomalies(); } });
         window.diagPager.status($('lh-anomalies-page-status'), { start: pg.start, end: pg.end, total: pg.total, unit: 'anomalies', filteredFrom: all.length });
       }
-      $('lh-anomalies-status').textContent = view.window ? `in ${when(view.window.from)} - ${view.window.to.slice(11)}` : '';
+      $('lh-anomalies-status').textContent = view.window ? `in ${view.window.text}` : '';
     }
     function highlight(id) {
       const c = charts.timeline;
@@ -4786,7 +4877,7 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
       const pg = page(list, view.tPage, view.tSize);
       const body = $('lh-templates-body');
       body.textContent = '';
-      if (!list.length) { const tr = el('tr'); const c = td(all.length ? 'No message matches.' : 'No message.'); c.colSpan = 7; c.className = 'ui-status'; tr.appendChild(c); body.appendChild(tr); }
+      if (!list.length) body.appendChild(noneRow($('lh-templates'), all.length ? 'No message matches.' : 'No message.'));
       pg.rows.forEach((t) => {
         const tr = el('tr', 'ui-xrow');
         tr.setAttribute('data-source', t.group);

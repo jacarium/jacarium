@@ -23,7 +23,12 @@
  *   - with the limit at 50,000: the load ends by itself with the first 50,000 rows, says "(the limit)" and what to
  *     do, and the viewer works on (a search narrows the loaded rows);
  *   - Load Logs, Abort, Load Logs again at once: the second load ends with every row;
- *   - the frame is there with its content after each of them.
+ *   - the frame is there with its content after each of them;
+ *   - the Limit Reached message is the app's dialog over the whole window. (It was a fixed box inside the frame: the
+ *     frame is as tall as its page and never scrolls, so the box was centred in the page - below the fold of the
+ *     loaded table, reached only by scrolling - and its backdrop dimmed the frame alone.) With the pane scrolled
+ *     down the loaded table: the backdrop covers the window exactly, the box lies whole inside it, OK is on top and
+ *     has the focus, nothing scrolled, and Escape (dark) or Enter (light) closes it with the focus back in the frame.
  *
  *   node tests/log-viewer-large-load-frame.test.mjs    env: SMOKE_PORT, LOGLOAD_OUT (screenshots), LOGLOAD_LINES, SKIP_BROWSER_TESTS=1 (static only)
  */
@@ -34,6 +39,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { startDiagnosticsApi } from './helpers/diagnostics-api-server.mjs';
+import { alertState, closeAlert, alertBox } from './helpers/diagnostics-alert.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(path.join(REPO, 'package.json'));
@@ -56,6 +62,14 @@ const LIMIT = 50000;
     perChunk.length > 100 && /refreshSoon\(\);/.test(perChunk) && !/applyFilters\(\)/.test(perChunk) && !/allEntries\.push\(\.\.\./.test(ui), perChunk.slice(0, 300));
   check('a load stops at diagLogView.maxRows (1,000,000) rows: the read is cancelled, the count says "(the limit)" and an alert says what to do',
     /window\.diagLogView\.maxRows = 1000000;/.test(ui) && /window\.diagLogView\.maxRows/.test(load) && /loadCapped = true;/.test(perChunk) && /stream\.cancel\(\)/.test(perChunk) && /\(the limit\)/.test(load) && /showAlert\('Limit Reached'/.test(load));
+}
+{
+  const ui = read('backend/static/diagnostics-ui.js');
+  const page = read('src/components/DiagnosticsPage.jsx');
+  const fn = ui.slice(ui.indexOf('function alerter() {'), ui.indexOf('// the cross-link grammar of a Log Collection page'));
+  check('a page\'s message box is the app\'s dialog: alerter() hands showAlert to window.diagnosticsAlert when the app is around the frame, the frame posts type "alert" and the app shows the shared ConfirmationModal as an alert',
+    /if \(typeof window\.diagnosticsAlert === 'function'\) return /.test(fn) && /window\.diagnosticsAlert = function \(title, message, type\)/.test(page) && /type: 'alert'/.test(page) && /if \(type === 'alert'\)/.test(page)
+    && /import ConfirmationModal from '\.\/common\/modals\/ConfirmationModal';/.test(page) && /<ConfirmationModal\s+alert\s/.test(page), fn.slice(0, 200));
 }
 if (process.env.SKIP_BROWSER_TESTS) { console.log(failed ? `\n${failed} check(s) failed` : '\nAll static checks passed (browser part skipped)'); process.exit(failed ? 1 : 0); }
 let pw; try { pw = req('playwright-core'); } catch { console.log('SKIP: playwright-core is not installed'); process.exit(failed ? 1 : 0); }
@@ -161,25 +175,24 @@ async function openTab(page, label, key) {
   if (frame) await sleep(900);
   return frame;
 }
-// the Log Viewer as the user reads it
-const viewer = (frame) => frame.evaluate(() => {
+// the Log Viewer as the user reads it (its message box is the app's dialog: helpers/diagnostics-alert.mjs)
+const viewerIn = (frame) => frame.evaluate(() => {
   const t = (id) => (document.getElementById(id) || {}).textContent || '';
   const rows = Array.from(document.querySelectorAll('#log-table-body tr'));
   const note = document.getElementById('log-link-note');
   return {
     checked: Array.from(document.querySelectorAll('.log-file-checkbox:checked')).map((c) => c.getAttribute('data-name')),
     display: t('log-file-selection-display').trim(), search: (document.getElementById('log-search') || {}).value, loaded: t('loaded-count').trim(), loadLabel: t('load-logs-btn').trim(),
-    alert: t('alert-modal-title').trim(), alertText: t('alert-modal-message').trim(),
     rows: rows.length, messages: rows.slice(0, 200).map((r) => r.cells[r.cells.length - 1].textContent.trim().slice(0, 160)),
-    note: note && !note.hidden ? note.textContent : '', noteColor: note ? getComputedStyle(note).color : '', modal: !(document.getElementById('alert-modal') || { classList: { contains: () => true } }).classList.contains('hidden'),
+    note: note && !note.hidden ? note.textContent : '', noteColor: note ? getComputedStyle(note).color : '',
   };
 });
+const viewer = async (frame) => ({ ...(await viewerIn(frame)), ...(await alertState(frame)) });
 const waitLoaded = async (frame) => { for (let i = 0; i < 120; i++) { const s = await viewer(frame); if (/^Loaded [\d,]+ entries$/.test(s.loaded) && s.loadLabel === 'Load Logs') return s; await sleep(250); } return viewer(frame); };
 const shot = async (page, name) => { if (OUT) await page.screenshot({ path: path.join(OUT, name), fullPage: false }); };
 const waitFor = async (fn, ms = 120000, step = 200) => { const end = Date.now() + ms; let last; while (Date.now() < end) { last = await fn(); if (last) return last; await sleep(step); } return last; };
 // the load is over: the button is Load Logs again and the count is a final one (no "…", no "N / total")
 const ended = (frame, ms) => waitFor(async () => { const s = await viewer(frame); return s.loadLabel === 'Load Logs' && /^Loaded (the first )?[\d,]+ entries( \(the limit\)| \(aborted\))?$/.test(s.loaded) ? s : null; }, ms);
-const closeAlert = (frame) => frame.evaluate(() => { const b = document.getElementById('alert-modal-ok'); if (b) b.click(); });
 // the frame is a page: its document answers, the viewer is in it, and the parent gives it room
 const alive = async (page, frame) => {
   const inside = await Promise.race([frame.evaluate(() => !!document.getElementById('log-view') && document.body.scrollHeight), sleep(10000).then(() => 0)]).catch(() => 0);
@@ -221,13 +234,44 @@ try {
     // ---- the limit
     await v.evaluate((n) => { window.diagLogView.maxRows = n; }, LIMIT);
     await reset();
-    await v.evaluate(() => document.getElementById('load-logs-btn').click());
+    // the pane scrolled down the loaded table, the keyboard in the frame (on Load Logs), as after a read of the rows
+    const scrolled = await page.evaluate(() => {
+      let el = document.querySelector('iframe[title="Diagnostics content"][data-tab="log_viewer"]');
+      const frameHeight = Math.round(el.getBoundingClientRect().height);
+      for (el = el.parentElement; el; el = el.parentElement) { if (el.scrollHeight > el.clientHeight + 200 && /auto|scroll/.test(getComputedStyle(el).overflowY)) break; }
+      if (!el) return { frameHeight, top: -1 };
+      el.setAttribute('data-test-scroller', ''); el.scrollTop = 700;
+      return { frameHeight, top: Math.round(el.scrollTop), view: el.clientHeight };
+    });
+    const scrollTop = () => page.evaluate(() => Math.round((document.querySelector('[data-test-scroller]') || { scrollTop: -1 }).scrollTop));
+    await v.evaluate(() => { const b = document.getElementById('load-logs-btn'); b.focus({ preventScroll: true }); b.click(); });
     s = await ended(v);
     check(`${theme}: with the limit at ${LIMIT.toLocaleString('en-US')} the load ends by itself with the first rows and says so (${s && s.loaded})`,
       !!s && s.loaded === `Loaded the first ${LIMIT.toLocaleString('en-US')} entries (the limit)` && s.rows === 100, JSON.stringify(s && { loaded: s.loaded, rows: s.rows }));
     check(`${theme}: an alert says that the limit is reached and what reaches the rest ("${s && s.alert}")`,
       !!s && s.modal && s.alert === 'Limit Reached' && s.alertText.includes(`at most ${LIMIT.toLocaleString('en-US')} entries`) && /Narrow the date range/.test(s.alertText) && /search/.test(s.alertText), JSON.stringify(s && { modal: s.modal, alert: s.alert, text: s.alertText }));
     await shot(page, `logload-limit-${theme}.png`);
+    // where the message is: over the whole window, whatever the page's length and the pane's scroll
+    const box = (await alertBox(v)) || { view: [0, 0], backdrop: [], panel: [0, 0, 0, 0], ok: [] };
+    const [vw, vh] = box.view, [px, py, pw2, ph] = box.panel;
+    const inFrame = await v.evaluate(() => !document.getElementById('alert-modal').classList.contains('hidden'));
+    const after = await scrollTop();
+    check(`${theme}: the page is longer than the pane (the frame ${scrolled.frameHeight} px, the pane ${scrolled.view} px) and the pane is scrolled down it (${scrolled.top} px)`,
+      scrolled.frameHeight > scrolled.view + 600 && scrolled.top === 700, JSON.stringify(scrolled));
+    check(`${theme}: the message's backdrop covers the whole window (${box.backdrop} of ${box.view}), not the frame alone`,
+      String(box.backdrop) === String([0, 0, vw, vh]) && vw === 1360 && vh === 900 && !inFrame, JSON.stringify({ box, inFrame }));
+    check(`${theme}: its box lies whole inside the window, centred (${box.panel})`,
+      px >= 0 && py >= 0 && px + pw2 <= vw && py + ph <= vh && pw2 > 200 && ph > 100 && Math.abs(px + pw2 / 2 - vw / 2) <= 1 && Math.abs(py + ph / 2 - vh / 2) <= 1, JSON.stringify(box));
+    check(`${theme}: OK is on top (the pointer over it meets it) and has the focus; the dialog is a modal dialog named by its title`,
+      box.okOnTop === true && box.okFocused === true && box.role === 'dialog' && box.ariaModal === 'true' && box.label === 'Limit Reached', JSON.stringify(box));
+    check(`${theme}: nothing scrolled to show it (the pane at ${after} px, the window at ${box.scrollY})`, after === scrolled.top && box.scrollY === 0, JSON.stringify({ after, scrolled, y: box.scrollY }));
+    // the keyboard closes it: Escape (dark), Enter on the focused OK (light); the focus goes back into the frame
+    const key = theme === 'dark' ? 'Escape' : 'Enter';
+    await page.keyboard.press(key);
+    const gone = await waitFor(async () => !(await alertState(v)).modal, 5000, 50);
+    await sleep(100);
+    const back = await page.evaluate(() => { const a = document.activeElement; return a ? a.tagName + (a.getAttribute('data-tab') ? ':' + a.getAttribute('data-tab') : '') : ''; });
+    check(`${theme}: ${key} closes it, the focus goes back into the Log Viewer's frame (${back}) and the pane stays where it was`, gone === true && back === 'IFRAME:log_viewer' && (await scrollTop()) === scrolled.top, JSON.stringify({ gone, back, top: await scrollTop() }));
     await closeAlert(v);
     // the viewer works on over the loaded rows: a search narrows them
     const narrowed = await v.evaluate(async () => {

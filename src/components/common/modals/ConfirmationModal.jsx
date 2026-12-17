@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, Trash2, CheckCircle } from 'lucide-react';
 import { Button, FIELD_CLASS } from '../../ui/primitives';
 import BaseModal, { DIALOG_Z_INDEX } from './BaseModal';
@@ -19,13 +19,20 @@ import BaseModal, { DIALOG_Z_INDEX } from './BaseModal';
  * @param {function} onCancel - Callback when user cancels
  * @param {string} title - Dialog title
  * @param {string|ReactNode} message - Dialog message (can be string or JSX)
- * @param {string} type - Type: 'danger', 'warning', 'info', 'success' (default: 'info')
+ * @param {string} type - Type: 'danger', 'warning', 'error', 'info', 'success' (default: 'info')
  * @param {string} confirmLabel - Confirm button text (default: "Confirm")
  * @param {string} cancelLabel - Cancel button text (default: "Cancel")
  * @param {boolean} showIcon - Show icon based on type (default: true)
  * @param {string} confirmPhrase - If set, user must type this exact phrase to
  *   enable the confirm button (case-sensitive). Enter only confirms once the
  *   phrase matches. (optional)
+ * @param {boolean} alert - A message to acknowledge, not a question: one
+ *   button (confirmLabel, "OK" by default) that has the focus, no Cancel.
+ *   Enter, Escape, the button and a click beside the dialog all close it
+ *   through onConfirm (onCancel is not needed). The focus stays inside and
+ *   returns to `returnFocusTo`, else to where it was. (default: false)
+ * @param {Element|function} returnFocusTo - Passed to BaseModal for an alert
+ *   (see there)
  */
 export default function ConfirmationModal({
   isOpen,
@@ -34,12 +41,21 @@ export default function ConfirmationModal({
   title,
   message,
   type = 'info',
-  confirmLabel = 'Confirm',
+  confirmLabel,
   cancelLabel = 'Cancel',
   showIcon = true,
   confirmPhrase = null,
+  alert = false,
+  returnFocusTo = null,
 }) {
   const [typedPhrase, setTypedPhrase] = useState('');
+  // An alert's one button takes the focus once the dialog is up: an effect, after BaseModal's focus trap has put
+  // the focus on the panel (a layout effect, which would take it back from an autoFocus), so Enter and Space
+  // answer at once
+  const okRef = useRef(null);
+  useEffect(() => {
+    if (isOpen && alert && !confirmPhrase) okRef.current?.focus({ preventScroll: true });
+  }, [isOpen, alert, confirmPhrase]);
 
   const phraseMatches = !confirmPhrase || typedPhrase === confirmPhrase;
   // Type-specific styling
@@ -56,6 +72,12 @@ export default function ConfirmationModal({
       iconBg: 'bg-(--status-warning-bg)',
       variant: 'warning',
     },
+    error: {
+      icon: AlertCircle,
+      iconColor: 'text-(--chart-bad)',
+      iconBg: 'bg-(--status-danger-bg)',
+      variant: 'dangerSolid',
+    },
     info: {
       icon: AlertCircle,
       iconColor: 'text-(--chart-info)',
@@ -70,7 +92,8 @@ export default function ConfirmationModal({
     },
   };
 
-  const config = typeConfig[type] || typeConfig.info;
+  // an alert's one button is the primary one, whatever the type: there is nothing to warn about in OK
+  const config = { ...(typeConfig[type] || typeConfig.info), ...(alert ? { variant: 'primary' } : null) };
   const Icon = config.icon;
 
   // Reset the typed phrase on confirm/cancel so a re-open starts clean
@@ -82,7 +105,8 @@ export default function ConfirmationModal({
 
   const handleCancel = () => {
     setTypedPhrase('');
-    onCancel();
+    if (alert && !onCancel) onConfirm();   // an alert has one way out
+    else onCancel();
   };
 
   // Handle Enter key for confirm
@@ -107,6 +131,8 @@ export default function ConfirmationModal({
       // ties the widget tier, and the dialog's later portal mount wins the tie
       // (equal z-index paints in DOM order). See tier table in BaseModal.jsx.
       zIndex={DIALOG_Z_INDEX}
+      trapFocus={alert}
+      returnFocusTo={returnFocusTo}
     >
       <div className="p-6" onKeyDown={handleKeyPress}>
         {/* Icon and Title */}
@@ -149,8 +175,8 @@ export default function ConfirmationModal({
 
         {/* Actions */}
         <div className="flex items-center justify-end gap-2 mt-6">
-          <Button variant="secondary" size="lg" onClick={handleCancel} autoFocus={!confirmPhrase} data-testid="confirm-cancel">{cancelLabel}</Button>
-          <Button variant={config.variant} size="lg" onClick={handleConfirm} disabled={!phraseMatches} data-testid="confirm-ok">{confirmLabel}</Button>
+          {!alert && <Button variant="secondary" size="lg" onClick={handleCancel} autoFocus={!confirmPhrase} data-testid="confirm-cancel">{cancelLabel}</Button>}
+          <Button variant={config.variant} size="lg" onClick={handleConfirm} disabled={!phraseMatches} ref={okRef} data-testid="confirm-ok">{confirmLabel || (alert ? 'OK' : 'Confirm')}</Button>
         </div>
       </div>
     </BaseModal>

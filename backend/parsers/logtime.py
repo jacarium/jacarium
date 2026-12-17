@@ -6,8 +6,8 @@ Histogram draw with diagChart.timeSeries).
         The CRI prefix of a container log, RFC3339 at the line start, a [bracketed] ISO time, klog
         (I1025 10:00:00.123456), a journal line in any of journalctl's forms (parse_journal_line), JSON ("ts" /
         "time" / "timestamp" / "@timestamp", ISO or epoch) and logfmt (ts= / time=). Naive datetimes, to the second.
-    bucket_plan(stamps, max_buckets, min_step) -> the step, the capture windows, the gaps between them, the bucket
-        items and key_of(t)
+    bucket_plan(stamps, max_buckets, min_step, align) -> the step, the capture windows, the gaps between them, the
+        bucket items and key_of(t); align: the buckets start on the round times of the step (the Histogram)
     step_text(seconds), human_duration(minutes): the labels
 
 Moved here from parsers/mustgather/log_viewer.py and parsers/mustgather/audit_logs.py (both re-export the names
@@ -112,7 +112,7 @@ def step_text(seconds):
     return f"{seconds // 86400} d"
 
 
-def bucket_plan(stamps, max_buckets=BUCKET_TARGET, min_step=1):
+def bucket_plan(stamps, max_buckets=BUCKET_TARGET, min_step=1, align=False):
     """The broken time axis of a chart over `stamps` (sorted datetimes, at
     second or minute resolution): the bucket step (1/2/5/10/15/30 s, 1/2/5/
     10/15/30 min, 1/2/3/6/12 h, 1 d) chosen so the ACTIVE time (the capture
@@ -121,7 +121,12 @@ def bucket_plan(stamps, max_buckets=BUCKET_TARGET, min_step=1):
     items (a dict per bucket, zero-filled inside a window, a gap item between
     windows) and key_of(t), the bucket of a timestamp. A capture of a lab
     that was powered off and started again two days later is two windows
-    with one gap."""
+    with one gap. A window's buckets start at its first stamp; with `align`
+    they start on the round times of the step instead, counted from midnight
+    (a day at 00:00, an hour on the hour, 10 minutes at :00 :10 ...; every
+    step divides a day), so a bucket is the day, the hour, the ten minutes a
+    reader would name - the first one of a window then begins up to a step
+    before the window's first stamp."""
     wins = _windows(stamps, GAP_SECONDS)
     step = min_step
     for _ in range(2):   # the gap threshold depends on the step, the step on the active time
@@ -133,6 +138,14 @@ def bucket_plan(stamps, max_buckets=BUCKET_TARGET, min_step=1):
     multi = len(wins) > 1 or wall > 86400
     fmt = '%H:%M:%S' if step < 60 else '%H:%M'
     items, gaps = [], []
+
+    def origin(a):
+        # the start of a window's first bucket
+        a = a.replace(microsecond=0)
+        if not align:
+            return a
+        return a - timedelta(seconds=(a.hour * 3600 + a.minute * 60 + a.second) % step)
+
     for i, (a, b) in enumerate(wins):
         a = a.replace(microsecond=0)
         if i:
@@ -142,6 +155,7 @@ def bucket_plan(stamps, max_buckets=BUCKET_TARGET, min_step=1):
                    'minutes': int(hole // 60), 'seconds': int(hole), 'label': f"no events for {human_duration(hole / 60)}", 'index': len(items)}
             gaps.append(gap)
             items.append(gap)
+        a = origin(a)
         t = a
         while t <= b:
             items.append({'t': t, 'gap': False, 'label': t.strftime('%m-%d ' + fmt if multi and t == a else fmt), 'window': i, 'start': t == a})
@@ -150,7 +164,7 @@ def bucket_plan(stamps, max_buckets=BUCKET_TARGET, min_step=1):
     def key_of(t):
         for a, b in wins:
             if a <= t <= b:
-                a0 = a.replace(microsecond=0)
+                a0 = origin(a)
                 return a0 + timedelta(seconds=(int((t - a0).total_seconds()) // step) * step)
         return None
     return {'step_seconds': step, 'step': step // 60, 'windows': wins, 'gaps': gaps, 'items': items, 'key_of': key_of,
