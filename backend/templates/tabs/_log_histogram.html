@@ -7,6 +7,8 @@
   state and Cancel) asks /log_histogram_stream and the page draws what comes back - the Findings strip, the lines
   per time bucket with the anomalies' windows shaded, the busiest sources, the ranked anomalies (each with Open in
   Log Viewer at its time window and a literal piece of its message as the search), the templates, the thresholds.
+  A click on a bar of the chart is the "Window:" tag (the shared filter chip, one over each of the three it filters:
+  the anomalies, the messages, the busiest sources; /log_histogram_window counts the bar's messages and sources).
   Nothing is analysed until Analyze; every value is report content and is escaped (Jinja here, textContent in the
   controller). Every id is the contract with the controller and the tests.
 
@@ -45,7 +47,12 @@
         </div>
         <div class="panel rounded-lg shadow-sm p-3" data-chart-card data-wide>
           {{ ui.card_title('Busiest sources (click: their messages)') }}
+          {% call ui.filter_bar(id='lh-group-filters') %}
+            <button type="button" class="ui-chip ui-on" id="lh-groups-window-chip" hidden title="Clear the time filter"></button>
+            {% call ui.end() %}<span class="ui-status" id="lh-groups-status"></span>{% endcall %}
+          {% endcall %}
           <canvas id="lh-groups" aria-label="Lines per source"></canvas>
+          <div class="ui-status" id="lh-groups-note" aria-live="polite"></div>
         </div>
       </div>
 
@@ -80,6 +87,7 @@
           {{ ui.search('lh-template-search', 'Search messages (plain text)') }}
           {% call ui.select() %}<select id="lh-template-level" class="ui-select" aria-label="Level"><option value="">All levels</option><option value="critical">Critical</option><option value="error">Error</option><option value="warning">Warning</option><option value="info">Information</option><option value="debug">Debug</option><option value="other">Other</option></select>{% endcall %}
           {% call ui.select() %}<select id="lh-template-source" class="ui-select" aria-label="Source"><option value="">All sources</option></select>{% endcall %}
+          <button type="button" class="ui-chip ui-on" id="lh-templates-window-chip" hidden title="Clear the time filter"></button>
           {% call ui.end() %}<span class="ui-status" id="lh-templates-status"></span>{{ ui.xrow_all('#lh-templates') }}{% endcall %}
         {% endcall %}
         <table class="ui-table" id="lh-templates">

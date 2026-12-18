@@ -78,7 +78,7 @@ jobs:
       contents: read
     env:
       # the CPython the installers bundle (actions/setup-python, every platform): exact, see the step below
-      PYTHON_VERSION: '3.14.10'
+      PYTHON_VERSION: '3.14.11'
     outputs:
       version: ${{ steps.version.outputs.version }}
     strategy:

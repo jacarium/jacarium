@@ -228,6 +228,11 @@ const state = (frame) => frame.evaluate(() => {
 // no label's box meets the next one's; at least `gap` px of pitch between rows
 const apart = (labels) => labels.every((l, i) => i === 0 || l.top >= labels[i - 1].bottom);
 const pitch = (labels) => (labels.length < 2 ? Infinity : Math.min(...labels.slice(1).map((l, i) => l.cy - labels[i].cy)));
+// A point of the chart's canvas in page coordinates, from where the canvas is NOW: the app's own scroll box moves under a
+// focus() (the browser scrolls the focused chart into view), so a box measured before it is some pixels off - a row off
+// when the Findings above the chart are a line taller. Every pointer action measures the canvas again.
+const canvasPoint = async (frame, dx, dy) => { const b = await frame.locator('#podsPerNodeChart').boundingBox(); return [b.x + dx, b.y + dy]; };
+const rowsFrom = (frame, firstRow) => frame.waitForFunction((firstRow) => { const w = document.querySelector('.ui-chart-scroll'); const c = Chart.getChart(document.getElementById('podsPerNodeChart')); return !!w && !!c && w.scrollTop === firstRow * 22 && c.scales.y.min === firstRow; }, firstRow, { timeout: 10000 }).catch(() => {});
 const scrollTo = async (frame, top) => { await frame.evaluate((top) => { const w = document.querySelector('.ui-chart-scroll'); w.scrollTop = top; return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60)))); }, top); };
 
 try {
@@ -284,26 +289,29 @@ try {
     }
     if (theme === 'dark' && st && st.wrap) {
       // the wheel over the chart, then the keyboard in the scroll box
-      const box = await frame.locator('#podsPerNodeChart').boundingBox();
-      await s.page.mouse.move(box.x + box.width / 2, box.y + 150);
-      await s.page.mouse.wheel(0, 440); await sleep(500);
+      await s.page.mouse.move(...await canvasPoint(frame, st.canvasW / 2, 150));
+      await s.page.mouse.wheel(0, 440); await rowsFrom(frame, 20);
       const w1 = await state(frame);
       check('150 nodes: the mouse wheel over the chart scrolls its rows (20 rows down: the 21st node is first)', !!w1 && w1.wrap.top === 440 && w1.yMin === 20 && w1.labels[0].full === labelOf(want[20]), JSON.stringify(w1 && { top: w1.wrap.top, yMin: w1.yMin, l: w1.labels[0].full }));
       await frame.evaluate(() => document.querySelector('.ui-chart-scroll').focus());
       await s.page.keyboard.press('End'); await sleep(500);
       const w2 = await state(frame);
       check('150 nodes: the End key in the focused scroll box goes to the last node', !!w2 && w2.yMax === 149 && w2.labels[w2.labels.length - 1].full === labelOf(want[149]), JSON.stringify(w2 && { yMax: w2.yMax, top: w2.wrap.top }));
-      await s.page.keyboard.press('Home'); await sleep(500);
+      await s.page.keyboard.press('Home'); await rowsFrom(frame, 0);
 
       // the tooltip of the fullest node: the whole name with its role, the pods by phase, the count, the capacity with the percent
       const first = await state(frame);
-      await s.page.mouse.move(box.x + first.yWidth + 60, box.y + first.labels[0].cy); await sleep(400);
+      // (the focus() above scrolled the app's scroll box to bring the chart into view: the canvas is not where it was)
+      await s.page.mouse.move(...await canvasPoint(frame, first.yWidth + 60, first.bars[0].y));
+      // the tooltip is the first row's, not the one left by the pointer's place during the wheel
+      await frame.waitForFunction(() => { const t = Chart.getChart(document.getElementById('podsPerNodeChart')).tooltip; return t.opacity > 0 && !!t.dataPoints && !!t.dataPoints[0] && t.dataPoints[0].dataIndex === 0; }, null, { timeout: 10000 }).catch(() => {});
       const tip = await frame.evaluate(() => { const t = Chart.getChart(document.getElementById('podsPerNodeChart')).tooltip; return { on: t.opacity > 0, title: (t.title || []).join(' '), body: (t.body || []).map((b) => b.lines.join(' ')), after: t.afterBody || [] }; });
       check('150 nodes: the tooltip names the node in full with its role, its pods by phase, the count, the capacity and the percent', tip.on && tip.title === 'worker-007.example.com (worker)' && tip.body.join('|') === 'Running: 214|Pending: 26'
         && tip.after.join('|') === '240 pods on worker-007.example.com|capacity 250 pods (96%)|click: filter to this', JSON.stringify(tip));
 
       // a click on the second row filters the table to that node; the chart is then one row, compact; clearing brings the scroll box back
-      await s.page.mouse.click(box.x + first.yWidth + 60, box.y + first.labels[1].cy); await sleep(900);
+      await s.page.mouse.click(...await canvasPoint(frame, first.yWidth + 60, first.bars[1].y));
+      await frame.waitForFunction(() => document.getElementById('filter-node').value !== '' && Chart.getChart(document.getElementById('podsPerNodeChart')).data.labels.length === 1, null, { timeout: 10000 }).catch(() => {}); await sleep(300);
       const f1 = await state(frame);
       const sel = await frame.evaluate(() => ({ node: document.getElementById('filter-node').value, rows: Array.from(document.querySelectorAll('#pod-table-body tr')).length }));
       check('150 nodes: a click on a bar sets the Nodes filter to that node (its full name); the chart is then one row in the small box, nothing to scroll, no tab stop',

@@ -28,7 +28,9 @@ worker processes when there are several items and enough bytes, serially otherwi
 log_histogram.py, parsers/mustgather/log_histogram.py) list the sources and build the items; this module is
 report-agnostic.
 
-    analyse(items, start=None, end=None, cancelled=None, progress=None, workers=None) -> result
+    analyse(items, start=None, end=None, cancelled=None, progress=None, workers=None, keep=None) -> result
+    window(index, from_minute, to_minute) -> the messages, the sources and the lines by level of the bars in a
+        window, counted from the WindowIndex analyse() left in keep['index'] (a click on a bar of the chart)
     cancel(directory) / begin(directory): the generation of a directory's running analysis
 
 Standard library only. Everything returned is report content: the templates escape it to HTML (Jinja, textContent).
@@ -36,6 +38,7 @@ Standard library only. Everything returned is report content: the templates esca
 import math
 import os
 import re
+from array import array
 from collections import defaultdict
 from datetime import datetime, timedelta
 
@@ -136,6 +139,9 @@ def normalise(message):
 
 def _minute(dt):
     return int((dt - _EPOCH).total_seconds() // 60)
+
+
+minute_of = _minute   # (the route of a bar's window: its from / to as minutes)
 
 
 def _dt(minute):
@@ -511,10 +517,11 @@ def viewer_query(links, start_minute, end_minute, q=''):
     return 'sources=' + quote(','.join(chosen), safe='') + rest
 
 
-def analyse(items, start=None, end=None, cancelled=None, progress=None, workers=None, all_links=None):
+def analyse(items, start=None, end=None, cancelled=None, progress=None, workers=None, all_links=None, keep=None):
     """The whole analysis over an adapter's sources: see the module docstring. items: plan_items() output; start /
-    end the window (naive datetimes or None); cancelled / progress / workers go to parallel.run. Raises
-    parallel.Cancelled when cancelled."""
+    end the window (naive datetimes or None); cancelled / progress / workers go to parallel.run. keep: a dict that
+    gets 'index', the WindowIndex of this analysis (window() counts a bar's messages from it), when there is a
+    timeline. Raises parallel.Cancelled when cancelled."""
     run_info = {}
     total_bytes = sum(it['size'] for it in items)
     if workers is None and total_bytes < LIMITS['parallel_min_bytes']:
@@ -619,7 +626,91 @@ def analyse(items, start=None, end=None, cancelled=None, progress=None, workers=
     result['groups'] = [{'name': name, 'key': name, 'count': c, 'errors': e} for name, (c, e) in sorted(groups.items(), key=lambda kv: (-kv[1][0], kv[0]))[:LIMITS['max_groups']]]
     result['group_names'] = sorted(groups)
     result['findings'] = _findings(result)
+    if keep is not None:
+        keep['index'] = WindowIndex(templates, bucket_of, [bucket_start(i) for i in real], {i: k for k, i in enumerate(real)}, step_min)
     return result
+
+
+# ---------------------------------------------------------------- a bar's messages
+
+class WindowIndex:
+    """What an analysis keeps so that a bar of its chart can be asked for its messages (window()): per bar the
+    templates with a line in it - the template and its count (array 'I', two a template), its first and last minute
+    inside the bar (array 'i', two a template: a clock that was never set writes 1969) - and one row per template,
+    EVERY template, not the max_templates_shown of the result: the busiest messages of one bar are seldom the
+    busiest of the whole log. A minute is in the bar the chart counted it in (the same bucket_of), so a window's
+    lines by level are the bar's own numbers. The lines themselves are not kept: the size is the templates times
+    the bars they appear in, at most, 16 bytes each."""
+    __slots__ = ('starts', 'step', 'counts', 'spans', 'rows')
+
+    def __init__(self, templates, bucket_of, starts, place, step_min):
+        self.starts = starts          # the first minute of every bar, in the chart's order
+        self.step = step_min
+        self.counts = [array('I') for _ in starts]
+        self.spans = [array('i') for _ in starts]
+        for n, t in enumerate(templates):
+            mine = {}                 # this template's bars: at most as many as the chart has
+            for m, c in t.minutes.items():
+                k = place[bucket_of[m]]
+                e = mine.get(k)
+                if e is None:
+                    mine[k] = [c, m, m]
+                else:
+                    e[0] += c
+                    if m < e[1]:
+                        e[1] = m
+                    elif m > e[2]:
+                        e[2] = m
+            for k, (c, lo, hi) in mine.items():
+                self.counts[k].extend((n, c))
+                self.spans[k].extend((lo, hi))
+        self.rows = [(t.id, t.group, t.text, t.severity, t.count, t.merged, t.sample, tuple(sorted(t.links))) for t in templates]
+
+
+def window(index, from_minute, to_minute):
+    """The bars of an analysis that start in [from_minute, to_minute) - one bar for a click on the chart - as the
+    Messages and the Busiest sources show them: {from, to, bars, n, levels: {severity: lines}, templates (the rows of
+    the result's templates with count, first and last counted INSIDE the window, total the template's lines in the
+    whole analysis, the Log Viewer link at the window; the max_templates_shown most frequent in the window),
+    template_count (all of them), groups (the max_groups busiest sources in the window), group_count}. Every number
+    is counted from the per-minute counts the chart's bars are, never estimated: n and levels are what the bars show."""
+    step = index.step
+    picked = [k for k, s in enumerate(index.starts) if from_minute <= s < to_minute]
+    found = {}
+    for k in picked:
+        counts, spans = index.counts[k], index.spans[k]
+        for j in range(0, len(counts), 2):
+            n, c, lo, hi = counts[j], counts[j + 1], spans[j], spans[j + 1]
+            e = found.get(n)
+            if e is None:
+                found[n] = [c, lo, hi]
+            else:
+                e[0] += c
+                e[1] = min(e[1], lo)
+                e[2] = max(e[2], hi)
+    rows = index.rows
+    levels = {s: 0 for s in SEVERITIES}
+    groups = defaultdict(lambda: [0, 0])
+    for n, (c, _lo, _hi) in found.items():
+        row = rows[n]
+        levels[row[3] if row[3] in levels else 'other'] += c
+        g = groups[row[1]]
+        g[0] += c
+        if row[3] in ('critical', 'error'):
+            g[1] += c
+    lo_m = index.starts[picked[0]] if picked else from_minute
+    hi_m = index.starts[picked[-1]] + step if picked else to_minute
+    top = sorted(found.items(), key=lambda kv: (-kv[1][0], rows[kv[0]][1], rows[kv[0]][2]))[:LIMITS['max_templates_shown']]
+    out = []
+    for n, (c, lo, hi) in top:
+        tid, group, text, severity, total, merged, sample, links = rows[n]
+        out.append({'id': tid, 'group': group, 'template': text, 'severity': severity, 'count': c, 'total': total, 'merged': merged,
+                    'first': _iso_minute(lo), 'last': _iso_minute(hi), 'sample': sample,
+                    'link': viewer_query(links, lo_m, hi_m, _fragment(text))})
+    return {'from': _iso_minute(from_minute), 'to': _iso_minute(to_minute), 'bars': len(picked), 'n': sum(levels.values()), 'levels': levels,
+            'templates': out, 'template_count': len(found),
+            'groups': [{'name': name, 'key': name, 'count': c, 'errors': e} for name, (c, e) in sorted(groups.items(), key=lambda kv: (-kv[1][0], kv[0]))[:LIMITS['max_groups']]],
+            'group_count': len(groups)}
 
 
 def _template_row(t, first_b, last_b, bucket_start, bucket_end):

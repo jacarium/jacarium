@@ -4545,10 +4545,13 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
   adapter's Get Date Range). Analyze streams /log_histogram_stream (diagnosticsApiStream: progress events, then the
   result) with the busy state and Cancel (the stream aborted and /log_histogram_cancel, which stops the server's
   worker processes); the result draws the Findings strip, the lines per time bucket (diagChart.timeSeries, the
-  anomalies' windows as bands; a click on a bucket filters the anomalies to it), the busiest sources
-  (diagChart.categoryBars; a click filters by the source), the ranked anomalies and the message templates (paged with
-  diagPager, rows expandable with the sample line), each with an Open button to the Log Viewer at its window
-  (data-tab / data-query: diagLinks). Every value is set as text, never as HTML.
+  anomalies' windows as bands), the busiest sources (diagChart.categoryBars; a click filters by the source), the
+  ranked anomalies and the message templates (paged with diagPager, rows expandable with the sample line), each with
+  an Open button to the Log Viewer at its window (data-tab / data-query: diagLinks). A click on a bucket is the
+  "Window:" tag over all three: the anomalies that overlap the bar (filtered here), and the bar's messages and
+  sources with their lines counted inside it - asked of /log_histogram_window, which counts them from every template
+  of the analysis (the result carries the thousand most frequent of the whole log only), kept per bar while the
+  analysis stands. Every value is set as text, never as HTML.
 */
 (function () {
   const SEV_ROLE = { critical: 'bad', error: 'bad', warning: 'warn', info: 'info', debug: 'muted', other: 'muted' };
@@ -4583,6 +4586,9 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
     let result = null;
     let running = null;   // { stream, busy }
     const charts = {};
+    const windows = new Map();   // "from|to" -> the counted window of this analysis (/log_histogram_window)
+    let counting = null;         // the busy state of the window being counted
+    const WINDOW_CHIPS = ['lh-window-chip', 'lh-templates-window-chip', 'lh-groups-window-chip'];   // the one tag, over each of the three it filters
     const view = { kind: '', level: '', source: '', window: null, aPage: 1, aSize: 25, tPage: 1, tSize: 50, tSort: 'count', tAsc: false, tSearch: '', tLevel: '', tSource: '' };
 
     // ---- Analyze / Cancel
@@ -4693,7 +4699,7 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
     function render(res) {
       result = res;
       results.hidden = false;
-      clearWindow(); view.tPage = 1;   // a new analysis: the tag of a bar of the chart before goes with its filter
+      clearWindow(); windows.clear();   // a new analysis: the tag of a bar of the chart before goes with its filter
       D.findings(document.getElementById('lh-findings'), res.findings || []);
       const st = res.stats || {};
       const tl = res.timeline;
@@ -4735,14 +4741,28 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
         onBucket: (bucket) => { setWindow(bucket); },
       });
       const gaps = tl.gaps || [];
-      $('lh-timeline-note').textContent = (gaps.length ? `${tl.windows.length} capture windows: ` + gaps.map((g) => `${g.label} (${g.from} to ${g.to})`).join('; ') + '. ' : '') + 'Shaded: the top anomalies\' windows. Click a bucket to list the anomalies in it.';
+      $('lh-timeline-note').textContent = (gaps.length ? `${tl.windows.length} capture windows: ` + gaps.map((g) => `${g.label} (${g.from} to ${g.to})`).join('; ') + '. ' : '') + 'Shaded: the top anomalies\' windows. Click a bucket to list its anomalies, its messages and its sources.';
     }
+    // the busiest sources: of the whole analysis, or - under the Window tag - of that bar alone, counted inside it
+    // and ranked by those counts (the window's own groups). A bar without a line has no source: the card stays, with
+    // the tag and a sentence in the chart's place (categoryBars would hide the whole card, and the tag with it)
     function drawGroups() {
       const canvas = $('lh-groups');
       if (charts.groups) { try { charts.groups.destroy(); } catch { /* gone */ } charts.groups = null; }
-      if (!window.diagChart || !(result.groups || []).length) return;
+      const w = view.window, win = w && w.data;
+      const rows = w ? (win ? win.groups : []) : ((result && result.groups) || []);
+      $('lh-group-filters').hidden = !w;
+      $('lh-groups-status').textContent = !w ? '' : `in ${w.text}` + (win && win.group_count ? `: ${fmtNum(win.group_count)} source${win.group_count === 1 ? '' : 's'}` + (win.group_count > rows.length ? `, the ${rows.length} busiest` : '') : '');
+      $('lh-groups-note').textContent = !w || rows.length ? '' : !win ? `The sources of ${w.text} could not be counted: ${w.error}`
+        : `No source in ${w.text}: the selected logs have no line in this bar of the chart. Click the Window tag to show every source again.`;
+      if (!window.diagChart) return;
+      if (!rows.length) {
+        const box = canvas.closest('.ui-chart');
+        if (w && box) { box.hidden = true; if (box.parentElement.classList.contains('ui-chart-scroll')) box.parentElement.hidden = true; }
+        return;
+      }
       // a click on a source lists its messages (every source has some; not every one has an anomaly)
-      charts.groups = window.diagChart.categoryBars(canvas, result.groups, { onRow: (row) => { $('lh-template-source').value = row.key; view.tSource = row.key; view.tPage = 1; renderTemplates(); } });
+      charts.groups = window.diagChart.categoryBars(canvas, rows, { onRow: (row) => { $('lh-template-source').value = row.key; view.tSource = row.key; view.tPage = 1; renderTemplates(); } });
     }
     // a time window in words, the end exclusive (ISO minutes, the clock the logs state): a whole day is its date,
     // a window inside one day the date with both times, any other both dates with their times (the anomalies' When
@@ -4753,26 +4773,56 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
       if (midnight(from) && midnight(to) && Date.parse(to + ':00Z') - Date.parse(from + ':00Z') === 864e5) return day;
       return `${day} ${from.slice(11, 16)} - ${endDay === day ? '' : endDay + ' '}${to.slice(11, 16)}`;
     }
-    // a click on a bar: the anomalies of that bar's interval - from its start (the bucket's t) to its start + the
-    // chart's step, the end exclusive: the day, the hour or the minutes the bar counts and nothing beside them
+    // a click on a bar: the anomalies, the messages and the sources of that bar's interval - from its start (the
+    // bucket's t) to its start + the chart's step, the end exclusive: the day, the hour or the minutes the bar counts
+    // and nothing beside them. A click on the next bar moves the tag (and the three lists) to it
     function setWindow(bucket) {
       if (!bucket || !bucket.t) return;
       const step = (result.timeline.step_seconds || 60) * 1000;
       const from = bucket.t.slice(0, 16);
       const to = new Date(new Date(bucket.t + 'Z').getTime() + step).toISOString().slice(0, 16);
-      view.window = { from, to, text: windowText(from, to) };
-      view.aPage = 1;
-      // the shared filter chip: "Window: <the interval> x"
-      const chip = $('lh-window-chip');
-      chip.textContent = '';
-      chip.appendChild(el('span', 'ui-chip-key', 'Window: '));
-      chip.appendChild(el('span', 'ui-chip-text', view.window.text));
-      chip.appendChild(el('span', 'ui-chip-x', '×'));
-      chip.title = `${view.window.text}: the anomalies of this bar of the chart, the time as the logs state it. Click to show every anomaly again`;
-      chip.hidden = false;
+      const w = view.window = { from, to, text: windowText(from, to), data: null, error: '' };
+      view.aPage = 1; view.tPage = 1;
+      // the shared filter chip: "Window: <the interval> x" - the same tag over the anomalies, the messages, the sources
+      WINDOW_CHIPS.forEach((id) => {
+        const chip = $(id);
+        chip.textContent = '';
+        chip.appendChild(el('span', 'ui-chip-key', 'Window: '));
+        chip.appendChild(el('span', 'ui-chip-text', w.text));
+        chip.appendChild(el('span', 'ui-chip-x', '×'));
+        chip.title = `${w.text}: the anomalies, the messages and the sources of this bar of the chart, the time as the logs state it. Click to show the whole analysis again`;
+        chip.hidden = false;
+      });
       renderAnomalies();
+      countWindow(w);
     }
-    function clearWindow() { view.window = null; $('lh-window-chip').hidden = true; view.aPage = 1; }
+    // the bar's messages and sources: counted by the server from every template of the analysis
+    // (/log_histogram_window - the result holds the thousand busiest of the whole log, which are not a bar's), once
+    // per bar of an analysis. Until the answer the lists stay as they were, under the busy state; an answer for a
+    // bar left meanwhile (another bar, the tag removed, a new analysis) changes nothing
+    function countWindow(w) {
+      const key = `${w.from}|${w.to}`;
+      const show = () => { renderTemplates(); drawGroups(); };
+      if (windows.has(key)) { w.data = windows.get(key); show(); return; }
+      const busy = counting = window.diagBusy && !running ? window.diagBusy.start(null, { label: 'Counting the window…', table: $('lh-templates') }) : null;
+      const settle = (data, error) => {
+        if (data) windows.set(key, data);   // (kept also when the bar was left meanwhile: it may be clicked again)
+        if (view.window !== w) return;
+        counting = null;
+        if (data) w.data = data; else w.error = error;
+        if (busy) busy.done(data ? `${fmtNum(data.n)} lines in ${w.text}` : `The window could not be counted: ${error}`);
+        show();
+      };
+      const asked = result;
+      window.diagnosticsApiRequest('/log_histogram_window', { directory: opts.directory, id: result.id, from: w.from, to: w.to })
+        .then((r) => { if (result !== asked) return; const j = r && r.json; if (r && r.ok && j && Array.isArray(j.templates)) settle(j); else settle(null, String((j && j.error) || 'the server did not answer')); })
+        .catch((e) => { if (result === asked) settle(null, String((e && e.message) || e || 'the server did not answer')); });
+    }
+    function clearWindow() {
+      view.window = null; view.aPage = 1; view.tPage = 1;
+      WINDOW_CHIPS.forEach((id) => { $(id).hidden = true; });
+      if (counting) { if (window.diagBusy.current === counting) counting.cancel(); counting = null; }
+    }
     // the row of a table with nothing to list: one cell over every column - the shared no-match cell (td.ui-match-none,
     // whose span diagTables.fit keeps at the visible columns). It was a td.ui-status: .ui-status is a flex box, a flex
     // cell is no table cell, so the span was ignored and the words stood letter under letter in the first column
@@ -4784,7 +4834,10 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
       tr.appendChild(c);
       return tr;
     }
-    $('lh-window-chip').addEventListener('click', () => { clearWindow(); renderAnomalies(); });
+    $('lh-window-chip').addEventListener('click', removeWindow);
+    WINDOW_CHIPS.slice(1).forEach((id) => $(id).addEventListener('click', removeWindow));
+    // the tag removed: the whole analysis again, in all three
+    function removeWindow() { clearWindow(); renderAnomalies(); renderTemplates(); drawGroups(); }
     [['lh-kind', 'kind'], ['lh-level', 'level'], ['lh-source', 'source']].forEach(([id, key]) => $(id).addEventListener('change', (e) => { view[key] = e.target.value; view.aPage = 1; renderAnomalies(); }));
     $('lh-anomalies-rows').addEventListener('change', (e) => { view.aSize = Number(e.target.value); view.aPage = 1; renderAnomalies(); });
     $('lh-templates-rows').addEventListener('change', (e) => { view.tSize = Number(e.target.value); view.tPage = 1; renderTemplates(); });
@@ -4867,8 +4920,11 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
       try { c.update('none'); } catch { /* gone */ }
     }
 
+    // the messages: the analysis' (the most frequent of the whole log), or - under the Window tag - the bar's, with
+    // the lines, the first and the last time counted inside the window (the window's own rows: /log_histogram_window)
     function renderTemplates() {
-      const all = (result && result.templates) || [];
+      const w = view.window, win = w && w.data;
+      const all = w ? (win ? win.templates : []) : ((result && result.templates) || []);
       const q = view.tSearch;
       let list = all.filter((t) => (!view.tLevel || t.severity === view.tLevel) && (!view.tSource || t.group === view.tSource) && (!q || `${t.group} ${t.template} ${t.sample}`.toLowerCase().includes(q)));
       const key = view.tSort, dir = view.tAsc ? 1 : -1;
@@ -4877,7 +4933,11 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
       const pg = page(list, view.tPage, view.tSize);
       const body = $('lh-templates-body');
       body.textContent = '';
-      if (!list.length) body.appendChild(noneRow($('lh-templates'), all.length ? 'No message matches.' : 'No message.'));
+      if (!list.length) {
+        body.appendChild(noneRow($('lh-templates'), all.length ? 'No message matches.' : !w ? 'No message.'
+          : !win ? (w.error ? `The messages of ${w.text} could not be counted: ${w.error}` : `Counting the messages of ${w.text}…`)
+            : `No message in ${w.text}: the selected logs have no line in this bar of the chart. Click the Window tag to list every message again.`));
+      }
       pg.rows.forEach((t) => {
         const tr = el('tr', 'ui-xrow');
         tr.setAttribute('data-source', t.group);
@@ -4893,16 +4953,22 @@ let mounted = null;   // the one viewer of the page (diagLogView.applyQuery hand
         box.appendChild(el('div', 'ui-kv-title', 'First line'));
         box.appendChild(el('pre', 'ui-code-text', t.sample));
         if (t.merged > 1) box.appendChild(el('div', 'ui-status', `${t.merged} similar messages folded into this template`));
+        if (win) box.appendChild(el('div', 'ui-status', `${fmtNum(t.count)} of this message's ${fmtNum(t.total)} lines are in ${w.text}; the line above is its first of the whole analysis`));
         body.appendChild(window.diagTables ? window.diagTables.xrowPanel(8, box) : el('tr'));
       });
       if (window.diagPager) {
         window.diagPager.render($('lh-templates-pager'), { page: pg.page, total: pg.total, pageSize: pg.size, go: (p) => { view.tPage = p; renderTemplates(); } });
         window.diagPager.status($('lh-templates-page-status'), { start: pg.start, end: pg.end, total: pg.total, unit: 'messages', filteredFrom: all.length });
       }
-      $('lh-templates-status').textContent = all.length >= 1000 ? 'the 1,000 most frequent' : '';
+      // under the tag: the window and its lines by level - the numbers of the bar clicked (its tooltip's), so two
+      // bars are compared by reading this line after each click
+      const lv = (win && win.levels) || {};
+      $('lh-templates-status').textContent = !w ? (all.length >= 1000 ? 'the 1,000 most frequent' : '')
+        : `in ${w.text}` + (!win ? '' : `: ${fmtNum(win.n)} line${win.n === 1 ? '' : 's'} - errors: ${fmtNum((lv.critical || 0) + (lv.error || 0))}, warnings: ${fmtNum(lv.warning)}, info: ${fmtNum(lv.info)}, other: ${fmtNum((lv.debug || 0) + (lv.other || 0))}`
+          + (win.template_count > all.length ? `; the ${fmtNum(all.length)} most frequent of its ${fmtNum(win.template_count)} messages` : ''));
     }
 
-    const handle = { analyze, cancel, sourceRange: sr, result: () => result, charts };
+    const handle = { analyze, cancel, sourceRange: sr, result: () => result, charts, window: () => view.window };
     root.$handle = handle;
     return handle;
   }

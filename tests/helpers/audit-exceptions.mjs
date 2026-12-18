@@ -170,11 +170,15 @@ export function tarCallerGuard(nodeModules, { callers = TAR_CALLERS } = {}) {
 /**
  * The versions whose code was read for the provenance argument (2026-12-02). Another version of any of them fails
  * the guard until its download / verify / extract code is read again and the number here is moved.
+ * @electron/get 5.1.0 (2026-12-18, read as a diff against 5.0.0): dist/index.js and dist/utils.js alone differ,
+ * by one early refusal - downloadArtifact() throws for win32/ia32 and linux/armv7l from Electron 44 on, before
+ * anything is downloaded; the download, the cache, validateArtifact() and its sumchecker call are byte for
+ * byte 5.0.0's, and the package still extracts nothing itself.
  */
 export const TAR_REVIEWED_VERSIONS = {
   'app-builder-lib': '26.18.0',
   'dmg-builder': '26.18.0',
-  '@electron/get': '5.0.0',
+  '@electron/get': '5.1.0',
   '@electron/rebuild': '4.2.1',
   'node-gyp': '12.4.0',
 };

@@ -31,14 +31,19 @@
 # SKIP_ELECTRON_TESTS=1 or when playwright-core / a GUI is unavailable)
 # SKIP with exit code 0 and a
 # "SKIP:" line when no Chrome/Chromium binary is found or
-# SKIP_BROWSER_TESTS=1 is set, so the suite stays green on machines without
-# a browser; set CHROME_BIN to run them there.
+# SKIP_BROWSER_TESTS=1 is set; set CHROME_BIN to run them there.
+#
+# The browsers of playwright-core (chromium, chromium-headless-shell, webkit,
+# firefox) are checked before the first test (check_browsers below,
+# tests/helpers/check-playwright-browsers.mjs): when one is missing the run
+# stops with the install command instead of passing on SKIPs. On a machine
+# without them, SKIP_BROWSER_TESTS=1 says so on purpose.
 #
 # Usage:
 #   ./tests/run-all.sh
 #
-# Exit code: 0 if every test passed, 1 if any failed or a required
-# dependency is missing.
+# Exit code: 0 if every test passed, 1 if any failed or a browser of
+# playwright-core is missing (then no test is run).
 
 set -uo pipefail
 
@@ -140,6 +145,32 @@ check_dependencies() {
 }
 
 check_dependencies
+
+# The browsers the real-browser tests launch must be installed for the
+# playwright-core in node_modules: those tests SKIP with exit code 0 when
+# their browser cannot start, so after a playwright-core bump without
+# `npx playwright-core install` the whole suite "passed" with 167 SKIPs
+# (2026-12-18). Nothing runs until they are there; SKIP_BROWSER_TESTS=1, which
+# makes those tests skip on purpose, is the one way past.
+check_browsers() {
+    if [ -n "${SKIP_BROWSER_TESTS:-}" ]; then
+        echo "⚠️  SKIP_BROWSER_TESTS is set: the browsers are not checked, the real-browser tests will SKIP"
+        echo ""
+        return 0
+    fi
+    echo "Checking the browsers of playwright-core..."
+    echo ""
+    if node "$SCRIPT_DIR/helpers/check-playwright-browsers.mjs"; then
+        echo ""
+        return 0
+    fi
+    echo ""
+    echo "❌ No test was run: with a browser missing, the real-browser tests would SKIP and the suite would pass without them."
+    echo "   Install the browsers (the Fix line above), or set SKIP_BROWSER_TESTS=1 to run without the real-browser tests."
+    exit 1
+}
+
+check_browsers
 
 declare -a RESULTS=()
 FAILED=0

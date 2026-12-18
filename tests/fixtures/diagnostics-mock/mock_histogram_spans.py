@@ -13,6 +13,15 @@ users exuserNN. Deterministic: nothing is random.
     days_sosreport(base) -> (report dir, plants)
         149 days (2026-06-01 03:17 - 2026-10-28 03:17), a line every half hour: the Histogram counts them by the day,
         and - as with any real log - the first line is not at midnight.
+    levels_sosreport(base) -> (report dir, plants)
+        Ten days (2026-11-02 00:00 - 2026-11-12 00:00), a routine line every two minutes, counted by the hour, for
+        the Window tag over the Messages and the Busiest sources (tests/log_histogram_window_messages.test.py,
+        tests/log-histogram-window-messages-frame.test.mjs): a service (appd) that states its level writes in two
+        adjacent hours - 14:00 (14 errors, 6 warnings, 120 info) and 15:00 (149 errors, 69 warnings, 240 info, and
+        three kernel lines seen nowhere else) - and in the last hour of that day (30 warnings, to midnight); two
+        hours of another day hold no line at all (LEVELS_QUIET: shorter than a capture gap, so their bars are there
+        and empty). Each plant is {'from', 'to', 'count', 'process', 'level', 'message'}: `count` lines evenly
+        through [from, to).
 """
 import os
 from datetime import datetime, timedelta
@@ -32,6 +41,25 @@ DAYS_PLANTS = [
     {'from': datetime(2026, 9, 20, 12, 0), 'to': datetime(2026, 9, 20, 18, 0), 'every': 60, 'process': 'sshd', 'message': SSH},
 ]
 
+# the Window tag's fixture: a service that states its level, two adjacent hours that differ, an hour to midnight
+LEVELS_FIRST, LEVELS_LAST = datetime(2026, 11, 2, 0, 0, 0), datetime(2026, 11, 12, 0, 0, 0)
+LEVELS_QUIET = (datetime(2026, 11, 8, 3, 0), datetime(2026, 11, 8, 5, 0))     # no line at all: two empty bars
+APP_ERROR = 'level=error msg="database connection refused" db=db01.example.com attempt=3'
+APP_WARN = 'level=warn msg="slow query took too long" table=orders'
+APP_INFO = 'level=info msg="request served" route=/api/items status=200'
+OOM = 'Out of memory: Killed process 4711 (appd) total-vm:812345kB'
+_A, _B, _C = datetime(2026, 11, 6, 14, 0), datetime(2026, 11, 6, 15, 0), datetime(2026, 11, 6, 23, 0)
+LEVELS_PLANTS = [
+    {'from': _A, 'to': _B, 'count': 14, 'process': 'appd', 'level': 'error', 'message': APP_ERROR},
+    {'from': _A, 'to': _B, 'count': 6, 'process': 'appd', 'level': 'warning', 'message': APP_WARN},
+    {'from': _A, 'to': _B, 'count': 120, 'process': 'appd', 'level': 'info', 'message': APP_INFO},
+    {'from': _B, 'to': _B + timedelta(hours=1), 'count': 149, 'process': 'appd', 'level': 'error', 'message': APP_ERROR},
+    {'from': _B, 'to': _B + timedelta(hours=1), 'count': 69, 'process': 'appd', 'level': 'warning', 'message': APP_WARN},
+    {'from': _B, 'to': _B + timedelta(hours=1), 'count': 240, 'process': 'appd', 'level': 'info', 'message': APP_INFO},
+    {'from': _B + timedelta(minutes=20), 'to': _B + timedelta(minutes=23), 'count': 3, 'process': 'kernel', 'level': 'other', 'message': OOM},
+    {'from': _C, 'to': _C + timedelta(hours=1), 'count': 30, 'process': 'appd', 'level': 'warning', 'message': APP_WARN},
+]
+
 
 def _stamp(dt):
     return f"{dt.strftime('%b')} {dt.day:2d} {dt.strftime('%H:%M:%S')}"
@@ -48,21 +76,26 @@ def _routine(i):
     return 'crond', 3000 + i % 70, f'(exuser{i % 20:02d}) CMD (/usr/local/bin/rotate-cache --shard {i % 16})'
 
 
-def spans_sosreport(base, name, first, last, every, plants):
+def spans_sosreport(base, name, first, last, every, plants, quiet=None):
     root = os.path.join(base, name)
     events = []
     t, i = first, 0
     while t < last:
         proc, pid, msg = _routine(i)
-        events.append((t, i, f'{_stamp(t)} {HOST} {proc}[{pid}]: {msg}'))
+        if not (quiet and quiet[0] <= t < quiet[1]):       # (quiet: no routine line in [from, to))
+            events.append((t, i, f'{_stamp(t)} {HOST} {proc}[{pid}]: {msg}'))
         t += timedelta(seconds=every)
         i += 1
     for p in plants:
+        # a plant's lines: one every `every` seconds, or `count` of them evenly through [from, to)
+        every_p = p['every'] if 'every' in p else (p['to'] - p['from']).total_seconds() / p['count']
+        k = 0
         t = p['from']
         while t < p['to']:
             pid = '' if p['process'] == 'kernel' else '[4711]'
             events.append((t + timedelta(seconds=1), i, f"{_stamp(t + timedelta(seconds=1))} {HOST} {p['process']}{pid}: {p['message']}"))
-            t += timedelta(seconds=p['every'])
+            k += 1
+            t = p['from'] + timedelta(seconds=int(k * every_p))
             i += 1
     events.sort(key=lambda e: (e[0], e[1]))
     path = os.path.join(root, 'sos_commands', 'logs', 'journalctl_--no-pager')
@@ -89,3 +122,7 @@ def hours_sosreport(base):
 
 def days_sosreport(base):
     return spans_sosreport(base, 'sosreport-node-02-2026-10-28-days', DAYS_FIRST, DAYS_LAST, 1800, DAYS_PLANTS), DAYS_PLANTS
+
+
+def levels_sosreport(base):
+    return spans_sosreport(base, 'sosreport-node-02-2026-11-11-levels', LEVELS_FIRST, LEVELS_LAST, 120, LEVELS_PLANTS, quiet=LEVELS_QUIET), LEVELS_PLANTS

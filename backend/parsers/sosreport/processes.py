@@ -87,6 +87,12 @@ def parse(directory):
             result[name]['thread_ids'] = bool(tids)
             for p in result[name]['processes']:
                 join_threads(p, tids.get(p.get('PID')))
+            if tids and not result[name]['has_threads']:
+                # a listing without thread lines (ps auxwww, ps auxZww): a process's thread count is the number of
+                # its rows in the thread-level capture; 0 = the process is not in that capture (shown as '-')
+                for p in result[name]['processes']:
+                    p['thread_count'] = len(tids.get(p.get('PID')) or ())
+                result[name]['thread_counts'] = True
         else:
             result[name] = {"headers": list(PS_HEADERS), "processes": [], "thread_count": 0, "has_threads": False, "source": ""}
         result[name]['summary'] = summarise(result[name])

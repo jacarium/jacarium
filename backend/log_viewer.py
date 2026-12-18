@@ -1070,14 +1070,23 @@ HISTOGRAM_ADAPTERS = {'sosreport': 'parsers.sosreport.log_histogram', 'mustgathe
 HISTOGRAM_CACHE_PER_REPORT = 6   # analyses kept per open report (a selection and a window each)
 
 
-def _histogram_cache_put(directory, key, result):
+def _histogram_index_key(directory, analysis_id):
+    return f"{directory}:log_histogram_index:{analysis_id}"
+
+
+def _histogram_cache_put(directory, key, result, index=None):
     """Keep the analysis next to the report's parsed data (parsed_cache: dropped when another report opens), at
-    most HISTOGRAM_CACHE_PER_REPORT per report, the oldest out first."""
+    most HISTOGRAM_CACHE_PER_REPORT per report, the oldest out first - and with it its index (the engine's
+    WindowIndex, never sent to the page: /log_histogram_window counts a bar's messages from it), which goes when its
+    analysis goes."""
     prefix = f"{directory}:log_histogram:"
     mine = [k for k in parsed_cache if k.startswith(prefix)]
     for k in mine[:max(0, len(mine) - HISTOGRAM_CACHE_PER_REPORT + 1)]:
         del parsed_cache[k]
+        parsed_cache.pop(_histogram_index_key(directory, k[len(prefix):]), None)
     parsed_cache[key] = result
+    if index is not None:
+        parsed_cache[_histogram_index_key(directory, key[len(prefix):])] = index
 
 
 @log_viewer.route("/log_histogram_stream", methods=["POST"])
@@ -1086,8 +1095,8 @@ def log_histogram_stream():
     {"progress": {done, total}} while it runs, then {"result": {...}} (or {"cancelled": true} / {"error": ...}). The
     directory goes through the same containment as every tab; only logs the report lists, inside it, are read; the
     window is two ISO timestamps (minutes) or none. The result is cached per report, selection (with the files'
-    sizes and mtimes) and window. A newer analysis of the same report, /log_histogram_cancel, or the page going away
-    stops the running one (its worker processes are terminated)."""
+    sizes and mtimes) and window; its "id" names it to /log_histogram_window. A newer analysis of the same report,
+    /log_histogram_cancel, or the page going away stops the running one (its worker processes are terminated)."""
     from flask import Response, stream_with_context
     import hashlib
     import json
@@ -1142,10 +1151,12 @@ def log_histogram_stream():
 
         def work():
             try:
+                keep = {}
                 res = engine.analyse(items, start, end, cancelled=engine.checker(directory, token),
                                      progress=lambda done, total: q.put(("progress", done, total)),
-                                     all_links=[s["link"] for s in sources])
-                q.put(("result", res))
+                                     all_links=[s["link"] for s in sources], keep=keep)
+                res["id"] = digest   # the name of this analysis: /log_histogram_window counts a bar of it
+                q.put(("result", res, keep.get("index")))
             except parallel.Cancelled:
                 q.put(("cancelled",))
             except Exception as e:  # noqa: BLE001 - the page shows the message; the server keeps running
@@ -1170,7 +1181,7 @@ def log_histogram_stream():
                     continue
                 finished = True
                 if msg[0] == "result":
-                    _histogram_cache_put(directory, cache_key, msg[1])
+                    _histogram_cache_put(directory, cache_key, msg[1], msg[2])
                     yield event({"result": msg[1]})
                 elif msg[0] == "cancelled":
                     yield event({"cancelled": True})
@@ -1183,6 +1194,42 @@ def log_histogram_stream():
 
     return Response(stream_with_context(generate()), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@log_viewer.route("/log_histogram_window", methods=["POST"])
+def log_histogram_window():
+    """Log Collection > Histogram: a click on a bar of the chart - the messages, the busiest sources and the lines by
+    level of the bars that start in [from, to) (ISO minutes, the end exclusive) of the analysis "id" (the result of
+    /log_histogram_stream names itself), counted from the index kept with that analysis (the engine's window()):
+    every template of the analysis, not the thousand of its result. No file is read. An analysis the cache no
+    longer holds (another report was opened, or newer analyses pushed it out) answers 410: the page says to
+    analyze again."""
+    import re
+    from datetime import datetime
+
+    data = request.json if isinstance(request.json, dict) else {}
+    directory, refusal = _report_directory(data.get("directory"))
+    if refusal:
+        return refusal
+    analysis_id = data.get("id")
+    if not isinstance(analysis_id, str) or not re.fullmatch(r"[0-9a-f]{24}", analysis_id):
+        return jsonify({"error": "id must be the id of an analysis"}), 400
+    stamps = []
+    for name in ("from", "to"):
+        value = data.get(name)
+        try:
+            if not isinstance(value, str) or len(value) != 16:
+                raise ValueError(name)
+            stamps.append(datetime.strptime(value, "%Y-%m-%dT%H:%M"))
+        except ValueError:
+            return jsonify({"error": "from and to must be times to the minute (YYYY-MM-DDTHH:MM)"}), 400
+    if stamps[1] <= stamps[0]:
+        return jsonify({"error": "to must be after from"}), 400
+    index = parsed_cache.get(_histogram_index_key(directory, analysis_id))
+    if index is None:
+        return jsonify({"error": "This analysis is no longer held. Click Analyze again, then the bar.", "expired": True}), 410
+    from parsers import log_histogram as engine
+    return jsonify(engine.window(index, engine.minute_of(stamps[0]), engine.minute_of(stamps[1])))
 
 
 @log_viewer.route("/log_histogram_cancel", methods=["POST"])

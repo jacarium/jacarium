@@ -3320,3 +3320,382 @@ generated from vex/decisions.yaml as it is after the entry above and `--ignore-s
 Before, on the 4.14.1 archives with the released document: the two rows, exit 0. linux/amd64 was not built; the
 repositories serve the build for it and the upgrade was tried in the amd64 base (above). tests/container_reproducible.test.py,
 tests/verify_rpm_update.test.py (20) and tests/vex.test.py (66) pass; tests/run-all.sh was not run.
+
+## 2026-12-18 - the round before the next release: every ecosystem to its newest release past the seven days (Electron 45.7.0, both npm locks, the Python lock, the Caddy build's modules, pip, CPython 3.14.11 for the installers, codeql-action, the workflow tools); base image ubi9-minimal 9.9-1797315903 through the security lane at 2.6 days (gnupg2, RHSA-2026:113965) - `SECURITY_LANE_EVRS` is empty again
+
+Checked from 21:46 UTC on 2026-12-17 (the morning of 2026-12-18 where the maintainer is; the seven-day line:
+2026-12-10 21:46 UTC; the lane's two-day line: 2026-12-15 21:46 UTC), on branch deps/round-2026-12-18 from main
+at e188aa23 (4.14.2). One thing went through the security lane, the base image (below); everything else is
+older than seven days, counted to the hour from its publish time on the registry (npm's `time`, PyPI's upload
+time, the Go proxy's `.info`, the GitHub release, Red Hat's catalogue), and OSV lists no advisory for any
+version taken. `.npmrc` still says `min-release-age=7` and every npm install ran under it; the pip lock was
+resolved with its seven-day cutoff (releases up to 2026-12-10 00:00 UTC), so backend/cooldown-exceptions.txt is
+unchanged. No major was taken and nothing held was moved. One commit per ecosystem.
+
+| Package | From | To | Published (UTC) | Age at the check | Lane |
+|---|---|---|---|---|---|
+| electron | 45.6.1 | 45.7.0 | 2026-12-09 16:50 | 8.2 days | ordinary |
+| js-yaml | 5.5.1 | 5.6.0 | 2026-12-09 16:32 | 8.2 days | ordinary |
+| lucide-react | 1.88.0 | 1.89.0 | 2026-12-08 06:14 | 9.6 days | ordinary |
+| marked | 18.4.0 | 18.4.1 | 2026-12-08 04:21 | 9.7 days | ordinary |
+| playwright-core (tests only) | 1.65.2 | 1.66.0 | 2026-12-10 19:57 | 7.1 days | ordinary |
+| vite, with rolldown | 8.4.1, 1.3.4 | 8.4.2, 1.4.0 | 2026-12-08 08:02, 2026-12-02 13:28 | 9.6, 15.3 days | ordinary |
+| the rest of package-lock.json (165 more names, listed below) | | | the youngest 2026-12-10 17:57 | 7.2 days and more | ordinary |
+| jacarium-central/package-lock.json (11 names, listed below) | | | the youngest 2026-12-10 11:38 | 7.4 days and more | ordinary |
+| openai | 3.65.0 | 3.66.0 | 2026-12-07 20:10 | 10.1 days | ordinary |
+| anthropic | 2.17.0 | 2.19.0 | 2026-12-09 18:49 | 8.1 days | ordinary |
+| google-genai | 3.7.0 | 3.8.0 | 2026-12-08 03:14 | 9.8 days | ordinary |
+| boto3, botocore | 1.44.18 | 1.44.22 | 2026-12-09 20:19 | 8.1 days | ordinary |
+| google-api-python-client | 2.202.0 | 2.204.0 | 2026-12-08 15:56 | 9.3 days | ordinary |
+| google-auth | 2.63.2 | 2.63.4 | 2026-12-08 21:07 | 9.0 days | ordinary |
+| google-api-core (indirect) | 2.45.0 | 2.46.0 | 2026-12-07 19:50 | 10.1 days | ordinary |
+| filelock (indirect; also the COPR job's requirements, there from 4.3.3) | 4.3.2 | 4.4.1 | 2026-12-09 04:12 | 8.8 days | ordinary |
+| hf-xet (indirect) | 1.8.0 | 1.8.2 | 2026-12-08 15:25 | 9.3 days | ordinary |
+| httpx2, httpcore2 (indirect) | 2.17.0 | 2.18.1 | 2026-12-07 12:51 | 10.4 days | ordinary |
+| idna (indirect) | 3.20 | 3.21 | 2026-12-04 01:41 | 13.9 days | ordinary |
+| mmh3 (indirect) | 5.3.1 | 5.3.2 | 2026-12-03 12:09 | 14.4 days | ordinary |
+| opentelemetry-api (indirect) | 1.45.3 | 1.46.1 | 2026-12-04 21:25 | 13.0 days | ordinary |
+| protobuf (indirect) | 7.36.2 | 7.37.0 | 2026-12-09 16:24 | 8.2 days | ordinary |
+| pip (the image's pinned pip) | 26.3 | 26.3.1 | 2026-12-10 06:47 | 7.6 days | ordinary |
+| CPython for the installers (`PYTHON_VERSION`, build.yml) | 3.14.10 | 3.14.11 | 2026-12-08 15:41 | 9.3 days | ordinary |
+| golang.org/x/net (Caddy build) | v0.64.0 | v0.65.0 | 2026-12-09 17:49 | 8.2 days | ordinary |
+| golang.org/x/crypto (Caddy build) | v0.60.0 | v0.61.0 | 2026-12-09 16:39 | 8.2 days | ordinary |
+| github.com/go-chi/chi/v5 (Caddy build) | v5.4.0 | v5.5.0 | 2026-10-14 13:20 | 64 days | ordinary; it fixes GO-2026-6824 / CVE-2026-118681 / GHSA-rqrp-8cg2-5958 |
+| github.com/go-jose/go-jose/v4 (Caddy build) | v4.1.6 | v4.1.9 | 2026-11-05 17:21 | 42 days | ordinary |
+| github.com/klauspost/compress (Caddy build) | v1.20.2 | v1.20.5 | 2026-11-19 20:46 | 28 days | ordinary |
+| OpenTelemetry (Caddy build): the set, the OTLP log exporters, the Prometheus exporter | v1.47.0, v0.23.0, v0.69.0 | v1.48.0, v0.24.0, v0.70.0 | 2026-12-03 21:50 | 14.0 days | ordinary |
+| otelhttp instrumentation (Caddy build) | v0.72.0 | v0.73.0 | 2026-12-05 15:14 | 12.3 days | ordinary |
+| ubi9-minimal (both stages) | 9.9-1796881798 | 9.9-1797315903 | pushed 2026-12-15 07:09 | 2.6 days | **security**: RHSA-2026:113965 / CVE-2026-105712 (gnupg2) |
+| github/codeql-action | 4.39.5 | 4.39.6 | 2026-12-09 11:04 | 8.5 days | ordinary |
+| syft (workflow tool) | 1.55.0 | 1.57.2 | 2026-11-16 20:05 | 31 days | ordinary |
+| grype (workflow tool) | 0.121.0 | 0.122.1 | 2026-11-18 14:14 | 29 days | ordinary |
+| cosign (workflow tool) | 3.1.3 | 3.1.6 | 2026-11-25 22:06 | 22 days | ordinary |
+| scorecard (workflow tool) | 5.6.0 | 5.7.0 | 2026-11-19 03:18 | 29 days | ordinary |
+| osv-scanner (workflow tool) | 2.7.0 | 2.7.1 | 2026-11-09 04:15 | 39 days | ordinary |
+
+Already the newest, nothing to take: Node.js 26.15.0 for the image and `.nvmrc` (26.15.1 is of 2026-12-17), the
+`node:26.15.0-bookworm-slim` digest (the tag still names the pinned manifest list), Go 1.27.5 (1.28rc1 is a
+pre-release), Caddy 2.11.9, actions/checkout 7.0.1, setup-node 7.2.0, setup-python 7.1.0, upload-artifact
+7.0.2, download-artifact 8.0.2, attest-build-provenance 4.2.2, attest 4.2.2, ossf/scorecard-action 2.6.0,
+actionlint 1.7.12, slsa-verifier 2.7.1, and every direct Python pin not named in the table or under "Left".
+
+**npm, one commit.** `npm update` in the root project and in jacarium-central, under `min-release-age=7`,
+after the six pins in package.json were raised; the lock files were then read entry by entry against the
+registry: no version in either is younger than seven days, no package gains an install script, and the root
+lock goes from 930 entries to 916 (838 package names to 837). `npm ls --all` is clean, `npm audit signatures`
+answers 840 packages with verified registry signatures and 199 with verified attestations, and `npm audit`
+lists the same twelve dev-only tar / glob findings as before, each with its decision
+(tests/npm-audit-clean.test.mjs). Earlier rounds moved the packages Dependabot named and what those pulled
+in; this one re-resolved the whole tree, which is why so many names move at once.
+
+- **Electron 45.7.0**: the same publishing account, the registry signatures, no install script (the binary is
+  fetched by `install.js` on first use and checked against the package's checksums.json); Chromium
+  156.0.8078.129 and Node.js 24.23.0, as 45.6.1 (read from the binary: `process.versions`). OSV lists no
+  advisory for 45.6.1 or 45.7.0. `node scripts/fetch-spellcheck-dictionaries.mjs --repin` at the default seven
+  days: the asset of 2026-12-09 15:37 UTC, 8.3 days old, a new zip digest (`2f6af2fe…`, GitHub's digest and
+  the package's checksums.json agree), every file inside byte for byte the 45.6.1 pin's
+  (docs/security/spellcheck-dictionaries.md). docs/DESKTOP.md names 45.7.0.
+- **@electron/get 5.0.0 -> 5.1.0** (2026-07-27, provenance as before) came with the re-resolution and turned
+  the tar provenance guard red, as it is meant to: the guard is bound to the versions whose download and
+  extraction code was read (tests/helpers/audit-exceptions.mjs, `TAR_REVIEWED_VERSIONS`). The two installed
+  trees were diffed: `dist/index.js` and `dist/utils.js` alone differ, by one early refusal -
+  `downloadArtifact()` throws for win32/ia32 and linux/armv7l from Electron 44 on, before anything is
+  downloaded (`isOfficialDropped32BitDownload`, which only parses the version with semver, a dependency it
+  already had). The download, the cache, `validateArtifact()` and its sumchecker call are byte for byte
+  5.0.0's, and the package still extracts nothing itself. `TAR_REVIEWED_VERSIONS` names 5.1.0, with the
+  reading in the comment above it; the guard's own checks of that code pass. **For the maintainer to look
+  at**: this is the one review in this round that moves a guard.
+- **vite 8.4.2** raises **rolldown 1.3.4 -> 1.4.0** (its range is `~1.4.0` now; provenance for both, the same
+  workflows); `npm run build` passes and tests/bundle-code-splitting.test.mjs (35) still finds the chunk
+  graph it asserts.
+- **js-yaml 5.6.0, marked 18.4.1, lucide-react 1.89.0, playwright-core 1.66.0**: the same publisher each
+  (marked, lucide-react and playwright-core by trusted publishing with provenance, js-yaml by its author's
+  account without, as before), no install script, no dependency change. Their notes were not read line by
+  line and no tarball was diffed (the ordinary lane does not ask for it, and nothing is downloaded only to
+  be looked at); what stands for them is the tests below - yaml-text (55), marked-sanitised-html (8), the
+  markdown and icon tests, the Electron tests driven through playwright-core.
+- **A new publisher on 42 of the 171 versions that enter the root lock**, each looked up in the registry:
+  39 moved to trusted publishing from GitHub Actions (d3 and 29 of its packages from their author's account;
+  @babel/runtime, @noble/hashes, encodeurl, graceful-fs, inline-style-parser, on-finished, router,
+  style-to-object, use-sync-external-store); **@mixmark-io/domino 2.3.0** (under turndown) was published by
+  `martincizek` where 2.2.0 was by `pavel.horal`, and **yargs 17.7.3** by `shadowspawn` where 17.7.2 was by
+  the project's `oss-bot` - both are listed maintainers of the package they published; and
+  **micromark-util-edit-map 1.0.0** is the one package that is new to the tree (a dependency of
+  micromark-core-commonmark 2.0.4, published by micromark's author). In jacarium-central, **accepts 1.3.9**
+  and **negotiator 0.6.5** (2026-12-07, under engine.io and socket.io) were published by `blakeembrey` where
+  1.3.8 and 0.6.3 were by `dougwilson`; both are listed maintainers. None was verified beyond the registry's
+  own record. proxy-from-env and style-to-js leave the tree.
+
+The rest of the root lock, old -> new:
+
+@babel/code-frame 7.29.7 -> 7.29.17; @babel/compat-data 7.29.7 -> 7.29.17; @babel/core 7.29.7 -> 7.29.17;
+@babel/generator 7.29.7 -> 7.29.17; @babel/helper-compilation-targets 7.29.7 -> 7.29.17; @babel/helper-globals
+7.29.7 -> 7.29.17; @babel/helper-module-imports 7.29.7 -> 7.29.17; @babel/helper-module-transforms 7.29.7 ->
+7.29.17; @babel/helper-string-parser 7.29.7 -> 7.29.17; @babel/helper-validator-identifier 7.29.7 -> 7.29.17;
+@babel/helper-validator-option 7.29.7 -> 7.29.17; @babel/helpers 7.29.7 -> 7.29.17; @babel/parser 7.29.7 ->
+7.29.18; @babel/runtime 7.28.6 -> 7.29.17; @babel/template 7.29.7 -> 7.29.17; @babel/traverse 7.29.7 ->
+7.29.18; @babel/types 7.29.7 -> 7.29.18; @codemirror/lang-markdown 6.5.2 -> 6.5.3; @electron-internal/extract-
+zip 1.0.5 -> 1.0.11; @electron/get 5.0.0 -> 5.1.0; @eslint-community/eslint-utils 4.9.1 -> 4.10.1; @eslint-
+community/regexpp 4.12.2 -> 4.12.4; @iconify/utils 3.1.7 -> 3.1.8; @jridgewell/resolve-uri 3.1.2 -> 3.1.3;
+@lezer/common 1.5.4 -> 1.5.7; @lezer/go 1.0.1 -> 1.0.2; @lezer/java 1.2.1 -> 1.2.3; @lezer/javascript 1.5.7 ->
+1.5.8; @lezer/lr 1.4.11 -> 1.4.13; @lezer/python 1.1.20 -> 1.1.21; @mixmark-io/domino 2.2.0 -> 2.3.0; @napi-
+rs/canvas 1.1.1 -> 1.2.1; @napi-rs/canvas-android-arm64 1.1.1 -> 1.2.1; @napi-rs/canvas-darwin-arm64 1.1.1 ->
+1.2.1; @napi-rs/canvas-darwin-x64 1.1.1 -> 1.2.1; @napi-rs/canvas-linux-arm-gnueabihf 1.1.1 -> 1.2.1; @napi-
+rs/canvas-linux-arm64-gnu 1.1.1 -> 1.2.1; @napi-rs/canvas-linux-arm64-musl 1.1.1 -> 1.2.1; @napi-rs/canvas-
+linux-riscv64-gnu 1.1.1 -> 1.2.1; @napi-rs/canvas-linux-x64-gnu 1.1.1 -> 1.2.1; @napi-rs/canvas-linux-x64-musl
+1.1.1 -> 1.2.1; @napi-rs/canvas-win32-arm64-msvc 1.1.1 -> 1.2.1; @napi-rs/canvas-win32-x64-msvc 1.1.1 ->
+1.2.1; @noble/hashes 1.8.2 is added beside the version already there; @oxc-project/types 0.160.0 -> 0.161.0;
+@rolldown/binding-android-arm-eabi 1.3.4 -> 1.4.0; @rolldown/binding-android-arm64 1.3.4 -> 1.4.0;
+@rolldown/binding-darwin-arm64 1.3.4 -> 1.4.0; @rolldown/binding-darwin-x64 1.3.4 -> 1.4.0; @rolldown/binding-
+freebsd-x64 1.3.4 -> 1.4.0; @rolldown/binding-linux-arm-gnueabihf 1.3.4 -> 1.4.0; @rolldown/binding-linux-
+arm64-gnu 1.3.4 -> 1.4.0; @rolldown/binding-linux-arm64-musl 1.3.4 -> 1.4.0; @rolldown/binding-linux-ppc64-gnu
+1.3.4 -> 1.4.0; @rolldown/binding-linux-s390x-gnu 1.3.4 -> 1.4.0; @rolldown/binding-linux-x64-gnu 1.3.4 ->
+1.4.0; @rolldown/binding-linux-x64-musl 1.3.4 -> 1.4.0; @rolldown/binding-openharmony-arm64 1.3.4 -> 1.4.0;
+@rolldown/binding-wasm32-wasi 1.3.4 -> 1.4.0; @rolldown/binding-win32-arm64-msvc 1.3.4 -> 1.4.0;
+@rolldown/binding-win32-x64-msvc 1.3.4 -> 1.4.0; @rolldown/pluginutils 1.1.1 -> 1.1.2; @types/d3-geo 3.1.0 ->
+3.1.1; @types/d3-random 3.0.3 -> 3.0.4; @types/d3-selection 3.0.11 -> 3.0.14; @types/d3-shape 3.1.8 -> 3.2.0;
+@types/d3-zoom 3.0.8 -> 3.0.9; @types/estree 1.0.8 -> 1.0.11; @types/hast 3.0.4 -> 3.0.5; @types/node
+25.5.0/24.12.4 -> 24.19.5; @ungap/structured-clone 1.3.1 -> 1.4.0; acorn 8.18.0 -> 8.19.0; axios 1.20.0 ->
+1.22.0; baseline-browser-mapping 2.11.20 -> 2.11.43; brace-expansion 5.0.12 -> 5.1.4; browserslist 4.28.8 ->
+4.29.6; caniuse-lite 1.0.30001810 -> 1.0.30001832; ci-info 4.4.0 -> 4.5.0; commander 15.0.0 -> 15.1.0; csstype
+3.2.3 -> 3.2.4; cytoscape 3.34.3 -> 3.35.1; d3 7.9.0 -> 7.9.2; d3-array 3.2.4 -> 3.2.5; d3-axis 3.0.0 ->
+3.0.1; d3-brush 3.0.0 -> 3.0.1; d3-chord 3.0.1 -> 3.0.2; d3-color 3.1.0 -> 3.1.1; d3-contour 4.0.2 -> 4.0.3;
+d3-delaunay 6.0.4 -> 6.0.6; d3-dispatch 3.0.1 -> 3.0.2; d3-drag 3.0.0 -> 3.0.1; d3-dsv 3.0.1 -> 3.0.2; d3-ease
+3.0.1 -> 3.0.2; d3-fetch 3.0.1 -> 3.0.2; d3-force 3.0.0 -> 3.0.1; d3-format 3.1.2 -> 3.1.3; d3-geo 3.1.1 ->
+3.1.2; d3-hierarchy 3.1.2 -> 3.1.3; d3-interpolate 3.0.1 -> 3.0.2; d3-path 3.1.0 -> 3.1.1; d3-polygon 3.0.1 ->
+3.0.2; d3-quadtree 3.0.1 -> 3.0.2; d3-random 3.0.1 -> 3.0.2; d3-scale 4.0.2 -> 4.0.3; d3-scale-chromatic 3.1.0
+-> 3.1.1; d3-selection 3.0.0 -> 3.0.1; d3-shape 3.2.0 -> 3.2.1; d3-time 3.1.0 -> 3.1.1; d3-time-format 4.1.0
+-> 4.1.1; d3-timer 3.0.1 -> 3.0.2; d3-transition 3.0.1 -> 3.0.2; d3-zoom 3.0.0 -> 3.0.1; electron-to-chromium
+1.5.420 -> 1.5.505; elkjs 0.12.1 -> 0.12.2; encodeurl 2.0.0 -> 2.0.3; engine.io-client 6.6.6 -> 6.6.8;
+enhanced-resolve 5.27.0 -> 5.27.2; es-object-atoms 1.1.1 -> 1.1.2; es-toolkit 1.52.0 -> 1.53.2; flatted 3.4.4
+-> 3.6.1; follow-redirects 1.16.2 -> 1.16.3; form-data 4.0.6 -> 4.0.7; global-agent 4.1.7 -> 4.1.8; graceful-
+fs 4.2.11 -> 4.2.12; hast-util-to-jsx-runtime 2.3.6 -> 2.3.7; inline-style-parser 0.2.7 -> 0.2.9; lib0 0.2.117
+-> 0.2.120; mdast-util-from-markdown 2.0.3 -> 2.1.0; mdast-util-mdx-jsx 3.2.0 -> 3.2.2; mdast-util-to-hast
+13.2.1 -> 13.2.2; mdast-util-to-markdown 2.1.2 -> 2.2.6; micromark 4.0.2 -> 4.0.3; micromark-core-commonmark
+2.0.3 -> 2.0.4; micromark-factory-space 2.0.1 -> 2.1.0; micromark-util-edit-map 1.0.0 is new; micromark-util-
+types 2.0.2 -> 2.0.3; node-abi 4.40.0 -> 4.43.0; node-releases 2.0.54 -> 2.0.69; object-inspect 1.13.4 ->
+1.14.0; on-finished 2.4.1 -> 2.4.2; package-manager-detector 1.8.0 -> 1.10.0; proxy-from-env 2.1.0 leaves; qs
+6.16.1 -> 6.17.2; rolldown 1.3.4 -> 1.4.0; router 2.2.0 -> 2.3.0; sax 1.5.0 -> 1.6.1; shell-quote 1.11.0 ->
+1.12.0; string_decoder 1.3.0 -> 1.4.0; stringify-entities 4.0.4 -> 4.0.5; style-mod 4.1.4 -> 4.1.5; style-to-
+js 1.1.21 leaves; style-to-object 1.0.14 -> 2.0.2; tapable 2.3.4 -> 2.3.6; tinyexec 1.3.1 -> 1.5.1; tslib
+2.9.1 is added beside the version already there; undici 6.29.1/7.30.1 -> 6.29.2/7.30.5; undici-types
+7.16.0/7.18.2 -> 7.24.6; unist-util-visit 5.1.0 -> 5.2.0; unist-util-visit-parents 6.0.2 -> 6.1.0; update-
+browserslist-db 1.3.2 -> 1.4.0; use-sync-external-store 1.6.0 -> 1.7.0; vfile-message 4.0.3 -> 4.0.4; ws
+8.23.0 -> 8.23.2; yaml 2.9.0 -> 2.9.1; yargs 17.7.2 -> 17.7.3.
+
+jacarium-central's lock: @types/node 25.5.0 -> 26.6.12, @types/ws 8.18.1 -> 8.18.2, accepts 1.3.8 -> 1.3.9
+and negotiator 0.6.3 -> 0.6.5 (the copies under engine.io and socket.io; express keeps accepts 2.0.0 and
+negotiator 1.1.0), encodeurl 2.0.0 -> 2.0.3, object-inspect 1.13.4 -> 1.14.0, on-finished 2.4.1 -> 2.4.2, qs
+6.16.1 -> 6.17.2, router 2.2.0 -> 2.3.0, undici-types 7.18.2 -> 8.9.0, ws 8.23.0 -> 8.23.2. 90 entries before
+and after. The image's own `npm ci` of both locks (Node.js 26.15.0, npm's cooldown on) passes.
+
+**Python, one commit, no code change.** Six pins in backend/requirements.txt, then
+`backend/lock-requirements.sh --upgrade`: 113 pins before and after, sixteen of them move (the six, botocore
+with boto3, and nine indirect ones - the table). Every pin of the new lock was looked up: none is younger than
+seven days and OSV lists no advisory for any. `pip check` is clean in a venv made the way rebuild.sh makes it
+(Python 3.14.7 here). scripts/verify-pypi-release.py was **not** run for these: it downloads both releases to
+diff them, which the ordinary lane does not ask for; the upload times are PyPI's and the advisories OSV's.
+**pip 26.3.1** replaces 26.3 as the image's pinned pip (deploy/Containerfile,
+docs/security/reproducible-builds.md). **CPython 3.14.11** (released 2026-12-08 15:41 UTC; in
+actions/python-versions for linux x64 / arm64 and darwin arm64) is the installers' `PYTHON_VERSION` in
+build.yml: it ends CVE-2026-119170, the FIPS-mode hashlib regression of 3.14.10 alone, whose `not_affected`
+statement in vex/decisions.yaml stays for the releases that shipped 3.14.10. The image runs Red Hat's
+python3.14 RPM (3.14.10-1.el9_9 in this build), which floats with the UBI repositories as before.
+
+**The Caddy build's modules, one commit.** Until now a module was named in deploy/Containerfile only when an
+advisory asked for it; this round raises each named module to its newest release past the seven days.
+`scripts/verify-go-module.sh <module> <version> --min-age-days 7` for each: no red flag. The checksum database
+records: x/net v0.65.0 73244077, x/crypto v0.61.0 73238614, chi v5.5.0 68982478, go-jose/v4 v4.1.9 70857064,
+klauspost/compress v1.20.5 71780417, otel v1.48.0 72805895, otel/sdk v1.48.0 72805703, otlploghttp v0.24.0
+72805823, the Prometheus exporter v0.70.0 72805816, otelhttp v0.73.0 72941681; the hashes `caddy build-info`
+prints in the built image are those records'.
+
+- **chi v5.5.0** is the one with an advisory behind it: GO-2026-6824 / CVE-2026-118681 / GHSA-rqrp-8cg2-5958
+  (published 2026-12-09), "route context mutation in SupressNotFound middleware", reported against v5.4.0.
+  v5.5.0 is of 2026-10-14, so it needs no lane. No VEX decision was written for the releases that carry
+  v5.4.0: Grype's table for the 4.14.1 image had no chi row on 2026-12-17 (that day's entries), and whether
+  Caddy reaches that middleware was not looked into.
+- **x/net v0.65.0** requires **x/crypto v0.61.0** (its go.mod), as v0.64.0 required v0.60.0.
+- **OpenTelemetry 1.48.0**: the stdout log exporter is stable with this release and carries the set's own
+  version - there is no v0.24.0 of it, and the first build failed on exactly that (`go get` fell back to the
+  repository and found no git). Its `go get` line names `${OTEL_VERSION}` now; the two OTLP log exporters
+  stay on `OTEL_LOG_EXPORTERS_VERSION` (v0.24.0). The build's last assert - no OpenTelemetry module outside
+  the three versions - passes.
+- tests/vex.test.py names the new versions in its four Containerfile checks.
+
+**Base image 9.9-1796881798 -> 9.9-1797315903, through the security lane, its own commit.** Pushed 2026-12-15
+07:09:30 to 07:09:37 UTC (Red Hat's catalogue, per architecture), 2.6 days old when pinned; seven days on
+2026-12-22 07:09 UTC. Manifest list
+`sha256:1d62b1883cb801db5602de69e125bc565651709dd454556f13a722b731445820` (amd64
+`sha256:79d8f276529e4eadb6ca68a0211dcd7c50ec344be3025208fb1764ee3b7e482e`, arm64
+`sha256:924dfeacf742cb8c3ea57dc019fb165ed015b84a7a2e346feb79d1b34c1c91c1`), read from the registry and equal
+to the catalogue's. The advisory it is taken for is the one the lane already raised a package for:
+**RHSA-2026:113965**, gnupg2 2.3.3-6.el9_9, Low, CVE-2026-105712, released 2026-12-14 05:51:17 UTC - 3.7 days
+old at the check (`scripts/verify-rpm-update.sh --advisory RHSA-2026:113965 --no-container
+gnupg2-2.3.3-6.el9_9`: no red flag). The entry of 2026-12-17 said the list is to be emptied by the base that
+carries the build; this is that base. **What the maintainer should know before keeping this commit**: the
+image already had the fixed gnupg2 through `SECURITY_LANE_EVRS`, so the base fixes nothing the image did not
+have - the lane is used here to take the same signed build from the base instead of from the repositories,
+4.4 days before the base's own seven days. The RPM set of the finished image is the same either way (below).
+Dropping the commit leaves 4.14.2's arrangement, which builds.
+
+- **Both architecture variants, pulled by digest** (`rpm -qa` in the old and the new base): 109 packages in
+  each; the list differs in exactly one line, the same on amd64 and arm64 - gnupg2 2.3.3-5.el9_7 ->
+  2.3.3-6.el9_9 - nothing added or removed. All 107 packages are signed by Red Hat's release key
+  (199e2f91fd431d51; the two `gpg-pubkey` entries aside). `rpm -V gnupg2` reports 35 missing paths (28 help
+  files under /usr/share/gnupg, 7 units under /usr/lib/systemd/user) and no changed file; the old base
+  reports the same 35 lines for its gnupg2, so they are how the minimal image is made.
+- **The image signature was verified** as before: `skopeo copy` (1.16.1, in the podman machine) under a policy
+  that rejects everything but images signed with the keys in the base's own
+  /etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release (the release key, fingerprint 567E 347A D004 4ADE 55BA 8A5F 199E
+  2F91 FD43 1D51, and the 2022 key the file also holds) accepts the manifest list and both architecture
+  manifests, and the same policy refuses an image from another registry.
+- **Two newer builds exist and are not taken, both under the lane's two days**: 9.9-1797412463 (pushed
+  2026-12-16 09:53 UTC, 1.5 days; over this one: glibc and its subpackages 2.34-290.el9_9.2 ->
+  2.34-290.el9_9.3) and 9.9-1797496055 (pushed 2026-12-17 09:21
+  UTC, 0.5 days, `latest`; also libxml2 2.9.13-18.el9_9.1 -> 2.9.13-18.el9_9.2) - package lists from the
+  catalogue, neither image pulled. Red Hat's security data lists no RHSA for either build among the 371
+  errata released since 2026-12-11, so they may be bug-fix errata, for which the ordinary seven days hold
+  (2026-12-23 09:53 UTC and 2026-12-24 09:21 UTC). The repositories already serve glibc 2.34-290.el9_9.3:
+  the build here did not raise glibc past the base (the assert on 2.34-290.el9_9.2 passes), but
+  `LANE_BASE_EVRS` will fail by name the day a package installed by name requires the newer glibc - as it is
+  meant to.
+
+deploy/Containerfile: both `FROM` lines move to the new digest; `SECURITY_LANE_EVRS=""`; `LANE_BASE_EVRS` gains
+`gnupg2-2.3.3-6.el9_9`; the comments say when gnupg2 was in the list. tests/container_reproducible.test.py:
+the label of the lane check names the base. No VEX decision changes (there is none for gnupg2).
+
+**GitHub Actions and the workflow tools, one commit.**
+
+- **github/codeql-action 4.39.6**: `refs/tags/v4.39.6` is an annotated tag on commit
+  `819595899d1cfe1cc8699600736abce75d59edb3` (the commit's signature verified; the release is immutable; its
+  notes: "No user facing changes"), read from the repository's public API; codeql.yml, scan.yml and
+  scorecard.yml name that commit with `# v4.39.6`. `github/*` is covered by "Allow actions created by
+  GitHub".
+- **.github/tools.env**: syft 1.57.2, grype 0.122.1, cosign 3.1.6, scorecard 5.7.0 (the version
+  scorecard-action 2.6.0 already runs) and osv-scanner 2.7.1, each with the sha256 GitHub reports for the
+  release asset (`digest` in the release API), for every platform the file names. What was run on them:
+  `.github/scripts/fetch-tool.sh` on macOS arm64 for cosign, syft and grype (the sha256, cosign's own release
+  signature, Anchore's signed checksums: all pass), and in a Linux arm64 container for osv-scanner (the
+  sha256 and its SLSA provenance pass) and, by the script's own steps short of the extraction, for scorecard
+  (the sha256, the line in scorecard_checksums.txt, the SLSA provenance: pass). cosign is a trust root, so
+  the new binary's release bundle was also verified with the cosign pinned before (3.1.3, fetched through
+  the previous tools.env): "Verified OK". The amd64 and the other macOS digests are the API's and, for
+  scorecard, the checksums file's; those binaries were not fetched.
+- **The same image through the old and the new pair**: syft 1.55.0 and 1.57.2 catalogue the test image
+  identically (515 packages, 504 distinct purls, 4277 files; not one purl differs, so the VEX statements
+  still name components as Syft names them), and grype 0.121.0 and 0.122.1 print the same table (below).
+- **filelock 4.4.1** in .github/copr/requirements.txt, written by .github/scripts/copr-requirements.py
+  (releases before 2026-12-10); the other seventeen pins are unchanged.
+
+**Left, and why.** Too young (the date each becomes seven days old, UTC):
+
+- npm: **electron 45.8.0** (2026-12-23 19:48) and **45.8.1** (2026-12-24 04:34) - 1.1 and 0.7 days old, under
+  the lane's floor as well, and OSV names no advisory against 45.7.0; lucide-react 1.90.0 (2026-12-18 06:13)
+  to 1.94.0 (2026-12-24 06:11); marked 18.4.2 (2026-12-22 03:30); vite 8.4.3 (2026-12-21 09:25) and 8.4.4
+  (2026-12-22 11:32).
+- Python: openai 3.67.0 and later (3.72.0: 2026-12-23 22:30), anthropic 2.21.0 (2026-12-21 20:12) and 2.22.0,
+  google-genai 3.10.0 (2026-12-22 20:30) to 3.11.1, boto3 1.45.0 (2026-12-21 20:33) to 1.45.3, PyYAML 6.0.5
+  (2026-12-22 00:31), flask-socketio 5.7.3 (2026-12-23 00:06), python-socketio 5.19.1 (2026-12-20 00:24) and
+  5.20.0, google-auth-oauthlib 1.6.0 (2026-12-22 19:27), google-auth 2.63.6 and 2.63.7 (2026-12-22 19:15),
+  fastembed 0.10.0 (2026-12-21 14:10). OSV lists no advisory against any pin they would replace.
+- Python, **seven days old by the hour but past the lock tool's cutoff**, which is midnight (2026-12-10 00:00
+  UTC): google-genai 3.9.0 (2026-12-10 00:04), anthropic 2.20.0 (18:10), selenium 4.55.0 (18:44), google-auth
+  2.63.5 (20:53), google-api-python-client 2.204.1 (21:31). `backend/lock-requirements.sh` takes them from
+  2026-12-18 00:00 UTC; they were not forced past it.
+- Go: klauspost/compress v1.21.0 (2026-12-20 19:28), x/crypto v0.62.0 (2026-12-22 17:53); no advisory.
+- Images: the two newer ubi9-minimal builds (above); `golang:1.27.5-alpine` was rebuilt (the tag pushed
+  2026-12-17 19:23 UTC; its arm64 and amd64 images are of 2026-12-16 04:22 and 07:22 UTC, seven days on
+  2026-12-23) - the pinned digest is the Go 1.27.5 image of 2026-12-08 and stays; Node.js 26.15.1
+  (2026-12-17, not a security release; 2026-12-24).
+- Actions and tools: codeql-action 4.39.7 (2026-12-21 18:03), syft 1.58.0, grype 0.124.0, cosign 3.1.7,
+  osv-scanner 2.8.0 (2026-12-23 and 2026-12-24).
+
+Majors, not taken:
+
+- **@eslint/js 10.0.1** (eslint itself is 10.16.0 already): `js.configs.recommended` in eslint.config.js
+  changes with it; a lint run decides.
+- **globals 17.15.0**: the `globals.browser` and `globals.node` sets eslint.config.js spreads; a lint run
+  decides, with @eslint/js.
+- **concurrently 10.1.0** and **wait-on 9.5.1**: both are the `electron:dev` script alone; nothing tests that
+  script, so it has to be started by hand.
+- **asn1js 4.1.0** and **pkijs 4.0.1**, together: src/utils/csr.js, src/utils/tools.js and the CSR Generator
+  tool; tests/csr-generator.test.mjs is the check.
+- **cryptography 51.0.1** (2026-12-04): backend/oidc.py's sealed state cookie and what PyJWT, paramiko and
+  google-auth do with it (their ranges have no upper bound); the SSO and SSH tests are the check.
+
+Held: **@codemirror/view** stays at 6.43.15 by the maintainer's word; 6.44.3 (2026-12-10 15:43 UTC, the first
+release outside Dependabot's ignore list) is seven days old and was not tried. @lydell/node-pty stays on
+1.2.0-beta.18. tar 8 waits for electron-builder. **copr-cli** stays at 2.6: 2.9 (2026-11-13, with copr 2.10)
+exists, but the generator's own header asks for the release notes first, and only a real COPR build would
+show that `buildscm` still works. **The root Containerfile** (the Linux build container of `./rebuild.sh`
+without `--no-container`) still says `node:24.18.0-trixie`, unpinned by digest, and its comment says it
+matches `.nvmrc`, which has been 26.x for some time; Node.js 24.24.0 (2026-12-07, a security release) exists.
+It was left as found: moving it is a decision about that container (Debian 13's Python is 3.13, the lock is
+for 3.14), not an update.
+
+**Built and scanned** (linux/arm64, the worktree at the last code commit, `podman build --platform linux/arm64
+--format docker --timestamp <the commit's time> -f deploy/Containerfile`, under a test tag of this round):
+every assert of the build passes. In the image: gnupg2-2.3.3-6.el9_9 from the base with nothing upgraded at
+build time, glibc-2.34-290.el9_9.2, openssl-libs-3.5.10-1.el9_9, rpm-4.16.1.3-45.el9_9, 136 RPMs as in
+4.14.2; `node --version` v26.15.0; Python 3.14.10 with pip 26.3.1, openai 3.66.0, anthropic 2.19.0,
+google-genai 3.8.0, boto3 1.44.22, google-auth 2.63.4, protobuf 7.37.0; `caddy version` v2.11.9, `caddy
+build-info`: go1.27.5, x/net v0.65.0, x/crypto v0.61.0, chi v5.5.0, go-jose/v4 v4.1.9, klauspost/compress
+v1.20.5, every go.opentelemetry.io/otel module at v1.48.0, v0.24.0 or v0.70.0, otelhttp v0.73.0. The gate on
+the saved archive - Grype 0.122.1, database built 2026-12-17 06:19 UTC, `--vex
+vex/jacarium-4.14.2.openvex.json --ignore-states not-fixed,wont-fix --fail-on high` - **passes, exit 0**; one
+row is left, not gating: go-jose/v3 v3.0.5 GO-2026-6813 (severity "Unknown"). The 4.14.2 document has the
+statement of 2026-12-17 for it, but for the product `pkg:oci/jacarium?tag=4.14.2`, which a test tag is not, so
+it is not applied here. Grype 0.121.0 on the same archive: the same row, exit 0. No row for chi, gnupg2 or any module
+raised here. linux/amd64 was **not** built (an emulated build is an hour of full load beside other work on
+this machine); the amd64 base was compared and its signature verified (above), and the Go module versions
+do not depend on the architecture.
+
+**Tests.** tests/run-all.sh was **not** run (the round's brief; the release runs it on its own commit). Each
+test below ran alone in the worktree, with its own node_modules and venv, `CSC_IDENTITY_AUTO_DISCOVERY=false`
+and its own dev-server port; the number is its PASS lines, and every one of them exits 0 unless it says
+otherwise. `npm run lint` and `npm run build` pass.
+
+- Versions, locks and guards: npm-audit-clean (63), audit-mitigations (17), app-version-consistency (20),
+  terminal-native-module (24), urgent-dep-update (49), scripts (44), release-command (37), semver-versions
+  (18), whats-new-from-git (43), requirements_lock_consistency (1), cooldown_exceptions (21),
+  bundled_python_version (9), verify_rpm_update (20), verify_pypi_release (34), verify_go_module (14).
+- Image, VEX and workflows: container_reproducible (19), vex (66), apply_vex (12), github_workflows (169),
+  backfill_release_bundles (14), copr_assets (21), release_sign (23), version_and_downloads (30),
+  self-hosting-examples (64), deploy-podman-machine (17), home-server-version (15).
+- Electron 45.7.0, driven for real: electron-spellcheck-live (6), run-terminal-electron (52),
+  editor-codemirror-electron (18), documents-mermaid-live (109), documents-code-highlight-live (63),
+  pdf-export-electron (52), documents-files-electron (76), help-menu-electron (11), electron-profile-launch
+  (10); and without a window: about-runtimes (25), about-credits-licences (33), electron-spellcheck-dictionaries
+  (64), electron-spellcheck-menu (29), electron-package-files (4).
+- The packages that moved, in Node: express5-servers (39), marked-sanitised-html (8), yaml-text (55),
+  bundle-code-splitting (35), diagnostics-icons (132), icon-scale (9), ai-chat-markdown-rendering (22),
+  markdown-callouts (28), markdown-doc-links (46), markdown-file-links (64), documents-code-highlight (185),
+  documents-mermaid-preview (57), mermaid-dark-label-contrast (35), mermaid-svg-export (53),
+  editor-codemirror-surface (52), csr-generator (23), json-to-interface-quicktype-languages (50),
+  pdf-export-toc (17), pdf-export-main (37), pdf-export-fonts (27), central-sync-fanout-and-chat (19),
+  central-yjs-write-permissions (25), central-games-auth-and-cors (42), central-account-ticket (47),
+  yjs-sync-rooms-eviction (23), sync-engine (32).
+- The packages that moved, in Python (the venv from the new lock): ai_sdk_wire (53), anthropic_sdk_params
+  (33), ai_chat_timeout (12), ai_chat_gemini (20), ai_chat_tokens (17), ai_models_defaults (8),
+  browser_backend_routes (71), client_error_messages (53), flask_compress_responses (24),
+  gcal_token_permissions (11), google_calendar_auth (19), proxy_mode_hardening (6), rag_doc_id_validation
+  (54), rag_followup_query_pollution (14), rag_relevance_filtering (39), rag_anaphoric_followup_wrong_case
+  (18), rag_followup_history (19), settings_reserved_keys (43), settings_scope_backend (35),
+  accounts_isolation (29), markdownify_output (17), socket_origin (21), sync_store (27), ssh_ai_chat_injection
+  (8).
+- Also run, though no dependency of theirs moved by name: google-calendar-optional (55), settings-scope-ui
+  (53), reading-aids (70), brand (53). **deploy-to-host: 107 of 107** on the finished tree (the image built from
+  this branch, deployed into the podman machine, updated, rolled back). Its first run was 106 of 107: "a re-run
+  with a rebuilt image succeeds without building" failed because this round's own edits to tracked files
+  (.github/tools.env, the COPR requirements, the Python lock) landed while it ran, and the script's inputs
+  hash is over the content of the tracked files. The test's builds call deploy/prune-images.sh as every
+  deploy build does (untagged images with this project's label only).
+- Skipped by the tests themselves: everything that needs a Chromium for playwright-core (ai-chat-formatting,
+  markdown-callouts-ui, and one check each in diagnostics-icons, scripts and about-credits-licences), a
+  packaged app (electron-second-instance, one check each in electron-package-files and
+  electron-spellcheck-dictionaries) or a frozen backend (one check in bundled_python_version).
+- **Not run, not verified**: tests/smoke-boot-after-dep-update.mjs (it wants port 5173, which belongs to the
+  maintainer's checkout); a packaged build of any platform (`./rebuild.sh` is the release's); the workflows
+  themselves (nothing was pushed - the new tool pins and the codeql-action commit run for the first time in
+  CI); shellcheck on the scripts (not installed here); the linux/amd64 image.

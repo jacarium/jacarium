@@ -19,6 +19,12 @@ One script per task, each with `--help`:
 ./tests/run-all.sh                # every test
 ```
 
+`tests/run-all.sh` stops before the first test when a browser of the
+installed playwright-core is missing, so a playwright-core bump needs
+`npx playwright-core install chromium chromium-headless-shell webkit firefox`
+(each version expects its own browser builds; without them the real-browser
+tests would only SKIP).
+
 A macOS build is ad-hoc signed as a whole bundle: package.json sets
 `build.mac.identity` to null (electron-builder never looks in a keychain
 for an identity) and the `afterPack` hook `scripts/mac-adhoc-sign.cjs`

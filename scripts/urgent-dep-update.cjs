@@ -34,7 +34,10 @@
 // their integrity equal to the registry's), npm audit and npm audit
 // signatures run, the test-only packages (jsdom, fake-indexeddb,
 // playwright-core at the locked version) are reinstalled with --no-save
-// behind a lockfile backup, docs/security/urgent-updates.md gets the note
+// behind a lockfile backup (a playwright-core bump also needs its browser
+// builds: npx playwright-core install chromium chromium-headless-shell webkit
+// firefox - tests/run-all.sh refuses to start without them),
+// docs/security/urgent-updates.md gets the note
 // and the suggested commit message is printed. --dry-run runs every check
 // and installs nothing.
 //

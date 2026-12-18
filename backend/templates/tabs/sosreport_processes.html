@@ -6,8 +6,10 @@
   shared pager, one line per process with the command cut to the cell (the
   whole command line, a copy button and the process's threads in the row
   that opens on a click), the empty columns hidden with a Columns menu to
-  show them. Every control, table, chart and badge is the shared design;
-  the script never builds HTML from report content (textContent only).
+  show them. Every header sorts, Threads by its count (a process without
+  one last); the sorted column is never hidden for the width. Every
+  control, table, chart and badge is the shared design; the script never
+  builds HTML from report content (textContent only).
 #}
 {% import "tabs/_ui.html" as ui %}
 {# the first listing with processes is the one shown (ps auxwwwm, else the SELinux-labelled one) #}
@@ -65,7 +67,7 @@
   var pager = document.getElementById('processes-pager');
   var NUMERIC = { '%CPU': 1, '%MEM': 1, VSZ: 1, RSS: 1, PID: 1, PPID: 1 };
   // the columns that hide first when the pane is narrow (3 before 2); the row details and the Columns menu keep them reachable
-  var PRIORITY = { TTY: 3, START: 3, NI: 3, PRI: 3, WCHAN: 3, PPID: 3, TIME: 2, VSZ: 2, RSS: 2, STAT: 2 };
+  var PRIORITY = { TTY: 3, START: 3, NI: 3, PRI: 3, WCHAN: 3, PPID: 3, TIME: 2, VSZ: 2, RSS: 2, STAT: 2, _threads: 2 };
   var BYTES = { VSZ: 1, RSS: 1 };   // ps prints KiB
   var STAT_HELP = { D: 'uninterruptible sleep (usually I/O)', I: 'idle kernel thread', P: 'parked', R: 'running or runnable', S: 'interruptible sleep', T: 'stopped by a job-control signal', t: 'stopped by a debugger', U: 'uninterruptible sleep (BSD)', W: 'paging (obsolete)', X: 'dead', Z: 'zombie (terminated, not reaped by its parent)', '<': 'high priority', N: 'low priority (nice)', L: 'pages locked in memory', s: 'session leader', l: 'multi-threaded', '+': 'in the foreground process group' };
   function describeStat(stat) { return String(stat || '').split('').map(function (c) { return STAT_HELP[c] ? c + ': ' + STAT_HELP[c] : c; }).join('\n'); }
@@ -75,6 +77,9 @@
   var state = { key: keys[0], headers: [], rows: [], filtered: [], page: 1, pageSize: 100, sortKey: '%CPU', sortDir: 'desc', hidden: {}, shown: {}, pid: null };
 
   function dataset() { return allDatasets[state.key] || { headers: [], processes: [], summary: {} }; }
+  // the Threads column: a listing with thread lines (ps m), or one whose counts come from the thread-level capture
+  var THREADS = '_threads';
+  function hasThreadColumn() { var d = dataset(); return !!(d.has_threads || d.thread_counts); }
 
   // ---- the charts ----
   var charts = {};
@@ -124,17 +129,26 @@
       if (h === 'COMMAND') th.setAttribute('data-w', 'flex'); else if (NUMERIC[h]) th.setAttribute('data-w', 'num'); else th.setAttribute('data-w', 'narrow');
       // ps %CPU is an average over the process's lifetime (CPU time / elapsed), never a momentary load
       if (h === '%CPU') th.title = 'average since the process started: CPU time \u00f7 elapsed time, not an instantaneous value';
-      if (PRIORITY[h]) th.setAttribute('data-p', String(PRIORITY[h]));
       var b = document.createElement('button'); b.type = 'button'; b.className = 'lc-sort'; b.textContent = h; b.addEventListener('click', function () { sortBy(h); });
       th.appendChild(b);
       thead.appendChild(th);
     });
-    if (dataset().has_threads) { var th = document.createElement('th'); th.textContent = 'Threads'; th.className = 'ui-num'; th.setAttribute('data-key', '_threads'); th.setAttribute('data-w', 'status'); th.setAttribute('data-p', '2'); thead.appendChild(th); }
+    if (hasThreadColumn()) {
+      // sorted by the count (THREADS: a number, a process without one last); the counts of a listing without thread
+      // lines come from the thread-level ps capture
+      var th = document.createElement('th'); th.className = 'ui-num'; th.setAttribute('data-key', THREADS); th.setAttribute('data-w', 'status');
+      if (!dataset().has_threads) th.title = 'counted in the thread-level ps capture (ps -eLf / ps axo \u2026 lwp); - where the process is not in it';
+      var tb = document.createElement('button'); tb.type = 'button'; tb.className = 'lc-sort'; tb.textContent = 'Threads'; tb.addEventListener('click', function () { sortBy(THREADS); });
+      th.appendChild(tb); thead.appendChild(th);
+    }
     markSort();
   }
   function markSort() {
     Array.prototype.forEach.call(thead.children, function (th) {
       var b = th.querySelector('.lc-sort');
+      // the hiding priority of a narrow pane - never on the column the table is sorted by: its header and values stay
+      var prio = th.getAttribute('data-key') === state.sortKey ? 0 : PRIORITY[th.getAttribute('data-key')];
+      if (prio) th.setAttribute('data-p', String(prio)); else th.removeAttribute('data-p');
       if (th.getAttribute('data-key') === state.sortKey) { th.setAttribute('aria-sort', state.sortDir === 'asc' ? 'ascending' : 'descending'); if (b) { b.classList.add('lc-sorted'); b.classList.toggle('lc-asc', state.sortDir === 'asc'); } }
       else { th.removeAttribute('aria-sort'); if (b) b.classList.remove('lc-sorted', 'lc-asc'); }
     });
@@ -152,12 +166,21 @@
   }
   function sortBy(key) {
     if (state.sortKey === key) state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
-    else { state.sortKey = key; state.sortDir = NUMERIC[key] ? 'desc' : 'asc'; }
+    else { state.sortKey = key; state.sortDir = NUMERIC[key] || key === THREADS ? 'desc' : 'asc'; }
     state.page = 1;
     applySort(); markSort(); render();
   }
   function applySort() {
     var key = state.sortKey, dir = state.sortDir === 'asc' ? 1 : -1;
+    if (key === THREADS) {
+      // by the number of threads, never its text; a process without a count is last in both directions
+      state.filtered.sort(function (a, b) {
+        var an = Number(a.thread_count) || 0, bn = Number(b.thread_count) || 0;
+        if (!an || !bn) return an || bn ? (an ? -1 : 1) : 0;
+        return (an - bn) * dir;
+      });
+      return;
+    }
     state.filtered.sort(function (a, b) {
       var av = a[key], bv = b[key];
       var an = parseFloat(av), bn = parseFloat(bv);
@@ -225,7 +248,7 @@
   }
   function render() {
     var headers = visibleHeaders();
-    var cols = headers.length + (dataset().has_threads ? 1 : 0);
+    var cols = headers.length + (hasThreadColumn() ? 1 : 0);
     var total = state.filtered.length;
     var start = state.pageSize === -1 ? 0 : (state.page - 1) * state.pageSize;
     var end = state.pageSize === -1 ? total : Math.min(start + state.pageSize, total);
@@ -234,7 +257,7 @@
       var tr = document.createElement('tr'); tr.className = 'ui-xrow'; tr.setAttribute('data-pid', p.PID); tr.setAttribute('tabindex', '0'); tr.setAttribute('aria-expanded', 'false');
       tr.appendChild(window.diagTables.xrowCell());
       headers.forEach(function (h) { tr.appendChild(cell(p, h)); });
-      if (dataset().has_threads) { var td = document.createElement('td'); td.className = 'ui-num'; if (p.thread_count) { var chip = document.createElement('span'); chip.className = 'ui-chip ui-static'; chip.textContent = fmt.num(p.thread_count) + ' thread' + (p.thread_count !== 1 ? 's' : ''); td.appendChild(chip); } else td.textContent = '-'; tr.appendChild(td); }
+      if (hasThreadColumn()) { var td = document.createElement('td'); td.className = 'ui-num'; if (p.thread_count) { var chip = document.createElement('span'); chip.className = 'ui-chip ui-static'; chip.textContent = fmt.num(p.thread_count) + ' thread' + (p.thread_count !== 1 ? 's' : ''); td.appendChild(chip); } else td.textContent = '-'; tr.appendChild(td); }
       frag.appendChild(tr);
       frag.appendChild(expandRow(p, cols));
     });

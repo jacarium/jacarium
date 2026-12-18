@@ -1157,7 +1157,8 @@ decisions:
   # libpython3.14.so; the macOS bundle's Python is not catalogued): CVE-2026-119170, a regression in 3.14.10 only
   # in how hashlib enforces FIPS-approved algorithms, for "users that are using OpenSSL in FIPS mode". Fixed in
   # 3.14.11, not released on 2026-11-22 (PYTHON_VERSION in build.yml stays 3.14.10 until it is). The container
-  # image runs Red Hat's python3.14 RPM, not this build.
+  # image runs Red Hat's python3.14 RPM, not this build. 3.14.11 was released 2026-12-08 and is the pin since
+  # 2026-12-18 (docs/security/urgent-updates.md); the statement stays for the releases that shipped 3.14.10.
   - id: CVE-2026-119170
     status: not_affected
     justification: vulnerable_code_not_in_execute_path
