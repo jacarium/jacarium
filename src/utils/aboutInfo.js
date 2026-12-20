@@ -12,14 +12,14 @@ export const BEST_PRACTICES_PROJECT = 15975;
 
 /**
  * The public repository's security policy and private vulnerability
- * reporting, the Best Practices entry, and the README's "Verify this
+ * reporting, the Best Practices entry, and SECURITY.md's "Verify this
  * release" section (the signatures, the provenance, the SBOM).
  */
 export const SECURITY_LINKS = Object.freeze({
   policy: `${brandRepository()}/blob/main/SECURITY.md`,
   report: `${brandRepository()}/security/advisories/new`,
   bestPractices: `https://www.bestpractices.dev/projects/${BEST_PRACTICES_PROJECT}`,
-  verify: `${brandRepository()}#security--supply-chain`,
+  verify: `${brandRepository()}/blob/main/SECURITY.md#verify-this-release`,
 });
 
 const VERSION_STRING = /^\d+\.\d+(\.\d+)?([a-z0-9.+-]{0,20})?$/;

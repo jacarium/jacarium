@@ -77,7 +77,7 @@ frozen = os.path.join(REPO, 'backend', 'dist', 'flask-backend', 'flask-backend')
 entry_path = os.path.join(REPO, 'backend', 'app_standalone.py')
 if os.path.exists(frozen) and os.path.getmtime(frozen) < os.path.getmtime(entry_path):
     # built from an app_standalone.py older than this one (it may not know --runtime-version: it would start the server)
-    print('SKIP: the frozen backend at backend/dist/flask-backend predates backend/app_standalone.py (run ./rebuild.sh --no-container to rebuild it)')
+    print('SKIP: the frozen backend at backend/dist/flask-backend predates backend/app_standalone.py (run ./rebuild.sh for this platform to rebuild it)')
 elif os.path.exists(frozen):
     f = subprocess.run([frozen, '--runtime-version'], capture_output=True, text=True, timeout=120)
     got = f.stdout.strip()
@@ -85,7 +85,7 @@ elif os.path.exists(frozen):
     if os.environ.get('GITHUB_ACTIONS') == 'true':
         check('in the release workflow the frozen backend carries exactly the pin', got == pin, (got, pin))
 else:
-    print('SKIP: no frozen backend at backend/dist/flask-backend (run ./rebuild.sh --no-container to build one)')
+    print('SKIP: no frozen backend at backend/dist/flask-backend (run ./rebuild.sh for this platform to build one)')
 
 print(f"\n{'OK' if failed == 0 else f'{failed} FAILED'}")
 sys.exit(1 if failed else 0)

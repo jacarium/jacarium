@@ -1,9 +1,9 @@
 #!/bin/bash
 # Jacarium - build the desktop app (backend + UI + Electron packages).
 #
-#   ./rebuild.sh                       Linux AppImage, built in a container (podman or docker)
+#   ./rebuild.sh                       Linux AppImage, on a Linux host
 #   ./rebuild.sh --format deb          another package format
-#   ./rebuild.sh --no-container --platform mac   macOS dmg, built on this Mac (--format zip, "dmg zip" or all for more)
+#   ./rebuild.sh --platform mac        macOS dmg, on a Mac (--format zip, "dmg zip" or all for more)
 #   ./rebuild.sh --testing             a TESTING build (see below)
 #
 # Options:
@@ -17,20 +17,19 @@
 #                             the platform has no target for is refused before the build
 #   --print-targets           print the electron-builder target arguments and exit
 #                             (what the options above resolve to; nothing is built)
-#   --no-container            build directly on this host (Node.js per .nvmrc, Python 3.14
-#                             with venv - requirements.lock is resolved for 3.14 - and
-#                             what electron-builder needs for the target)
-#   --rebuild-container       force a rebuild of the builder image (root Containerfile)
 #   --testing                 testing build: unminified UI with source maps, DevTools open,
 #                             the MACHINE_ID environment variable is honoured (several
 #                             identities on one machine, see ./run.sh --help). Never ship
 #                             it. build-mode.cjs is restored to production afterwards.
+#   --no-container            accepted and ignored (the build always runs on this host;
+#                             the container build it once switched off is gone)
 #   -h, --help                this text
 #
-# The container build uses the image jacarium-builder (built from the
-# root Containerfile when missing or changed; tests/linux/run.sh shares it) and
-# produces Linux packages; macOS and Windows packages are built on their own
-# platform with --no-container. Output: dist-electron/.
+# The build runs on this host: Node.js per .nvmrc, Python 3.14 with venv
+# (requirements.lock is resolved for 3.14) and what electron-builder needs for
+# the target. Each platform's packages are built on that platform: Linux
+# packages on a Linux host, macOS packages on a Mac, Windows packages on
+# Windows. Output: dist-electron/.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,26 +37,20 @@ cd "$SCRIPT_DIR"
 # shellcheck source=scripts/lib.sh
 . "$SCRIPT_DIR/scripts/lib.sh"
 
-usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
 
 PLATFORM="linux"
 FORMAT=""               # empty = the platform's default (see default_format)
 PRINT_TARGETS=false
-USE_CONTAINER=true
-FORCE_REBUILD_CONTAINER=false
 TESTING=false
-IN_CONTAINER=false      # set by the container run below: this script, inside the builder image
-IMAGE_NAME="jacarium-builder"
 
 while [ $# -gt 0 ]; do
     case "$1" in
         -p|--platform) PLATFORM="${2:-}"; shift ;;
         -f|--format) FORMAT="${2:-}"; shift ;;
         --print-targets) PRINT_TARGETS=true ;;
-        --no-container) USE_CONTAINER=false ;;
-        --rebuild-container) FORCE_REBUILD_CONTAINER=true ;;
+        --no-container) ;;      # ignored: every build runs on this host (kept for existing commands)
         --testing) TESTING=true ;;
-        --in-container) IN_CONTAINER=true; USE_CONTAINER=false ;;
         -h|--help) usage; exit 0 ;;
         *) log_error "unknown option: $1"; echo "Use --help for usage information"; exit 1 ;;
     esac
@@ -98,7 +91,6 @@ else
     [ "$FORMAT" = all ] || validate_format "$PLATFORM" "$FORMAT"
 fi
 
-CONTAINER_RUNTIME="$(detect_container_runtime)"
 BUILD_MODE_LABEL=PRODUCTION; [ "$TESTING" = true ] && BUILD_MODE_LABEL=TESTING
 UI_BUILD_ARGS=(); [ "$TESTING" = true ] && UI_BUILD_ARGS=(--testing)
 
@@ -107,12 +99,6 @@ echo "Jacarium - Complete Rebuild"
 echo "BUILD MODE: $BUILD_MODE_LABEL"
 echo "Platform: $PLATFORM"
 echo "Format: $FORMAT"
-if [ "$IN_CONTAINER" = true ]; then
-    echo "Container: inside $IMAGE_NAME"
-else
-    echo "Container: $USE_CONTAINER"
-    [ "$USE_CONTAINER" = true ] && echo "Runtime: ${CONTAINER_RUNTIME:-none}"
-fi
 echo "========================================="
 echo ""
 
@@ -124,23 +110,21 @@ restore_build_mode() {
 }
 trap restore_build_mode EXIT
 
-# electron-builder targets for the platform / format (the container builds
-# Linux reliably; macOS code signing / DMG and Windows MSI need their own OS)
+# electron-builder targets for the platform / format
 electron_targets() {
     case "$PLATFORM" in
         linux)
             if [ "$FORMAT" = all ]; then echo "--linux AppImage deb rpm tar.gz"; else echo "--linux $FORMAT"; fi ;;
         mac)
             if [ "$FORMAT" = all ]; then
-                if [ "$IN_CONTAINER" = true ]; then echo "--mac zip"; else echo "--mac dmg zip"; fi
+                echo "--mac dmg zip"
             else echo "--mac $FORMAT"; fi ;;
         windows)
             if [ "$FORMAT" = all ]; then
-                if [ "$IN_CONTAINER" = true ]; then echo "--win nsis portable zip"; else echo "--win nsis portable msi zip"; fi
+                echo "--win nsis portable msi zip"
             else echo "--win $FORMAT"; fi ;;
         all)
-            if [ "$IN_CONTAINER" = true ]; then echo "--linux AppImage deb rpm tar.gz"
-            elif [ "$FORMAT" = all ]; then echo "--linux AppImage deb rpm tar.gz --mac dmg zip --win nsis portable msi zip"
+            if [ "$FORMAT" = all ]; then echo "--linux AppImage deb rpm tar.gz --mac dmg zip --win nsis portable msi zip"
             else echo "--linux AppImage --mac dmg --win nsis"; fi ;;
     esac
 }
@@ -151,72 +135,7 @@ if [ "$PRINT_TARGETS" = true ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# container build: the builder image runs this very script with --in-container
-# ---------------------------------------------------------------------------
-build_in_container() {
-    if [ -z "$CONTAINER_RUNTIME" ]; then
-        log_error "no container runtime found"
-        echo "Install podman: sudo dnf install podman   (or docker: https://docs.docker.com/engine/install/)"
-        echo "Alternatively, use --no-container to build on this host"
-        exit 1
-    fi
-    local hash existing rebuild=false
-    hash="$(shasum -a 256 Containerfile 2>/dev/null | cut -d' ' -f1 || sha256sum Containerfile | cut -d' ' -f1)"
-    if [ "$FORCE_REBUILD_CONTAINER" = true ]; then
-        log_info "force rebuild requested - removing the old image"
-        "$CONTAINER_RUNTIME" rmi "$IMAGE_NAME" >/dev/null 2>&1 || true
-        rebuild=true
-    elif ! "$CONTAINER_RUNTIME" image inspect "$IMAGE_NAME" >/dev/null 2>&1; then
-        log_info "builder image not found - building it"
-        rebuild=true
-    else
-        existing="$("$CONTAINER_RUNTIME" inspect "$IMAGE_NAME" --format '{{index .Config.Labels "containerfile.hash"}}' 2>/dev/null || echo "")"
-        if [ "$hash" != "$existing" ]; then
-            log_warning "Containerfile changed - rebuilding the builder image"
-            "$CONTAINER_RUNTIME" rmi "$IMAGE_NAME" >/dev/null 2>&1 || true
-            rebuild=true
-        else
-            log_info "using the existing builder image $IMAGE_NAME"
-        fi
-    fi
-    if [ "$rebuild" = true ]; then
-        # this machine's platform, named explicitly (scripts/lib.sh: a digest-pinned FROM otherwise resolves to
-        # whichever architecture's copy the local store holds), and the result checked
-        "$CONTAINER_RUNTIME" build --platform "$(host_image_platform)" -t "$IMAGE_NAME" --label "containerfile.hash=$hash" -f Containerfile .
-        check_image_arch "$CONTAINER_RUNTIME" "$IMAGE_NAME" "$(host_image_platform)" || exit 1
-        log_success "builder image built"
-        # a superseded builder image is left untagged; remove what this project
-        # no longer needs, by its label only
-        CONTAINER_RUNTIME="$CONTAINER_RUNTIME" bash deploy/prune-images.sh --component builder
-    fi
-
-    log_info "cleaning previous builds"
-    rm -rf dist/ dist-electron/
-
-    if [ "$PLATFORM" = mac ] || [ "$PLATFORM" = windows ]; then
-        log_warning "macOS / Windows packages built in a Linux container have limitations (no signing, no DMG licensing);"
-        log_warning "for best results run ./rebuild.sh --no-container --platform $PLATFORM on that platform"
-    fi
-    [ "$PLATFORM" = all ] && log_warning "container builds only support Linux packages reliably - building Linux packages only"
-
-    log_info "running the build in the container"
-    local inner=(bash ./rebuild.sh --in-container --platform "$PLATFORM" --format "$FORMAT")
-    [ "$TESTING" = true ] && inner+=(--testing)
-    # The container's own node_modules and Python venv live in named volumes
-    # over the checkout's, so a Linux build never replaces this host's
-    # (macOS) node_modules or backend/venv - and they are reused between
-    # container builds. `podman volume rm jacarium-builder-node-modules ...`
-    # starts them afresh.
-    "$CONTAINER_RUNTIME" run --rm -v "$SCRIPT_DIR:/build:Z" \
-        -v jacarium-builder-node-modules:/build/node_modules \
-        -v jacarium-builder-central-node-modules:/build/jacarium-central/node_modules \
-        -v jacarium-builder-venv:/build/backend/venv \
-        -w /build "$IMAGE_NAME" "${inner[@]}"
-    log_success "container build completed"
-}
-
-# ---------------------------------------------------------------------------
-# the build itself (on this host, or inside the builder image)
+# the build itself, on this host
 # ---------------------------------------------------------------------------
 load_nvm() {
     [ -f "$HOME/.nvm/nvm.sh" ] || return 0
@@ -269,8 +188,8 @@ build_backend() {
     log_info "Python: $system_python ($("$system_python" --version))"
     (
         cd backend
-        # Empty the venv rather than deleting it: in the container it is a
-        # named volume (a mount point cannot be removed, only emptied)
+        # Empty the venv rather than deleting it (it may be a mount point,
+        # which cannot be removed, only emptied)
         reset_venv() { [ -d venv ] && find venv -mindepth 1 -maxdepth 1 -exec rm -rf {} + ; return 0; }
         if [ -d venv ]; then
             local venv_version system_version
@@ -281,7 +200,7 @@ build_backend() {
                 reset_venv
             fi
         fi
-        if [ ! -x venv/bin/python3 ]; then     # missing, or emptied above (a volume stays as an empty directory)
+        if [ ! -x venv/bin/python3 ]; then     # missing, or emptied above
             log_info "creating the Python virtual environment"
             "$system_python" -m venv venv
         fi
@@ -331,7 +250,8 @@ build_backend() {
 }
 
 build_here() {
-    [ "$IN_CONTAINER" = true ] || load_nvm
+    CALLER_NODE="$(node --version 2>/dev/null || true)"
+    load_nvm
     need_cmd node "install Node.js (see .nvmrc), or install nvm: https://github.com/nvm-sh/nvm"
     need_cmd npm
     log_info "Node.js $(node --version), npm $(npm --version)"
@@ -348,10 +268,6 @@ build_here() {
 
     log_info "installing npm dependencies"
     npm install
-    if [ "$IN_CONTAINER" = true ]; then
-        log_info "installing native dependencies for the container"
-        npx electron-builder install-app-deps
-    fi
 
     log_info "building the Python backend"
     build_backend
@@ -390,14 +306,16 @@ build_here() {
     log_success "Electron packaging complete"
 }
 
-if [ "$USE_CONTAINER" = true ]; then
-    build_in_container
-else
-    [ "$IN_CONTAINER" = true ] || log_warning "building on this host (dependencies must be installed)"
-    build_here
+# The frozen backend and the native modules are built for this machine, so a
+# platform's packages are built on that platform (Linux packages on a Linux
+# host); said once, the build goes on.
+case "$(uname -s)" in Linux) HOST_PLATFORM=linux ;; Darwin) HOST_PLATFORM=mac ;; MINGW*|MSYS*|CYGWIN*) HOST_PLATFORM=windows ;; *) HOST_PLATFORM="" ;; esac
+if [ "$PLATFORM" != "$HOST_PLATFORM" ]; then
+    log_warning "building $PLATFORM packages on $(uname -s): the Python backend and the native modules are built for this machine -"
+    log_warning "build each platform's packages on that platform (Linux packages on a Linux host)"
 fi
-
-[ "$IN_CONTAINER" = true ] && exit 0
+log_warning "building on this host (dependencies must be installed)"
+build_here
 
 echo ""
 echo "========================================="
@@ -413,7 +331,7 @@ for f in dist-electron/*; do
 done
 [ "$found" = true ] || echo "No files found"
 echo ""
-echo "Build mode: $BUILD_MODE_LABEL  (platform: $PLATFORM, format: $FORMAT$([ "$USE_CONTAINER" = true ] && echo ", built in $CONTAINER_RUNTIME"))"
+echo "Build mode: $BUILD_MODE_LABEL  (platform: $PLATFORM, format: $FORMAT)"
 if [ "$TESTING" = true ]; then
     echo "  - MACHINE_ID override: ENABLED - this is a TESTING build, do not ship it"
     echo "  - run it:   ./run.sh --packaged --profile alice --port 8080 --machine-id alice@test"
@@ -422,5 +340,8 @@ if [ "$TESTING" = true ]; then
 else
     echo "  - MACHINE_ID override: DISABLED (secure)"
     echo "  - testing builds: ./rebuild.sh --testing"
+fi
+if [ -f .nvmrc ] && [ "${CALLER_NODE#v}" != "$(tr -d ' \t\r\nv' < .nvmrc)" ]; then
+    log_warning "this shell's node is ${CALLER_NODE:-not found}, the build ran on $(node --version) (.nvmrc): run 'nvm use' before npm ci or tests/run-all.sh in this shell"
 fi
 echo ""

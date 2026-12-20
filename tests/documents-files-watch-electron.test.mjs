@@ -4,7 +4,7 @@
  * The changes are made the way people make them - by other processes (`touch`, `sh -c 'echo >> file'`, `mkdir`,
  * `mv`, `rm`, a temp file renamed over the original as editors save) - in a temp folder (fs.mkdtemp under
  * os.tmpdir(), removed at the end); the folder picker is a stand-in in the main process, so nothing of the
- * user's is touched. What it proves, on the OS it runs on (macOS here; Linux through tests/linux/run.sh):
+ * user's is touched. What it proves, on the OS it runs on (macOS here; Linux when run on a Linux host):
  *   - a new EMPTY file made with `touch` at the top of the folder appears in the tree;
  *   - `touch` of an existing file (attributes only, same content), an append, a new folder, a file in the new
  *     folder, an atomic save, a rename and a delete each reach the window as a change, and the tree follows;

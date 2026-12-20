@@ -78,7 +78,7 @@ until the review is done.
   inside-out; it finds the unpacked `pty.node` and `spawn-helper` by itself and its verification covers them.
 - Each installer is built on its own platform (`.github/workflows/build.yml`: linux-x64, linux-arm64,
   macos-arm64 runners), so `npm install` brings the platform package that the installer needs. A build of
-  another platform's app on a different one (the container building a macOS zip, say) has the builder's platform
+  another platform's app on a different one (a Linux host packing a macOS zip, say) has the building machine's platform
   package only: that app starts and works, and its Terminal tab says terminals are not available. CI needed no
   change.
 - The container image (the web build) runs no terminal - the Run panel is the desktop app's - but the `npm ci`

@@ -12,7 +12,6 @@
 #   log_info / log_success / log_warning / log_error   one coloured line each
 #   die <message>                                      log_error, exit 1
 #   need_cmd <command> [hint]                          die when it is missing
-#   detect_container_runtime                           prints podman, docker or ""
 #   repo_root                                          the checkout this file lives in
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -32,13 +31,6 @@ need_cmd() {
     die "$1 is required${2:+ - $2}"
 }
 
-# podman first, docker as the fallback (the same order everywhere)
-detect_container_runtime() {
-    if command -v podman >/dev/null 2>&1; then echo podman
-    elif command -v docker >/dev/null 2>&1; then echo docker
-    else echo ""
-    fi
-}
 
 # Every image build names its platform explicitly. Without --platform, podman resolves a digest-pinned FROM to
 # whatever copy of that image sits in the local store - after an emulated build that can be the other

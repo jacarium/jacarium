@@ -7,7 +7,7 @@
  * navigates to a page and runs a setup module, then writes a PNG and a JSON
  * of layout measurements to tests/linux/out/ (git-ignored).
  *
- * Usage (normally via tests/linux/run.sh screenshot ...):
+ * Usage (on a Linux machine with Chromium; CHROME_BIN names another binary):
  *   node tests/linux/screenshot.mjs [options]
  *
  * Options:

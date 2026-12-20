@@ -163,7 +163,7 @@ function request(method, urlPath, { body, headers = {}, json = true, anonymous =
 console.log(`Building ${IMAGE} with ${engine} (this can take a while)...`);
 // --format docker as deploy-podman.sh builds it: the OCI format has no
 // HEALTHCHECK, so the container's health would be "n/a".
-// --platform: this machine's, named explicitly, like every build in the repository (deploy/*.sh, rebuild.sh,
+// --platform: this machine's, named explicitly, like every build in the repository (deploy/*.sh,
 // the workflows): without it a digest-pinned FROM resolves to whichever architecture's copy the local store
 // holds, and the image is checked afterwards to be that architecture.
 const PLATFORM = { x64: 'linux/amd64', arm64: 'linux/arm64' }[process.arch];

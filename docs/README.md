@@ -22,6 +22,7 @@ Release a new version with changelog and What's New
 ## Quick Links
 
 - **Desktop app, self-hosting, building**: [DESKTOP.md](./DESKTOP.md), [SELF_HOSTING.md](./SELF_HOSTING.md), [DEVELOPMENT.md](./DEVELOPMENT.md)
+- **Accessibility** (the reading aids of Settings > Accessibility): [ACCESSIBILITY.md](./ACCESSIBILITY.md)
 - **Release notes**: [CHANGELOG.md](../CHANGELOG.md)
 - **Tech Stack**: React, Tailwind CSS, Electron, Dexie.js
 - **Icons**: [Lucide React](https://lucide.dev/icons/)

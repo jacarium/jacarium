@@ -3699,3 +3699,267 @@ otherwise. `npm run lint` and `npm run build` pass.
   maintainer's checkout); a packaged build of any platform (`./rebuild.sh` is the release's); the workflows
   themselves (nothing was pushed - the new tool pins and the codeql-action commit run for the first time in
   CI); shellcheck on the scripts (not installed here); the linux/amd64 image.
+
+## 2026-12-20 - the Python round for the next release: six direct pins and the lock through the ordinary lane (anthropic 2.20.0, google-genai 3.9.0, boto3 1.44.23, selenium 4.55.0, google-auth 2.63.5, google-api-python-client 2.204.1; releases up to 2026-12-13 00:00 UTC); nothing through the security lane
+
+Checked from 01:22 UTC on 2026-12-20 (the lock tool's seven-day cutoff: 2026-12-13 00:00 UTC, midnight; the
+lane's two-day line: 2026-12-18 01:22 UTC), on branch deps/python-2026-12-20 from main at f5979fa2 (after
+4.15.0). Python packages only: backend/requirements.txt and backend/requirements.lock. Every version taken is
+older than seven days by PyPI's upload time and was resolved by `backend/lock-requirements.sh --upgrade` under
+its cutoff. OSV (api.osv.dev, the 113 pins of the lock before and after) lists **no advisory** for any version
+held, so nothing was eligible for the security lane and backend/cooldown-exceptions.txt is unchanged. No major
+was taken. No code change.
+
+| Package | From | To | Published (UTC) | Age at the check | Lane |
+|---|---|---|---|---|---|
+| anthropic | 2.19.0 | 2.20.0 | 2026-12-10 18:10 | 9.3 days | ordinary |
+| google-genai | 3.8.0 | 3.9.0 | 2026-12-10 00:04 | 10.1 days | ordinary |
+| boto3, with botocore | 1.44.22 | 1.44.23 | 2026-12-10 20:18 | 9.2 days | ordinary |
+| selenium | 4.54.0 | 4.55.0 | 2026-12-10 18:44 | 9.3 days | ordinary |
+| google-auth | 2.63.4 | 2.63.5 | 2026-12-10 20:53 | 9.2 days | ordinary |
+| google-api-python-client | 2.204.0 | 2.204.1 | 2026-12-10 21:31 | 9.2 days | ordinary |
+| google-api-core (indirect) | 2.46.0 | 2.46.1 | 2026-12-10 20:52 | 9.2 days | ordinary |
+| python-engineio (indirect) | 4.15.2 | 4.15.3 | 2026-12-11 17:09 | 8.3 days | ordinary |
+| idna (indirect) | 3.21 | 3.22 | 2026-12-10 23:00 | 9.1 days | ordinary |
+| flatbuffers (indirect) | 25.12.19 | 26.12.11 | 2026-12-12 03:56 | 7.9 days | ordinary |
+| filelock (indirect) | 4.4.1 | 4.5.2 | 2026-12-12 17:44 | 7.3 days | ordinary |
+| soupsieve (indirect) | 4.1.4 | 4.1.5 | 2026-12-12 18:35 | 7.3 days | ordinary |
+
+flatbuffers numbers its releases by date (25.12.19 -> 26.12.11 is its next release, not a major in the
+SemVer sense); it comes in through onnxruntime, whose range allows it.
+
+**What the versions change, for us.** Read from the upstream changelogs and from a file diff of the installed
+packages (the venv of the previous lock against the venv of this one).
+
+- anthropic 2.20.0: Project tags in the Admin API, Project filtering and grouping in the usage and cost
+  reports, `delivery_health.traces` on beta telemetry destinations, a new beta header value
+  (`ce-project-tags-2026-10-09`) and the error classes that go with the tags. The diff touches only
+  `resources/**/organization/**`, `types/**`, `_error_classes.py` and `_version.py`: `_base_client.py`,
+  `_client.py`, `_constants.py`, the Messages resource, `lib/vertex` and `lib/bedrock` are byte-identical -
+  the request parameters, the `x-api-key` header, the `anthropic-version` default and the proxy handling are
+  as in 2.19.0.
+- google-genai 3.9.0: `cache_control` on `GenerateContentConfig` (Gemini Developer API only; we do not set
+  it), `language_code` on transcriptions, `Agent.environment`, request-level cache control for Interactions,
+  and sensitive fields redacted in the `repr`/`str` of the `_gaos` models (agents, interactions, credentials,
+  webhooks - none of which backend/ai_chat.py uses). `_api_client.py` is byte-identical: the base URL, the
+  API version (the API-key client still names v1beta itself), the `x-goog-api-key` header and the proxy
+  handling are unchanged.
+- openai: not moved (3.66.0 is still the newest release under the cutoff; 3.70.0 is of 2026-12-16).
+- selenium 4.55.0: CDP v157-v159, local BiDi event listeners, the W3C "unknown method" error mapped to
+  `UnknownMethodException`, an explicitly empty `env` kept in `Service`, the service's resources cleaned up
+  after the shutdown command. backend/url_fetch.py builds `Service(ChromeDriverManager().install())` with no
+  `env`, so nothing changes for it.
+- python-engineio 4.15.3: no "Session is disconnected" errors in the log for a POST to a session that is
+  gone, and "Static files: do not allow directory traversal on Windows". The second is a fix with no advisory
+  id (none on OSV); the backend does not hand `static_files` to Socket.IO, so it was not exposed, and the
+  version is past the seven days in any case.
+- google-auth 2.63.5, google-api-core 2.46.1, google-api-python-client 2.204.1: stricter parsing of the host
+  when deciding whether a URL is a googleapis.com host (backslashes, control characters, white space, a
+  trailing dot, non-ASCII), SPIFFE workload certificate polling, a mutual-TLS error raised when the default
+  client certificate source has no certificate. The Calendar client goes to www.googleapis.com with OAuth
+  user credentials and no client certificate.
+- soupsieve 4.1.5 (`:lang()` from a `content-language` pragma, radio groups, an escape at the end of a
+  selector), idna 3.22 (the Bidi rule across labels in the incremental codec), filelock 4.5.2, boto3/botocore
+  1.44.23 (service models, `auth.py`): nothing the backend calls differently.
+
+scripts/verify-pypi-release.py was **not** run: nothing went through the security lane, which is what its
+checks belong to.
+
+**The container's install.** `pip install --dry-run --only-binary=:all: --python-version 3.14 --uploaded-prior-to=P7D
+-r backend/requirements.txt -c backend/requirements.lock` for manylinux aarch64 and x86_64 (pip 26.3.1)
+resolves to 109 packages on each, every one at the lock's version, with a wheel for each. The image itself
+was **not** built in this round.
+
+**Left, with the day the lock tool can first take each (its cutoff is midnight UTC, seven days back).**
+
+- python-socketio 5.19.1 (2026-12-13 00:24 UTC): 24 minutes past the cutoff - from 2026-12-21; 5.20.0
+  (2026-12-14 12:08) from 2026-12-22. flask-socketio 5.7.3 (2026-12-16 00:06) from 2026-12-24.
+- anthropic 2.21.0 (2026-12-14 20:12) from 2026-12-22, 2.22.0 (12-16 16:42) from 2026-12-24, 2.23.0 (12-18
+  18:43) from 2026-12-26.
+- openai 3.70.0 to 3.72.0 (2026-12-16) from 2026-12-24; 3.73.0, 3.74.0, 3.74.1 (2026-12-18) from 2026-12-26.
+- google-genai 3.10.0 (2026-12-15 20:30) from 2026-12-23; 3.11.0, 3.11.1 (12-16) from 2026-12-24; 3.12.0
+  (12-18 16:51) from 2026-12-26.
+- boto3 / botocore 1.45.0 (2026-12-14 20:33) with s3transfer 0.19.4, from 2026-12-22; one a day after it, up
+  to 1.45.5 (2026-12-18 23:23) from 2026-12-26.
+- google-auth 2.63.6 (2026-12-14 18:37) from 2026-12-22, 2.63.7 (12-15 19:15) from 2026-12-23;
+  google-auth-oauthlib 1.6.0 and google-api-core 2.46.2 (12-15 19:27) from 2026-12-23.
+- PyYAML 6.0.5 (2026-12-15 00:31) from 2026-12-23.
+- Indirect: filelock 4.5.3 (12-13 04:21) from 2026-12-21, 4.6.x from 2026-12-22, 4.7.0 (12-18 23:46) from
+  2026-12-26; urllib3 2.8.1 (12-15 06:58) and tqdm 4.70.2 from 2026-12-23; pyparsing 3.3.4 (12-16 03:21) from
+  2026-12-24; jiter 0.20.1 / 0.21.0 (12-16, 12-17) and opentelemetry-api 1.46.2 (12-17 10:10) from 2026-12-24
+  and 2026-12-25; protobuf 7.37.1 (12-18 21:01) from 2026-12-26; soupsieve 4.1.6 (12-19 16:47) from 2026-12-27.
+  None of these fixes an advisory OSV lists for the version held.
+- fastembed 0.10.0 (2026-12-14 14:10) from 2026-12-22: a 0.x minor, to be read before it is taken; it decides
+  the three below.
+- Majors and what holds them: cryptography 51.0.1 (held by decision, as before); tokenizers 1.0.0 (2026-12-15,
+  young as well); huggingface-hub 2.7.0 (fastembed 0.9.1 wants `<2.0`); python-dateutil 4.0.0 (botocore wants
+  `<3.0.0`). Not majors, held by a dependant's range: loguru 0.8.0 (fastembed 0.9.1 wants `<0.8`), tenacity
+  9.2.1 (google-genai 3.9.0 wants `<9.2.0`).
+- The Python runtimes were only looked at: CPython 3.14.11 (`PYTHON_VERSION`) and pip 26.3.1 are still the
+  newest releases.
+
+**Tests.** tests/run-all.sh was **not** run (the round's brief; the release runs it on its own commit). Each
+test below ran alone in the worktree with `CSC_IDENTITY_AUTO_DISCOVERY=false`, on a venv that is a copy of the
+desktop venv with `pip install --uploaded-prior-to=P7D -r backend/requirements.txt -c backend/requirements.lock`
+run in it (Python 3.14.7; `pip check` clean); the number is its PASS lines, every one exits 0.
+
+- Locks and guards: requirements_lock_consistency (1; the venv matches the lock), cooldown_exceptions (21),
+  verify_pypi_release (34), vex (66), bundled_python_version (9), container_reproducible (19), copr_assets
+  (21), github_workflows (169).
+- The AI SDKs: ai_sdk_wire (53), anthropic_sdk_params (33), ai_chat_timeout (12), ai_chat_gemini (20),
+  ai_chat_tokens (17), ai_models_defaults (8), client_error_messages (53), ssh_ai_chat_injection (8).
+- Google, selenium, Socket.IO, settings: google_calendar_auth (19), gcal_token_permissions (11),
+  browser_backend_routes (71), socket_origin (21), sync_store (27), settings_reserved_keys (43),
+  settings_scope_backend (35), parallel_settings (33), proxy_mode_hardening (6), flask_compress_responses
+  (24), markdownify_output (17).
+- Others that import a package that moved: rag_doc_id_validation (54), rag_followup_query_pollution (14),
+  rag_relevance_filtering (39), rag_anaphoric_followup_wrong_case (18), rag_followup_history (19),
+  rag_index_consistency (20), accounts_isolation (29), accounts_auth (49), accounts_sso (129),
+  accounts_sso_optin (33), account_data_delete (33), accounts_legacy_migration (14),
+  ssh_interactive_accounts_auth (7), ssh_interactive_session_binding (16), profile_home_backend (9),
+  server_files (153).
+- `scripts/licences-python.py --mode venv --lock backend/requirements.lock --strict` on that venv: exit 0, 109
+  entries, each at the lock's version.
+- Skipped by a test itself: one check in bundled_python_version (no frozen backend).
+- **Not run, not verified**: the image build and its scan (no container was built; the dry run above stands in
+  for the image's pip step); a packaged build and the frozen backend (PyInstaller); the Node tests (no Node
+  dependency moved; about-credits-licences, which reads the Python lock for the licence list, was not run -
+  the worktree has no node_modules); a call to a real provider with a real key (the SDK tests talk to a
+  loopback server).
+
+## 2026-12-20 - Node.js 26.15.1 for CVE-2026-143945 (Critical, JSON.parse memory corruption in V8 14.6): prepared on a branch; the release is 2.4 days old, the official image 0.9 - under the lane's two days, the maintainer's decision; Electron 45.7.0's V8 does not carry the upstream fix
+
+Checked from 02:26 UTC on 2026-12-20 (the lane's two-day line: 2026-12-18 02:26 UTC), on branch
+deps/node-26.15.1 from main at 56358633 (after 4.15.0). The round of 2026-12-18 left 26.15.1 as "not a security
+release; 2026-12-24" - true of the release as published. The advisory came after it:
+nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability (read 2026-12-20; "last updated
+2026-12-17") names **CVE-2026-143945, Critical**: when `JSON.parse()` rejects certain deeply nested malformed
+documents, the JSON parser of V8 14.6 leaves the process running with corrupted memory; the SyntaxError is
+thrown, try / catch and a framework's body parser do not help. Remote and unauthenticated: a crash, and code
+execution reproduced by the Node.js security team against the official 26.15.0 binary (the exploit they
+received needed an endpoint that echoes the parsed JSON, that exact binary and no HTTP reverse proxy; they
+say these conditions are not a guarantee). Node.js 26 up to 26.15.0 is affected, fixed in 26.15.1; 24 and 22
+are not. The fix is the backport of V8 commit c00d450dc609 (nodejs/node #68338).
+
+**Node.js 26.15.0 -> 26.15.1** (`.nvmrc`, the UI stage of deploy/Containerfile; nothing else pins the version:
+build.yml reads `.nvmrc`, package.json's `engines` is `>=24.0.0`, no test names 26.15.x, and CHANGELOG.md and
+the What's New page name 26.15.0 as what 4.11.0 shipped).
+
+**One red flag: the image is under the lane's two days.** The release is signed 2026-12-17 17:10:58 UTC - 2.4
+days old. The official image `docker.io/library/node:26.15.1-bookworm-slim` is not a rebuild of an earlier
+push: docker-node's commit for 26.15.1 (e823c16f, the revision in the image's annotations) is of 2026-12-17
+17:38 UTC, the amd64 and arm64 images were built 2026-12-19 02:45 and 02:49 UTC and pushed **2026-12-19
+05:39:52 UTC - 0.9 days old**; the tag (the manifest list, completed by ppc64le) was last pushed 2026-12-19
+08:41:33 UTC. Two days old on **2026-12-21 05:39:52 UTC** (the tag: 08:41:33 UTC); seven days on 2026-12-26.
+The entry of 2026-12-11 counted Node.js 26.15.0 from the image's push, so this one is counted the same way:
+younger than two days only on the maintainer's explicit decision. **The maintainer made it on 2026-12-20**
+(Critical, RCE demonstrated, the central server's JSON body parser runs before any sign-in): merged at 0.9
+days of the image's push, before 2026-12-21 05:40 UTC.
+
+**Provenance.** `SHASUMS256.txt`, `.asc` and `.sig` from nodejs.org/dist/v26.15.1 (sha256 of the list
+`40b09f614d4a1a82146d7f04754575492c8d705c1531a194617f5ef3368df1d8`): the signature packets name the RSA key
+`890C08DB8579162FEE0DF9DB8BEAB4DFCF555EF4`, made 2026-12-17 17:10:58 UTC, the detached and the clear-signed
+form both; the clear-signed body is the list. **The signature was not verified**: this machine has no gpg and
+no Node.js release keyring (gpg 2.4.4 of the podman machine read the packets against an empty keyring: "Can't
+check signature: No public key"), and no key was downloaded for it. The key is in the nodejs/node
+README's current list of release keys under Rafael Gonzaga (read 2026-12-20 from a summary of the page, not
+verbatim) (the changelog names the releaser, @RafaelGSS; the
+release of 26.15.0 was signed by another key, `5BE8A3F6...B168D356`). The image, read from the registry with
+skopeo on 2026-12-20: manifest list `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214`,
+the digest Docker Hub lists for the tag (amd64
+`sha256:4efb752c7d33702f7c9411ee09342c53b41dacc97fa06620593b20c33521bc7c`, arm64
+`sha256:d1aff197736cf157bfd9c3a3a652e2d6b96e1c2bb00f4294343db14884f266ed`, each with its attestation
+manifest; ppc64le is also in the list; both configs say `NODE_VERSION=26.15.1`). `/usr/local/bin/node` of the
+built arm64 image (sha256 `62ef2e996f2243b00e542354359321a1fad6325906847ae49f6df1db3c2b5f5b`) reports v26.15.1
+and V8 14.6.202.34-node.59. **Not compared**: that binary with `bin/node` of `node-v26.15.1-linux-arm64.tar.xz`
+(the tarball was not downloaded; its sha256 in the list is
+`47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420`), and the amd64 binary. The macOS arm64
+tarball, fetched to run the tests, has the sha256 of the list (`61736b65...9fe6515`) and its `node` is signed
+by Apple team HX7739G8FX, as 26.15.0's.
+
+**The diff, from the changelog** (CHANGELOG_V26.md at the tag v26.15.1; the commit list was read, the source
+was not diffed). This is a regular patch release, not a security release (`security: false` in
+nodejs.org/dist/index.json; the changelog names no CVE): **204 commits**, of which the fix is one - "deps: V8:
+cherry-pick c00d450dc609" (#68338). The others:
+
+- 59 `stream` commits, 48 of them the experimental `stream/iter` API (one pull request, #66504); the rest fix
+  classic and web streams (compose, pipe, `highWaterMark` 0, a detached `onread` buffer, Utf8Stream);
+- fixes in `fs` (12: writev retry position, EROFS from recursive mkdir, `cpSync` through symlinks, error stack
+  traces of fs/promises), `http` (4: expired free sockets are not reused, the body chunk length is counted in
+  decoded bytes), `http2` (3), `net` (2), `tls` (6: sockets destroyed after fatal errors, session parsing),
+  `url` (5), `buffer` (3: `indexOf` offsets), `module` / `esm` (5: source maps, the compile cache under
+  coverage), `zlib`, `os`, `util`, `permission`, `child_process`, `sqlite` (7), `quic` (8), `test_runner`,
+  `inspector`, `sea`, `vfs`, `dgram`;
+- bundled dependencies: ada 4.1.1 (the URL parser), histogram 0.12.1, googletest, inspector_protocol. V8
+  stays 14.6.202.34 (the embedder patch level is -node.59), npm 11.21.3, OpenSSL 3.5.10, libuv 1.52.1, zlib,
+  the module version 147 (index.json);
+- `doc`, `test`, `tools`, `build`, `benchmark`, `meta`.
+
+No commit is marked SEMVER-MINOR or MAJOR; no API is removed. More moves than in a security release, on
+paths the central server and the UI build do use (http, net, fs, streams, url); the tests below are the
+check.
+
+**What it reaches here.** The Node.js 26 binary of the image runs the UI build (build stage) and the central
+server (jacarium-central/server.js) in the runtime image. The central server parses request bodies with
+`express.json({ limit: '50mb' })` before any route or authentication, and Socket.IO parses its packets as
+JSON: `JSON.parse()` of input from an unauthenticated client is reachable, so every published image from the
+move to Node.js 26 (2026-11-04) up to 4.15.0 is affected where the central server is enabled. It listens behind Caddy,
+which is a reverse proxy but not the nginx of the advisory's test, and the advisory says a proxy does not
+prevent the crash. `.nvmrc` is the Node.js of the build workflow (the UI and the desktop packages are built
+with it; nothing built there runs it). The desktop app does not run this binary.
+
+**Electron 45.7.0 (not changed here): its V8 does not have the upstream fix.** The installed package reports
+V8 `15.6.75.95-electron.18c05e8c3054c304`, Chromium 156.0.8078.129, Node.js 24.23.0. "Node.js 24 is not
+affected" does not carry over: Electron builds its Node.js against Chromium's V8, 15.6, not the 13.6 of the
+24.x line. Read from the sources on 2026-12-20: V8 commit c00d450dc609 ("[json] Encapsulate continuation
+stack in JsonContinuations", `Fixed: 567483993`) landed on V8's main on 2026-10-01 and changes
+`src/json/json-parser.cc` and `.h`. At the tag 15.6.75.95 (2026-11-30; the `v8_revision` of Chromium
+156.0.8078.129) `json-parser.h` is byte-identical to the file **before** that commit and `json-parser.cc`
+differs from it in four lines elsewhere (a heap-number allocation call); there is no `JsonContinuations`
+class. None of the 70 patches Electron 45.7.0 applies to V8 (`patches/v8` at the tag v45.7.0) touches
+`src/json/`. So the JSON parser in the desktop app is the code the fix replaced. **Not established**: that
+the flaw is reachable in 15.6 as it is in 14.6 (the advisory speaks of V8 14.6 and of Node.js only; no
+Electron or Chromium advisory was looked for), and which Electron release carries the fix. The desktop app
+parses JSON it does not write - the home and central servers' answers and socket messages, imported files -
+in a renderer and in the main process. To decide with the maintainer; nothing in the VEX or osv-scanner.toml
+is changed for it.
+
+**Built and tested.** The arm64 image from this branch (`localhost/jacarium-node26151:arm64`, removed after;
+no `--no-cache`: the UI stage was built in full; the Python and Caddy stages and the runtime stage's first
+nine steps came from the cache, as their inputs did not change): `node --version` is v26.15.1 and `/app/node-version` says the same; the UI builds under it and both `npm ci` pass.
+Grype 0.121.0, database of 2026-12-19 06:18 UTC, with `vex/jacarium-4.15.0.openvex.json`:
+
+- the release's gate (`--ignore-states not-fixed,wont-fix --fail-on high`), the archive saved under a tag
+  the VEX's product matches (`.../jacarium:4.15.0-arm64`): **exit 0, "No vulnerabilities found"**;
+- without the state filter (`--fail-on high` alone): exit 2 on the seven High findings that have no fix
+  (krb5-libs CVE-2026-137717 and CVE-2026-144715, shadow-utils CVE-2026-150246, expat CVE-2026-76641,
+  sqlite-libs CVE-2026-154739 and CVE-2026-154740, python3.14-pip-wheel CVE-2026-136440) - line for line the
+  293 findings of the 4.15.0 arm64 image under the same database;
+- under the image's own unique tag the VEX's product-scoped statements do not apply and go-jose v3
+  (GO-2026-6813 and three GHSA ids, all `not_affected` since 2026-12-17) is listed; that is the tag, not the
+  image;
+- Grype lists nothing for the Node.js binary, here or in the 4.15.0 image: the scan neither shows
+  CVE-2026-143945 nor confirms the fix. The VEX and osv-scanner.toml have no statement for Node.js and are
+  unchanged.
+
+**Tests.** tests/run-all.sh was **not** run (the brief; the release runs it on its own commit). Each test
+below ran alone in the worktree under **Node.js 26.15.1** (the nodejs.org macOS arm64 build, first on PATH;
+not installed) with CoW clones of both node_modules and of the desktop venv (Python 3.14.7); the number is
+its PASS lines, every one exits 0.
+
+- Versions and guards: app-version-consistency (20), urgent-dep-update (49), about-runtimes (11),
+  self-hosting-examples (64), container_reproducible (19), cooldown_exceptions (21), github_workflows (170),
+  bundled_python_version (9), vex (66).
+- The servers on Express 5: express5-servers (39), central-account-ticket (47), central-cert-pinning (29),
+  central-enrollment-secret (34), central-error-ids (29), central-game-pages-prefix (51),
+  central-games-auth-and-cors (42), central-identity-reown (25), central-sync-fanout-and-chat (19),
+  central-sync-forged-ownership (24), central-sync-write-member (32), central-untrusted-keys (58),
+  central-yjs-write-permissions (25).
+- Skipped by a test itself: the jsdom part of about-runtimes (jsdom is not installed), one check in
+  bundled_python_version (no frozen backend).
+- **Not run, not verified**: home-server-version, central-provided-url and central-status-settings (they
+  stop at "Missing dependency" - jsdom and fake-indexeddb are not in node_modules and were not installed);
+  tests/container-deploy.test.mjs (the image driven over HTTPS); the amd64 image and its gate; the signature
+  on `SHASUMS256.txt` and the key's place in the README; the image's binary against the release tarball; a
+  reproduction of the flaw (none was attempted - the fix is taken on the advisory's word and the cherry-pick
+  in the changelog); a packaged desktop build.

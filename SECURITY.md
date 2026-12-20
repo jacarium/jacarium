@@ -53,8 +53,8 @@ reporting, in case the issue is already fixed.
 ## Supply-chain controls
 
 What a release of Jacarium is made of, and how you can check it. The
-"Verify this release" block in [README.md](README.md#security--supply-chain)
-has the copy-paste commands.
+[Verify this release](#verify-this-release) below has the copy-paste
+commands.
 
 | Control | What it is |
 |---|---|
@@ -76,6 +76,47 @@ has the copy-paste commands.
 Everything above is in place; nothing is claimed early. What is not done:
 fuzzing (no fuzz targets in this codebase yet) and reproducible desktop
 installers.
+
+## Verify this release
+
+With the [GitHub CLI](https://cli.github.com/)
+(`gh`), [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+and git; replace `<file>` with a downloaded installer and `X.Y.Z` with the
+version:
+
+```bash
+# an installer or SBOM: who built it, from which commit, on which runner
+gh attestation verify <file> --repo jacarium/jacarium \
+  --signer-workflow jacarium/jacarium/.github/workflows/build.yml --deny-self-hosted-runners
+# its SBOM attestation
+gh attestation verify <file> --repo jacarium/jacarium \
+  --signer-workflow jacarium/jacarium/.github/workflows/build.yml --predicate-type https://spdx.dev/Document/v2.3
+# its VEX attestation (the statement is also attached to the release as jacarium-X.Y.Z.openvex.json)
+gh attestation verify <file> --repo jacarium/jacarium \
+  --signer-workflow jacarium/jacarium/.github/workflows/build.yml --predicate-type https://openvex.dev/ns/v0.2.0
+# offline: the attestations are attached beside every file as <file>.intoto.jsonl. Without any network, fetch
+# the Sigstore trust root on a connected machine first (gh attestation trusted-root > trusted_root.jsonl) and
+# add --custom-trusted-root trusted_root.jsonl
+gh attestation verify <file> --bundle <file>.intoto.jsonl --repo jacarium/jacarium \
+  --signer-workflow jacarium/jacarium/.github/workflows/build.yml --deny-self-hosted-runners
+
+# the container image: provenance, then the cosign signature, the SBOM and the VEX attestations
+gh attestation verify oci://quay.io/zerodayz/jacarium:X.Y.Z --repo jacarium/jacarium \
+  --signer-workflow jacarium/jacarium/.github/workflows/build.yml --deny-self-hosted-runners
+cosign verify quay.io/zerodayz/jacarium:X.Y.Z \
+  --certificate-identity https://github.com/jacarium/jacarium/.github/workflows/build.yml@refs/tags/vX.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify-attestation --type spdxjson quay.io/zerodayz/jacarium:X.Y.Z-amd64 \
+  --certificate-identity https://github.com/jacarium/jacarium/.github/workflows/build.yml@refs/tags/vX.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify-attestation --type openvex quay.io/zerodayz/jacarium:X.Y.Z \
+  --certificate-identity https://github.com/jacarium/jacarium/.github/workflows/build.yml@refs/tags/vX.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# the source: the signed release tag and commit, in a clone of the repository
+git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag vX.Y.Z
+git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-commit vX.Y.Z^{commit}
+```
 
 ## Running Jacarium securely
 

@@ -42,8 +42,9 @@
 # Usage:
 #   ./tests/run-all.sh
 #
-# Exit code: 0 if every test passed, 1 if any failed or a browser of
-# playwright-core is missing (then no test is run).
+# Exit code: 0 if every test passed, 1 if any failed, or node/npm are not the
+# version in .nvmrc, or a browser of playwright-core is missing (then no test
+# is run).
 
 set -uo pipefail
 
@@ -52,6 +53,26 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 VENV_PYTHON="$REPO_ROOT/backend/venv/bin/python"
 
 cd "$REPO_ROOT" || exit 1
+
+# node and npm must be the version .nvmrc pins: rebuild.sh switches to it
+# inside its own process only, so a suite started from a shell with another
+# default node ran on that one unnoticed (Node.js 24 against the pinned 26,
+# 2026-12-20). Nothing runs on another version; ALLOW_NODE_MISMATCH=1, which
+# prints a warning, is the one way past. Before check_dependencies, which
+# runs node and may run npm install.
+check_node() {
+    echo "Checking Node.js against .nvmrc..."
+    echo ""
+    if bash "$SCRIPT_DIR/helpers/check-node-version.sh"; then
+        echo ""
+        return 0
+    fi
+    echo ""
+    echo "❌ No test was run: the suite must run on the Node.js version in .nvmrc."
+    exit 1
+}
+
+check_node
 
 MISSING=0
 

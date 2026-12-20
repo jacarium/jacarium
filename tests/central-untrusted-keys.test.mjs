@@ -130,6 +130,26 @@ const untrusted = centralRequire('./untrusted.js');
     && logValue(cyclic) === '[object]' && logValue(() => 1) === '[function]' && logValue(['x\ny']) === '["x\\ny"]',
     `${logValue({ a: 'b\nc' })} ${logValue(cyclic)}`);
 
+  // every UTF-16 code unit, one by one and all in one value: what comes out has no control character, the control
+  // characters are written as the escapes they always were, and every other character is itself
+  const escapeOf = (code) => (code === 0x0a ? '\\n' : code === 0x0d ? '\\r' : code === 0x09 ? '\\t' : `\\u${code.toString(16).padStart(4, '0')}`);
+  const isControl = (code) => code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
+  let wrongUnit = '';
+  let everything = '';
+  let everythingEscaped = '';
+  for (let code = 0; code <= 0xffff && !wrongUnit; code++) {
+    const ch = String.fromCharCode(code);
+    const want = isControl(code) ? escapeOf(code) : ch;
+    if (logValue(`a${ch}b`) !== `a${want}b`) wrongUnit = `U+${code.toString(16)}: ${JSON.stringify(logValue(`a${ch}b`))}`;
+    everything += ch;
+    everythingEscaped += want;
+  }
+  const all = logValue(everything, Infinity);
+  check('A11b. logValue: each of the 65536 code units is itself or, a control character, its escape - \\r and \\n by name',
+    !wrongUnit && all === everythingEscaped && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(all), wrongUnit || `${all.length} characters`);
+  const manyLines = logValue('\r\n'.repeat(50) + '\n\n\r\r', Infinity);
+  check('A11c. logValue: every line break of a value is escaped, not only the first', manyLines === '\\r\\n'.repeat(50) + '\\n\\n\\r\\r', manyLines.slice(0, 60));
+
   const lines = [];
   const fakeConsole = { log: (...a) => lines.push(['log', ...a]), warn: (...a) => lines.push(['warn', ...a]), error: (...a) => lines.push(['error', ...a]) };
   const restore = installLogGuard(fakeConsole);

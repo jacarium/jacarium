@@ -22,9 +22,9 @@
  *     ~10px with the platform's classic scrollbars, 0 with
  *     `--overlay-scrollbars` (what the Electron fix turns on for Linux).
  *
- * Run (inside the container):
- *   tests/linux/run.sh example documents-sidebar
- *   tests/linux/run.sh example documents-sidebar --overlay-scrollbars
+ * Run (on a Linux machine with Chromium):
+ *   node tests/linux/examples/documents-sidebar.mjs
+ *   node tests/linux/examples/documents-sidebar.mjs --overlay-scrollbars
  * Or anywhere with Chrome:  CHROME_BIN=... node tests/linux/examples/documents-sidebar.mjs
  *
  * Outputs tests/linux/out/documents-sidebar[-overlay].png and .json.

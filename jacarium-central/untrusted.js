@@ -97,23 +97,23 @@ function validRoomId(value) {
 }
 
 function escapeControl(code) {
-  if (code === 0x0a) return '\\n';
-  if (code === 0x0d) return '\\r';
   if (code === 0x09) return '\\t';
   return `\\u${code.toString(16).padStart(4, '0')}`;
 }
 
 /** `text` with every control character written as its escape: always one line. */
 function singleLine(text) {
-  // The line breaks first, by name: the rest of the control characters follow
-  // in the loop. (Nothing printable changes, so an ordinary value reads as before.)
-  const flat = text.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+  // (Nothing printable changes, so an ordinary value reads as before.)
   let out = '';
-  for (let i = 0; i < flat.length; i++) {
-    const code = flat.charCodeAt(i);
-    out += isControlCode(code) ? escapeControl(code) : flat[i];
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    // CR and LF are left to the last step
+    out += isControlCode(code) && code !== 0x0a && code !== 0x0d ? escapeControl(code) : text[i];
   }
-  return out;
+  // The line breaks last, by name, and as the expression that is returned:
+  // a replace() of \n and \r is the form a static analyser (CodeQL's
+  // js/log-injection) knows as "this value cannot start a new log line".
+  return out.replace(/\n|\r/g, (lineBreak) => (lineBreak === '\n' ? '\\n' : '\\r'));
 }
 
 /**
@@ -182,8 +182,9 @@ function installLogGuard(target = console) {
 
 /**
  * From here on, a handler registered with socket.on() cannot end the process:
- * what it throws (or rejects with) is logged, the client is told with
- * `request-failed` { event }, and the socket and every other client carry on.
+ * what it throws (or rejects with) is logged under an id, the client is told
+ * with `request-failed` { event, error, error_id } (client-errors.js: a
+ * sentence and the id, nothing of the error), and the socket and every other client carry on.
  * `describe()` names the socket for the log line (its verified identity, once
  * it has one). Call it before the first socket.on().
  */
@@ -192,9 +193,12 @@ function guardSocket(socket, describe = () => '') {
   const failed = (event, error) => {
     let who = '';
     try { who = describe() || ''; } catch { /* the label is optional */ }
-    console.error(`[WebSocket] Handler for "${logValue(event)}" failed (socket ${logValue(socket.id)}${who ? `, ${logValue(who)}` : ''}): ${logValue(error && error.stack ? error.stack : error, 2000)}`);
+    // (required here: client-errors.js itself requires this module)
+    const { clientError } = require('./client-errors');
+    const { id, message } = clientError(error, 'The server could not process this request',
+      `[WebSocket] Handler for "${logValue(event)}" failed (socket ${logValue(socket.id)}${who ? `, ${logValue(who)}` : ''})`);
     try {
-      socket.emit('request-failed', { event: String(event), error: 'The server could not process this request.' });
+      socket.emit('request-failed', { event: String(event), error: message, error_id: id });
     } catch { /* a socket that is already gone has nobody to tell */ }
   };
   socket.on = (event, handler) => {

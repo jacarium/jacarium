@@ -31,7 +31,11 @@ are therefore each filtered by their own clock, exactly as they are listed.
 import re
 from datetime import datetime
 
-_VALUE = re.compile(r'^\s*(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?\s*(?:Z|[+-]\d{2}:?\d{2})?\s*$')
+# Matched against a value with the blanks around it already taken off (_parts) and of bounded length: one \s* before
+# the zone, and nothing after it that could take the same blanks again (two of them around the optional zone made
+# "2026-10-20" + n blanks + "x" cost n * n steps).
+_VALUE = re.compile(r'(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?\s*(?:Z|[+-]\d{2}:?\d{2})?')
+_MAX_VALUE_LENGTH = 64      # the longest value there is ("2026-10-20T14:30:15.123456789 +02:00") is 36 characters
 
 
 class InvalidWindow(ValueError):
@@ -40,7 +44,12 @@ class InvalidWindow(ValueError):
 
 def _parts(value):
     """(year, month, day, hour | None, minute | None, second | None, microsecond | None) or None."""
-    m = _VALUE.match(value) if isinstance(value, str) else None
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if len(value) > _MAX_VALUE_LENGTH:
+        return None
+    m = _VALUE.fullmatch(value)
     if not m:
         return None
     y, mo, d, h, mi, s, f = m.groups()

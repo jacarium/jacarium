@@ -156,9 +156,9 @@ def page():
         folder = src['name'][:-len('-src.tar.gz')] if src['name'].endswith('-src.tar.gz') else 'jacarium'
         source_section = (f'<h2 id="source">Source code</h2><table>{head}<tbody>{"".join(row(f) for f in sources)}</tbody></table>'
                           '<p>Build from source on Linux (the AppImages above, when published, were built on macOS without the packaged Python backend; a build on Linux includes it). '
-                          'Prerequisites: <strong>podman or docker</strong> for the container build that <code>rebuild.sh</code> uses by default - or, with <code>--no-container</code>, '
+                          'Prerequisites (<code>rebuild.sh</code> builds on the machine it runs on, a Linux package on a Linux host): '
                           'Node.js 20+ with npm, Python 3.14 with venv, and the AppImage tooling electron-builder fetches. Then:</p>'
-                          f'<pre><code>tar xzf {e(src["name"])}\ncd {e(folder)}\n./rebuild.sh                      # Linux AppImage, built in a container\n./rebuild.sh --format deb         # or a .deb; --help lists the options\n./rebuild.sh --no-container --platform mac   # on a Mac: a dmg</code></pre>'
+                          f'<pre><code>tar xzf {e(src["name"])}\ncd {e(folder)}\n./rebuild.sh                      # Linux AppImage, on a Linux host\n./rebuild.sh --format deb         # or a .deb; --help lists the options\n./rebuild.sh --platform mac       # on a Mac: a dmg</code></pre>'
                           '<p class="muted">The archive is <code>git archive</code> of the release tag: the committed files only, nothing local.</p>')
     mac_note = ('<h2>Opening the macOS build the first time</h2><p>The build is not signed with an Apple developer certificate (since 4.5.3 it carries an ad-hoc signature, which seals the app but names no developer), so macOS warns the first time. '
                 'Open the .dmg, drag Jacarium to Applications and open it: macOS says Apple could not verify it. Click Done, then open <strong>System Settings &gt; Privacy &amp; Security and click Open Anyway</strong> next to Jacarium, and confirm. '

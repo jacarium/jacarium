@@ -144,9 +144,9 @@ export async function launchElectronApp({ profilePrefix = 'electron-test-', args
     try { rmSync(userDataDir, { recursive: true, force: true }); } catch { /* best effort */ }
   };
   try {
-    // In the Linux container (tests/linux/run.sh sets LINUX_CONTAINER) the
-    // app runs as root under xvfb, where Chromium refuses to start with its
-    // sandbox on; nowhere else.
+    // In a Linux container (LINUX_CONTAINER set by whoever runs the test
+    // there) the app runs as root under xvfb, where Chromium refuses to
+    // start with its sandbox on; nowhere else.
     const containerArgs = process.env.LINUX_CONTAINER ? ['--no-sandbox'] : [];
     // launchElectron (tests/helpers/bounded-electron.mjs): the mock keychain, every step bounded, no orphan left
     app = await launchElectron(electron, {

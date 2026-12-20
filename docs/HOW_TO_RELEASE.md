@@ -74,8 +74,8 @@ dry run; `--yes` uploads) attaches them with the same verification, with your
 own `gh` login - the Scorecard looks at the last releases, and those three
 are the ones that exist. The image build also runs Grype: a High or
 Critical finding with a fix that the VEX does not cover fails the release -
-decide it in `vex/decisions.yaml` first (or fix it). README.md's "Verify
-this release" block and SECURITY.md describe the result; the GitHub settings
+decide it in `vex/decisions.yaml` first (or fix it). SECURITY.md's "Verify
+this release" block and its controls table describe the result; the GitHub settings
 the flow expects are in `docs/security/github-settings.md`.
 
 Without `--yes` it pauses after writing the release notes so you can edit

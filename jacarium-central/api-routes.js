@@ -39,6 +39,8 @@ const { purgeDocument, reseedDegradedDocument } = require('./yjs-sync');
 // the owner's uploads, enforced by yjs-sync.js).
 const sharePermissions = require('./share-permissions');
 const { validIdentity, logValue } = require('./untrusted');
+// an unexpected failure: a sentence and a log id for the client, the error for the log
+const { sendServerError } = require('./client-errors');
 
 const router = express.Router();
 
@@ -186,8 +188,7 @@ router.post('/api/register', (req, res) => {
       code: 'MACHINE_ID_ALREADY_REGISTERED'
     });
   } catch (error) {
-    console.error('[Auth] Registration error:', error);
-    res.status(500).json({ error: error.message });
+    sendServerError(res, error, 'Registration failed', '[Auth] Registration error');
   }
 });
 
@@ -239,8 +240,7 @@ router.post('/api/reown', requireClientAuth, (req, res) => {
     console.log(`[Auth] Re-owned: "${logValue(oldId)}" -> "${logValue(newId)}" (${moved.queued} queued message(s), ${moved.documentsRemapped} document index entr(y/ies))`);
     res.json({ success: true, from: oldId, to: newId, ...moved });
   } catch (error) {
-    console.error('[Auth] Re-own error:', error);
-    res.status(500).json({ error: error.message });
+    sendServerError(res, error, 'Moving the identity failed', '[Auth] Re-own error');
   }
 });
 
@@ -319,8 +319,7 @@ router.post('/api/documents', requireClientAuth, (req, res) => {
       queued_at: message.timestamp
     });
   } catch (error) {
-    console.error('  ❌ Upload error:', error);
-    res.status(500).json({ error: error.message });
+    sendServerError(res, error, 'The document upload failed', '[Documents] Upload error');
   }
 });
 
@@ -371,8 +370,7 @@ router.post('/api/workflows', requireClientAuth, (req, res) => {
       queued_at: message.timestamp
     });
   } catch (error) {
-    console.error('[Workflows] Upload error:', error);
-    res.status(500).json({ error: error.message });
+    sendServerError(res, error, 'The workflow upload failed', '[Workflows] Upload error');
   }
 });
 
@@ -614,8 +612,7 @@ router.get('/api/pending', requireClientAuth, (req, res) => {
       timestamp: Date.now()
     });
   } catch (error) {
-    console.error('  ❌ Poll error:', error);
-    res.status(500).json({ error: error.message });
+    sendServerError(res, error, 'The poll failed', '[Queue] Poll error');
   }
 });
 
@@ -670,8 +667,7 @@ router.delete('/api/documents/:ownerId/:title', requireClientAuth, (req, res) =>
       message_id: removalMessage.id
     });
   } catch (error) {
-    console.error('[Documents] Delete error:', error);
-    res.status(500).json({ error: error.message });
+    sendServerError(res, error, 'Removing the document failed', '[Documents] Delete error');
   }
 });
 
@@ -718,8 +714,7 @@ router.delete('/api/workflows/:ownerId/:title', requireClientAuth, (req, res) =>
       message_id: removalMessage.id
     });
   } catch (error) {
-    console.error('[Workflows] Delete error:', error);
-    res.status(500).json({ error: error.message });
+    sendServerError(res, error, 'Removing the workflow failed', '[Workflows] Delete error');
   }
 });
 
@@ -784,8 +779,7 @@ router.post('/api/kanban/boards', requireClientAuth, (req, res) => {
       queued_at: message.timestamp
     });
   } catch (error) {
-    console.error('  ❌ Kanban upload error:', error);
-    res.status(500).json({ error: error.message });
+    sendServerError(res, error, 'The board upload failed', '[Kanban] Upload error');
   }
 });
 
@@ -850,8 +844,7 @@ router.post('/api/taskwarrior/instances', requireClientAuth, (req, res) => {
       queued_at: message.timestamp
     });
   } catch (error) {
-    console.error('  ❌ Task instance upload error:', error);
-    res.status(500).json({ error: error.message });
+    sendServerError(res, error, 'The task instance upload failed', '[Tasks] Upload error');
   }
 });
 
@@ -897,8 +890,7 @@ router.delete('/api/kanban/boards/:ownerId/:title', requireClientAuth, (req, res
       message_id: removalMessage.id
     });
   } catch (error) {
-    console.error('[Kanban] Delete error:', error);
-    res.status(500).json({ error: error.message });
+    sendServerError(res, error, 'Removing the board failed', '[Kanban] Delete error');
   }
 });
 
@@ -964,8 +956,7 @@ router.get('/api/games', requireClientAuth, (req, res) => {
     debugLog(`[Games API] Returning ${games.length} games`);
     res.json({ games });
   } catch (error) {
-    console.error('[Games API] Error:', error);
-    res.status(500).json({ error: error.message });
+    sendServerError(res, error, 'Could not list the games', '[Games API] Error');
   }
 });
 

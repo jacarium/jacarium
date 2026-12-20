@@ -5,8 +5,8 @@
  * answers the home-server version call without error (the call 3.0.0
  * failed on), and leaves the real data directories alone. Skips - saying
  * which build it found and how to make one - when no packaged app for THIS
- * platform and THIS version is under dist-electron (a Linux AppImage left
- * by a container build cannot run on a Mac; an older build is not this
+ * platform and THIS version is under dist-electron (a Linux AppImage
+ * cannot run on a Mac; an older build is not this
  * tree), and when the build is too old to be isolated (the driver refuses
  * to launch it - nothing is run).
  * Run: node tests/packaged-app-smoke.test.mjs

@@ -59,7 +59,7 @@ export function packagedVersion(asar) {
 export const HOST_PLATFORM = process.platform === 'darwin' ? 'mac' : process.platform === 'linux' ? 'linux' : null;
 
 /** The command that makes a build this machine can test. */
-export const BUILD_COMMAND = HOST_PLATFORM === 'mac' ? './rebuild.sh --no-container --platform mac' : HOST_PLATFORM === 'linux' ? './rebuild.sh --format dir' : 'a build for this platform (see rebuild.sh)';
+export const BUILD_COMMAND = HOST_PLATFORM === 'mac' ? './rebuild.sh --platform mac' : HOST_PLATFORM === 'linux' ? './rebuild.sh --format dir' : 'a build for this platform (see rebuild.sh)';
 
 /**
  * The build to test on this machine: a packaged app FOR THIS PLATFORM carrying

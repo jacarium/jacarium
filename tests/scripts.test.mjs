@@ -15,7 +15,10 @@
  *     (the deploy scripts and the privacy scan, which report and continue, use `set -uo pipefail`);
  *   - the entry points answer --help with exit 0, a usage text and no side
  *     effect, and rebuild.sh's help still documents what the downloads page and
- *     the README tell people to run (--format deb, --no-container, --testing);
+ *     the README tell people to run (--format deb, --platform mac, --testing);
+ *   - rebuild.sh builds on the host only: the builder container (the root
+ *     Containerfile, --rebuild-container, --in-container) is gone, and
+ *     --no-container, which switched it off, is still accepted and changes nothing;
  *   - build-mode.cjs, which scripts/build-ui.sh --testing rewrites, says
  *     production in the working tree and at HEAD, and build-ui.sh --reset puts
  *     it back (run against a copy of the repo root, never this checkout);
@@ -104,7 +107,8 @@ for (const f of helpers) {
 }
 check('--help left the working tree as it was', git('status', '--porcelain') === before);
 const rebuildHelp = spawnSync('bash', [path.join(REPO, 'rebuild.sh'), '--help'], { cwd: REPO, encoding: 'utf8' }).stdout;
-check('rebuild.sh --help documents --format deb, --no-container and --testing (the downloads page and README quote them)', /--format deb/.test(rebuildHelp) && /--no-container/.test(rebuildHelp) && /--testing/.test(rebuildHelp));
+check('rebuild.sh --help documents --format deb, --platform mac and --testing (the downloads page and README quote them)', /--format deb/.test(rebuildHelp) && /--platform mac/.test(rebuildHelp) && /--testing/.test(rebuildHelp));
+check('rebuild.sh --help says where a build runs: on this host, Linux packages on a Linux host; --no-container is listed as accepted and ignored', /runs on this host/.test(rebuildHelp) && /Linux\s+packages on a Linux host/.test(rebuildHelp) && /--no-container\s+accepted and ignored/.test(rebuildHelp) && !/--rebuild-container|jacarium-builder|podman|docker/.test(rebuildHelp), rebuildHelp);
 // the package format per platform: rebuild.sh --print-targets resolves the options to electron-builder
 // arguments without building anything (the mac build used to get Linux's AppImage default)
 const targets = (...args) => { const r = spawnSync('bash', [path.join(REPO, 'rebuild.sh'), ...args, '--print-targets'], { cwd: REPO, encoding: 'utf8' }); return { status: r.status, out: ((r.stdout || '') + (r.stderr || '')).trim().split('\n').pop() }; };
@@ -118,10 +122,15 @@ check('rebuild.sh: mac + deb is refused before the build, naming the mac formats
 const linuxDmg = targets('--platform', 'linux', '--format', 'dmg');
 check('rebuild.sh: linux + dmg is refused', linuxDmg.status !== 0 && /not a linux package format/.test(linuxDmg.out), JSON.stringify(linuxDmg));
 check('rebuild.sh: --platform all builds each platform\'s default (or all with --format all) and refuses another format', targets('--platform', 'all').out === '--linux AppImage --mac dmg --win nsis' && targets('--platform', 'all', '--format', 'all').out === '--linux AppImage deb rpm tar.gz --mac dmg zip --win nsis portable msi zip' && targets('--platform', 'all', '--format', 'deb').status !== 0);
+// the builder container is gone: --no-container (what the maintainer and build.yml type) resolves to the same
+// targets as without it, the options that only the container had are refused, and nothing names the image
+check('rebuild.sh: --no-container is accepted and changes nothing', ['mac', 'linux', 'windows', 'all'].every((p) => targets('--no-container', '--platform', p).status === 0 && targets('--no-container', '--platform', p).out === targets('--platform', p).out) && targets('--no-container', '--platform', 'mac', '--format', 'all').out === '--mac dmg zip');
+check('rebuild.sh: --rebuild-container and --in-container are refused as unknown options', ['--rebuild-container', '--in-container'].every((o) => { const r = targets(o); return r.status !== 0; }) && /unknown option: --rebuild-container/.test(spawnSync('bash', [path.join(REPO, 'rebuild.sh'), '--rebuild-container'], { cwd: REPO, encoding: 'utf8' }).stderr));
+check('the builder container is gone: no root Containerfile, no tests/linux/run.sh, rebuild.sh names no engine or image, build.yml still builds with a command rebuild.sh accepts', !fs.existsSync(path.join(REPO, 'Containerfile')) && !fs.existsSync(path.join(REPO, 'tests', 'linux', 'run.sh')) && fs.existsSync(path.join(REPO, 'deploy', 'Containerfile')) && !/podman|docker|CONTAINER_RUNTIME|jacarium-builder|Containerfile/.test(read('rebuild.sh')) && /\.\/rebuild\.sh --no-container --platform "\$\{\{ matrix\.platform \}\}" --format "\$\{\{ matrix\.format \}\}"/.test(read('.github/workflows/build.yml')));
 check('rebuild.sh --help lists the per-platform formats and defaults', /Linux:\s+AppImage \(default\), deb, rpm, tar\.gz, dir/.test(rebuildHelp) && /macOS:\s+dmg \(default\), zip, pkg, mas, dir/.test(rebuildHelp) && /Windows:\s+nsis \(default\), portable, msi, zip, dir/.test(rebuildHelp) && /--print-targets/.test(rebuildHelp));
 check('--print-targets left the working tree as it was', git('status', '--porcelain') === before);
 const downloads = read('backend/downloads.py');
-check('the downloads page tells people ./rebuild.sh, --format deb and --no-container', /\.\/rebuild\.sh/.test(downloads) && /--format deb/.test(downloads) && /--no-container/.test(downloads));
+check('the downloads page tells people ./rebuild.sh, --format deb and --platform mac, and no container build', /\.\/rebuild\.sh/.test(downloads) && /--format deb/.test(downloads) && /--platform mac/.test(downloads) && !/--no-container|podman or docker|built in a container/.test(downloads));
 const unknown = spawnSync('bash', [path.join(REPO, 'run.sh'), '--no-such-option'], { cwd: REPO, encoding: 'utf8' });
 check('run.sh refuses an unknown option', unknown.status !== 0 && /unknown option/.test((unknown.stdout || '') + (unknown.stderr || '')));
 

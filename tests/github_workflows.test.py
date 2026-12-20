@@ -17,7 +17,7 @@ The GitHub workflows (.github/workflows/*.yml, exported to the public repository
  4. tools: no workflow downloads a binary itself (no curl / wget to a release URL in a run step) - everything
     goes through .github/scripts/fetch-tool.sh, which verifies the sha256 from tools.env and the upstream
     signature / provenance before installing; tools.env is the only place a tool version appears;
- 5. README's verify commands and build.yml's own comments name the same signer workflow and certificate
+ 5. SECURITY.md's verify commands ("Verify this release", which the README links) and build.yml's own comments name the same signer workflow and certificate
     identity; .github/allowed_signers holds exactly one ssh-ed25519 key under the principal jacarium-release;
     the README's badges point at this repository's workflow files (which exist) and the SLSA badge is there only
     while build.yml attests build provenance.
@@ -218,9 +218,9 @@ check('release.yml/release: after the verification and before the checksums and 
       and _brun.count('gh attestation verify "$f" --bundle "$bundle" --repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER" --deny-self-hosted-runners') == 3
       and '--predicate-type https://spdx.dev/Document/v2.3' in _brun and '--predicate-type https://openvex.dev/ns/v0.2.0' in _brun and '*.AppImage|*.deb|*.rpm|*.dmg)' in _brun
       and (_rsteps[bi[0]].get('env') or {}).get('EXPECTED') == 21 and '[ "$n" = "$EXPECTED" ] || { echo "::error::' in _brun and 'release/SHA256SUMS.txt|*.intoto.jsonl) continue' in _brun, (vi, bi, ki, ci))
-check('release.yml/release: the bundles need no new permission (contents: write stays the only one); the release notes, README.md, SECURITY.md and HOW_TO_RELEASE.md say how to verify offline with the bundle and name the backfill script',
+check('release.yml/release: the bundles need no new permission (contents: write stays the only one); the release notes, SECURITY.md and HOW_TO_RELEASE.md say how to verify offline with the bundle and name the backfill script',
       perms_of(rel) == {'contents': 'write'} and 'gh attestation verify <file> --bundle <file>.intoto.jsonl --repo ${GITHUB_REPOSITORY}' in rruns
-      and '--bundle <file>.intoto.jsonl' in read('README.md') and 'intoto.jsonl' in read('SECURITY.md') and 'backfill-release-bundles.sh' in read('SECURITY.md') and 'intoto.jsonl' in read('docs/HOW_TO_RELEASE.md') and 'backfill-release-bundles.sh' in read('docs/HOW_TO_RELEASE.md')
+      and '--bundle <file>.intoto.jsonl' in read('SECURITY.md') and 'backfill-release-bundles.sh' in read('SECURITY.md') and 'intoto.jsonl' in read('docs/HOW_TO_RELEASE.md') and 'backfill-release-bundles.sh' in read('docs/HOW_TO_RELEASE.md')
       and os.access(os.path.join(REPO, 'scripts', 'backfill-release-bundles.sh'), os.X_OK))
 
 # ---------------------------------------------------------------- 4. tools: fetched and verified through one script
@@ -268,10 +268,13 @@ check('every tool a job fetches (and what fetch-tool.sh needs to verify it) has 
 users = [name for name, (text, _) in workflows.items() if 'fetch-tool.sh' in text]
 check('build.yml fetches syft and cosign through fetch-tool.sh only', 'build.yml' in users and 'fetch-tool.sh syft' in workflows['build.yml'][0] and 'fetch-tool.sh cosign' in workflows['build.yml'][0], users)
 
-# ---------------------------------------------------------------- 5. the README's commands, allowed_signers
+# ---------------------------------------------------------------- 5. SECURITY.md's commands, allowed_signers
 readme = read('README.md')
-check('README: the verify block names the signer workflow and the cosign identity of build.yml', '--signer-workflow jacarium/jacarium/.github/workflows/build.yml' in readme and 'https://github.com/jacarium/jacarium/.github/workflows/build.yml@refs/tags/vX.Y.Z' in readme and '--certificate-oidc-issuer https://token.actions.githubusercontent.com' in readme)
-check('README: the SBOM predicate type and the tag / commit verification with allowed_signers', 'https://spdx.dev/Document/v2.3' in readme and 'gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag' in readme)
+security_md = read('SECURITY.md')
+verify_block = security_md[security_md.find('\n## Verify this release\n'):security_md.find('\n## Running Jacarium securely\n')]
+check('SECURITY.md has the "Verify this release" section and the README links to it', '\n## Verify this release\n' in security_md and '```bash' in verify_block and '(SECURITY.md#verify-this-release)' in readme)
+check('SECURITY.md: the verify block names the signer workflow and the cosign identity of build.yml', '--signer-workflow jacarium/jacarium/.github/workflows/build.yml' in verify_block and 'https://github.com/jacarium/jacarium/.github/workflows/build.yml@refs/tags/vX.Y.Z' in verify_block and '--certificate-oidc-issuer https://token.actions.githubusercontent.com' in verify_block)
+check('SECURITY.md: the SBOM predicate type and the tag / commit verification with allowed_signers', 'https://spdx.dev/Document/v2.3' in verify_block and 'gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag' in verify_block)
 check('build.yml and release.yml document the same verify commands', '--signer-workflow jacarium/jacarium/.github/workflows/build.yml' in workflows['build.yml'][0] and '.github/workflows/build.yml --deny-self-hosted-runners' in workflows['release.yml'][0])
 signers = [l for l in read('.github/allowed_signers').splitlines() if l.strip() and not l.startswith('#')]
 check('allowed_signers: exactly one key line, principal jacarium-release, ssh-ed25519, no e-mail address', len(signers) == 1 and re.fullmatch(r'jacarium-release ssh-ed25519 AAAA[A-Za-z0-9+/=]{60,} [^@]*', signers[0]) is not None, signers)
@@ -314,7 +317,7 @@ check('scan.yml: the rescan tracks findings in one issue when there are any (FOU
       and '${TAG}' in (close.get('run') or '') and 'in:title "Rescan:"' in (close.get('run') or '') and '--state open' in (close.get('run') or '') and 'nothing to close' in (close.get('run') or ''),
       [st.get('name') for st in rescan_steps])
 check('build.yml: the installers job stops with a clear message if an installer SBOM ever exceeds the 16 MiB attestation limit', '[ "$size" -le 16777216 ]' in runs(jobs['installers']) and 'sbom-packages.py' in runs(jobs['installers']))
-check('the release notes, SECURITY.md and README say which image SBOM is attested (the package-level copy) and why', 'packages.spdx.json' in workflows['release.yml'][0] and 'packages.spdx.json' in read('SECURITY.md') and 'packages.spdx.json' in readme)
+check('the release notes and SECURITY.md say which image SBOM is attested (the package-level copy) and why', 'packages.spdx.json' in workflows['release.yml'][0] and 'packages.spdx.json' in read('SECURITY.md'))
 import json as _json, subprocess as _sp, tempfile as _tf
 with _tf.TemporaryDirectory() as _d:
     _full = {'spdxVersion': 'SPDX-2.3', 'SPDXID': 'SPDXRef-DOCUMENT', 'name': 'synthetic', 'documentNamespace': 'https://example.test/sbom/1',

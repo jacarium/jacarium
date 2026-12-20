@@ -27,13 +27,14 @@
 # .npmrc applies to npm packages).
 
 # ---------------------------------------------------------------------------
-# UI build (Vite) - node 26.15.0 of the LTS "Lithium" line (the security release of 2026-12-09: 17 CVEs, four
-# of them High - CVE-2026-143941 http2, CVE-2026-143942 / 143943 tls, CVE-2026-143948 crypto; the official image
-# pushed 2026-12-09 17:53 UTC, pinned by its manifest-list digest, amd64 and arm64, on 2026-12-11 at 2.0 days
-# through the security lane - docs/security/urgent-updates.md). Its node binary is also what the runtime stage
-# copies for the central server.
+# UI build (Vite) - node 26.15.1 of the LTS "Lithium" line (the release of 2026-12-17, which carries the V8 fix
+# for CVE-2026-143945, Critical: memory corruption in JSON.parse() on malformed input; 26.15.0 and earlier 26.x
+# are affected). The official image was pushed 2026-12-19 05:39 UTC and is pinned by its manifest-list digest,
+# amd64 and arm64, on 2026-12-20 - the release 2.4 days old, the image 0.9: under the security lane's two days,
+# taken on the maintainer's explicit decision of 2026-12-20 - docs/security/urgent-updates.md. Its node binary is also what the
+# runtime stage copies for the central server.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS ui
+FROM docker.io/library/node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS ui
 WORKDIR /src
 # bash: scripts/build-ui.sh; git: optional for the What's New page
 RUN apt-get update \

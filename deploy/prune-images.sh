@@ -1,9 +1,9 @@
 #!/bin/bash
 # Remove this project's leftover container images - and nothing else.
 #
-# Every stage of deploy/Containerfile (ui, taskwarrior, app) and the root
-# Containerfile (builder) ends with the label
-#   com.jacarium.image=<deploy|builder>  com.jacarium.stage=<name>
+# Every stage of deploy/Containerfile (ui, taskwarrior, app) ends with the
+# label
+#   com.jacarium.image=deploy  com.jacarium.stage=<name>
 # An untagged image that a build leaves behind carries only its own stage's
 # labels, so the label is the one reliable way to tell ours from the other
 # images on the machine. This script never prunes without that label, never
@@ -11,7 +11,7 @@
 # `image prune` / `system prune` without the label filter.
 #
 # Usage:
-#   deploy/prune-images.sh [--component deploy|builder] [--all] [--dry-run]
+#   deploy/prune-images.sh [--component deploy] [--all] [--dry-run]
 #
 # Default (after a successful build): remove the UNTAGGED images of the
 # component except the newest one of each intermediate stage (ui,
@@ -20,8 +20,8 @@
 # parents with it: an unchanged rebuild went from 5 s to 34 s in testing),
 # so the newest one per stage earns its disk space; an older one was
 # superseded by a build with different inputs and can never be a cache hit
-# again. A superseded final image (an untagged "app" / "builder" image once
-# the tag moved on) is never cache and always goes.
+# again. A superseded final image (an untagged "app" image once the tag
+# moved on) is never cache and always goes.
 #
 # --all (deploy-podman.sh clean): remove every image of the component, tagged
 # or not, except what a container still uses. The next build starts from the
@@ -45,8 +45,10 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-# (`central` was the separate central server image before 3.2: still accepted
-# so a target with leftover images of it can be cleaned, built by nothing now)
+# (`central` was the separate central server image before 3.2, `builder` the
+# Linux build container of rebuild.sh, removed after 4.14.2: both still
+# accepted so a machine with leftover images of them can be cleaned
+# (--component builder --all), built by nothing now)
 case "$COMPONENT" in deploy|builder|central) ;; *) echo "prune-images.sh: --component must be deploy, builder or central" >&2; exit 2 ;; esac
 LABEL="com.jacarium.image=$COMPONENT"
 

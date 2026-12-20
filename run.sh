@@ -102,10 +102,10 @@ fi
 [ "$TESTING" = true ] && log_warning "--testing has no effect on a packaged app: build one with ./rebuild.sh --testing"
 if [ "$(uname)" = Darwin ]; then
     APP="$(find dist-electron -path '*/Jacarium.app/Contents/MacOS/Jacarium' -type f 2>/dev/null | head -n 1)"
-    [ -n "$APP" ] || die "no Jacarium.app in dist-electron/ - build it first: ./rebuild.sh --no-container --platform mac"
+    [ -n "$APP" ] || die "no Jacarium.app in dist-electron/ - build it first: ./rebuild.sh --platform mac"
 else
     APP="$(find dist-electron -name 'Jacarium-*.AppImage' -type f 2>/dev/null | head -n 1)"
-    [ -n "$APP" ] || die "no AppImage in dist-electron/ - build it first: ./rebuild.sh"
+    [ -n "$APP" ] || die "no AppImage in dist-electron/ - build it first, on this Linux host: ./rebuild.sh"
 fi
 log_info "starting $APP"
 exec "$APP" "${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"}"

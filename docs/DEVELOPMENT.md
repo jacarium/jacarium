@@ -12,12 +12,18 @@ One script per task, each with `--help`:
 ./run.sh --profile alice --port 8080 --machine-id alice@test   # a second identity next to the first
 ./run.sh --packaged               # the app built by ./rebuild.sh (dist-electron/)
 ./start-backend.sh                # the Flask backend alone (for `npm run dev` without Electron)
-./rebuild.sh                      # Linux AppImage, built in a container (podman or docker)
-./rebuild.sh --format deb         # another format; --no-container builds on this host
-./rebuild.sh --no-container --platform mac   # on a Mac: a dmg (--format "dmg zip" or zip for more)
+./rebuild.sh                      # on a Linux host: an AppImage (packages are built on their own platform)
+./rebuild.sh --format deb         # another format
+./rebuild.sh --platform mac       # on a Mac: a dmg (--format "dmg zip" or zip for more)
 ./rebuild.sh --testing            # a testing build: DevTools open, MACHINE_ID honoured - never ship it
 ./tests/run-all.sh                # every test
 ```
+
+Run the suite (and `npm ci` before it) on the Node.js version in `.nvmrc`:
+`nvm use` in the repo first. `./rebuild.sh` switches to it for the build
+only, not for the shell it was started from; `tests/run-all.sh` stops before
+the first test when `node` or `npm` is on another version
+(`ALLOW_NODE_MISMATCH=1` runs it all the same, with a warning).
 
 `tests/run-all.sh` stops before the first test when a browser of the
 installed playwright-core is missing, so a playwright-core bump needs

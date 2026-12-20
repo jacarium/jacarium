@@ -94,7 +94,7 @@ const noHostBits = (text) => !/\/Users\/|\/home\/[a-z]|\/var\/folders|\.local\b|
   check('Quadlet: no secret value, no host path, no machine name', noSecret(unit) && noHostBits(unit));
   const lines = unit.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#'));
   check(`Quadlet: a short unit (${lines.length} lines without comments, 15-25)`, lines.length >= 15 && lines.length <= 25);
-  check('the doc says how to get and verify the digest with the README\'s commands', /gh attestation verify oci:\/\/quay\.io\/zerodayz\/jacarium:X\.Y\.Z/.test(doc) && /cosign verify quay\.io\/zerodayz\/jacarium:X\.Y\.Z/.test(doc) && /docker-manifest-digest/.test(doc));
+  check('the doc says how to get and verify the digest with SECURITY.md\'s commands', /gh attestation verify oci:\/\/quay\.io\/zerodayz\/jacarium:X\.Y\.Z/.test(doc) && /cosign verify quay\.io\/zerodayz\/jacarium:X\.Y\.Z/.test(doc) && /docker-manifest-digest/.test(doc));
   check('the doc gives the install steps (the directory, daemon-reload, start, status, logs, linger)', /~\/\.config\/containers\/systemd/.test(doc) && /systemctl --user daemon-reload/.test(doc) && /systemctl --user start jacarium\.service/.test(doc) && /systemctl --user status jacarium\.service/.test(doc) && /journalctl --user -u jacarium\.service/.test(doc) && /loginctl enable-linger/.test(doc));
   check('the doc says where secrets go (podman secret / Secret=) and what AutoUpdate=registry needs (a tag)', /podman secret create/.test(doc) && /Secret=<name>,type=env/.test(doc) && /AutoUpdate=registry/.test(doc) && /must be a tag/.test(doc));
 }

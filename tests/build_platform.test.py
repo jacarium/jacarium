@@ -9,8 +9,9 @@ back). So:
 
  1. static: every `podman build` / `docker build` / `$CONTAINER_RUNTIME build` and every `podman pull` in
     deploy/, scripts/, rebuild.sh, tests/ and .github/workflows/ carries --platform (comments excluded);
+    rebuild.sh builds no image at all since its builder container was removed (the build runs on the host);
  2. static: the deploy scripts check the built image's architecture against the target before deploying
-    (deploy-podman.sh and rebuild.sh through scripts/lib.sh's check_image_arch, deploy-to-host.sh against the
+    (deploy-podman.sh through scripts/lib.sh's check_image_arch, deploy-to-host.sh against the
     target's T_IMGARCH before anything is sent, build.yml and reproducible.yml against the runner's), and the
     container test checks its own build;
  3. unit: scripts/lib.sh's image_platform_for_arch maps x86_64 / amd64 / aarch64 / arm64 and refuses the rest,
@@ -62,7 +63,7 @@ for f in files:
         # a build written as an argument list (the container test's spawnSync) names the flag as a string
         if '--platform' not in line and "'--platform'" not in line and '"--platform"' not in line:
             offenders.append(f'{rel}:{lineno}: {line.strip()[:100]}')
-check(f'every image build / pull in deploy, scripts, rebuild.sh, tests and the workflows names --platform ({found} sites: deploy-podman.sh, deploy-to-host.sh, jacarium-server, rebuild.sh, build.yml, reproducible.yml)', found >= 6 and not offenders, offenders)
+check(f'every image build / pull in deploy, scripts, rebuild.sh, tests and the workflows names --platform ({found} sites: deploy-podman.sh, deploy-to-host.sh, jacarium-server, build.yml, reproducible.yml)', found >= 5 and not offenders, offenders)
 
 # ---------------------------------------------------------------- 2. the architecture checks
 lib = read('scripts/lib.sh')
@@ -73,7 +74,8 @@ dh = read('deploy/deploy-to-host.sh')
 check("deploy-to-host.sh always passes the target's platform (not only when the architectures differ) and keeps the cross-build fallback on its own flag", 'podman build --platform "$T_PLATFORM" --format docker' in dh and 'CROSS_BUILD=yes' in dh and '[ "$CROSS_BUILD" = yes ]' in dh and 'PLATFORM_ARGS' not in dh)
 check("deploy-to-host.sh checks the built image's architecture against the target's before anything is sent", 'BUILT_ARCH="$(podman image inspect --format \'{{.Architecture}}\' "localhost/jacarium:$TAG"' in dh and '[ "$BUILT_ARCH" != "$T_IMGARCH" ]' in dh and dh.index('BUILT_ARCH=') < dh.index('applying on $TARGET'))
 rb = read('rebuild.sh')
-check('rebuild.sh builds its builder image with --platform "$(host_image_platform)" and checks it', 'build --platform "$(host_image_platform)"' in rb and 'check_image_arch "$CONTAINER_RUNTIME" "$IMAGE_NAME"' in rb)
+check('rebuild.sh builds no image and starts no container: the builder container is gone, the build runs on the host (no root Containerfile, no engine named)',
+      not os.path.exists(os.path.join(REPO, 'Containerfile')) and not re.search(r'podman|docker|CONTAINER_RUNTIME|jacarium-builder|Containerfile', rb), [l for l in rb.splitlines() if re.search(r'podman|docker|CONTAINER_RUNTIME|jacarium-builder|Containerfile', l)])
 wf = read('.github/workflows/build.yml')
 check('build.yml: the image job builds with --platform "linux/${ARCH}" and still checks the architecture', 'podman build --platform "linux/${ARCH}"' in wf and "podman image inspect --format '{{.Architecture}}' \"$image\"" in wf)
 rp = read('.github/workflows/reproducible.yml')

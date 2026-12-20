@@ -4,6 +4,29 @@ What changed in each release of Jacarium. The app shows the same notes
 under What's New; `npm run release` adds each new version at the top
 (see [docs/HOW_TO_RELEASE.md](docs/HOW_TO_RELEASE.md)).
 
+## What's New in v4.15.1
+
+_2026-12-20_
+
+### [SECURITY]
+
+Node.js 26.15.1 in the server image: fixes CVE-2026-143945 (Critical), memory corruption in JSON.parse() on malformed input that the central server could receive before sign-in
+
+Central server: an unexpected error is answered with a short sentence and an error id; the details go to the server log only
+
+Log Viewer: the From / To time is checked in linear time (a crafted value could make it slow)
+
+### [MISC]
+
+Settings > About > Verify this release opens the verification steps, now in SECURITY.md
+
+Shorter README; the details are in the docs (new docs/ACCESSIBILITY.md, Downloads and Installing on Linux in docs/DESKTOP.md)
+
+Python packages updated: anthropic 2.20.0, google-genai 3.9.0, selenium 4.55.0, google-auth 2.63.5, google-api-python-client 2.204.1, boto3 1.44.23
+
+Building from source: rebuild.sh always builds on the host; the old Linux builder container is gone (--no-container is still accepted)
+
+
 ## What's New in v4.15.0
 
 _2026-12-18_

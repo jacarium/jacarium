@@ -20,6 +20,7 @@
 // First of all: no console line of this process can be forged by a value a
 // client sent (a machine_id, a title, a game id with a line break in it).
 const { installLogGuard, logValue } = require('./untrusted');
+const { errorMiddleware } = require('./client-errors');
 installLogGuard();
 
 const express = require('express');
@@ -147,20 +148,9 @@ app.use(express.static(path.join(__dirname, 'public')));
 // REST API routes and static game-page routes (mounted at '/', paths unchanged)
 app.use(apiRouter);
 
-// Errors reach here: a body the JSON parser refuses (400, or 413 over the
-// limit), and - new with Express 5 - a throw or a rejected promise in a
-// handler. Always JSON, with the error's own status; never Express's default
-// HTML page, which carries the stack trace.
-// eslint-disable-next-line no-unused-vars -- Express selects the error handler by its four parameters
-app.use((err, req, res, next) => {
-  const status = Number.isInteger(err && err.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
-  if (status >= 500) console.error('[Server] Unhandled error:', (err && err.stack) || err);
-  const message = status >= 500 ? 'Internal server error'
-    : err.type === 'entity.parse.failed' ? 'Malformed JSON body'
-      : err.type === 'entity.too.large' ? 'Request body too large'
-        : (err.expose && err.message) || 'Bad request';
-  res.status(status).json({ error: message });
-});
+// Errors reach here (client-errors.js): a refused body with its own 4xx, a
+// throw in a handler as a 500 with a log id - always JSON, never the error's text.
+app.use(errorMiddleware);
 
 // ============================================================================
 // Start Server

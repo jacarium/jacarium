@@ -1,11 +1,11 @@
 /**
- * Shared harness for the Linux-container browser checks under tests/linux/.
+ * Shared harness for the Linux browser checks under tests/linux/.
  *
  * Drives the REAL app (Vite dev server) in a REAL Chromium over CDP - no
- * test framework, no extra npm dependencies. Designed to run inside the
- * container started by tests/linux/run.sh (Debian Chromium, classic
- * scrollbars, Linux fonts) but works on any machine that has Chrome/Chromium
- * (set CHROME_BIN), which is handy for comparing platforms side by side.
+ * test framework, no extra npm dependencies. Meant for a Linux machine
+ * (its Chromium, classic scrollbars, Linux fonts) but works on any machine
+ * that has Chrome/Chromium (set CHROME_BIN), which is handy for comparing
+ * platforms side by side.
  *
  * Everything here uses a throwaway Chromium profile (fresh IndexedDB /
  * localStorage - never the user's data) and synthetic fixture data only.
@@ -35,7 +35,7 @@ const CHROME_CANDIDATES = [
 export function findChromium() {
   const bin = CHROME_CANDIDATES.find((p) => existsSync(p));
   if (!bin) {
-    console.error('FAIL: no Chrome/Chromium binary found - set CHROME_BIN=/path/to/chromium (or run via tests/linux/run.sh)');
+    console.error('FAIL: no Chrome/Chromium binary found - set CHROME_BIN=/path/to/chromium');
     process.exit(1);
   }
   return bin;

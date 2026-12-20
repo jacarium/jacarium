@@ -186,7 +186,7 @@ async function afterPack(context) {
   if (context.electronPlatformName !== 'darwin') return;
   const appPath = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
   if (process.platform !== 'darwin') {
-    // a macOS zip packed on Linux (rebuild.sh in the container): there is no codesign
+    // a macOS zip packed on Linux (rebuild.sh --platform mac on a Linux host): there is no codesign
     console.warn(`  • mac-adhoc-sign: SKIPPED - ${path.basename(appPath)} was packed on ${process.platform}, which has no codesign; this build stays unsigned and macOS will call a downloaded copy damaged`);
     return;
   }

@@ -75,7 +75,7 @@ Thumbs.db
 # Testing
 coverage/
 .nyc_output/
-# Screenshots/measurements from the Linux container checks (tests/linux/run.sh)
+# Screenshots/measurements from the Linux browser checks (tests/linux/)
 tests/linux/out/
 
 # Temporary files

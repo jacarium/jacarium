@@ -33,6 +33,16 @@ And a fifth, in the same DPDK parser, that is about memory and not a pattern:
      hundred thousand million numbers. A list is now expanded only when it
      names at most MAX_EXPANDED_CPUS CPUs; a longer one stays plain text.
 
+And a sixth, a pattern again, in the From / To of the Log Viewer and the Histogram:
+
+  6. backend/parsers/log_window.py  start_of / end_of
+     The value's pattern had a \\s* on each side of the optional time zone at
+     its end, both able to take the same blanks: "2026-10-20", n blanks and
+     one more character took n * n steps before it was refused (CodeQL
+     py/polynomial-redos). The blanks around the value are taken off first,
+     the pattern has one \\s*, and a value longer than 64 characters is no
+     date.
+
 No network, no model, no database: the functions are called directly, the
 DPDK parser on a report directory made in a temporary folder.
 
@@ -59,6 +69,7 @@ from parsers.sosreport import openstack_dpdk  # noqa: E402
 import ai_chat  # noqa: E402
 import workflow_executor  # noqa: E402
 from vector_db import VectorDBManager  # noqa: E402
+from parsers import log_window  # noqa: E402
 
 # Generous for a loaded machine; the old patterns needed from tens of seconds
 # to years on the same inputs.
@@ -107,6 +118,18 @@ def old_strip_think(text):
 
 def old_split_headers(text):
     return re.split(OLD_HEADER_RE, text, flags=re.MULTILINE)
+
+
+OLD_WINDOW_RE = re.compile(r'^\s*(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?\s*(?:Z|[+-]\d{2}:?\d{2})?\s*$')
+
+
+def old_window_parts(value):
+    m = OLD_WINDOW_RE.match(value)
+    if not m:
+        return None
+    y, mo, d, h, mi, s, f = m.groups()
+    return (int(y), int(mo), int(d), None if h is None else int(h), None if mi is None else int(mi),
+            None if s is None else int(s), None if f is None else int(f[:6].ljust(6, '0')))
 
 
 def old_replace_env(text, env):
@@ -336,6 +359,48 @@ def main():
     ):
         out, took = timed(workflow_executor.replace_env_variables, text, env)
         check(f'{label}: within {TIME_LIMIT} s', took < TIME_LIMIT and out == (text if want is None else want), f'{took:.3f} s')
+
+    # 6. the From / To of a log window ----------------------------------------------
+    print('6. log_window: the From / To value')
+    values = [
+        '2026-10-20', '2026-10-20T14:00', '2026-10-20 14:00', '2026-10-20T14:00:15', '2026-10-20T14:00:15.5', '2026-10-20T14:00:15,250',
+        '2026-10-20T14:00:15.123456789', '2026-10-20T14:00:15.1234567890', '2026-10-20T14:00Z', '2026-10-20T14:00:15+0200',
+        '2026-10-20T14:00:15 +02:00', '2026-10-20T14:00:15-0530', '2026-10-20Z', '2026-10-20 +0200', '  2026-10-20  ', '\t2026-10-20T14:00 \n',
+        '2026-10-20\n', '2026-10-20 \n Z \n', '2026-10-20  Z  ', '2026-10-20T14:00  +0200\t', '', ' ', 'x', '2026-10-20x', '2026-10-20 x',
+        '2026-10-20T', '2026-10-20T14', '2026-10-20T14:0', '2026-10-20T14:00:', '2026-10-20T14:00:15.', '2026-1-20', '20261020',
+        '2026-10-20T14:00:15+02', '2026-10-20T14:00:15+02:0', '2026-10-20T14:00ZZ', '2026-10-20 Z x', 'x 2026-10-20', '2026-10-20\n\n',
+        '2026-10-20\u00a0', '\u20032026-10-20\u2003Z\u2003', '2026-13-45T99:99:99',
+    ]
+    diff = first_difference(log_window._parts, old_window_parts, values)
+    check('same parts as the old pattern on written-out values', not diff, diff)
+    tokens = ['2026-10-20', 'T', ' ', '  ', '\t', '\n', '14:00', ':15', '.5', ',250', 'Z', '+0200', '-05:30', '+02', 'x', '1', ':', '-']
+    fuzz = [''.join(rng.choice(tokens) for _ in range(rng.randint(0, 7))) for _ in range(20000)]
+    fuzz = [v for v in fuzz if len(v.strip()) <= 64]
+    diff = first_difference(log_window._parts, old_window_parts, fuzz)
+    check(f'same parts as the old pattern on {len(fuzz)} generated values', not diff, diff)
+    check('some of the generated values are dates and some are not',
+          sum(1 for v in fuzz if old_window_parts(v)) > 200 and sum(1 for v in fuzz if not old_window_parts(v)) > 200)
+    check('a value that is not text is no date', log_window._parts(None) is None and log_window._parts(20261020) is None and log_window._parts(b'2026-10-20') is None)
+    check('blanks around a value of any length are not counted: 100000 on each side',
+          log_window.start_of(' ' * 100000 + '2026-10-20T14:00' + ' ' * 100000) == log_window.start_of('2026-10-20T14:00'))
+    check('a value of more than 64 characters between its blanks is no date',
+          log_window.start_of('2026-10-20' + ' ' * 60 + 'Z') is None and log_window.start_of('2026-10-20' + ' ' * 50 + 'Z') is not None)
+    for label, text in (
+        ('a date, 200000 blanks and "x"', '2026-10-20' + ' ' * 200000 + 'x'),
+        ('a date and time, 200000 tabs and "+02"', '2026-10-20T14:00:15' + '\t' * 200000 + '+02'),
+        ('a date, 200000 blanks, "Z", 200000 blanks and "x"', '2026-10-20' + ' ' * 200000 + 'Z' + ' ' * 200000 + 'x'),
+        ('200000 blanks and "x"', ' ' * 200000 + 'x'),
+        ('a date and 200000 digits of a fraction', '2026-10-20T14:00:15.' + '1' * 200000),
+        ('"x", 200000 blanks and a date', 'x' + ' ' * 200000 + '2026-10-20'),
+    ):
+        out, took = timed(lambda t: (log_window.start_of(t), log_window.end_of(t)), text)
+        check(f'{label}: no date, within {TIME_LIMIT} s', took < TIME_LIMIT and out == (None, None), f'{took:.3f} s, {out!r}')
+    try:
+        log_window.parse('2026-10-20' + ' ' * 200000 + 'x', None)
+        refused = False
+    except log_window.InvalidWindow:
+        refused = True
+    check('parse() refuses such a start as it refuses any value that is no date', refused)
 
     shutil.rmtree(WORK, ignore_errors=True)
     failed = [label for label, ok in results if not ok]

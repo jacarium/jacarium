@@ -561,7 +561,7 @@ loginctl enable-linger "$USER"                 # rootless: start at boot without
 
 *Pinning a release.* A digest names exactly one image; a tag can move.
 The digest of a release is what the signature covers, so read it from the
-verification itself (the commands are the README's, under "Verify this
+verification itself (the commands are SECURITY.md's, under "Verify this
 release"; `X.Y.Z` is the version):
 
 ```bash
@@ -876,9 +876,8 @@ Only changed files travel; a normal deploy never touches them; the page
 says so when nothing is published. The source code goes with them:
 `jacarium-<version>-src.tar.gz`, a `git archive` of the release tag
 (committed files only), listed under "Source code" with the Linux build
-steps (`tar xzf ...; cd jacarium-<version>; ./rebuild.sh` - podman
-or docker for the container build, or Node.js 20+, Python 3.14 and venv
-with `--no-container`). The macOS build has no Apple Developer ID
+steps (`tar xzf ...; cd jacarium-<version>; ./rebuild.sh` - on a
+Linux host with Node.js 20+, Python 3.14 and venv). The macOS build has no Apple Developer ID
 (ad-hoc signed since 4.5.3): the page explains the first-open steps
 (System Settings > Privacy & Security > Open Anyway, or `xattr -dr
 com.apple.quarantine`; [DESKTOP.md](DESKTOP.md#opening-the-app-on-macos)). Downloads need no sign-in (an installer is public

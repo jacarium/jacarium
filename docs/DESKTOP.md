@@ -20,6 +20,25 @@ lane applies when it fixes a published advisory); the spell-checking
 dictionaries are re-pinned to the same release's asset
 ([docs/security/spellcheck-dictionaries.md](security/spellcheck-dictionaries.md)).
 
+## Downloads
+
+The installers are on the
+[latest release](https://github.com/jacarium/jacarium/releases/latest):
+
+| System | File |
+|---|---|
+| macOS, Apple silicon (M1 and later) | `Jacarium-<version>-arm64.dmg` |
+| Linux, x64 | `Jacarium-<version>.AppImage`, `jacarium_<version>_amd64.deb` or `jacarium-<version>.x86_64.rpm` |
+| Linux, ARM64 | `Jacarium-<version>-arm64.AppImage`, `jacarium_<version>_arm64.deb` or `jacarium-<version>.aarch64.rpm` |
+| Fedora / RHEL (COPR), x64 and ARM64 | `sudo dnf copr enable robincernin/jacarium && sudo dnf install jacarium` - updates arrive with `dnf upgrade` (RHEL 10 and its rebuilds: [EPEL](https://docs.fedoraproject.org/en-US/epel/) enabled first) |
+
+There is no desktop download for Intel Macs (a library the AI document
+search needs is only built for Apple silicon); use a self-hosted Jacarium in
+your browser instead. Each release lists the files' SHA-256 checksums in
+`SHA256SUMS.txt`, and GitHub records where each file was built:
+`gh attestation verify <file> --repo jacarium/jacarium`
+([SECURITY.md](../SECURITY.md#verify-this-release) has the other checks).
+
 ## Opening the app on macOS
 
 The macOS app is not signed with an Apple Developer ID and not notarized:
@@ -61,6 +80,20 @@ command above is the way in - or install 4.5.3 or later.
 Signing with a Developer ID and notarization - which make the app open
 without any of this, and are what an app needs to update itself - are
 planned for when the project has an Apple Developer account.
+
+## Installing on Linux
+
+Make the AppImage executable (`chmod +x Jacarium-*.AppImage`)
+and run it, or install the package: `sudo apt install ./jacarium_*.deb`
+(Debian, Ubuntu) or `sudo dnf install ./jacarium-*.rpm` (Fedora, RHEL) -
+or, on Fedora 42+ / RHEL 10 and its rebuilds, enable the COPR repository
+once (`sudo dnf copr enable robincernin/jacarium`) and `dnf` installs and
+updates it like any other package. On RHEL 10, AlmaLinux 10, Rocky 10
+or CentOS Stream 10 the package needs EPEL (`sudo dnf install
+epel-release`) for libXScrnSaver and the other desktop libraries - the
+downloaded `.rpm` needs that too.
+The Linux builds need a recent distribution: Ubuntu 24.04, Debian 13,
+Fedora 40, RHEL 10 or newer.
 
 ## Profiles (desktop)
 
@@ -606,6 +639,14 @@ build shows it disabled in the menu).
 - **If the folder is missing** (an unplugged disk, a moved folder) the Files
   section says "Folder not found" with **Locate…** and **Close**; the files'
   tabs are kept, marked unavailable.
+- **Links to files**: `[[file:Runbooks/Incident triage.md]]` links to a file
+  by its path from the Files folder (`/file`, typing `[[file:`, or Insert >
+  Link to file opens a search by name); `[[file:path|text]]` sets the text.
+  It works in a document and in a Markdown file alike, and so does a link
+  to a document (`[[doc:...]]`, `/link`). Clicking one in the preview opens
+  the file in Files. A file has no permanent id: after a rename or a move
+  the link shows **File not found** until it is picked again. Where Files
+  is not available the link shows the file's name and says so.
 
 The folder is chosen with the system's folder picker and remembered per
 device, per profile; it is not part of what synchronises. The app only ever
@@ -613,7 +654,13 @@ reads and writes inside that folder. What an opened file can and cannot do
 (an SVG, a PDF with scripts or links) is described in
 [security/files-viewers.md](./security/files-viewers.md).
 
+![A PDF from the Files folder in the PDF viewer, with the page and zoom in the status bar](screenshots/files-pdf.webp)
+
+![Find in Files with the scope Everywhere: matches from documents and from files of the folder, with a preview of the selected match](screenshots/find-in-files.webp)
+
 ## Running code: the Run panel
+
+![The Run panel's Terminal tab: a shell in the Files folder with a few commands and their output](screenshots/files-terminal.webp)
 
 The desktop app can run a code file of the Files section the way an editor
 does: press **Run**, read the output under the editor. It is a desktop-app

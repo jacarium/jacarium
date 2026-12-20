@@ -70,9 +70,16 @@ for (const f of ['electron/server.cjs', 'jacarium-central/server.js']) {
   const src = read(f);
   check(`${f}: express.json with the 50mb limit, as before (tests/audit-mitigations.test.mjs keeps it free of stopgaps)`, /app\.use\(express\.json\(\{ limit: '50mb' \}\)\);/.test(src));
   check(`${f}: req.body defaults to {} after the parser (Express 4's shape for the routes)`, /if \(req\.body === undefined\) req\.body = \{\};/.test(src));
-  const handler = src.indexOf('app.use((err, req, res, next) => {');
-  check(`${f}: a four-parameter error handler answers JSON with the error's status, never the HTML page`, handler > 0 && /res\.status\(status\)\.json\(\{ error: message \}\)/.test(src.slice(handler)) && src.indexOf("'entity.parse.failed'", handler) > 0);
-  check(`${f}: the error handler is registered after the routes`, handler > src.lastIndexOf(f.endsWith('server.cjs') ? "app.get('/health'" : 'app.use(apiRouter)'));
+  // electron/server.cjs has its handler inline; jacarium-central's is errorMiddleware of client-errors.js (a 5xx
+  // there carries a log id as well: tests/central-error-ids.test.mjs), registered in server.js
+  const central = !f.endsWith('server.cjs');
+  const handler = src.indexOf(central ? 'app.use(errorMiddleware);' : 'app.use((err, req, res, next) => {');
+  const body = central ? read('jacarium-central/client-errors.js') : src.slice(handler);
+  const bodyAt = central ? body.indexOf('function errorMiddleware(err, req, res, next) {') : 0;
+  check(`${f}: a four-parameter error handler answers JSON with the error's status, never the HTML page`,
+    handler > 0 && bodyAt >= 0 && /res\.status\(status\)\.json\(\{ error: message(?:, error_id: id)? \}\)/.test(body.slice(bodyAt)) && body.indexOf("'entity.parse.failed'", bodyAt) > 0
+    && (!central || /const \{ errorMiddleware \} = require\('\.\/client-errors'\);/.test(src)));
+  check(`${f}: the error handler is registered after the routes`, handler > src.lastIndexOf(central ? 'app.use(apiRouter)' : "app.get('/health'"));
 }
 check('api-routes.js: the game pages are sent with root + relative name (the dotfiles rule then sees the file name only)', /res\.sendFile\(file, \{ root: path\.join\(__dirname, 'public'\) \}\)/.test(read('jacarium-central/api-routes.js')));
 

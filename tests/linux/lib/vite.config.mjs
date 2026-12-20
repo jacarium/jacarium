@@ -1,7 +1,7 @@
 // Vite config for the tests/linux harness: the repo's real config, minus file
 // watching. The dev server only has to serve the app for a headless browser,
 // and watching the whole mounted repo (backend/venv alone has tens of
-// thousands of files) blows through the container VM's inotify limit
+// thousands of files) can blow through a Linux machine's inotify limit
 // (ENOSPC: System limit for number of file watchers reached).
 //
 // `server.watch: null` is Vite's "disable the watcher" value; it is assigned
