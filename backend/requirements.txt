@@ -33,4 +33,4 @@ markdown==3.11.4
 gunicorn==27.0.1
 # single sign-on (backend/oidc.py): ID-token verification, and the cipher that seals the state cookie
 PyJWT==2.15.1
-cryptography==50.0.2
+cryptography==51.0.1
