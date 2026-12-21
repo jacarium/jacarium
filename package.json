@@ -171,7 +171,7 @@
     "mermaid": "^12.4.1",
     "node-fetch": "^3.3.2",
     "pdf-lib": "^1.17.1",
-    "pkijs": "^3.4.3",
+    "pkijs": "^4.0.1",
     "prettier": "^3.10.2",
     "qrcode": "^1.5.4",
     "quicktype-core": "^26.0.0",
