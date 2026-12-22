@@ -480,6 +480,40 @@ o.close()
     fs.writeFileSync(laterFile, text(A, A));
     r = bare.run(['adopt', '--container', 'notes-pod-jacarium', '--external', '--kube', laterFile]);
     check('...and the pod file can be said later', r.status === 0 && fs.readFileSync(path.join(bare.home, '.config/jacarium/deploy-to-host.notes.conf'), 'utf8').includes(`KUBE_FILE='${laterFile}'`), r.out);
+
+    // a pod file that a systemd unit plays (podman-kube@<file>.service, a .kube Quadlet): its containers carry the unit's
+    // name. `podman kube play --replace` beside the active unit fails for real (the unit's own `kube down` removes
+    // what the new play makes), so update restarts the unit instead - and the container is still a pod's, not "a unit".
+    const UNIT = 'podman-kube@-home-notes-notes\\x2dpod.yaml.service';
+    const unit = machine('kube-unit', { engines: ['podman'], cosign: true, initial: { podman: { images: { [A]: id('a'), 'docker.io/library/caddy:2': id('9'), [`${REPO_NAME}-central:3.1`]: id('8') }, registry: release('4.7.1', 'b') }, cosign: signed('4.7.1', 'b'), versionOf: { [id('a')]: '4.7.0', [id('b')]: '4.7.1' } } });
+    unit.engine('podman', ['run', '-d', '--name', 'notes-pod-jacarium', '-p', '8443:8443', '-v', 'notes-data:/data', '-v', 'notes-runner-socket:/run/jacarium-runner', '-e', 'JACARIUM_FILES_RUN=on', A]);
+    unit.engine('podman', ['run', '-d', '--name', 'notes-runner-runner', '-v', 'notes-files:/files', '-v', 'notes-runner-socket:/run/jacarium-runner', '--entrypoint', '/usr/bin/python3.14', A, '-I', '/app/backend/runner/supervisor.py']);
+    unit.update((st) => { for (const [n, p] of [['notes-pod-jacarium', 'p'], ['notes-runner-runner', 'q']]) { st.podman.containers[n].pod = p.repeat(64); st.podman.containers[n].labels = { PODMAN_SYSTEMD_UNIT: UNIT }; } });
+    const unitFile = path.join(unit.home, 'notes-pod.yaml');
+    fs.writeFileSync(unitFile, text(A, A));
+    // systemctl: is-active answers from a file; restart is written down and plays the file as the unit does
+    const ctlLog = path.join(unit.home, 'systemctl.log'), unitState = path.join(unit.home, 'unit.state');
+    fs.writeFileSync(unitState, 'active\n');
+    fs.writeFileSync(path.join(unit.bin, 'systemctl'), ['#!/bin/sh', `printf '%s\\n' "$*" >> ${JSON.stringify(ctlLog)}`, 'case "$*" in', '  *is-system-running*) echo running ;;', '  *is-enabled*) echo enabled ;;', `  *is-active*) cat ${JSON.stringify(unitState)} ;;`,
+      `  *" restart "*) exec podman kube play --replace --service-container=true ${JSON.stringify(unitFile)} ;;`, 'esac', 'exit 0', ''].join('\n'), { mode: 0o755 });
+    const ctl = () => (fs.existsSync(ctlLog) ? fs.readFileSync(ctlLog, 'utf8') : '');
+    const byHand = `podman kube play --replace ${unitFile}`;
+    r = unit.run(['doctor']);
+    check('a pod whose file a systemd unit plays is still a pod\'s container to doctor (not "a unit of your own")', /notes-pod-jacarium \(podman\): a container of a pod.*--external --kube <its pod file>/.test(r.out) && !/belongs to a systemd unit/.test(r.out), r.out);
+    r = unit.run(['adopt', '--container', 'notes-pod-jacarium', '--external', '--kube', unitFile, '--instance', 'notes']);
+    check('...and adopt --external --kube registers it', r.status === 0 && r.out.includes(`Its pod file is ${unitFile}`), r.out);
+    r = unit.run(['update', '--instance', 'notes', '--version', '4.7.1', '--no-backup', '--dry-run']);
+    check('update --dry-run names the unit\'s restart as the step that plays the file, not podman kube play', r.status === 0 && r.out.includes(`systemctl --user restart '${UNIT}'`) && !r.out.includes(byHand) && !/ restart /.test(ctl()), r.out);
+    r = unit.run(['update', '--instance', 'notes', '--version', '4.7.1', '--no-backup']);
+    check('update restarts the unit (which plays the file) and never plays it beside the unit', r.status === 0 && /Updated from 4\.7\.0 to 4\.7\.1/.test(r.out) && ctl().includes(`--user restart ${UNIT}`) && !unit.state().log.includes(byHand)
+      && unit.state().log.some((l) => l.includes('--service-container=true')) && fs.readFileSync(unitFile, 'utf8') === text(B, B) && r.out.includes(`systemctl --user restart '${UNIT}'`), r.out + ctl());
+    check('...rollback names the unit too', unit.run(['rollback', '--yes', '--instance', 'notes']).out.includes(`systemctl --user restart '${UNIT}'`));
+    // the unit is there but not active (stopped, or the pods were played by hand since): the file is played directly
+    fs.writeFileSync(unitState, 'inactive\n');
+    fs.writeFileSync(unitFile, text(A, A));
+    unit.update((st) => { for (const n of ['notes-pod-jacarium', 'notes-runner-runner']) { st.podman.containers[n].imageRef = A; st.podman.containers[n].image = id('a'); } });
+    r = unit.run(['update', '--instance', 'notes', '--version', '4.7.1', '--no-backup']);
+    check('with the unit not active the file is played directly, as before', r.status === 0 && /Updated from 4\.7\.0 to 4\.7\.1/.test(r.out) && unit.state().log.includes(byHand), r.out);
   }
 
   console.log('--- an instance of deploy-to-host.sh is managed already');

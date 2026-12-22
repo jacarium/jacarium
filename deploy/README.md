@@ -9,6 +9,7 @@ this page lists the files and has the steps for updating a `podman kube play` de
 | `jacarium.kube.files-run.yaml` | pod file for `podman kube play`: the app and the runner (Files and running code) |
 | `compose.files-run.yaml` | the same pair for `podman compose` / `docker compose` |
 | `jacarium-runner.container` | the runner as a Quadlet unit, beside your `jacarium.container` |
+| `MIGRATE-ROOTLESS.md` | [moving a deployment that root runs to rootless podman](MIGRATE-ROOTLESS.md), step by step |
 | `Containerfile` | the image |
 | `entrypoint.sh` | what the container runs: the backend, the central server, Caddy |
 | `Caddyfile` | Caddy inside the container: HTTPS in front of the backend and the central server |
@@ -30,7 +31,7 @@ Once - get the command, then tell it which container is the app and where its po
 # from the next release on: the release's file, checked against SHA256SUMS.txt (docs/SELF_HOSTING.md, "Quick start")
 # until then: the file published with this page (the development snapshot after 4.15.1)
 curl -fsSLO https://raw.githubusercontent.com/jacarium/jacarium/main/deploy/jacarium-server
-echo "094d0bdf1d2a377cfeade05ad35fb89ae4fb789f5957597a1d531c791248f6a6  jacarium-server" | sha256sum --check
+echo "62270bc59879d0b79ee68146d0ac3fc971790dd8c2ab620ba69ab2c8e7ec2873  jacarium-server" | sha256sum --check
 #   must say "jacarium-server: OK"; a different sum means main has moved on: take the release's file instead
 mkdir -p ~/.local/bin && install -m 755 jacarium-server ~/.local/bin/
 
@@ -80,7 +81,9 @@ is put back and played again, and it says where to look. Without `--version` it 
 
 3. **Put it into BOTH pods**: `image: quay.io/zerodayz/jacarium@sha256:...` in the app and in the runner.
 4. **Play it:** `podman kube play --replace jacarium.yaml`. Replacing the runner ends the users' running programs
-   and terminals.
+   and terminals. When a systemd unit plays the file (`podman-kube@...service`, a `.kube` Quadlet), restart that
+   unit instead: a play beside an active unit fails and leaves nothing running. `jacarium-server update` does so
+   by itself.
 5. **Check:** `podman ps` shows both containers `healthy`; `curl -sk https://<host>:8443/api/version` says the
    new version; Files, in the Documents sidebar, lists your folder.
 6. **Going back:** the previous digest in both pods (or the `.bak-` file `jacarium-server` kept), then

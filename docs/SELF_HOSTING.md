@@ -717,7 +717,9 @@ podman's seccomp profile and a read-only container, and users' programs run
 under the host's uids 20000 and up: the last row of the table in "Files and
 running code with Docker" applies as it stands. When the host uses uids
 between 20000 and 59999, set `JACARIUM_RUNNER_UID_BASE` in the runner to a
-free block before the first start, never afterwards.
+free block before the first start, never afterwards. Moving a deployment
+that root plays to an ordinary account:
+[deploy/MIGRATE-ROOTLESS.md](../deploy/MIGRATE-ROOTLESS.md).
 
 *A pod that already runs.* Keep its pod as it is - its name, its data
 (a claim or a `hostPath`), its annotations - and add four things to its

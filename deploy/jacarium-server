@@ -621,8 +621,8 @@ find_installs() {
             case "$name|$command" in *-runner\|*|*-pre-adopt\|*|*-previous\|*|*supervisor.py*) continue ;; esac
             if conf_of_container "$name" >/dev/null; then kind=managed
             elif [ -n "$compose" ]; then kind=compose
+            elif [ "$e" = podman ] && [ -n "$(cfact "$name" '{{.Pod}}' podman)" ]; then kind=pod   # (also when a systemd unit plays the pod file: the label is then the unit's)
             elif [ -n "$unit" ]; then kind=unit
-            elif [ "$e" = podman ] && [ -n "$(cfact "$name" '{{.Pod}}' podman)" ]; then kind=pod
             else kind=plain; fi
             echo "$e|$name|$kind|$image"
         done < <("$e" ps -a --format '{{.Names}}' 2>/dev/null)
@@ -1360,15 +1360,29 @@ kube_runners() {   # the runner containers of this app: whoever else mounts the 
     return 0
 }
 kube_files_on() { cfact "$CONSOLE_NAME" '{{range .Config.Env}}{{println .}}{{end}}' | grep -qx 'JACARIUM_FILES_RUN=on'; }
-kube_play() {   # plays KUBE_FILE again and waits: the app healthy, its runner(s) too
+# A pod file that a systemd unit plays (podman-kube@<file>.service, a .kube Quadlet): its containers carry the
+# unit's name, and the unit - not this command - must play the file again. `podman kube play --replace` beside an
+# active unit takes the unit's service container down, the unit's own `podman kube down` then removes the pods the
+# new play is making, and the play fails with nothing left running.
+kube_systemctl() { if [ "$(id -u)" = 0 ]; then systemctl "$@"; else systemctl --user "$@"; fi; }
+kube_unit() {   # the active systemd unit that plays this app's pod file, or nothing
+    local unit
+    unit="$(cfact "$CONSOLE_NAME" '{{index .Config.Labels "PODMAN_SYSTEMD_UNIT"}}')"
+    [ -n "$unit" ] && command -v systemctl >/dev/null 2>&1 && [ "$(kube_systemctl is-active "$unit" 2>/dev/null)" = active ] && echo "$unit"
+    return 0
+}
+kube_play_command() { if [ -n "${KUBE_UNIT:-}" ]; then echo "systemctl$([ "$(id -u)" = 0 ] || echo " --user") restart '$KUBE_UNIT'"; else echo "$E kube play --replace $KUBE_FILE"; fi; }
+kube_play() {   # plays KUBE_FILE again (through its unit when one plays it) and waits: the app healthy, its runner(s) too
     local r
-    "$E" kube play --replace "$KUBE_FILE" >/dev/null || return 1
+    if [ -n "${KUBE_UNIT:-}" ]; then kube_systemctl restart "$KUBE_UNIT" >/dev/null || return 1
+    else "$E" kube play --replace "$KUBE_FILE" >/dev/null || return 1; fi
     await_health "$CONSOLE_NAME" 240 || return 1
     for r in $(kube_runners); do await_health "$r" 90 || return 1; done
     return 0
 }
 kube_update() {   # $1 version: the image in the pod file, `podman kube play --replace`, the health check - or the file put back
-    local version="$1" was old new bak line status r
+    local version="$1" was old new bak line status r play
+    KUBE_UNIT="$(kube_unit)"; play="$(kube_play_command)"
     [ -f "$KUBE_FILE" ] || die "the pod file $KUBE_FILE is not there any more: jacarium-server adopt --container $CONSOLE_NAME --external --kube <file>$(with_instance) says where it is now"
     [ -w "$KUBE_FILE" ] || die "the pod file $KUBE_FILE cannot be written by $(id -un)"
     was="$(kube_app_version)"; [ -n "$was" ] || was="$(release_fact VERSION)"
@@ -1378,7 +1392,7 @@ kube_update() {   # $1 version: the image in the pod file, `podman kube play --r
     status=0; line="$(kube_rewrite "$KUBE_FILE" "$RELEASE_REF" 2>&1 >"$new")" || status=$?
     case "$status" in
         0) ;;
-        3) rm -f "$new"; die "line $line of $KUBE_FILE names $IMAGE_REPO in a way this command does not change by itself (it changes 'image: $IMAGE_REPO...' on a line of its own). Nothing was changed: put   image: $RELEASE_REF   there by hand, then:  $E kube play --replace $KUBE_FILE" ;;
+        3) rm -f "$new"; die "line $line of $KUBE_FILE names $IMAGE_REPO in a way this command does not change by itself (it changes 'image: $IMAGE_REPO...' on a line of its own). Nothing was changed: put   image: $RELEASE_REF   there by hand, then:  $play" ;;
         *) rm -f "$new"; die "$KUBE_FILE has no 'image: $IMAGE_REPO...' line. Nothing was changed." ;;
     esac
     if cmp -s "$KUBE_FILE" "$new" && [ "$old" = "$RELEASE_REF" ] && running "$CONSOLE_NAME"; then
@@ -1395,7 +1409,7 @@ kube_update() {   # $1 version: the image in the pod file, `podman kube play --r
         note "Then:"
         [ -n "${OPT[no-backup]:-}" ] || note "  a backup of $(data_source) into ${OPT[to]:-$HOME/jacarium-backups} ($CONSOLE_NAME is stopped for it)"
         note "  cp -p $KUBE_FILE $KUBE_FILE.bak-${was:-previous}"
-        note "  $E kube play --replace $KUBE_FILE"
+        note "  $play$([ -z "$KUBE_UNIT" ] || echo "   (the unit that plays $KUBE_FILE)")"
         note "  wait until $CONSOLE_NAME$(for r in $(kube_runners); do printf ' and %s' "$r"; done) are healthy$([ "$RELEASE_VERIFIED" = unsigned-local ] || echo " and the app says it is $RELEASE_VERSION"); otherwise the file is put back and played again"
         exit 0
     fi
@@ -1408,12 +1422,12 @@ kube_update() {   # $1 version: the image in the pod file, `podman kube play --r
     cp -p "$KUBE_FILE" "$bak" || { rm -f "$new"; die "could not keep a copy of $KUBE_FILE as $bak: nothing was changed"; }
     cat "$new" > "$KUBE_FILE" || { rm -f "$new"; die "could not write $KUBE_FILE: nothing was changed (its copy is $bak)"; }
     rm -f "$new"
-    note "The image in $KUBE_FILE is now $RELEASE_REF (the file as it was: $bak). Playing it: $E kube play --replace $KUBE_FILE ..."
+    note "The image in $KUBE_FILE is now $RELEASE_REF (the file as it was: $bak). Playing it: $play ..."
     if kube_play; then
         r="$(kube_app_version)"
         if [ "$RELEASE_VERIFIED" = unsigned-local ] || [ "$r" = "$RELEASE_VERSION" ]; then
             PREVIOUS_IMAGE_REF="$old"; IMAGE_REF="$RELEASE_REF"; plain_conf; record_release
-            note "Updated${was:+ from $was} to ${r:-$RELEASE_VERSION}: $CONSOLE_NAME$(for r in $(kube_runners); do printf ' and %s' "$r"; done) healthy. Going back: put $bak back in place of $KUBE_FILE and play it again ($E kube play --replace $KUBE_FILE)."
+            note "Updated${was:+ from $was} to ${r:-$RELEASE_VERSION}: $CONSOLE_NAME$(for r in $(kube_runners); do printf ' and %s' "$r"; done) healthy. Going back: put $bak back in place of $KUBE_FILE and play it again ($play)."
             exit 0
         fi
         warn "the app is healthy but says it is version '${r:-?}', not $RELEASE_VERSION"
@@ -1423,11 +1437,11 @@ kube_update() {   # $1 version: the image in the pod file, `podman kube play --r
     fi
     warn "putting $KUBE_FILE back as it was and playing it again"
     cp -p "$KUBE_FILE" "$KUBE_FILE.failed-$RELEASE_VERSION" 2>/dev/null || true
-    cat "$bak" > "$KUBE_FILE" || die "could not put $KUBE_FILE back: its copy from before is $bak - put it in place and run  $E kube play --replace $KUBE_FILE"
+    cat "$bak" > "$KUBE_FILE" || die "could not put $KUBE_FILE back: its copy from before is $bak - put it in place and run  $play"
     if kube_play; then
         die "the update to $RELEASE_VERSION did not succeed: the previous version is running again from the file as it was. Not removed: the file that failed ($KUBE_FILE.failed-$RELEASE_VERSION), the backup (${BACKUP_FILE:-not made}). To look at: $E logs $CONSOLE_NAME"
     fi
-    die "the update to $RELEASE_VERSION did not succeed, and the previous version did not become healthy either. $KUBE_FILE is as it was before the update; look at  $E logs $CONSOLE_NAME  and  $E pod ps , then  $E kube play --replace $KUBE_FILE . The data from before: ${BACKUP_FILE:-no backup was made} (jacarium-server restore$(with_instance))."
+    die "the update to $RELEASE_VERSION did not succeed, and the previous version did not become healthy either. $KUBE_FILE is as it was before the update; look at  $E logs $CONSOLE_NAME  and  $E pod ps , then  $play . The data from before: ${BACKUP_FILE:-no backup was made} (jacarium-server restore$(with_instance))."
 }
 
 make_backup() {   # $1 directory -> BACKUP_FILE
@@ -2515,7 +2529,7 @@ cli:config)
 cli:rollback)
     need_installed; load_conf
     case "$MODE" in
-        external) [ -z "$KUBE_FILE" ] || die "this installation is a pod file's: put the copy the update kept ($KUBE_FILE.bak-<the version before>) back in place of $KUBE_FILE, then:  $E kube play --replace $KUBE_FILE"
+        external) [ -z "$KUBE_FILE" ] || { KUBE_UNIT="$(kube_unit)"; die "this installation is a pod file's: put the copy the update kept ($KUBE_FILE.bak-<the version before>) back in place of $KUBE_FILE, then:  $(kube_play_command)"; }
             die "this installation is managed externally (${ADOPTED:-by another tool}): go back with the tool that owns it" ;;
         plain)
             keep="$CONSOLE_NAME-previous"
