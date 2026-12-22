@@ -123,7 +123,11 @@ if (a[0] === 'inspect') {
   else if (f.includes('.State.Health')) out(c.running ? c.health : 'exited');
   else if (f.includes('.State.Running')) out(String(!!c.running));
   else if (f.includes('RestartPolicy')) out(first(c.args, '--restart', 'no'));
-  else if (f.includes('json .HostConfig.PortBindings')) out(JSON.stringify(Object.fromEntries(portsOf(c).map((p) => [`${p.container}/tcp`, [{ HostIp: p.ip, HostPort: String(p.host) }]]))));
+  // (a container of a pod - `podman kube play` - has its pod's id, no port bindings of its own, and reports the pod's ports)
+  else if (f.trim() === '{{.Pod}}') out(c.pod || '');
+  else if (f.includes('json .HostConfig.PortBindings') && c.pod) out('{}');
+  else if (f.includes('eq .Destination')) out((mountsOf(c).find((m) => f.includes(`"${m.destination}"`)) || { source: '' }).source);
+  else if (f.includes('json .HostConfig.PortBindings') || f.includes('json .NetworkSettings.Ports')) out(JSON.stringify(Object.fromEntries(portsOf(c).map((p) => [`${p.container}/tcp`, [{ HostIp: p.ip, HostPort: String(p.host) }]]))));
   // (as the real engines answer: Docker's binds are the -v arguments as given; podman's have lost Z, z and U -
   // "<source>:<destination>:rw,rprivate,rbind" - and only the command the container was made with still has them)
   else if (f.includes('.Config.CreateCommand')) { if (ENGINE !== 'podman') done(1); out(['podman', 'run', ...c.args, c.imageRef, ...(c.command || [])].join('\n')); }
@@ -203,8 +207,21 @@ if (a[0] === 'exec') {
     const r = spawnSync(process.env.JACARIUM_TEST_PYTHON || 'python3', ['-I', path.join(REPO, 'backend', 'runner', 'importer.py'), folder, ...command.slice(at + 2)], { stdio: 'inherit' });
     process.exit(r.status === null ? 1 : r.status);
   }
+  // (GET /api/version asked in the container: the version the state gives the image - { versionOf: { "<image id>": "4.7.1" } })
+  if (/api\/version/.test(line)) { out(JSON.stringify({ app: (s.versionOf || {})[c.image] || '', protocol: 2 })); done(); }
   if (/openssl x509/.test(line)) { if (/-enddate/.test(line)) out('notAfter=Jan  1 00:00:00 2036 GMT'); done(); }
   done(0);
+}
+// kube play --replace <file>: the containers of pods (state: `pod` on a container) get the images of the file's
+// `image:` lines, in the file's order; an image that is not on the machine fails, as a pull that fails would
+if (a[0] === 'kube' && a[1] === 'play') {
+  if (ENGINE !== 'podman') done(125);
+  const images = fs.readFileSync(a[a.length - 1], 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).map((l) => (/^\s*(?:-\s+)?image:\s+["']?([^\s"'#]+)/.exec(l) || [])[1]).filter(Boolean);
+  const members = Object.values(me.containers).filter((c) => c.pod);
+  if (images.some((ref) => !imageId(ref))) { process.stderr.write('Error: unable to find the image\n'); done(125); }
+  members.forEach((c, k) => { const ref = images[k]; if (!ref) return; c.imageRef = ref; c.image = imageId(ref); c.running = true; c.health = (s.healthOf || {})[c.image] || s.health || 'healthy'; });
+  (s.played = s.played || []).push(images);
+  done();
 }
 if (a[0] === 'rename') { const c = me.containers[a[1]]; if (!c || me.containers[a[2]]) done(1); me.containers[a[2]] = c; delete me.containers[a[1]]; done(); }
 if (a[0] === 'rm') { let code = 0; for (const name of a.slice(1).filter((x) => !x.startsWith('-'))) { if (me.containers[name]) delete me.containers[name]; else code = 1; } done(code); }

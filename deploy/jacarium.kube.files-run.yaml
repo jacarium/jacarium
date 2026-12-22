@@ -1,0 +1,223 @@
+# Jacarium with Files and running code, as a pod file for `podman kube play`: the app and its RUNNER, the
+# container in which users' files live and their programs, code blocks and terminals run
+# (docs/SELF_HOSTING.md, "Files and running code"). The same pair as deploy/compose.files-run.yaml and, for
+# Quadlet, deploy/jacarium-runner.container.
+#
+#   podman kube play jacarium.kube.files-run.yaml             # the first start
+#   podman kube play --replace jacarium.kube.files-run.yaml   # after editing it (a new digest - in BOTH pods)
+#   podman kube down jacarium.kube.files-run.yaml             # stops and removes both pods; the volumes stay
+#
+# Or let `jacarium-server` do the updates (deploy/README.md): it puts the new image into both pods of this file,
+# plays it again and checks the health.
+#
+# WHOSE ROOT the runner's root is depends on who runs podman. ROOTLESS podman (an ordinary account plays this
+# file): that account, and users' programs run under its subordinate uids. ROOTFUL podman (root plays this
+# file): THE HOST'S ROOT, held by the four capabilities below, no-new-privileges, podman's seccomp profile and a
+# read-only container - whoever escapes that container is root on the host - and users' programs run under the
+# HOST's uids 20000 and up, as under rootful Docker (docs/SELF_HOSTING.md, "Files and running code with
+# Docker", has the table). If the host has accounts or subordinate ranges between 20000 and 59999, set
+# JACARIUM_RUNNER_UID_BASE in the runner to a free block BEFORE THE FIRST START and never afterwards: the
+# users' folders belong to those uids. If the machine is anything you would mind losing to one of your users,
+# play this file as an ordinary account instead.
+#
+# TWO PODS, not two containers in one pod. The containers of a pod share one network namespace, and the app
+# container's backend (127.0.0.1:8080) and central server (127.0.0.1:3000) listen on loopback because Caddy,
+# in front of them, is meant to be their only client (deploy/entrypoint.sh, deploy/Caddyfile): in one pod a
+# user's program in the runner would reach both on 127.0.0.1, behind the front door. In a pod of its own the
+# runner has its own loopback, with nothing of the app on it. What the two pods share is one volume: the
+# runner's socket and the shared secret.
+#
+# The app never gets the podman socket, and the runner never gets the app's data
+# (tests/kube-play-files-run.test.mjs checks this file).
+#
+# What `podman kube play` cannot say that the Quadlet unit does (podman 5.3):
+#   - a limit on processes (--pids-limit 512): there is no field or annotation for it; the runner gets the
+#     engine's default (pids_limit in containers.conf, 2048 unless changed). JACARIUM_RUN_MAX_PROCESSES still
+#     limits every user (256);
+#   - Network=none for the runner alone: `--network` is an option of the command, for every pod of the file.
+#     To cut the runner's network keep its pod in a file of its own and play that one with `--network none`;
+#   - the Files volume's private SELinux label (:Z): a claim is a named volume, which carries the label every
+#     container may use (as :z). A folder of the host gets :Z through the annotation shown below.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jacarium-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+# the users' files: mounted in the runner ONLY (a folder of the host instead: see the runner's volumes)
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jacarium-files
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+# the runner's socket and the shared secret: the one thing both pods mount
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jacarium-runner-socket
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: jacarium
+  labels:
+    app: jacarium
+spec:
+  hostname: jacarium
+  securityContext:
+    runAsUser: 1001
+    runAsGroup: 0
+    fsGroup: 0
+    runAsNonRoot: true
+  containers:
+  - name: jacarium
+    image: quay.io/zerodayz/jacarium@sha256:<the release's digest>
+    env:
+    - name: JACARIUM_AUTH_MODE
+      value: accounts
+    # the switch (off unless it is set): Files, the Run panel and terminals for every signed-in user
+    - name: JACARIUM_FILES_RUN
+      value: "on"
+    # - name: TLS_SAN
+    #   value: IP:192.0.2.20,DNS:jacarium.example
+    ports:
+    - name: https
+      containerPort: 8443
+      hostIP: 127.0.0.1
+      hostPort: 8443
+    livenessProbe:
+      exec:
+        command: ["/bin/sh", "-c", "curl -fsk https://127.0.0.1:8443/health >/dev/null && { [ ! -f /tmp/central.expected ] || curl -fsk https://127.0.0.1:8443/central/api/health >/dev/null; }"]
+      initialDelaySeconds: 30
+      periodSeconds: 30
+      timeoutSeconds: 8
+      failureThreshold: 3
+    readinessProbe:
+      exec:
+        command: ["/bin/sh", "-c", "curl -fsk https://127.0.0.1:8443/health >/dev/null"]
+      initialDelaySeconds: 10
+      periodSeconds: 10
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        memory: 2Gi
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
+    volumeMounts:
+    - name: data
+      mountPath: /data
+    # the runner's socket and the shared secret; the Files volume is NOT mounted here
+    - name: runner-socket
+      mountPath: /run/jacarium-runner
+  volumes:
+  - name: data
+    persistentVolumeClaim:
+      claimName: jacarium-data
+  - name: runner-socket
+    persistentVolumeClaim:
+      claimName: jacarium-runner-socket
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: jacarium-runner
+  labels:
+    app: jacarium-runner
+  # with a folder of the host for the files (below), its private SELinux label:
+  # annotations:
+  #   bind-mount-options: /srv/jacarium-files:Z
+spec:
+  hostname: jacarium-runner
+  containers:
+  - name: runner
+    # the SAME image and digest as the app's
+    image: quay.io/zerodayz/jacarium@sha256:<the release's digest>
+    command: ["/usr/bin/python3.14"]
+    args: ["-I", "/app/backend/runner/supervisor.py"]
+    env:
+    # where users' programs look for interpreters: the image's own (bash, sh, python3.14, node) - not the app's Python environment
+    - name: JACARIUM_RUN_PATH
+      value: /usr/local/bin:/usr/bin:/bin
+    # rootful podman only, when the host uses uids 20000-59999 (see the top; before the first start only):
+    # - name: JACARIUM_RUNNER_UID_BASE
+    #   value: "200000000"
+    livenessProbe:
+      exec:
+        command: ["/usr/bin/python3.14", "-I", "/app/backend/runner/supervisor.py", "--health"]
+      initialDelaySeconds: 20
+      periodSeconds: 30
+      timeoutSeconds: 8
+      failureThreshold: 3
+    # limits for ALL users together (there are no per-user quotas): memory, CPUs
+    resources:
+      limits:
+        memory: 1Gi
+        cpu: "2"
+    # The supervisor is the container's root (see the top for whose root that is), because it gives every
+    # account a uid of its own and only root can do that: so NO runAsNonRoot here, and none on this pod (the
+    # app's pod has it, and keeps it: the app is uid 1001). The field would be false here, and Kubernetes
+    # refuses a root container that carries it; podman 5.3 does not check it at all - it starts such a
+    # container as root - so with podman it is a statement, not a guard. What holds the runner: every
+    # capability dropped and exactly these four added, no new privileges, a read-only root. Users' programs
+    # run under their own uids, have no capability and can gain none.
+    securityContext:
+      runAsUser: 0
+      runAsGroup: 0
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: [ALL]
+        add: [SETUID, SETGID, CHOWN, KILL]
+    volumeMounts:
+    - name: files
+      mountPath: /files
+    - name: runner-socket
+      mountPath: /run/jacarium-runner
+    - name: tmp
+      mountPath: /tmp
+    # the image declares /data, the app's data, as a volume, and podman kube play would make an anonymous
+    # volume on disk for it; the runner has nothing to keep there, so an empty one in memory takes its place
+    # (never the claim jacarium-data). podman 5.3 mounts it writable for the runner's root whatever readOnly
+    # says; users' programs cannot write there, and it is gone with the pod.
+    - name: no-data
+      mountPath: /data
+      readOnly: true
+  volumes:
+  # The Files volume: only the runner mounts it. A named volume, or a folder of the host instead - it must
+  # exist and belong to the account that plays this file (root's own, uid 0, under rootful podman), on a
+  # filesystem of its own if you want a size limit; with the annotation above on an SELinux host:
+  # - name: files
+  #   hostPath:
+  #     path: /srv/jacarium-files
+  #     type: Directory
+  - name: files
+    persistentVolumeClaim:
+      claimName: jacarium-files
+  - name: runner-socket
+    persistentVolumeClaim:
+      claimName: jacarium-runner-socket
+  - name: tmp
+    emptyDir:
+      medium: Memory
+  - name: no-data
+    emptyDir:
+      medium: Memory
+      sizeLimit: 64Ki

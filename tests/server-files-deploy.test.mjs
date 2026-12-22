@@ -58,7 +58,7 @@ const CAPS = ['CAP_CHOWN', 'CAP_KILL', 'CAP_SETGID', 'CAP_SETUID'];
 const ENGINE_SOCKET = /podman\.sock|docker\.sock|\/run\/podman|\/var\/run\/docker|\/run\/docker|\/run\/user\/\d+\/podman|CONTAINER_HOST|DOCKER_HOST/;
 const deployFiles = fs.readdirSync(path.join(REPO, 'deploy')).filter((name) => fs.statSync(path.join(REPO, 'deploy', name)).isFile());
 const mounting = deployFiles.filter((name) => ENGINE_SOCKET.test(live(read(`deploy/${name}`))));
-check('nothing in deploy/ mounts or names a podman or docker socket', mounting.length === 0 && deployFiles.includes('jacarium-runner.container') && deployFiles.includes('compose.files-run.yaml'), mounting.join(', '));
+check('nothing in deploy/ mounts or names a podman or docker socket', mounting.length === 0 && deployFiles.includes('jacarium-runner.container') && deployFiles.includes('compose.files-run.yaml') && deployFiles.includes('jacarium.kube.files-run.yaml'), mounting.join(', '));
 const docBlocks = [...doc.matchAll(/```(\w+)\n([\s\S]*?)```/g)].map((m) => ({ lang: m[1], text: m[2] }));
 check('no example in docs/SELF_HOSTING.md mounts one either', docBlocks.length > 5 && !docBlocks.some((b) => /(Volume=|-v |volumes:|hostPath)/.test(b.text) && ENGINE_SOCKET.test(b.text)));
 const backendFiles = ['server_files.py', 'server_files_logic.py', 'runner_client.py', ...fs.readdirSync(path.join(REPO, 'backend', 'runner')).filter((n) => n.endsWith('.py')).map((n) => `runner/${n}`)];

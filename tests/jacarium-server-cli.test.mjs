@@ -14,7 +14,10 @@
  *   5. adopting what is already there, one fake installation per style:
  *      the Get-started `podman run` (bind mount with :Z,U), the Docker one (named volume, custom name and port),
  *      a failed health check after adopting (the old container is back), a second install refused,
- *      docker compose and a unit of the user's own ("managed externally"), a deploy-to-host.sh instance
+ *      docker compose and a unit of the user's own ("managed externally"), a pod of `podman kube play` (never
+ *      taken over; with --kube <pod file> update changes the image in the file - a line edit, both pods, other
+ *      images and comments kept, an ambiguous line refused - plays it again, and puts it back when the pods do
+ *      not become healthy; --dry-run), a deploy-to-host.sh instance
  *      (managed already: the same config), and `files on` and `update` after adopting
  *   6. the file itself: one self-contained script, its version is package.json's
  *
@@ -393,6 +396,91 @@ o.close()
     && /managed externally/.test(comp.run(['files', 'on', '--yes', '--instance', 'stack']).out) && /managed externally/.test(comp.run(['rollback', '--yes', '--instance', 'stack']).out));
   r = comp.run(['adopt', '--container', 'systemd-jacarium', '--yes']);
   check('a container of the user\'s own unit is refused the same way', r.status !== 0 && /systemd unit or Quadlet file of your own \(jacarium\.service\)/.test(r.out), r.out);
+
+  console.log('--- a pod of podman kube play: adopt --external --kube <file>, update changes the image in the pod file and plays it again');
+  {
+    const A = `${REPO_NAME}@sha256:${id('a')}`, B = `${REPO_NAME}@sha256:${id('b')}`;
+    const kube = machine('kube', { engines: ['podman'], cosign: true, initial: {
+      podman: { images: { [A]: id('a'), 'docker.io/library/caddy:2': id('9'), [`${REPO_NAME}-central:3.1`]: id('8') }, registry: { ...release('4.7.1', 'b'), ...release('4.7.2', 'd') } },
+      cosign: { ...signed('4.7.1', 'b'), ...signed('4.7.2', 'd') }, versionOf: { [id('a')]: '4.7.0', [id('b')]: '4.7.1', [id('d')]: '4.7.2' }, healthOf: { [id('d')]: 'unhealthy' } } });
+    const podData = path.join(kube.home, 'pod-data');
+    fs.mkdirSync(podData, { recursive: true });
+    fs.writeFileSync(path.join(podData, 'accounts.sqlite'), 'synthetic');
+    // the two containers as `podman kube play` leaves them: members of pods, named <pod>-<container>
+    kube.engine('podman', ['run', '-d', '--name', 'notes-pod-jacarium', '-p', '192.0.2.10:8443:8443', '-v', `${podData}:/data`, '-v', 'notes-runner-socket:/run/jacarium-runner', '-e', 'JACARIUM_FILES_RUN=on', A]);
+    kube.engine('podman', ['run', '-d', '--name', 'notes-runner-runner', '-v', 'notes-files:/files', '-v', 'notes-runner-socket:/run/jacarium-runner', '--entrypoint', '/usr/bin/python3.14', A, '-I', '/app/backend/runner/supervisor.py']);
+    kube.update((st) => { st.podman.containers['notes-pod-jacarium'].pod = 'p'.repeat(64); st.podman.containers['notes-runner-runner'].pod = 'q'.repeat(64); });
+    const podFile = path.join(kube.home, 'notes-pod.yaml');
+    const text = (app, runner) => ['# the pod file of a synthetic server (quay.io/zerodayz/jacarium is named in this comment too)', 'apiVersion: v1', 'kind: Pod', 'metadata:', '  name: notes-pod', 'spec:', '  containers:',
+      '  - name: jacarium', '    # the app, pinned by digest', `    image: ${app}`, '    env:', '    - name: JACARIUM_FILES_RUN', '      value: "on"', '---', 'apiVersion: v1', 'kind: Pod', 'metadata:', '  name: notes-runner', 'spec:', '  containers:',
+      `  - image: ${runner}`, '    name: runner', '  - name: sidecar', '    image: docker.io/library/caddy:2', '  - name: old-central', `    image: ${REPO_NAME}-central:3.1   # not the app's image`, ''].join('\n');
+    fs.writeFileSync(podFile, text(A, A));
+    const playedTimes = () => (kube.state().played || []).length;
+    const refs = () => ['notes-pod-jacarium', 'notes-runner-runner'].map((n) => container(kube, 'podman', n).imageRef).join(' ');
+    const members = () => JSON.stringify(kube.state().podman.containers);
+    const untouched = members();
+
+    r = kube.run(['doctor']);
+    check('doctor says it is a container of a pod and offers --external --kube (the runner is not listed as an installation)', /notes-pod-jacarium \(podman\): a container of a pod.*--external --kube <its pod file>/.test(r.out) && !/notes-runner-runner/.test(r.out), r.out);
+    r = kube.run(['adopt', '--container', 'notes-pod-jacarium', '--yes']);
+    check('adopt never takes a pod\'s container over: refused, nothing stopped or recreated', r.status !== 0 && /container of a pod \(podman kube play\)/.test(r.out) && /--external --kube <its pod file>/.test(r.out) && members() === untouched, r.out);
+    r = kube.run(['adopt', '--container', 'notes-pod-jacarium', '--external', '--kube', path.join(kube.home, 'missing.yaml'), '--instance', 'notes']);
+    check('a pod file that is not there is refused', r.status !== 0 && /no such pod file/.test(r.out) && !fs.existsSync(path.join(kube.home, '.config/jacarium/deploy-to-host.notes.conf')), r.out);
+    r = kube.run(['adopt', '--container', 'notes-pod-jacarium', '--external', '--kube', podFile, '--instance', 'notes']);
+    const kubeConf = path.join(kube.home, '.config/jacarium/deploy-to-host.notes.conf');
+    const confText = fs.existsSync(kubeConf) ? fs.readFileSync(kubeConf, 'utf8') : '';
+    check('adopt --external --kube registers it with its pod file, without touching it', r.status === 0 && /managed externally/.test(r.out) && r.out.includes(`Its pod file is ${podFile}`) && confText.includes(`KUBE_FILE='${podFile}'`) && /^ADOPTED='kube'$/m.test(confText) && /^MODE=external$/m.test(confText) && members() === untouched, r.out + confText);
+    r = kube.run(['status', '--instance', 'notes']);
+    check('status: managed externally (kube), the pod\'s published address, Files on with the runner\'s health, the pod file', r.status === 0 && /MANAGED EXTERNALLY \(kube\)/.test(r.out) && /https:\/\/192\.0\.2\.10:8443/.test(r.out) && /files and running code: on, in its own definition.*notes-runner-runner: healthy/.test(r.out) && r.out.includes(`pod file: ${podFile}`) && !/command not found/.test(r.out), r.out);
+    r = kube.run(['doctor', '--instance', 'notes']);
+    check('doctor: the app, its port, the runner of the other pod', /the app container is healthy/.test(r.out) && /port 8443 is published/.test(r.out) && /the runner \(notes-runner-runner\) is healthy/.test(r.out) && /the app reaches the runner's socket and secret/.test(r.out), r.out);
+
+    r = kube.run(['update', '--instance', 'notes', '--version', '4.7.1', '--dry-run']);
+    check('update --dry-run: the diff of the pod file and the commands; nothing changed, nothing played, no backup', r.status === 0 && /Dry run/.test(r.out) && r.out.includes(`-    image: ${A}`) && r.out.includes(`+    image: ${B}`) && r.out.includes(`+  - image: ${B}`) && r.out.includes(`podman kube play --replace ${podFile}`)
+      && fs.readFileSync(podFile, 'utf8') === text(A, A) && playedTimes() === 0 && members() === untouched && !fs.existsSync(path.join(kube.home, 'jacarium-backups')) && !fs.existsSync(`${podFile}.bak-4.7.0`), r.out);
+    r = kube.run(['update', '--instance', 'notes', '--version', '4.7.1', '--to', path.join(ROOT, 'kube-backups')]);
+    check('update: the signature is verified, a backup is made first, and the image changes in BOTH pods of the file - by a line edit that keeps every comment and every other image', r.status === 0 && /Signature verified/.test(r.out) && /Backup written/.test(r.out) && fs.readFileSync(podFile, 'utf8') === text(B, B)
+      && fs.readdirSync(path.join(ROOT, 'kube-backups')).some((n) => /^jacarium-notes-.*\.tar$/.test(n)), r.out + fs.readFileSync(podFile, 'utf8'));
+    check('...the file as it was is kept beside it (.bak-<the version before>), and the file is played again with --replace', fs.readFileSync(`${podFile}.bak-4.7.0`, 'utf8') === text(A, A) && playedTimes() === 1 && kube.state().log.includes(`podman kube play --replace ${podFile}`) && refs() === `${B} ${B}`, refs());
+    check('...it waits for the app and the runner and for the version the app reports, and says how to go back', /Updated from 4\.7\.0 to 4\.7\.1: notes-pod-jacarium and notes-runner-runner healthy/.test(r.out) && r.out.includes(`${podFile}.bak-4.7.0`) && fs.readFileSync(kubeConf, 'utf8').includes(`IMAGE_REF=${B}`), r.out);
+    r = kube.run(['update', '--instance', 'notes', '--version', '4.7.1']);
+    check('the same version again: nothing to do, nothing played, no backup', r.status === 0 && /Nothing to do/.test(r.out) && playedTimes() === 1 && !/Backup written/.test(r.out), r.out);
+    r = kube.run(['update', '--instance', 'notes', '--version', '4.7.2', '--no-backup']);
+    check('an update that does not become healthy: the pod file is put back, played again, and the previous version runs', r.status !== 0 && /previous version is running again/.test(r.out) && /podman logs notes-pod-jacarium/.test(r.out) && fs.readFileSync(podFile, 'utf8') === text(B, B) && playedTimes() === 3 && refs() === `${B} ${B}`
+      && fs.readFileSync(kubeConf, 'utf8').includes(`IMAGE_REF=${B}`) && fs.existsSync(`${podFile}.failed-4.7.2`), r.out);
+
+    // the line edit itself, on other spellings of the file
+    const tagged = text(`"${REPO_NAME}:4.7.0"  # the app`, `'${REPO_NAME}'`);
+    fs.writeFileSync(podFile, tagged);
+    r = kube.run(['update', '--instance', 'notes', '--version', '4.7.1', '--no-backup']);
+    check('a tag, a bare name, quotes and a comment after the image: changed, the quotes and the comment kept', r.status === 0 && fs.readFileSync(podFile, 'utf8') === text(`"${B}"  # the app`, `'${B}'`), r.out + fs.readFileSync(podFile, 'utf8'));
+    const before = playedTimes();
+    for (const [what, line] of [['a flow mapping', `  - {name: jacarium, image: ${A}}`], ['an image with more on its line', `    image: ${A} extra`], ['the image named outside an image: line', `      value: ${REPO_NAME}:4.7.0`]]) {
+      const odd = text(A, A).replace(`    image: ${A}`, line);
+      fs.writeFileSync(podFile, odd);
+      r = kube.run(['update', '--instance', 'notes', '--version', '4.7.1', '--no-backup']);
+      check(`an ambiguous line (${what}) is refused with its number; the file is not changed and nothing is played`, r.status !== 0 && /line 10 of /.test(r.out) && /Nothing was changed/.test(r.out) && fs.readFileSync(podFile, 'utf8') === odd && playedTimes() === before, r.out);
+    }
+    fs.writeFileSync(podFile, text('docker.io/library/caddy:2', 'docker.io/library/caddy:2'));
+    r = kube.run(['update', '--instance', 'notes', '--version', '4.7.1', '--no-backup']);
+    check('a pod file without the image is refused', r.status !== 0 && /has no 'image: /.test(r.out) && playedTimes() === before, r.out);
+    fs.writeFileSync(podFile, text(B, B));
+    check('files on and rollback say whose job it is: the pod file', /pod file \(deploy\/jacarium\.kube\.files-run\.yaml\)/.test(kube.run(['files', 'on', '--yes', '--instance', 'notes']).out) && /\.bak-<the version before>/.test(kube.run(['rollback', '--yes', '--instance', 'notes']).out));
+
+    // without --kube: registered all the same - never taken over - and update says what to put where
+    const bare = machine('kube-bare', { engines: ['podman'], cosign: true, initial: { podman: { images: { [A]: id('a') }, registry: release('4.7.1', 'b') }, cosign: signed('4.7.1', 'b') } });
+    bare.engine('podman', ['run', '-d', '--name', 'notes-pod-jacarium', '-p', '8443:8443', '-v', 'notes-data:/data', A]);
+    bare.update((st) => { st.podman.containers['notes-pod-jacarium'].pod = 'p'.repeat(64); });
+    const bareBefore = JSON.stringify(bare.state().podman.containers);
+    r = bare.run(['adopt', '--container', 'notes-pod-jacarium', '--external', '--instance', 'notes']);
+    check('a pod with nothing but /data: --external registers it and does NOT take it over', r.status === 0 && /managed externally/.test(r.out) && /Add --kube <its pod file>/.test(r.out) && JSON.stringify(bare.state().podman.containers) === bareBefore, r.out);
+    r = bare.run(['update', '--instance', 'notes', '--version', '4.7.1']);
+    check('...update then says: the image in BOTH pods of the pod file, podman kube play --replace', r.status === 0 && r.out.includes(`image: ${B}`) && /BOTH pods/.test(r.out) && /podman kube play --replace/.test(r.out) && !/unit file/.test(r.out) && JSON.stringify(bare.state().podman.containers) === bareBefore, r.out);
+    const laterFile = path.join(bare.home, 'pod.yaml');
+    fs.writeFileSync(laterFile, text(A, A));
+    r = bare.run(['adopt', '--container', 'notes-pod-jacarium', '--external', '--kube', laterFile]);
+    check('...and the pod file can be said later', r.status === 0 && fs.readFileSync(path.join(bare.home, '.config/jacarium/deploy-to-host.notes.conf'), 'utf8').includes(`KUBE_FILE='${laterFile}'`), r.out);
+  }
 
   console.log('--- an instance of deploy-to-host.sh is managed already');
   const dth = machine('deploy-to-host', { engines: ['docker'], initial: { docker: { images: { 'localhost/jacarium:pi': id('a') }, registry: release('4.7.1', 'b') } } });

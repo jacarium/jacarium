@@ -76,7 +76,7 @@ else
     case "$CMD" in -h|--help) CMD=help ;; -v|--version) CMD=version ;; esac
     while [ $# -gt 0 ]; do
         case "$1" in
-            --yes|--purge|--force|--finish|--external|--make-admin|--revoke-devices|--no-backup|--no-verify|--include-secrets|--migrate|--no-public-url|--help) OPT[${1#--}]=1; shift ;;
+            --yes|--purge|--force|--finish|--external|--dry-run|--make-admin|--revoke-devices|--no-backup|--no-verify|--include-secrets|--migrate|--no-public-url|--help) OPT[${1#--}]=1; shift ;;
             --*=*) _k="${1%%=*}"; OPT[${_k#--}]="${1#*=}"; shift ;;
             --*) [ $# -ge 2 ] || { echo "jacarium-server: $1 needs a value" >&2; exit 2; }; OPT[${1#--}]="$2"; shift 2 ;;
             *) POS+=("$1"); shift ;;
@@ -171,7 +171,7 @@ load_conf() {
     # mount and the arguments it was started with (see `adopt`)
     CONTAINER_NAME="${CONTAINER_NAME:-}"; IMAGE_REF="${IMAGE_REF:-}"; PREVIOUS_IMAGE_REF="${PREVIOUS_IMAGE_REF:-}"
     DATA_MOUNT="${DATA_MOUNT:-}"; DATA_OPTS="${DATA_OPTS:-}"; PUBLISH="${PUBLISH:-}"; RESTART="${RESTART:-}"; NETWORK="${NETWORK:-}"
-    USERNS="${USERNS:-}"; RUN_USER="${RUN_USER:-}"; HOSTNAME_ARG="${HOSTNAME_ARG:-}"; ADOPTED="${ADOPTED:-}"
+    USERNS="${USERNS:-}"; RUN_USER="${RUN_USER:-}"; HOSTNAME_ARG="${HOSTNAME_ARG:-}"; ADOPTED="${ADOPTED:-}"; KUBE_FILE="${KUBE_FILE:-}"
     if [ -n "$CONTAINER_NAME" ]; then
         CONSOLE_NAME="$CONTAINER_NAME"; RUNNER_NAME="$CONSOLE_NAME-runner"; FILES_VOLUME="$CONSOLE_NAME-files"; SOCKET_VOLUME="$CONSOLE_NAME-runner-socket"
     fi
@@ -606,6 +606,7 @@ conf_of_container() {
 #   plain     started by hand with `podman run` / `docker run` (the Get-started commands): adopt takes it over
 #   compose   made by docker compose / podman-compose: the compose file is its definition
 #   unit      a container of somebody's own systemd unit or Quadlet file
+#   pod       a container of a podman pod (`podman kube play`): the pod file is its definition
 # Found by the image's label (org.opencontainers.image.title=Jacarium) or its name; the runner, the 3.1 central
 # server and the build image are not installations.
 F_KIND='{{.Config.Image}}|{{index .Config.Labels "org.opencontainers.image.title"}}|{{index .Config.Labels "com.docker.compose.project"}}{{index .Config.Labels "io.podman.compose.project"}}|{{index .Config.Labels "PODMAN_SYSTEMD_UNIT"}}|{{.Path}} {{range .Args}}{{.}} {{end}}'
@@ -621,6 +622,7 @@ find_installs() {
             if conf_of_container "$name" >/dev/null; then kind=managed
             elif [ -n "$compose" ]; then kind=compose
             elif [ -n "$unit" ]; then kind=unit
+            elif [ "$e" = podman ] && [ -n "$(cfact "$name" '{{.Pod}}' podman)" ]; then kind=pod
             else kind=plain; fi
             echo "$e|$name|$kind|$image"
         done < <("$e" ps -a --format '{{.Names}}' 2>/dev/null)
@@ -713,7 +715,7 @@ plain_conf() {   # writes the config of an adopted (plain) or externally managed
         echo "ADDRESS=$ADDRESS"; echo "NAME=$NAME"; echo "CONSOLE_PORT=$CONSOLE_PORT"; echo "AUTH_MODE=$AUTH_MODE"
         echo "DATA_MOUNT=$DATA_MOUNT"; echo "DATA_OPTS=${DATA_OPTS:-}"; echo "PUBLISH='${PUBLISH:-}'"; echo "RESTART=${RESTART:-}"
         echo "NETWORK=${NETWORK:-}"; echo "USERNS=${USERNS:-}"; echo "RUN_USER=${RUN_USER:-}"; echo "HOSTNAME_ARG=${HOSTNAME_ARG:-}"
-        echo "FILES_RUN=$FILES_RUN"; echo "FILES_RUN_NETWORK=$FILES_RUN_NETWORK"; echo "RUNNER_UID_BASE=${RUNNER_UID_BASE:-}"; echo "ADOPTED=${ADOPTED:-}"
+        echo "FILES_RUN=$FILES_RUN"; echo "FILES_RUN_NETWORK=$FILES_RUN_NETWORK"; echo "RUNNER_UID_BASE=${RUNNER_UID_BASE:-}"; echo "ADOPTED='${ADOPTED:-}'"; echo "KUBE_FILE='${KUBE_FILE:-}'"
         echo "FILES_DIR=${FILES_DIR:-}"; echo "FILES_IMAGE=${FILES_IMAGE:-}"; echo "PUBLIC_URL=${PUBLIC_URL:-}"
     } > "$CONF.tmp"
     chmod 600 "$CONF.tmp"; mv "$CONF.tmp" "$CONF"
@@ -1300,6 +1302,134 @@ for path, mtime in reversed(times):
     except OSError:
         pass
 print(json.dumps(out))'
+# -- a pod file of `podman kube play` (MODE=external, ADOPTED=kube, KUBE_FILE: `adopt --external --kube <file>`) ------
+# The file stays the definition. `update` changes one thing in it - the image of every container that runs
+# $IMAGE_REPO (the app and, with Files and running code, the runner: the same image in both) - and plays it again.
+kube_file_usable() {   # $1 a pod file -> KUBE_FILE (absolute), or the reason it cannot be used
+    local file="$1"
+    case "$file" in /*) ;; *) file="$PWD/$file" ;; esac
+    case "$file" in *"'"*) die "the pod file's path has a quote in it: $file" ;; esac
+    [ -f "$file" ] || die "no such pod file: $file"
+    kube_rewrite "$file" "$IMAGE_REPO:0" >/dev/null 2>&1 || die "$file has no 'image: $IMAGE_REPO...' line this command can change (one image on a line of its own, by tag or by digest)"
+    KUBE_FILE="$file"
+}
+# The pod file's text with the image of $IMAGE_REPO replaced, line by line: comments, order and spacing stay. Only
+# lines that are `image: <ref>` (or `- image: <ref>`), the reference plain or quoted, a comment after it at most,
+# are changed, and only when the reference is $IMAGE_REPO by tag, by digest or bare. Every other image is left
+# alone. A line that names $IMAGE_REPO in any other way is not guessed at: status 3 and its number on stderr.
+# Status 4: no such line at all.
+kube_rewrite() {   # $1 pod file, $2 the new image -> stdout
+    awk -v repo="$IMAGE_REPO" -v new="$2" '
+    function names(s,   i, c) {   # does s name the repository itself (not jacarium-central, not a longer path)?
+        while ((i = index(s, repo)) > 0) {
+            c = substr(s, i + length(repo), 1)
+            if (c == "" || c !~ /[A-Za-z0-9._\/-]/) return 1
+            s = substr(s, i + length(repo))
+        }
+        return 0
+    }
+    {
+        line = $0
+        if (line ~ /^[ \t]*#/ || !names(line)) { print line; next }
+        if (match(line, /^[ \t]*(-[ \t]+)?image:[ \t]+/)) {
+            head = substr(line, 1, RLENGTH); rest = substr(line, RLENGTH + 1)
+            q = substr(rest, 1, 1); if (q != "\"" && q != "\047") q = ""
+            value = ""; tail = "x"
+            if (q != "") { rest = substr(rest, 2); e = index(rest, q); if (e) { value = substr(rest, 1, e - 1); tail = substr(rest, e + 1) } }
+            else { e = match(rest, /[ \t]/); if (e) { value = substr(rest, 1, e - 1); tail = substr(rest, e) } else { value = rest; tail = "" } }
+            after = substr(value, length(repo) + 1)
+            if (index(value, repo) == 1 && tail ~ /^[ \t]*(#.*)?$/ && (after == "" || after ~ /^:[A-Za-z0-9_][A-Za-z0-9._-]*$/ || after ~ /^(:[A-Za-z0-9_][A-Za-z0-9._-]*)?@sha256:[0-9a-f]+$/)) {
+                print head q new q tail; n++; next
+            }
+        }
+        bad = NR; exit
+    }
+    END { if (bad) { print bad > "/dev/stderr"; exit 3 } if (!n) exit 4 }' "$1"
+}
+kube_app_version() {   # the version the running app reports (GET /api/version, asked inside its container)
+    "$E" exec "$CONSOLE_NAME" sh -c 'curl -fsk -m 8 "https://127.0.0.1:${HTTPS_PORT:-8443}/api/version"' 2>/dev/null | sed -n 's/.*"app"[ ]*:[ ]*"\([^"]*\)".*/\1/p' | head -1
+}
+kube_runners() {   # the runner containers of this app: whoever else mounts the volume it has at /run/jacarium-runner
+    local socket name
+    socket="$(cfact "$CONSOLE_NAME" '{{range .Mounts}}{{if eq .Destination "/run/jacarium-runner"}}{{if .Name}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}')"
+    [ -n "$socket" ] || return 0
+    while read -r name; do
+        [ -n "$name" ] && [ "$name" != "$CONSOLE_NAME" ] || continue
+        [ "$(cfact "$name" '{{range .Mounts}}{{if eq .Destination "/run/jacarium-runner"}}{{if .Name}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}')" = "$socket" ] && echo "$name"
+    done < <("$E" ps -a --format '{{.Names}}' 2>/dev/null)
+    return 0
+}
+kube_files_on() { cfact "$CONSOLE_NAME" '{{range .Config.Env}}{{println .}}{{end}}' | grep -qx 'JACARIUM_FILES_RUN=on'; }
+kube_play() {   # plays KUBE_FILE again and waits: the app healthy, its runner(s) too
+    local r
+    "$E" kube play --replace "$KUBE_FILE" >/dev/null || return 1
+    await_health "$CONSOLE_NAME" 240 || return 1
+    for r in $(kube_runners); do await_health "$r" 90 || return 1; done
+    return 0
+}
+kube_update() {   # $1 version: the image in the pod file, `podman kube play --replace`, the health check - or the file put back
+    local version="$1" was old new bak line status r
+    [ -f "$KUBE_FILE" ] || die "the pod file $KUBE_FILE is not there any more: jacarium-server adopt --container $CONSOLE_NAME --external --kube <file>$(with_instance) says where it is now"
+    [ -w "$KUBE_FILE" ] || die "the pod file $KUBE_FILE cannot be written by $(id -un)"
+    was="$(kube_app_version)"; [ -n "$was" ] || was="$(release_fact VERSION)"
+    old="$(cfact "$CONSOLE_NAME" '{{.Config.Image}}')"
+    fetch_release "$version"
+    new="$(mktemp "${TMPDIR:-/tmp}/jacarium-kube.XXXXXX")" || die "cannot make a temporary file"
+    status=0; line="$(kube_rewrite "$KUBE_FILE" "$RELEASE_REF" 2>&1 >"$new")" || status=$?
+    case "$status" in
+        0) ;;
+        3) rm -f "$new"; die "line $line of $KUBE_FILE names $IMAGE_REPO in a way this command does not change by itself (it changes 'image: $IMAGE_REPO...' on a line of its own). Nothing was changed: put   image: $RELEASE_REF   there by hand, then:  $E kube play --replace $KUBE_FILE" ;;
+        *) rm -f "$new"; die "$KUBE_FILE has no 'image: $IMAGE_REPO...' line. Nothing was changed." ;;
+    esac
+    if cmp -s "$KUBE_FILE" "$new" && [ "$old" = "$RELEASE_REF" ] && running "$CONSOLE_NAME"; then
+        rm -f "$new"
+        [ -n "${OPT[dry-run]:-}" ] || { IMAGE_REF="$RELEASE_REF"; plain_conf; record_release; }
+        note "Nothing to do: $KUBE_FILE has $RELEASE_REF already, and $CONSOLE_NAME runs it."
+        exit 0
+    fi
+    if [ -n "${OPT[dry-run]:-}" ]; then
+        note "Dry run - nothing is changed (the image is on this machine now; the installation is as it was). The pod file would change like this:"
+        diff -u "$KUBE_FILE" "$new" 2>/dev/null || true
+        cmp -s "$KUBE_FILE" "$new" && note "  (no change: the file has $RELEASE_REF already)"
+        rm -f "$new"
+        note "Then:"
+        [ -n "${OPT[no-backup]:-}" ] || note "  a backup of $(data_source) into ${OPT[to]:-$HOME/jacarium-backups} ($CONSOLE_NAME is stopped for it)"
+        note "  cp -p $KUBE_FILE $KUBE_FILE.bak-${was:-previous}"
+        note "  $E kube play --replace $KUBE_FILE"
+        note "  wait until $CONSOLE_NAME$(for r in $(kube_runners); do printf ' and %s' "$r"; done) are healthy$([ "$RELEASE_VERIFIED" = unsigned-local ] || echo " and the app says it is $RELEASE_VERSION"); otherwise the file is put back and played again"
+        exit 0
+    fi
+    if [ -z "${OPT[no-backup]:-}" ]; then
+        make_backup "${OPT[to]:-$HOME/jacarium-backups}"
+        kube_files_on && note "  (the users' files are not in it: they are the runner's volume, backed up with the tool that owns it - deploy/README.md)"
+    else warn "no backup was made (--no-backup)"; fi
+    bak="$KUBE_FILE.bak-${was:-previous}"
+    [ ! -e "$bak" ] || cmp -s "$KUBE_FILE" "$bak" || bak="$bak.$(date -u +%Y%m%d-%H%M%S)"   # (an older copy under that name is not written over)
+    cp -p "$KUBE_FILE" "$bak" || { rm -f "$new"; die "could not keep a copy of $KUBE_FILE as $bak: nothing was changed"; }
+    cat "$new" > "$KUBE_FILE" || { rm -f "$new"; die "could not write $KUBE_FILE: nothing was changed (its copy is $bak)"; }
+    rm -f "$new"
+    note "The image in $KUBE_FILE is now $RELEASE_REF (the file as it was: $bak). Playing it: $E kube play --replace $KUBE_FILE ..."
+    if kube_play; then
+        r="$(kube_app_version)"
+        if [ "$RELEASE_VERIFIED" = unsigned-local ] || [ "$r" = "$RELEASE_VERSION" ]; then
+            PREVIOUS_IMAGE_REF="$old"; IMAGE_REF="$RELEASE_REF"; plain_conf; record_release
+            note "Updated${was:+ from $was} to ${r:-$RELEASE_VERSION}: $CONSOLE_NAME$(for r in $(kube_runners); do printf ' and %s' "$r"; done) healthy. Going back: put $bak back in place of $KUBE_FILE and play it again ($E kube play --replace $KUBE_FILE)."
+            exit 0
+        fi
+        warn "the app is healthy but says it is version '${r:-?}', not $RELEASE_VERSION"
+    else
+        warn "the pods did not become healthy with $RELEASE_REF ($E logs $CONSOLE_NAME shows the app's side)"
+        "$E" logs --tail 15 "$CONSOLE_NAME" 2>&1 | sed 's/^/   log: /' >&2 || true
+    fi
+    warn "putting $KUBE_FILE back as it was and playing it again"
+    cp -p "$KUBE_FILE" "$KUBE_FILE.failed-$RELEASE_VERSION" 2>/dev/null || true
+    cat "$bak" > "$KUBE_FILE" || die "could not put $KUBE_FILE back: its copy from before is $bak - put it in place and run  $E kube play --replace $KUBE_FILE"
+    if kube_play; then
+        die "the update to $RELEASE_VERSION did not succeed: the previous version is running again from the file as it was. Not removed: the file that failed ($KUBE_FILE.failed-$RELEASE_VERSION), the backup (${BACKUP_FILE:-not made}). To look at: $E logs $CONSOLE_NAME"
+    fi
+    die "the update to $RELEASE_VERSION did not succeed, and the previous version did not become healthy either. $KUBE_FILE is as it was before the update; look at  $E logs $CONSOLE_NAME  and  $E pod ps , then  $E kube play --replace $KUBE_FILE . The data from before: ${BACKUP_FILE:-no backup was made} (jacarium-server restore$(with_instance))."
+}
+
 make_backup() {   # $1 directory -> BACKUP_FILE
     local dir="$1" stamp work was_running=""
     stamp="$(date -u +%Y%m%d-%H%M%S)"
@@ -2163,6 +2293,9 @@ jacarium-server $JACARIUM_SERVER_VERSION - Jacarium on your own server, from the
   jacarium-server adopt               take over a Jacarium container that already runs here
                                       (--container <name>; --finish removes the kept old container;
                                       --external only registers one that something else manages;
+                                      --external --kube <pod file> for one of podman kube play: update
+                                      then changes the image in that file and plays it again
+                                      (update --dry-run shows what it would do);
                                       --public-url <url> with either: as config, its port unchanged)
   jacarium-server stop | start
   jacarium-server uninstall [--purge] remove it (--purge: the data and the users' files too)
@@ -2189,7 +2322,12 @@ cli:status)
             if gap="$(public_url_gap)"; then echo "  WARNING:   $gap  Fix: jacarium-server config --public-url $PUBLIC_URL$(with_instance)"; fi
         fi
         echo "  state:     $(data_source)"
-        echo "--- files and running code: $FILES_RUN$([ "$FILES_RUN" = on ] && echo " ($RUNNER_NAME: $(container_health "$RUNNER_NAME"))" || { [ "$MODE" = plain ] && echo " (jacarium-server files on$(with_instance) turns it on)"; })"
+        if [ "$MODE" = external ] && kube_files_on; then
+            echo "--- files and running code: on, in its own definition (the runner is not managed by this command)$(for r in $(kube_runners); do printf ' - %s: %s' "$r" "$(container_health "$r")"; done)"
+        else
+            echo "--- files and running code: $FILES_RUN$([ "$FILES_RUN" = on ] && echo " ($RUNNER_NAME: $(container_health "$RUNNER_NAME"))" || { [ "$MODE" = plain ] && echo " (jacarium-server files on$(with_instance) turns it on)"; })"
+        fi
+        [ -z "$KUBE_FILE" ] || echo "--- pod file: $KUBE_FILE  (jacarium-server update$(with_instance) puts the new image into it and plays it again)"
         [ "$FILES_RUN" != on ] || files_report "  "
         container_exists "$CONSOLE_NAME-pre-adopt" && echo "--- the container from before the adoption is kept, stopped, as $CONSOLE_NAME-pre-adopt: 'jacarium-server adopt --finish$(with_instance)' removes it once you are content"
     else
@@ -2303,12 +2441,16 @@ cli:update)
     [ -z "$PUBLIC_URL_NEW" ] || [ "$MODE" != external ] || set_public_url "${PUBLIC_URL_NEW#-}"
     version="${OPT[version]:-$JACARIUM_SERVER_VERSION}"
     was="$(release_fact VERSION)"
+    if [ "$MODE" = external ] && [ -n "$KUBE_FILE" ]; then kube_update "$version"; fi
+    [ -z "${OPT[dry-run]:-}" ] || die "--dry-run is for an installation with a pod file (adopt --external --kube <file>)"
     if [ "$MODE" = external ]; then
         fetch_release "$version"
         note "This installation is managed externally (${ADOPTED:-by another tool}): the image of $version is pulled$([ "$RELEASE_VERIFIED" = cosign ] && echo " and verified") - $RELEASE_REF"
         note "Make a backup (jacarium-server backup$(with_instance)), then update it with the tool that owns it:"
         case "${ADOPTED:-}" in
             compose*) note "  put   image: $RELEASE_REF   in the compose file, then:  docker compose up -d   (or podman-compose up -d)" ;;
+            kube*) note "  put   image: $RELEASE_REF   in BOTH pods of the pod file (the app and, with Files, the runner), then:  podman kube play --replace <file>"
+                   note "  (or let this command do it:  jacarium-server adopt --container $CONSOLE_NAME --external --kube <file> , then  jacarium-server update$(with_instance))" ;;
             *) note "  put   Image=$RELEASE_REF   in the unit file, then:  systemctl --user daemon-reload && systemctl --user restart <unit>" ;;
         esac
         exit 0
@@ -2373,7 +2515,8 @@ cli:config)
 cli:rollback)
     need_installed; load_conf
     case "$MODE" in
-        external) die "this installation is managed externally (${ADOPTED:-by another tool}): go back with the tool that owns it" ;;
+        external) [ -z "$KUBE_FILE" ] || die "this installation is a pod file's: put the copy the update kept ($KUBE_FILE.bak-<the version before>) back in place of $KUBE_FILE, then:  $E kube play --replace $KUBE_FILE"
+            die "this installation is managed externally (${ADOPTED:-by another tool}): go back with the tool that owns it" ;;
         plain)
             keep="$CONSOLE_NAME-previous"
             container_exists "$keep" || die "there is no previous container to go back to ($keep)"
@@ -2449,7 +2592,7 @@ cli:files)
     action="${POS[0]:-}"
     case "$action" in
         on|off)
-            [ "$MODE" != external ] || die "this installation is managed externally (${ADOPTED:-by another tool}): docs/SELF_HOSTING.md, \"Files and running code\", has the unit and the compose file for it"
+            [ "$MODE" != external ] || die "this installation is managed externally (${ADOPTED:-by another tool}): docs/SELF_HOSTING.md, \"Files and running code\", has the unit, the compose file and the pod file (deploy/jacarium.kube.files-run.yaml) for it"
             [ "$AUTH_MODE" = accounts ] || die "Files and running code need sign-in (this installation runs without accounts)"
             if [ "$action" = on ] && [ "$FILES_RUN" != on ]; then
                 note "Files and running code: every signed-in user gets a folder on this server and can run programs and a terminal there, in the runner container - with that container's rights and, unless --network off, its network. It is not a sandbox."
@@ -2558,7 +2701,7 @@ cli:files)
                 fi
                 exit 0
             fi
-            [ "$MODE" != external ] || die "this installation is managed externally (${ADOPTED:-by another tool}): mount the directory at /files in the runner's own unit or compose file (docs/SELF_HOSTING.md, \"A disk of their own for Files\")"
+            [ "$MODE" != external ] || die "this installation is managed externally (${ADOPTED:-by another tool}): mount the directory at /files in the runner's own unit, compose file or pod file (docs/SELF_HOSTING.md, \"A disk of their own for Files\")"
             [ -z "$path" ] || [ -z "$size" ] || die "files storage takes --path <a mounted directory> or --size <n>G, not both"
             if [ -n "$size" ]; then
                 bytes="$(size_bytes "$size")" || die "--size <n>G or <n>M (20G, 500M)"
@@ -2665,7 +2808,16 @@ cli:adopt)
     line="$(echo "$found" | awk -F'|' -v n="$target" '$2 == n' | head -1)"
     [ -n "$line" ] || die "no Jacarium container named '$target' here (jacarium-server doctor lists them)"
     IFS='|' read -r engine _n kind image <<< "$line"
+    if [ "$kind" = managed ] && [ -n "${OPT[kube]:-}" ]; then
+        # (the pod file of one that is registered already: said later, or moved)
+        CONF="$(conf_of_container "$target")"; MODE=""; load_conf
+        [ "$MODE" = external ] || die "$target is not registered as managed externally: --kube is for a container of a pod file"
+        kube_file_usable "${OPT[kube]}"; ADOPTED=kube; plain_conf
+        note "'$target': its pod file is $KUBE_FILE. 'jacarium-server update' puts the new image into it and plays it again."
+        exit 0
+    fi
     [ "$kind" != managed ] || { note "$target is managed already (jacarium-server doctor lists it with its instance)."; exit 0; }
+    [ -z "${OPT[kube]:-}" ] || [ "$engine" = podman ] || die "--kube is for podman (podman kube play)"
     if [ "$INSTANCE" = default ] && [ "$target" != jacarium ]; then
         case "$target" in jacarium-*) INSTANCE="${target#jacarium-}" ;; *) INSTANCE="$(echo "$target" | tr -c 'a-z0-9\n' '-' | sed 's/^-*//; s/-*$//')" ;; esac
         CONF="$BASE/deploy-to-host.$INSTANCE.conf"
@@ -2691,8 +2843,10 @@ cli:adopt)
     [ "$engine" != podman ] || spec="$spec,$(cfact "$target" '{{range .Config.CreateCommand}}{{println .}}{{end}}' | sed 's/^--volume=//; s/^-v//' | awk -F: '$2 == "/data" { print $3 }' | head -1 || true)"
     for o in $(echo "$spec" | tr ',' ' '); do case "$o" in Z|z|U) case ",$DATA_OPTS," in *",$o,"*) ;; *) DATA_OPTS="${DATA_OPTS:+$DATA_OPTS,}$o" ;; esac ;; esac; done
     PUBLISH=""; ADDRESS=""; CONSOLE_PORT=""
+    # (a container of a pod has no port bindings of its own - they are the pod's - but it reports the pod's)
+    ports_field='{{json .HostConfig.PortBindings}}'; [ "$kind" != pod ] || ports_field='{{json .NetworkSettings.Ports}}'
     # (as JSON: the field is HostIp to Docker's templates and HostIP to podman's, and the same in both as JSON)
-    for b in $(cfact "$target" '{{json .HostConfig.PortBindings}}' | tr -d ' \n' | sed 's/"\([0-9]*\/[a-z]*\)":/\n@\1\n/g; s/{"HostIp":"\([^"]*\)","HostPort":"\([^"]*\)"}/\n=\1|\2\n/g' \
+    for b in $(cfact "$target" "$ports_field" | tr -d ' \n' | sed 's/"\([0-9]*\/[a-z]*\)":/\n@\1\n/g; s/{"HostIp":"\([^"]*\)","HostPort":"\([^"]*\)"}/\n=\1|\2\n/g' \
         | awk '/^@/ { p = substr($0, 2) } /^=/ { print substr($0, 2) "|" p }'); do
         IFS='|' read -r ip hp cp <<< "$b"
         PUBLISH="${PUBLISH:+$PUBLISH }${ip:+$ip:}$hp:${cp%/tcp}"
@@ -2719,7 +2873,9 @@ cli:adopt)
     case "$kind" in
         compose) why="it was made by a compose file, which stays its definition (extra services, networks and edits live there)" ;;
         unit) why="it belongs to a systemd unit or Quadlet file of your own ($(cfact "$target" '{{index .Config.Labels "PODMAN_SYSTEMD_UNIT"}}')), which would start it again" ;;
+        pod) why="it is a container of a pod (podman kube play), whose pod file stays its definition" ;;
     esac
+    [ -z "${OPT[kube]:-}" ] || [ "$kind" = pod ] || die "--kube is for a container of a pod (podman kube play); '$target' is not one"
     [ -n "$why" ] || [ -n "$DATA_MOUNT" ] || why="it has no /data mount this command can read"
     [ -n "$why" ] || [ -z "$extra" ] || why="it has other mounts than /data ($extra ), which this command would not carry over"
     [ -n "$why" ] || ! echo "$own_env" | grep -q '^JACARIUM_FILES_RUN=' || why="Files and running code were set up for it by hand (its own runner and socket)"
@@ -2727,11 +2883,16 @@ cli:adopt)
         if [ -z "${OPT[external]:-}" ]; then
             note "'$target' cannot be taken over safely: $why."
             note "It keeps running as it is, and updating it your way keeps working - this command is not required."
+            [ "$kind" != pod ] || die "to use status, backup, users and update (which puts the new image into the pod file and plays it again) with it: jacarium-server adopt --container $target --external --kube <its pod file>"
             die "to use status, backup, users and update (which pulls and verifies the image, and tells you what to change) with it: jacarium-server adopt --container $target --external"
         fi
         MODE=external; ADOPTED="$kind"; [ "$kind" = plain ] && ADOPTED="by hand"
+        KUBE_FILE=""
+        if [ "$kind" = pod ]; then ADOPTED=kube; [ -z "${OPT[kube]:-}" ] || kube_file_usable "${OPT[kube]}"; fi
         plain_conf
         note "'$target' is registered as managed externally ($why). Nothing about it was changed."
+        if [ -n "$KUBE_FILE" ]; then note "  Its pod file is $KUBE_FILE: 'jacarium-server update$([ "$INSTANCE" = default ] || echo " --instance $INSTANCE")' makes a backup, puts the new image into that file (a copy of the file is kept), plays it again and checks the health."
+        elif [ "$kind" = pod ]; then note "  Add --kube <its pod file> to this command and 'jacarium-server update' changes the image in that file and plays it again; without it, update says what to put there."; fi
         [ -z "$PUBLIC_URL_ASKED" ] || note "  Its public URL is not changed here either: put JACARIUM_PUBLIC_URL=${PUBLIC_URL_NEW#-} into its own definition and restart it with the tool that owns it."
         note "  jacarium-server status | backup | users | update$([ "$INSTANCE" = default ] || echo "   (with --instance $INSTANCE)")"
         exit 0
@@ -2815,6 +2976,7 @@ cli:doctor)
                 plain) echo "  note  $n ($e, image $i): started by hand, not managed by this command.  jacarium-server adopt --container $n  takes it over (same data, address, certificate; a backup first). It also keeps working as it is." ;;
                 compose) echo "  note  $n ($e): made by a compose file. It cannot be taken over safely (the compose file stays its definition).  jacarium-server adopt --container $n --external  gives you status, backup, users and update for it." ;;
                 unit) echo "  note  $n ($e): belongs to a systemd unit / Quadlet file of your own. It cannot be taken over safely.  jacarium-server adopt --container $n --external  gives you status, backup, users and update for it." ;;
+                pod) echo "  note  $n ($e): a container of a pod (podman kube play). The pod file stays its definition.  jacarium-server adopt --container $n --external --kube <its pod file>  gives you status, backup, users and update (the image in the file, played again) for it." ;;
             esac
         done
     fi
@@ -2869,6 +3031,12 @@ cli:doctor)
                 if uid_block_free "${RUNNER_UID_BASE:-20000}"; then hint "rootful Docker: the users' programs run as host uids ${RUNNER_UID_BASE:-20000}-$(( ${RUNNER_UID_BASE:-20000} + RUNNER_UID_COUNT - 1 )), which no account of this machine uses"
                 else fail "rootful Docker: the uids ${RUNNER_UID_BASE:-20000}-$(( ${RUNNER_UID_BASE:-20000} + RUNNER_UID_COUNT - 1 )) the runner gives its users reach into accounts or subordinate ranges of this machine.  Fix: docs/SELF_HOSTING.md, \"Files and running code with Docker\" (userns-remap, rootless Docker or podman)"; fi
             fi
+        elif [ "$MODE" = external ] && kube_files_on; then
+            if "$E" exec "$CONSOLE_NAME" sh -c 'test -r /run/jacarium-runner/secret && test -S /run/jacarium-runner/runner.sock' >/dev/null 2>&1; then good "Files and running code are on in its own definition: the app reaches the runner's socket and secret"
+            else fail "Files and running code are on in its own definition, but the app container cannot read the runner's socket or secret.  Fix: start the runner with the tool that owns it (its volume at /run/jacarium-runner must be the app's)"; fi
+            for r in $(kube_runners); do
+                case "$(container_health "$r")" in healthy) good "the runner ($r) is healthy" ;; *) fail "the runner ($r) is $(container_health "$r").  Fix: $E logs $r" ;; esac
+            done
         else
             hint "Files and running code are off (jacarium-server files on$(with_instance))"
         fi

@@ -129,6 +129,7 @@ installation.
 | a 3.1 server with the separate central container | the next `update` (or deploy) moves it into the one container, as before |
 | `docker compose` / `podman-compose` | not taken over: the compose file stays its definition. `jacarium-server adopt --container <name> --external` registers it as *managed externally* |
 | your own systemd unit or Quadlet file | the same: *managed externally* |
+| a pod file (`podman kube play`) | the same, and never taken over: `jacarium-server adopt --container <name> --external --kube <the pod file>`; `update` then puts the new image into that file and plays it again ([deploy/README.md](../deploy/README.md#updating-a-podman-kube-play-deployment)) |
 
 *Managed externally* means: `status`, `backup`, `restore`, `users` and
 `doctor` work; `update` pulls and verifies the new image and prints the line
@@ -168,7 +169,7 @@ is optional.
 | `podman run` or `docker run` by hand (the website's quick start; "Quick start with the published image" below) | [by hand, as before](#by-hand-as-before) - or [hand it to `jacarium-server`](#or-hand-it-to-jacarium-server) once, and `jacarium-server update` from then on |
 | `deploy/deploy-to-host.sh` from a checkout | update the checkout and [run the script again](#installed-from-a-checkout-a-unit-or-a-compose-file) |
 | `deploy/deploy-podman.sh` on the machine itself | the same: update the checkout, run it again |
-| a Quadlet unit, a pod file (`podman kube play`) or a compose file of your own | put the new image into that file and restart it ([below](#installed-from-a-checkout-a-unit-or-a-compose-file)) |
+| a Quadlet unit, a pod file (`podman kube play`) or a compose file of your own | put the new image into that file and restart it ([below](#installed-from-a-checkout-a-unit-or-a-compose-file)); for a pod file (`podman kube play`), step by step or with `jacarium-server`: [deploy/README.md](../deploy/README.md#updating-a-podman-kube-play-deployment) |
 | any of these, behind a reverse proxy of your own (Caddy, nginx) | update as its row says, then check [the live connection](#behind-a-reverse-proxy-of-your-own) |
 | the two containers of 3.0.x or 3.1 (`jacarium` and `jacarium-central`) | `deploy/deploy-to-host.sh` moves them into one: "Upgrading a 3.0.x or 3.1 target" under [Deploying to another machine](#deploying-to-another-machine-eg-raspberry-pi) |
 | the desktop app | it updates as always. A desktop linked to a home server works with that server before and after the server's update, in either order |
@@ -294,7 +295,9 @@ jacarium.service`, `podman kube play --replace jacarium.yaml`, `docker
 compose up -d`). `jacarium-server adopt --container <name> --external`
 registers such a container without ever recreating it: `status`, `backup`,
 `restore`, `users` and `doctor` then work for it, and `update` pulls and
-verifies the image and prints the line to put into your file.
+verifies the image and prints the line to put into your file. For a pod
+file it can do the update itself (`adopt --container <name> --external
+--kube <the pod file>`, then `update`): [deploy/README.md](../deploy/README.md#updating-a-podman-kube-play-deployment).
 
 ### Behind a reverse proxy of your own
 
@@ -678,6 +681,60 @@ and mount your certificate as a `Secret` at `/data/certs` (or point
 driver that applies it, otherwise make the volume writable by uid 1001. A
 `.kube` Quadlet (`Yaml=%h/jacarium.yaml` under `[Kube]`) runs the pod file
 as a systemd service like the `.container` above.
+
+**With Files and running code.** `deploy/jacarium.kube.files-run.yaml` is
+the pod file for the app and its runner ([Files and running
+code](#files-and-running-code) says what that turns on, and for whom): the
+pod above with `JACARIUM_FILES_RUN` set to `on`, a second pod for the
+runner, and three claims - the data, the users' files (mounted in the
+runner only) and the volume both pods mount, with the runner's socket. They
+are two pods, not two containers in one, because the containers of a pod
+share one loopback and the app's backend and central server listen on
+theirs for Caddy alone. Put the release's digest into **both** pods - the
+same one - and:
+
+```bash
+podman kube play jacarium.kube.files-run.yaml             # the first start
+podman ps                                                 # jacarium-jacarium and jacarium-runner-runner: healthy
+podman kube play --replace jacarium.kube.files-run.yaml   # after editing it: a new digest, in both pods
+podman kube down jacarium.kube.files-run.yaml             # stops and removes both pods; the volumes stay
+podman kube down jacarium.kube.files-run.yaml && podman volume export jacarium-data --output data.tar \
+  && podman volume export jacarium-files --output files.tar && podman kube play jacarium.kube.files-run.yaml   # a backup
+```
+
+Files, in the Documents sidebar of the browser, lists your folder when it
+works; when it does not, the app says which of the three parts is missing,
+and `podman logs jacarium-runner-runner` says
+why the runner refused to start. Replacing the runner's pod ends the users'
+running programs and terminals. (`podman kube down --force` removes the
+volumes too, the users' files with them; it says "no such volume" for the
+one both pods name, which it removed once already.)
+
+*Whose root the runner's root is.* Played by an ordinary account, the
+runner's root is that account. Played by root - rootful podman - it is
+**the host's root**, held by four capabilities, `no-new-privileges`,
+podman's seccomp profile and a read-only container, and users' programs run
+under the host's uids 20000 and up: the last row of the table in "Files and
+running code with Docker" applies as it stands. When the host uses uids
+between 20000 and 59999, set `JACARIUM_RUNNER_UID_BASE` in the runner to a
+free block before the first start, never afterwards.
+
+*A pod that already runs.* Keep its pod as it is - its name, its data
+(a claim or a `hostPath`), its annotations - and add four things to its
+file: `JACARIUM_FILES_RUN` with the value `"on"` in the app's `env`, the
+volume `jacarium-runner-socket` mounted at `/run/jacarium-runner` in the
+app, that claim, and the runner's pod, copied from the file with the app's
+own image. Then `podman kube play --replace` on that file: the data is
+used as it is. With a folder of the host for the files, the runner's pod
+gets the annotation `bind-mount-options: <the folder>:Z`; the folder
+belongs to the account that plays the file and is not inside the app's data.
+
+What a pod file cannot say (podman 5.3): a limit on the runner's processes
+- the unit's `--pids-limit 512`; it gets the engine's default - and
+`Network=none` for the runner alone. `runAsNonRoot` stays on the app; the
+runner must be its container's root and does not carry it (podman does not
+check that field; Kubernetes does). Updating, with `jacarium-server` or by
+hand, is in [deploy/README.md](../deploy/README.md#updating-a-podman-kube-play-deployment).
 
 **Backups.** The `/data` volume is the backup: the accounts database
 (`accounts.sqlite`), every account's files under `users/`, the settings
