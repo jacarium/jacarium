@@ -4,6 +4,15 @@ What changed in each release of Jacarium. The app shows the same notes
 under What's New; `npm run release` adds each new version at the top
 (see [docs/HOW_TO_RELEASE.md](docs/HOW_TO_RELEASE.md)).
 
+## What's New in v4.16.1
+
+_2026-12-23_
+
+### [SECURITY]
+
+Container image: sqlite-libs updated (RHSA-2026:120656, CVE-2026-154739, CVE-2026-154740, CVE-2026-154741, CVE-2026-154742)
+
+
 ## What's New in v4.16.0
 
 _2026-12-23_

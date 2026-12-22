@@ -143,10 +143,17 @@ check('deploy/README.md: every file of deploy/ has its line, and the guide is li
 check('...updating a podman kube play deployment: with jacarium-server (adopt --external --kube once, then update), and by hand in numbered steps', /adopt --container \S+ --external --kube \S+/.test(readme) && /jacarium-server update/.test(readme) && /--dry-run/.test(readme)
   && /^1\. /m.test(readme) && /^6\. /m.test(readme) && /podman kube play --replace/.test(readme) && /BOTH pods/i.test(readme) && /podman volume export/.test(readme) && /api\/version/.test(readme));
 check('...the cosign line is "Pinning a release"\'s own, word for word', cosignLines(pinning).length > 150 && cosignLines(readme) === cosignLines(pinning), cosignLines(readme));
-check('...why a digest and not :latest, what an update does to running programs, going back, and where the helper comes from until the next release', /:latest/.test(readme) && /running programs\s+and terminals/.test(readme) && /Going back|Roll back|go back/i.test(readme) && /\.bak-/.test(readme)
-  && /raw\.githubusercontent\.com\/jacarium\/jacarium\/main\/deploy\/jacarium-server/.test(readme) && /sha256sum --check/.test(readme));
-// the interim helper's checksum in the README is the checksum of the helper next to it: they are published together
-check('...and the sha256 it gives for the interim helper is that of deploy/jacarium-server', readme.includes(crypto.createHash('sha256').update(fs.readFileSync(path.join(REPO, 'deploy', 'jacarium-server'))).digest('hex')));
+check('...why a digest and not :latest, what an update does to running programs, going back', /:latest/.test(readme) && /running programs\s+and terminals/.test(readme) && /Going back|Roll back|go back/i.test(readme) && /\.bak-/.test(readme));
+// the helper comes from a release, the way the quick start gets it: the same lines apart from the version, so no checksum is written
+// into the page (deploy/jacarium-server carries the release's version, so its sha256 changes with every release) and nothing is taken from a branch
+const getLines = (t) => t.split('\n').filter((l) => /releases\/download\/v\$V\/(jacarium-server|SHA256SUMS\.txt)$|^sha256sum --check|install -m 755 jacarium-server/.test(l)).join('\n');
+const quickStart = (/## Quick start: `jacarium-server`[\s\S]*?```bash\n([\s\S]*?)```/.exec(doc) || [])[1] || '';
+const readmeGet = (/### With `jacarium-server`[\s\S]*?```bash\n([\s\S]*?)```/.exec(readme) || [])[1] || '';
+check('...the helper is the release\'s file, checked against SHA256SUMS.txt: the quick start\'s own lines, word for word', getLines(quickStart).split('\n').length === 4 && getLines(readmeGet) === getLines(quickStart) && /^V=X\.Y\.Z$/m.test(readmeGet), getLines(readmeGet));
+check('...no checksum is written into the page and nothing comes from a branch', !/\b[0-9a-f]{64}\b/.test(readme) && !/raw\.githubusercontent\.com/.test(readme) && !/until then|development snapshot/i.test(readme));
+// what SHA256SUMS.txt lists is this very file: the release hands deploy/jacarium-server over at the release's version
+const buildYml = read('.github/workflows/build.yml');
+check('...and the release publishes deploy/jacarium-server itself, at the release\'s version (build.yml)', buildYml.includes('cp deploy/jacarium-server out/vex/jacarium-server') && /grep -qx "JACARIUM_SERVER_VERSION=\\"\$\{version\}\\"" deploy\/jacarium-server/.test(buildYml));
 const linked = [...readme.matchAll(/\]\((\.\.?\/[^)#]+)(#[^)]+)?\)/g)].map((m) => ({ file: path.join(REPO, 'deploy', m[1]), anchor: (m[2] || '').slice(1) }));
 const anchors = (t) => t.split('\n').filter((l) => /^#+ /.test(l)).map((l) => l.replace(/^#+ /, '').toLowerCase().replace(/[^\w\- ]/g, '').replace(/ /g, '-'));
 check('...its links lead somewhere (files and headings)', linked.length >= 2 && linked.every((l) => fs.existsSync(l.file) && (!l.anchor || anchors(fs.readFileSync(l.file, 'utf8')).includes(l.anchor))), linked.filter((l) => !fs.existsSync(l.file) || (l.anchor && !anchors(fs.readFileSync(l.file, 'utf8')).includes(l.anchor))).map((l) => `${l.file}#${l.anchor}`).join());

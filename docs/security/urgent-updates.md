@@ -4393,3 +4393,79 @@ uninstalled); the number is its PASS lines.
 - **Not run, not verified**: the image build and everything that needs an image of this tree; a packaged
   desktop build and the frozen backend (PyInstaller with huggingface-hub 2 and loguru 0.8); OSV-Scanner itself;
   a real Raspberry Pi; a call to a real provider with a real key.
+
+## 2026-12-23 - sqlite-libs 3.34.1-13.el9_9 through the lane under the maintainer's explicit exception to the two-day floor (RHSA-2026:120656); the 4.16.0 gate failed on it
+
+The 4.16.0 release's gate (build.yml, Grype 0.122.1 with the VEX, `--fail-on high`) failed on the image:
+**sqlite-libs 3.34.1-12.el9_9**, fixed in 0:3.34.1-13.el9_9 - CVE-2026-154740 and CVE-2026-154739 High,
+CVE-2026-154742 and CVE-2026-154741 Medium. v4.16.0 is tagged and was never published; the fix goes out as
+4.16.1.
+
+**The four** are in SQLite's FTS5 full-text search (Red Hat's security data; SQLite through 3.55.0):
+CVE-2026-154739 (Important, 7.8) a heap buffer overflow in `fts5ExprNearIsMatch()` for a NEAR query on an FTS5
+table with pgsz=65536; CVE-2026-154740 (Important, 7.8) a heap buffer overflow in `fts5MergePrefixLists()` for a
+prefix MATCH on a crafted FTS5 index, a crafted database file included; CVE-2026-154741 (Moderate, 4.4) a
+use-after-free in `fts5ApiCallback()` for a crafted database; CVE-2026-154742 (Moderate, 4.4) a heap over-read
+in `fts5FlushOneHash()` with secure-delete on. Each needs someone who runs SQL of their own or has a crafted
+database opened and queried. Jacarium's backend opens only the databases it writes itself (backend/accounts.py,
+backend/sync_store.py, the in-memory index of backend/parsers/sosreport/open_files.py), uses no FTS5 table and
+gives no one an SQL prompt; a program a user runs in the Run console can load the library through Python's
+`sqlite3` as that user. No `not_affected` statement is made: the fixed build is served, and taking it is the
+smaller claim.
+
+**The exception.** The maintainer's explicit exception to the lane's two-day floor, 2026-12-23, for sqlite-libs
+3.34.1-13.el9_9 alone (RHSA-2026:120656, Important), so that the release the gate blocked can go out. The
+erratum was released 2026-12-21 18:25:29 UTC and was 1.0 days old at the change (two days on 2026-12-23
+18:25:29 UTC).
+
+**The checks** (`scripts/verify-rpm-update.sh --cve CVE-2026-154740 --cve CVE-2026-154739 --cve CVE-2026-154742
+--cve CVE-2026-154741 sqlite-libs-3.34.1-13.el9_9`, 2026-12-22 18:20 UTC):
+
+    == CVE-2026-154740: public 2026-12-17T01:25:06Z severity Important
+       Red Hat Enterprise Linux 9: RHSA-2026:120656 2026-12-21T00:00:00Z sqlite-0:3.34.1-13.el9_9
+    == CVE-2026-154739: public 2026-12-17T01:25:07Z severity Important
+       Red Hat Enterprise Linux 9: RHSA-2026:120656 2026-12-21T00:00:00Z sqlite-0:3.34.1-13.el9_9
+    == CVE-2026-154742: public 2026-12-17T01:25:03Z severity Moderate
+       Red Hat Enterprise Linux 9: RHSA-2026:120656 2026-12-21T00:00:00Z sqlite-0:3.34.1-13.el9_9
+    == CVE-2026-154741: public 2026-12-17T01:25:05Z severity Moderate
+       Red Hat Enterprise Linux 9: RHSA-2026:120656 2026-12-21T00:00:00Z sqlite-0:3.34.1-13.el9_9
+    == RHSA-2026:120656: Red Hat Security Advisory: sqlite security update
+       released 2026-12-21T18:25:29+00:00 severity Important cves CVE-2026-154739,CVE-2026-154740,CVE-2026-154741,CVE-2026-154742
+       age 1.0 days
+       fixed: sqlite-libs-3.34.1-13.el9_9: aarch64, i686, ppc64le, s390x, x86_64
+    == registry.access.redhat.com/ubi9-minimal:9.9-1797496055@sha256:47b58c9be571650bbf7007cd1a8249889cf72c0bfc2b01e62256284911d9d986: microdnf upgrade sqlite-libs
+       sqlite-libs-3.34.1-13.el9_9.aarch64: signature RSA/SHA256, Mon Dec 21 12:42:25 2026, Key ID 199e2f91fd431d51
+       vendor Red Hat, Inc., built Fri Dec 18 17:32:11 2026, source sqlite-3.34.1-13.el9_9.src.rpm
+
+    RED FLAG: RHSA-2026:120656 is 1.0 days old, younger than the lane's 2 days (under that only on the maintainer's explicit decision)
+
+One red flag, the age - what the exception is for. Everything else holds: the build is in the erratum's fixed
+list for x86_64 and aarch64; `microdnf upgrade` in the pinned base (9.9-1797496055) installs exactly
+3.34.1-13.el9_9; it is signed RSA/SHA256 by Red Hat's release key (199e2f91fd431d51), vendor Red Hat, Inc.
+
+**The lane, not the base.** ubi9-minimal 9.9-1797914194 (created 2026-12-22 04:39:35 UTC, 0.6 days old at the
+change) carries 3.34.1-13.el9_9, with glibc, libxml2, gnupg2 and openssl-libs at the builds of the current
+base. It is younger than the erratum and its checks (the signature, the full RPM difference) were not run; the
+lane changes one package whose RPM is verified above and leaves the base as the full suite ran on it. That base,
+once past its floor, empties the list again.
+
+**The change.** deploy/Containerfile: `SECURITY_LANE_EVRS="sqlite-libs-3.34.1-13.el9_9"` - microdnf upgrades to
+exactly that build and `rpm -q` asserts it; the exception is in the comment above the line.
+`sqlite-libs-3.34.1-12.el9_9` (RHSA-2026:104830) leaves `LANE_BASE_EVRS`: that list is asserted after the
+upgrade, and the package cannot be at both builds; it returns there at the new build with the base that carries
+it. `UTIL_LINUX_MIN` is unchanged. tests/container_reproducible.test.py: the label names the build (the check
+itself already accepted a list). vex/decisions.yaml is unchanged: the `fixed` statements for RHSA-2026:104830
+name the -12 build of the releases that carried it, and these four need no statement in an image that has the
+fix. The assertion that the `sqlite` RPM and the sqlite3 shell are absent stands (CVE-2026-119586).
+
+**Built and scanned.** linux/arm64, as build.yml builds it (`podman build --platform linux/arm64 --format docker
+--timestamp <the commit's>`), tagged `localhost/jacarium:4.16.1-arm64`: the upgrade step replaces
+sqlite-libs 3.34.1-12.el9_9 with 3.34.1-13.el9_9 and nothing else, both asserts pass, `rpm -q sqlite` answers
+"not installed". Grype 0.122.1 (fetched by .github/scripts/fetch-tool.sh: the recorded sha256, Anchore's signed
+checksums), the database built 2026-12-22 06:20:55 UTC, on the docker-archive of that image with a 4.16.1 VEX
+generated from vex/decisions.yaml and `--ignore-states not-fixed,wont-fix`, the gate's three commands: "No
+vulnerabilities found", `--fail-on high` exits 0; without the VEX, `--only-fixed` finds nothing either - no
+second fixable finding behind sqlite. 295 matches are ignored: 294 without a fix in the distribution (five of
+them sqlite-libs, not-fixed) and one by the VEX. linux/amd64 (`localhost/jacarium:4.16.1-amd64`, built the same
+way under emulation): the same one-package upgrade (sqlite-libs-3.34.1-13.el9_9.x86_64), the same three commands,
+"No vulnerabilities found", the gate exits 0, nothing fixable without the VEX, 295 ignored.

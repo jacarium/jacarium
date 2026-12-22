@@ -28,11 +28,12 @@ rootful podman).
 Once - get the command, then tell it which container is the app and where its pod file is:
 
 ```bash
-# from the next release on: the release's file, checked against SHA256SUMS.txt (docs/SELF_HOSTING.md, "Quick start")
-# until then: the file published with this page (the development snapshot after 4.15.1)
-curl -fsSLO https://raw.githubusercontent.com/jacarium/jacarium/main/deploy/jacarium-server
-echo "62270bc59879d0b79ee68146d0ac3fc971790dd8c2ab620ba69ab2c8e7ec2873  jacarium-server" | sha256sum --check
-#   must say "jacarium-server: OK"; a different sum means main has moved on: take the release's file instead
+# the release's file, checked against its signed SHA256SUMS.txt (docs/SELF_HOSTING.md, "Quick start");
+# 4.16.1 is the first release whose jacarium-server knows a pod file (--kube)
+V=X.Y.Z
+curl -fsSLO https://github.com/jacarium/jacarium/releases/download/v$V/jacarium-server
+curl -fsSLO https://github.com/jacarium/jacarium/releases/download/v$V/SHA256SUMS.txt
+sha256sum --check --ignore-missing SHA256SUMS.txt      # must say:  jacarium-server: OK
 mkdir -p ~/.local/bin && install -m 755 jacarium-server ~/.local/bin/
 
 jacarium-server doctor             # lists the app's container: <pod>-<container>, e.g. jacarium-jacarium
