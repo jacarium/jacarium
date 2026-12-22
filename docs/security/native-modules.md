@@ -6,7 +6,7 @@ runs (`tests/helpers/audit-exceptions.mjs`, `tarProvenanceGuard`: nothing that i
 and the build asks for no rebuild from source). This file records the one native module there is now, why it does
 not change that, and what has to be read again when it moves.
 
-## The terminal's pseudo-terminal: `@lydell/node-pty` 1.2.0-beta.18 (added 2026-12-04)
+## The terminal's pseudo-terminal: `@lydell/node-pty` 1.2.0-beta.19 (added 2026-12-04 as 1.2.0-beta.18, moved 2026-12-22)
 
 The Run panel's terminals (docs/DESKTOP.md, "Running code: the Run panel") need a pseudo-terminal, which is
 native code on every platform. Three packages were looked at:
@@ -64,6 +64,25 @@ What holds it there (`tests/terminal-native-module.test.mjs`):
 **Moving to another version** means repeating the comparison with the matching `node-pty` release and moving
 the version, the integrities and the hashes in that test by hand. Dependabot will propose it; the test fails
 until the review is done.
+
+**1.2.0-beta.18 -> 1.2.0-beta.19 (2026-12-22).** The wrapper and its six platform packages were published by
+`lydell` on 2026-12-14 between 18:44 and 18:49 UTC (seven days old on 2026-12-21 18:49 UTC; no exception to the
+cooldown), `node-pty@1.2.0-beta.19` by Microsoft's account (`microsoft1es`) on 2026-12-01. The eight tarballs
+were fetched with `npm pack --ignore-scripts` into a directory of their own (their sha512 is the registry's
+`dist.integrity`), unpacked and compared; nothing of them was run:
+
+- every file under `prebuilds/` of the six platform packages is byte for byte the same file of
+  `node-pty@1.2.0-beta.19`: `pty.node` for macOS and Linux (arm64 and x64), macOS's `spawn-helper`, Windows'
+  `conpty.node`, `conpty_console_list.node`, `conpty.dll` and `OpenConsole.exe`, and the two `.pdb` files (debug
+  symbols, not loaded) beside the Windows modules. `conpty.dll` and `OpenConsole.exe` are also the bytes of
+  1.2.0-beta.18; the other binaries are new builds;
+- the JavaScript under `lib/` is Microsoft's (7 files per package, 12 on Windows), and the same as in
+  1.2.0-beta.18 for the package installed here; only `package.json` and `README.md` are the fork's;
+- the wrapper's `index.js` and `node-pty.d.ts` are unchanged from 1.2.0-beta.18, its `package.json` differs in
+  the version alone; the platform packages have the same file list and the same `package.json` shape (no
+  script, no dependency, no `binding.gyp`, no source file).
+
+`tests/terminal-native-module.test.mjs` holds the new version, the seven integrities and the fourteen hashes.
 
 ## Build
 

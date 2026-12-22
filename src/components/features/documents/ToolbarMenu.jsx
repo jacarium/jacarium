@@ -22,7 +22,9 @@ import ErrorBoundary from '../../common/ErrorBoundary';
  * visible tick, which read as a pending "selected" choice; the button's
  * own label ("H2", the pilcrow) and icon show the state, and the checked
  * row only takes the initial keyboard focus, with the ordinary focus
- * highlight. A `heading` item is a group label.
+ * highlight. A `heading` item is a group label. An item with `disabled`
+ * stays in the menu, greyed and announced as disabled (the arrow keys still
+ * reach it), and choosing it does nothing - as a context menu's disabled item.
  *
  * The hooks that go with it (useToolbarMenu: the open state and the button
  * ref; useRovingToolbar: the strip's roving tabindex) live in
@@ -137,8 +139,9 @@ export default function ToolbarMenu({ open, onClose, anchorRef, items, label, te
             aria-checked={radio ? !!item.checked : undefined}
             tabIndex={-1}
             data-menu-item={item.id}
-            onClick={() => choose(item)}
-            className="w-full flex items-center gap-2 px-3 py-1.5 text-sm text-left text-os-text-primary transition-colors hover:bg-os-card-secondary focus:bg-os-card-secondary focus:outline-hidden"
+            aria-disabled={item.disabled || undefined}
+            onClick={() => { if (!item.disabled) choose(item); }}
+            className={`w-full flex items-center gap-2 px-3 py-1.5 text-sm text-left text-os-text-primary transition-colors hover:bg-os-card-secondary focus:bg-os-card-secondary focus:outline-hidden ${item.disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
           >
             {Icon ? <Icon size={16} className="shrink-0 text-os-text-secondary" /> : <span className="w-4 shrink-0" />}
             <span className="flex-1 min-w-0 truncate">{item.label}</span>

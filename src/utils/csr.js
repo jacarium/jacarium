@@ -51,7 +51,7 @@ let engineReady = false;
 function ensureEngine() {
   if (engineReady) return;
   const crypto = getCrypto();
-  let current = null;
+  let current;
   try { current = pkijs.getEngine(); } catch { current = null; }
   if (!current || !current.crypto) {
     pkijs.setEngine('webcrypto', new pkijs.CryptoEngine({ name: 'webcrypto', crypto }));

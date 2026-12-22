@@ -23,7 +23,9 @@
  *   6. the server: a push with a too-large record answers that record with the code, the limit and its size
  *      and accepts the others; a push declared larger than the server reads is refused (413 PUSH_TOO_LARGE)
  *      before it is read;
- *   7. a too-large document deleted on its device leaves nothing behind in the status.
+ *   7. a too-large document deleted on its device leaves nothing behind in the status;
+ *   8. a SHEET over the limit (a record of the documents with kind 'sheet') goes exactly the same way, and the
+ *      status and the connection indicator call it a sheet.
  *
  * Needs fake-indexeddb + jsdom helpers (npm install --no-save jsdom fake-indexeddb) and the backend venv.
  * Run: node tests/sync-too-large.test.mjs
@@ -235,6 +237,28 @@ try {
   await A.db.documents.delete(idBig);
   await syncA(); await syncB();
   check('the too-large document deleted on its device: nothing of it left in the status, no error; the other device\'s copy of the version that had fitted goes with it', statusOf(A).tooLarge === 0 && statusOf(A).items.length === 0 && statusOf(A).pending === 0 && statusOf(A).lastError === null && (await docOn(B, 'sid-big')) === null, JSON.stringify(statusOf(A)));
+
+  // ---- 8. a SHEET over the limit: a record of the documents like any other - kept, marked, named as a sheet
+  const sheetText = (rows) => { const cells = []; for (let r = 1; r <= rows; r++) cells.push(`"A${r}":{"v":"row ${r}"},"B${r}":{"v":${r}.5},"C${r}":{"v":"=B${r}*2"}`); return `{"format":"jacarium-sheet","version":1,"active":0,"tabs":[{"id":"t1","name":"Sheet1","rows":${rows},"cols":26,"cells":{${cells.join(',')}}}]}\n`; };
+  const bigSheet = sheetText(260000);
+  const smallSheet = sheetText(50);
+  const p8 = pushes.length;
+  const idSheet = await A.db.documents.add({ title: 'Capacity 2030', content: bigSheet, category: 'General', kind: 'sheet', stableId: 'sid-sheet-big', createdAt: T, updatedAt: T });
+  await A.db.documents.add({ title: 'Small sheet', content: smallSheet, category: 'General', kind: 'sheet', stableId: 'sid-sheet-small', createdAt: T, updatedAt: T });
+  await syncA(); await syncB();
+  st = await stateOf(A, 'sid-sheet-big'); status = statusOf(A);
+  check(`a ${Math.round(bigSheet.length / MB)} MB sheet (260,000 rows) is not sent - no request carried it - and is still on its device, whole, marked as the document was`, bigSheet.length > 16 * MB && Math.max(...pushes.slice(p8)) < MB && (await A.db.documents.get(idSheet)).content === bigSheet && st.dirty === 1 && st.tooLarge >= bigSheet.length && st.tooLargeLimit === 16 * MB && (await docOn(B, 'sid-sheet-big')) === null, JSON.stringify(st));
+  check('the small sheet written with it reached the other device, a sheet there too', (await docOn(B, 'sid-sheet-small'))?.content === smallSheet && (await docOn(B, 'sid-sheet-small'))?.kind === 'sheet');
+  check('the status names it as a sheet: its title, its size, the limit - no error, nothing pending', status.lastError === null && status.pending === 0 && status.tooLarge === 1 && status.items.length === 1 && status.items[0].title === 'Capacity 2030' && status.items[0].kind === 'sheet' && status.items[0].limit === 16 * MB, JSON.stringify(status));
+  const { connectionState } = await import(path.join(REPO, 'src/utils/connectionState.js'));
+  const shown = connectionState({ sync: { enabled: true, ...A.engine.getSyncStatus() } });
+  check('the connection indicator says so: "1 sheet is too large to synchronise (the limit is 16 MB): "Capacity 2030" ... Kept on this device only"', shown.state === 'too-large' && /1 sheet is too large to synchronise \(the limit is 16 MB\): "Capacity 2030" \d+(\.\d)? MB\. Kept on this device only; everything else is in sync/.test(shown.title), shown.title);
+  const before8 = pushes.length;
+  await syncA(); await syncA();
+  check('the cycles that follow send nothing for it', pushes.length === before8 && statusOf(A).tooLarge === 1);
+  await A.db.documents.update(idSheet, { content: smallSheet, updatedAt: new Date() });
+  await syncA(); await syncB();
+  check('with rows deleted until it fits it is sent like any other, and the mark is gone', (await docOn(B, 'sid-sheet-big'))?.content === smallSheet && !(await stateOf(A, 'sid-sheet-big')).tooLarge && statusOf(A).tooLarge === 0);
 } catch (e) {
   check('the run completed', false, e && e.stack ? e.stack.split('\n').slice(0, 5).join(' ') : String(e));
 } finally {

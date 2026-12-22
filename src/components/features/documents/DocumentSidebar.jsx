@@ -36,6 +36,8 @@ import { uploadDocumentToCentral, removeDocumentFromCentral, getCentralServerUrl
 import { getUserBorderStyle } from '../../../utils/userColors';
 import { createDocumentCategory, deleteDocumentCategory, getDocumentCategories } from '../../../utils/documentCategories';
 import { validateDocumentsImport, runDocumentsImport } from '../../../utils/documentImport';
+import { SHEET_ICON } from '../../../utils/fileTypeIcons';
+import { isSheetDocument } from '../../../utils/sheets/model.js';
 import { attachReferencedMedia } from '../../../utils/documentAttachments';
 import ImportFooter from '../../common/ImportFooter';
 import MergeModeOption from '../../common/MergeModeOption';
@@ -68,6 +70,8 @@ export default function DocumentSidebar({
   rightPaneDocument,
   onSelectDocument,
   onCreateDocument,
+  onCreateSheet,     // a new Sheet in a category (beside the documents: a sheet is a record of the same list)
+  onImportSheet,     // "Import Sheet": a CSV (or a .jsheet file) as a new sheet in a category
   onDeleteDocument,
   onDuplicateDocument,
   onRenameDocument,
@@ -168,7 +172,7 @@ export default function DocumentSidebar({
     closeMenu,
   } = useDropdownMenu();
 
-  const { exportToJSON, loadDocumentsWithContent, exportCategory, exportAllToZip, exportCategoryToZip, exportDocumentToZip, exportDocumentToPDF, exportToBase64, importFromBase64 } = useImportExport();
+  const { exportToJSON, loadDocumentsWithContent, exportCategory, exportAllToZip, exportCategoryToZip, exportDocumentToZip, exportDocumentToPDF, exportSheetToXlsx, exportToBase64, importFromBase64 } = useImportExport();
   // Every export below runs as a job under the shared Export Progress modal
   const exportFlow = useExportFlow();
 
@@ -1071,6 +1075,11 @@ export default function DocumentSidebar({
         onToggleCollapsed={onToggleCollapsed}
         onMenuClick={(e) => { menuTrigger.current = e.currentTarget; openMenu(e, { align: 'right' }); }}
         onAddClick={() => onCreateDocument && onCreateDocument(targetCategory || undefined)}
+        // (the + offers both things the list holds; each goes to the selected category, as New Document did)
+        addMenu={onCreateSheet ? [
+          { id: 'new-document', label: 'New Document', Icon: MENU_ICONS.newDocument, onSelect: () => onCreateDocument && onCreateDocument(targetCategory || undefined) },
+          { id: 'new-sheet', label: 'New Sheet', Icon: MENU_ICONS.newSheet, onSelect: () => onCreateSheet(targetCategory || undefined) },
+        ] : null}
         status={centralServerStatus}
         statusTitle={centralServerStatus === 'online' ? 'Central server connected' : centralServerStatus === 'offline' ? 'Central server disconnected' : 'Checking central server...'}
       />
@@ -1130,6 +1139,8 @@ export default function DocumentSidebar({
               onDragStart: handleDragStart,
               onDragEnd: handleDragEnd,
               renderItem: (doc) => {
+                // (a sheet: the grid icon, in the very colours a document's icon takes - told apart by its shape)
+                const RowIcon = isSheetDocument(doc) ? SHEET_ICON : FileText;
                 const isInLeftPane = currentDocument?.id === doc.id;
                 const isInRightPane = rightPaneDocument?.id === doc.id;
                 const isInBothPanes = isInLeftPane && isInRightPane;
@@ -1139,7 +1150,7 @@ export default function DocumentSidebar({
                 if (isEditing) {
                   return (
                     <div className="flex items-center gap-2">
-                      <FileText size={14} className="text-os-text-muted shrink-0" />
+                      <RowIcon size={14} className="text-os-text-muted shrink-0" />
                       <InlineEdit
                         value={doc.title}
                         onSave={(newTitle) => {
@@ -1164,8 +1175,9 @@ export default function DocumentSidebar({
                 return (
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 flex-1 min-w-0">
-                      <FileText
+                      <RowIcon
                         size={14}
+                        data-row-icon={isSheetDocument(doc) ? 'sheet' : 'document'}
                         className={`shrink-0 ${
  selectionMode && selectedDocuments.includes(doc.id)
  ?'text-os-text-primary'
@@ -1460,7 +1472,8 @@ export default function DocumentSidebar({
                     Lock
                   </button>
                 )}
-                <button
+                {/* (a sheet has no Markdown preview: its editor is the view) */}
+                {!isSheetDocument(freshDoc) && <button
                   onClick={() => {
                     // First open the document
                     onSelectDocument && onSelectDocument(contextMenu.target);
@@ -1474,7 +1487,7 @@ export default function DocumentSidebar({
                 >
                   <MenuItemIcon action="preview" />
                   Preview
-                </button>
+                </button>}
                 <button
                   onClick={() => {
                     // the list row has no `content` (metadata only): the
@@ -1509,6 +1522,18 @@ export default function DocumentSidebar({
                   <MenuItemIcon action="exportZip" />
                   Export Document (ZIP)
                 </button>
+                {/* (a sheet: the workbook of all its tabs - the sheet need not be open) */}
+                {isSheetDocument(freshDoc) && <button
+                  onClick={() => {
+                    closeContextMenu();
+                    exportSheetToXlsx(freshDoc).catch(notifyExportError('sheet to XLSX'));
+                  }}
+                  data-testid="document-export-xlsx"
+                  className="w-full px-4 py-2 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2"
+                >
+                  <MenuItemIcon action="exportXlsx" />
+                  Export XLSX
+                </button>}
                 <button
                   onClick={() => {
                     handleExportPDF(freshDoc);
@@ -1659,6 +1684,19 @@ export default function DocumentSidebar({
                 <MenuItemIcon action="newDocument" />
                 New Document
               </button>
+              {onCreateSheet && (
+                <button
+                  onClick={() => {
+                    onCreateSheet(contextMenu.target);
+                    closeContextMenu();
+                  }}
+                  data-testid="category-new-sheet"
+                  className="w-full px-4 py-2 text-left text-sm text-os-text-primary hover:bg-os-card-secondary flex items-center gap-2"
+                >
+                  <MenuItemIcon action="newSheet" />
+                  New Sheet
+                </button>
+              )}
               <button
                 onClick={() => {
                   onFindInFiles && onFindInFiles({ category: contextMenu.target });
@@ -1851,6 +1889,16 @@ export default function DocumentSidebar({
             closeMenu();
           }}
         />
+        {onCreateSheet && (
+          <HamburgerMenuItem
+            icon={MENU_ICONS.newSheet}
+            label={targetCategory ? `New Sheet in ${middleEllipsis(targetCategory, 20)}` : 'New Sheet'}
+            onClick={() => {
+              onCreateSheet(targetCategory || undefined);
+              closeMenu();
+            }}
+          />
+        )}
         <HamburgerMenuItem
           icon={MENU_ICONS.newCategory}
           label="New Category"
@@ -1964,6 +2012,16 @@ export default function DocumentSidebar({
           label="Import from Base64"
           onClick={handleImportBase64}
         />
+        {onImportSheet && (
+          <HamburgerMenuItem
+            icon={MENU_ICONS.import}
+            label="Import Sheet (CSV)"
+            onClick={() => {
+              closeMenu();
+              onImportSheet(targetCategory || undefined);
+            }}
+          />
+        )}
         <HamburgerMenuDivider />
         <HamburgerMenuItem
           icon={MENU_ICONS.exportJson}

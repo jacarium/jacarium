@@ -82,7 +82,7 @@ export function usePopupPosition(ref, { open, anchor, deps = [], side, align, fl
       // it (a layout effect: nothing paints in between), then put where it belongs
       if (mode !== 'absolute') { node.style.left = '0px'; node.style.right = 'auto'; }
       let rect = node.getBoundingClientRect();
-      let natural = rect.height;
+      let natural;
       if (overflow) {
         natural = Math.max(rect.height, node.scrollHeight + (node.offsetHeight - node.clientHeight));
       } else {

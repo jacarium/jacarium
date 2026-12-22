@@ -72,17 +72,42 @@ export async function readClipboardState(nav = typeof navigator !== 'undefined' 
  *   - otherwise 'unknown': Paste stays enabled, and choosing it is the user's own request to read.
  */
 export async function peekClipboardState({ nav = typeof navigator !== 'undefined' ? navigator : null, win = typeof window !== 'undefined' ? window : undefined } = {}) {
-  if (win && win.electronAPI) return readClipboardState(nav);
-  const permissions = nav && nav.permissions;
-  if (!permissions || typeof permissions.query !== 'function') return 'unknown';
-  try {
-    const status = await permissions.query({ name: 'clipboard-read' });
-    if (!status || status.state !== 'granted') return 'unknown';
-  } catch {
-    return 'unknown';   // the browser does not know this permission (Safari, Firefox): reading would show its Paste button
-  }
+  if (!(await clipboardReadIsSilent({ nav, win }))) return 'unknown';
   return readClipboardState(nav);
 }
+
+/** Whether a read of the clipboard shows nothing: the desktop app, or a browser that says the permission is granted. */
+export async function clipboardReadIsSilent({ nav = typeof navigator !== 'undefined' ? navigator : null, win = typeof window !== 'undefined' ? window : undefined } = {}) {
+  if (win && win.electronAPI) return true;
+  const permissions = nav && nav.permissions;
+  if (!permissions || typeof permissions.query !== 'function') return false;
+  try {
+    const status = await permissions.query({ name: 'clipboard-read' });
+    return !!status && status.state === 'granted';
+  } catch {
+    return false;   // the browser does not know this permission (Safari, Firefox): reading would show its Paste button
+  }
+}
+
+/**
+ * The clipboard's text for a Paste chosen from a menu (the user's own request to read: a browser may ask, or show
+ * its Paste button): the text ('' when there is none), or null when it cannot be read - no Clipboard API (Firefox
+ * before readText, a page over http), or the read was refused. The caller then says how to paste instead
+ * (pasteShortcutHint).
+ */
+export async function readClipboardText(nav = typeof navigator !== 'undefined' ? navigator : null) {
+  const clipboard = nav && nav.clipboard;
+  if (!clipboard || typeof clipboard.readText !== 'function') return null;
+  try {
+    const text = await clipboard.readText();
+    return typeof text === 'string' ? text : '';
+  } catch {
+    return null;
+  }
+}
+
+/** What a menu's Paste says when the browser keeps the clipboard from the page: the keys still paste. */
+export const pasteShortcutHint = (mac) => `The browser does not let this page read the clipboard. Press ${formatShortcut('Mod+V', mac)} to paste.`;
 
 const restoreSelection = (textarea, start, end) => {
   textarea.focus();
@@ -136,7 +161,7 @@ export async function pasteInto(textarea, { start, end, nav = typeof navigator !
   if (!textarea || textarea.readOnly || textarea.disabled) return '';
   const clipboard = nav && nav.clipboard;
   if (!clipboard || typeof clipboard.readText !== 'function') return '';
-  let text = '';
+  let text;
   try { text = await clipboard.readText(); } catch { return ''; }
   if (typeof text !== 'string' || !text) return '';
   restoreSelection(textarea, start, end);

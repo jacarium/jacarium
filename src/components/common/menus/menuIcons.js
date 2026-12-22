@@ -27,7 +27,9 @@ import {
   FileJson,
   FilePlus,
   FileSearch,
+  FileSpreadsheet,
   FileText,
+  Sheet,
   Filter,
   FolderInput,
   FolderOpen,
@@ -69,7 +71,8 @@ import {
  * these to ContextMenuItem / HamburgerMenuItem / CategorySubmenu).
  *
  * Conventions:
- *   - "New X" is Plus, except a new document (FilePlus), a new category
+ *   - "New X" is Plus, except a new document (FilePlus), a new sheet (the
+ *     sheet's own grid icon, as in the trees and the tabs), a new category
  *     (FolderPlus) and a new calendar entry (CalendarPlus).
  *   - Exports are named by format: JSON (FileJson), Base64 (Binary),
  *     ZIP (FileArchive), PDF (FileText); an export whose label names no
@@ -86,6 +89,7 @@ export const MENU_ICONS = {
   playAudio: Play,
   new: Plus,
   newDocument: FilePlus,
+  newSheet: Sheet,
   newCategory: FolderPlus,
   newCalendarEntry: CalendarPlus,
   edit: Pencil,
@@ -97,6 +101,7 @@ export const MENU_ICONS = {
   exportBase64: Binary,
   exportZip: FileArchive,
   exportPdf: FileText,
+  exportXlsx: FileSpreadsheet,
   import: Upload,
   download: Download,
   moveToCategory: FolderInput,

@@ -69,7 +69,7 @@ REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 
 VERSION_ARG=""
-BUMP=patch
+BUMP="patch"
 YES=false
 DRY_RUN=false
 SKIP_CHECKS=false
@@ -81,7 +81,7 @@ while [ $# -gt 0 ]; do
         --yes|-y) YES=true ;;
         --minor) BUMP=minor ;;
         --major) BUMP=major ;;
-        --patch) BUMP=patch ;;
+        --patch) BUMP="patch" ;;
         --dry-run) DRY_RUN=true ;;
         --skip-checks) SKIP_CHECKS=true ;;
         --deploy) DEPLOY=true ;;

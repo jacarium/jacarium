@@ -39,7 +39,7 @@ export function setFilesTrashTotals(answer) {
 export async function refreshFilesTrashTotals() {
   if (!hasFsTrash()) return setFilesTrashTotals(null);
   const mine = seq + 1;
-  let answer = null;
+  let answer;
   try { answer = await getFsTrashTotals(); } catch { return totals; }   // (not reachable just now: what was known stays)
   if (seq + 1 !== mine) return totals;   // (a newer answer arrived meanwhile)
   return setFilesTrashTotals(answer);

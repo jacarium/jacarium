@@ -116,7 +116,7 @@ build_image() {
 }
 
 stop_container() {
-    if podman ps -a --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
+    if grep -qx "$CONTAINER_NAME" < <(podman ps -a --format '{{.Names}}'); then
         log_info "Stopping $CONTAINER_NAME..."
         podman stop "$CONTAINER_NAME" >/dev/null 2>&1 || true
         podman rm "$CONTAINER_NAME" >/dev/null 2>&1 || true
@@ -188,7 +188,7 @@ start_container() {
 }
 
 show_status() {
-    if podman ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
+    if grep -qx "$CONTAINER_NAME" < <(podman ps --format '{{.Names}}'); then
         log_success "$CONTAINER_NAME is running"
         podman ps --filter "name=^${CONTAINER_NAME}$" --format 'table {{.Status}}\t{{.Ports}}\t{{.Image}}'
         local health

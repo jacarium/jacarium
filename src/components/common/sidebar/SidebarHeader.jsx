@@ -1,6 +1,8 @@
 import { useContext } from 'react';
 import { Menu, Plus, Loader, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useMobile, DrawerScopeContext } from '../../../contexts/MobileContext';
+import ToolbarMenu from '../../features/documents/ToolbarMenu';
+import { useToolbarMenu } from '../../../hooks/toolbarMenu';
 
 /**
  * SidebarHeader - Header for sidebar sections
@@ -24,6 +26,9 @@ import { useMobile, DrawerScopeContext } from '../../../contexts/MobileContext';
  *   in front of the title, as on the Templates section)
  * @param {function} onToggleCollapsed - makes the title a collapse / expand button
  * @param {string} addTitle - tooltip and accessible name of the add button (default 'Add new')
+ * @param {Array} addMenu - when the add button offers more than one thing to make: the menu's items
+ *   ({ id, label, Icon, onSelect } - the editor toolbar's menu, ToolbarMenu) opened under the button; without it
+ *   the button calls onAddClick directly
  * @param {string} testId - data-testid of the header
  */
 export default function SidebarHeader({
@@ -38,8 +43,10 @@ export default function SidebarHeader({
   collapsed = false,
   onToggleCollapsed,
   addTitle = 'Add new',
+  addMenu = null,
   testId,
 }) {
+  const { open: addOpen, toggle: toggleAdd, close: closeAdd, anchor: addAnchor } = useToolbarMenu();
   // On a phone a panel that fills the screen (Team Chat, Notifications,
   // opened from "More") gets a back button here: the scope that forced it
   // open says what going back does. Nowhere else.
@@ -94,7 +101,26 @@ export default function SidebarHeader({
       <div className="flex items-center gap-1 shrink-0">
         {actions}
 
-        {onAddClick && (
+        {addMenu && addMenu.length > 0 && (
+          <>
+            <button
+              type="button"
+              ref={addAnchor}
+              onClick={toggleAdd}
+              className="p-1.5 hover:bg-os-card-secondary rounded-sm transition-colors"
+              title={addTitle}
+              aria-label={addTitle}
+              aria-haspopup="menu"
+              aria-expanded={addOpen}
+              data-testid={testId ? `${testId}-add` : undefined}
+            >
+              <Plus size={16} className="text-os-text-secondary" />
+            </button>
+            <ToolbarMenu open={addOpen} onClose={closeAdd} anchorRef={addAnchor} items={addMenu} label={addTitle} testId={testId ? `${testId}-add-menu` : undefined} />
+          </>
+        )}
+
+        {!addMenu && onAddClick && (
           <button
             onClick={onAddClick}
             className="p-1.5 hover:bg-os-card-secondary rounded-sm transition-colors"

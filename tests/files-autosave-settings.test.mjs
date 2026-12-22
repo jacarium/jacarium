@@ -7,6 +7,7 @@
  *
  * Run: node tests/files-autosave-settings.test.mjs
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -42,6 +43,40 @@ const window_ = { ...D, mode: 'onWindowChange' };
 check('On window change is rarer than On focus change: that tier does not apply to it', brief(rule(window_, 200000)) === 'onWindowChange' && brief(rule(window_, 600000)) === 'off*');
 check('the rule\'s name', ruleLabel(rule(D, 1)) === 'after 1 s' && ruleLabel(rule(D, 30000)) === 'after 3 s' && ruleLabel(rule(D, 200000)) === 'on focus change' && ruleLabel(rule(D, 600000)) === 'off' && ruleLabel({ mode: 'onWindowChange' }) === 'on window change' && ruleLabel({ mode: 'afterDelay', delay: 1500 }) === 'after 1.5 s');
 check('countLines: the line breaks + 1, without splitting the text', countLines('') === 1 && countLines('a') === 1 && countLines('a\n') === 2 && countLines('a\nb\nc') === 3 && countLines('x\n'.repeat(100000)) === 100001);
+
+// the status bar's note, per tier: what saves the file now, and the key that always does
+{
+  const note = A.statusNote;
+  check('status bar, after a delay: "Auto save (3 s)" - the tier\'s own delay', note(rule(D, 30000), '⌘S') === 'Auto save (3 s)' && note({ mode: 'afterDelay', delay: 1500 }, '⌘S') === 'Auto save (1.5 s)' && note({ mode: 'afterDelay', delay: 10000 }, 'Ctrl+S') === 'Auto save (10 s)');
+  check('status bar, on focus change: "Auto save on tab change or ⌘S" (Ctrl+S off a Mac)', note(rule(D, 200000), '⌘S') === 'Auto save on tab change or ⌘S' && note(rule(D, 200000), 'Ctrl+S') === 'Auto save on tab change or Ctrl+S');
+  check('status bar, on window change: "Auto save on window change or ⌘S"', note({ mode: 'onWindowChange', delay: 3000 }, '⌘S') === 'Auto save on window change or ⌘S');
+  check('status bar, off: "Auto save off (large file) – press ⌘S to save"', note(rule(D, 600000), '⌘S') === 'Auto save off (large file) – press ⌘S to save' && note(rule(D, 600000), 'Ctrl+S') === 'Auto save off (large file) – press Ctrl+S to save');
+  check('the app\'s spelling "Auto save" in every one of them, and the key as the platform shows it', ['afterDelay', 'onFocusChange', 'onWindowChange', 'off'].every((mode) => note({ mode, delay: 3000 }, '⌘S').startsWith('Auto save ')) && (await import(path.join(REPO, 'src', 'utils', 'shortcuts.js'))).formatShortcut('Mod+KeyS', true) === '⌘S' && (await import(path.join(REPO, 'src', 'utils', 'shortcuts.js'))).formatShortcut('Mod+KeyS', false) === 'Ctrl+S');
+  const page = fs.readFileSync(path.join(REPO, 'src', 'components', 'DocumentsPage.jsx'), 'utf8');
+  check('the Documents page shows it for a rule the size chose, with the Save shortcut as it is bound', /rule && rule\.tiered \? statusNote\(rule, saveKeyLabel \|\| formatShortcut\('Mod\+KeyS'\)\)/.test(page) && /const saveKeyLabel = useShortcutLabel\('editor\.save'\)/.test(page));
+}
+// a sheet (a .jsheet file) is counted in ROWS: the rows of its tabs together, read from its text without parsing it
+{
+  const m = await import(path.join(REPO, 'src', 'utils', 'sheets', 'model.js'));
+  const sheet = (rows) => ({ format: 'jacarium-sheet', version: 1, active: 0, tabs: rows.map((n, i) => ({ id: `t${i}`, name: `S${i}`, rows: n, cols: 26, cells: { A1: { v: 'the "rows":999999, of a text' }, [`A${n}`]: { v: 1 } }, widths: {}, ...(i === 0 ? { hidden: { rows: [3, 4] } } : {}) })) });
+  const text = (rows) => m.serializeSheet(sheet(rows));
+  check('the rows of a sheet: its tabs together', m.sheetRows(sheet([100])) === 100 && m.sheetRows(sheet([150000, 100, 60000])) === 210100 && m.sheetRows(null) === 0);
+  check('...the same number from its text, without parsing it (a cell\'s text that says "rows": and the hidden rows are not counted)', m.sheetRowsOfText(text([100])) === 100 && m.sheetRowsOfText(text([150000, 100, 60000])) === 210100 && m.sheetRowsOfText('# a document\n"rows":5,') === 0 && m.sheetRowsOfText('') === 0);
+  const tierOf = (rows) => brief(rule(D, m.sheetRowsOfText(text(rows))));
+  check('the tiers of a sheet: up to 20,000 rows the chosen mode, above it after 3 s, above 100,000 on focus change, above 500,000 off', [[20000], [20001], [100001], [400000, 100000], [400000, 100001]].map(tierOf).join() === 'afterDelay:1000,afterDelay:3000*,onFocusChange*,onFocusChange*,off*', [[20000], [20001], [100001], [400000, 100000], [400000, 100001]].map(tierOf).join());
+  check('the tier check does not parse the sheet: 500,000 rows are counted from the text in a few milliseconds', (() => { const big = text([500000]); const t = performance.now(); let n = 0; for (let i = 0; i < 20; i++) n = m.sheetRowsOfText(big); return n === 500000 && (performance.now() - t) / 20 < 50; })());
+  const page = fs.readFileSync(path.join(REPO, 'src', 'components', 'DocumentsPage.jsx'), 'utf8');
+  check('the Documents page counts a .jsheet file in rows - in its pane and as a background tab - and a sheet\'s editor losing the focus saves "on focus change"', /isSheetDocument\(id\) \? sheetRowsOfText\(text\) : countLines\(text\)/.test(page) && /effectiveRule\(filesAutoSaveRef\.current, linesOfText\(id, buffer\.content\)\)/.test(page) && /\.cm-editor, \[data-testid="sheet-editor"\]/.test(page));
+}
+// the settings say "lines/rows" - and are stored exactly as they were
+{
+  const ui = fs.readFileSync(path.join(REPO, 'src', 'components', 'common', 'modals', 'settings', 'FilesAutoSaveSettings.jsx'), 'utf8');
+  const P = await import(path.join(REPO, 'src', 'utils', 'performanceSettings.js'));
+  const field = P.PERFORMANCE_FIELDS.find((f) => f.id === 'largeDocumentLines');
+  check('Settings > Editor "Files: Auto save": a tier is "Above (lines/rows)"; its id and what is stored (tiers[].lines) are unchanged', /label="Above \(lines\/rows\)"/.test(ui) && !/Above \(lines\)/.test(ui) && /files-autosave-tier-lines-\$\{i\}/.test(ui) && Object.keys(D.tiers[0]).join() === 'lines,mode,delay');
+  check('Settings > Performance "Large document mode starts at": the unit is "lines/rows"; the id, the default and the range are unchanged', field.unit === 'lines/rows' && field.def === 500000 && field.min === 20000 && field.max === 5000000 && P.DEFAULT_PERFORMANCE.largeDocumentLines === 500000 && P.normalizePerformance({ largeDocumentLines: 250000 }).largeDocumentLines === 250000);
+  check('no other unit says "lines" alone', P.PERFORMANCE_FIELDS.every((f) => f.unit !== 'lines'));
+}
 
 // the stored setting
 check('nothing stored: the default is read', A.getFilesAutoSave().mode === 'afterDelay');

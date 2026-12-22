@@ -119,4 +119,4 @@ check('the library holds exactly the four accepted names', JSON.stringify(names)
   check('a clean imported name is stored as it is', stored.includes('ok.png') && result.content.includes('attachment:ok.png'));
 }
 
-summary();
+process.exit(summary());

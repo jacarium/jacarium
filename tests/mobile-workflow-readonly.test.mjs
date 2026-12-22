@@ -262,5 +262,4 @@ try {
   check('the run completed', false, `${error.message}\n${error.stack}`);
 }
 fs.rmSync(entry, { force: true });
-const ok = summary();
-process.exit(ok === false ? 1 : 0);
+process.exit(summary());

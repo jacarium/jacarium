@@ -5,6 +5,18 @@ import { createYielder } from '../utils/yieldToUI';
 import { formatBytes, downloadBlob, dateStamp } from '../utils/exportHelpers';
 import { isNativePdfExportAvailable, exportDocumentToPDFNative } from '../utils/pdfExportNative';
 import { desktopOnly } from '../utils/platform';
+import { SHEET_EXTENSION, isSheetDocument } from '../utils/sheets/model.js';
+import { readableContent } from '../utils/sheets/text.js';
+
+/**
+ * What a document is inside an export ZIP. A Markdown document is a .md file, as ever. A SHEET is a .jsheet
+ * file: its own JSON, exactly what the Files section keeps on disk - so nothing is lost (formulas, formats,
+ * tabs), and the file opens as a sheet when it is put into a Files folder or imported with "Import Sheet".
+ * (No .csv or .xlsx copy beside it: one entry per item, like the documents; a sheet's Export menu makes those.)
+ */
+export const zipEntryExtension = (doc) => (isSheetDocument(doc) ? SHEET_EXTENSION : '.md');
+/** The entry's text: a document's Markdown with its image links rewritten; a sheet's JSON untouched. */
+const zipEntryContent = (doc, mediaByFilename, usedImages) => (isSheetDocument(doc) ? (doc.content || '') : rewriteAttachmentLinks(doc.content || '', mediaByFilename, usedImages));
 
 /**
  * Every export function below accepts an optional `onProgress` callback and
@@ -433,7 +445,7 @@ export function useImportExport() {
       return JSON.parse(jsonString);
     } catch (error) {
       console.error('Failed to import from Base64:', error);
-      throw new Error('Invalid Base64 data or malformed JSON');
+      throw new Error('Invalid Base64 data or malformed JSON', { cause: error });
     }
   }, []);
 
@@ -490,11 +502,11 @@ export function useImportExport() {
 
         for (const doc of categoryDocs) {
           // Sanitize title and create filename: "Title - ID.md"
-          const entryName = `${sanitizeZipEntryName(`${doc.title || 'Untitled'} - ${doc.id}`)}.md`;
+          const entryName = `${sanitizeZipEntryName(`${doc.title || 'Untitled'} - ${doc.id}`)}${zipEntryExtension(doc)}`;
 
           // Convert attachment: URLs to images/ paths for external editors,
           // collecting the referenced media blobs for this category
-          const content = rewriteAttachmentLinks(doc.content || '', mediaByFilename, usedImages);
+          const content = zipEntryContent(doc, mediaByFilename, usedImages);
 
           // Add document content
           categoryFolder.file(entryName, content);
@@ -570,11 +582,11 @@ export function useImportExport() {
       for (let i = 0; i < freshCategoryItems.length; i++) {
         const doc = freshCategoryItems[i];
         // Sanitize title and create filename: "Title - ID.md"
-        const fileName = `${sanitizeZipEntryName(`${doc.title || 'Untitled'} - ${doc.id}`)}.md`;
+        const fileName = `${sanitizeZipEntryName(`${doc.title || 'Untitled'} - ${doc.id}`)}${zipEntryExtension(doc)}`;
 
         // Convert attachment: URLs to images/ paths for external editors,
         // collecting the referenced media blobs for this category
-        const content = rewriteAttachmentLinks(doc.content || '', mediaByFilename, usedImages);
+        const content = zipEntryContent(doc, mediaByFilename, usedImages);
 
         // Add document content
         categoryFolder.file(fileName, content);
@@ -633,11 +645,11 @@ export function useImportExport() {
       const usedImages = new Map();
 
       // Sanitize title and create filename: "Title - ID.md"
-      const fileName = `${sanitizeZipEntryName(`${freshDoc.title || 'Untitled'} - ${freshDoc.id}`)}.md`;
+      const fileName = `${sanitizeZipEntryName(`${freshDoc.title || 'Untitled'} - ${freshDoc.id}`)}${zipEntryExtension(freshDoc)}`;
 
       // Convert attachment: URLs to images/ paths for external editors,
       // collecting the referenced media blobs for this document
-      const content = rewriteAttachmentLinks(freshDoc.content || '', mediaByFilename, usedImages);
+      const content = zipEntryContent(freshDoc, mediaByFilename, usedImages);
 
       // Add document content at the ZIP root
       zip.file(fileName, content);
@@ -702,7 +714,9 @@ export function useImportExport() {
         const resolveDocLink = createDocLinkResolver(await getDocumentsMetadata());
         // ...and the [[file:...]] links their files' names (src/utils/fileLinks.js)
         resolveDocLink.fileLinks = (await import('../utils/fileLinks')).NAME_ONLY_FILE_LINKS;
-        return await exportDocumentToPDFNative(freshDoc, { report, filename, signal, pageSize, landscape, resolveDocLink });
+        // (a sheet prints as its tabs' tables: the values its cells show, a cell's line breaks as lines)
+        const printable = isSheetDocument(freshDoc) ? { ...freshDoc, content: readableContent(freshDoc, { lineBreak: '<br>', skipHidden: true }) } : freshDoc;
+        return await exportDocumentToPDFNative(printable, { report, filename, signal, pageSize, landscape, resolveDocLink });
       }
 
       // Plain browser (dev server, tests): there is no print engine to hand
@@ -715,7 +729,20 @@ export function useImportExport() {
     }
   }, []);
 
+  /**
+   * A sheet as an .xlsx workbook of all its tabs ("Export XLSX" of a sheet's menu in the list): the sheet is
+   * read from the database, as the other exports of one document read it - it need not be open.
+   */
+  const exportSheetToXlsx = useCallback(async (doc) => {
+    const { db } = await import('../db/database');
+    const freshDoc = (await db.documents.get(doc.id)) || doc;
+    if (!isSheetDocument(freshDoc)) throw new Error('Only a sheet can be exported as XLSX.');
+    const { downloadSheetXlsx } = await import('../utils/sheets/exportFiles.js');
+    await downloadSheetXlsx(freshDoc.content || '', freshDoc.title || 'Sheet');
+  }, []);
+
   return {
+    exportSheetToXlsx,
     exportToJSON,
     importFromJSON,
     loadDocumentsWithContent,

@@ -147,7 +147,7 @@ let saveAllHandler = null;
 export function setSaveAllHandler(fn) { saveAllHandler = typeof fn === 'function' ? fn : null; }
 if (typeof window !== 'undefined' && window.electronAPI && typeof window.electronAPI.onSaveAllFiles === 'function') {
   window.electronAPI.onSaveAllFiles(async () => {
-    let ok = false;
+    let ok;
     try { ok = (saveAllHandler ? await saveAllHandler() : await saveAllBuffers()) === true; } catch { ok = false; }
     window.electronAPI.saveAllFilesDone?.(ok);
   });

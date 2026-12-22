@@ -4,6 +4,7 @@ import { setStatusBarLibrary } from '../../../common/statusBarSlot';
 import { LIBRARY_FS } from '../../../../storage/library';
 import { isFsId, fsPathOf } from '../../../../storage/fsLibrary';
 import { fileKindOfPath, formatBytes, isViewerKind } from '../../../../utils/fileKinds';
+import { isSheetDocument } from '../../../../utils/sheets/model.js';
 import { formatAudioTime } from '../../../../utils/audioTabs';
 import { HIGHLIGHTED_LANGUAGES, chooseLanguage, chosenLanguageOf, detectLanguage, useLanguageOfPath } from '../../../../utils/codeLanguages';
 import { RunInterpreterItem } from '../../run/RunControls';
@@ -35,7 +36,7 @@ const ENDINGS = { lf: 'LF', crlf: 'CRLF', cr: 'CR' };
  * @param {{ label: string, title?: string, run: Function }} [messageAction]  an action offered with the message
  *   ("Reveal in Finder" for a file that is not opened): a text button right after it
  * @param {boolean} [unsaved]  the active file has edits that are not on disk yet: "Unsaved"
- * @param {string} [autoSaveNote]  "Auto save: on focus change (large file)" when the file's size changed the rule
+ * @param {string} [autoSaveNote]  "Auto save on tab change or ⌘S" when the file's size changed the rule (filesAutoSave.js statusNote)
  * @param {boolean} [saving]  a file's save has been on its way for a moment (a big file): "Saving...
  * @param {{ eol?: 'lf'|'crlf'|'cr', bom?: boolean, encoding?: string, mixedEol?: boolean }} [fileInfo]  a file's own conventions
  * @param {{ width: number, height: number, size: number, format: string }} [imageInfo]  what the image viewer shows
@@ -56,7 +57,8 @@ export default function DocumentStatusItems({ document: activeDocument = null, l
   const viewer = isImage ? imageInfo : null;
   // a code file's language: detected from its name, or the one chosen for it here (remembered per file)
   const fileLanguage = useLanguageOfPath(kind === 'text' ? path : '');
-  const language = kind === 'text' ? fileLanguage.name : 'Markdown';
+  // (a sheet - a record of the database or a .jsheet file - is named as what it is)
+  const language = kind === 'text' ? fileLanguage.name : isSheetDocument(activeDocument) ? 'Sheet' : 'Markdown';
   const chosen = kind === 'text' ? chosenLanguageOf(path) : undefined;
   const encoding = `${ENCODINGS[fileInfo?.encoding] || 'UTF-8'}${isFile && fileInfo?.bom && (fileInfo?.encoding || 'utf8') === 'utf8' ? ' with BOM' : ''}`;
   return (

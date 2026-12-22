@@ -4,6 +4,12 @@
 // IDE's explorer does. What a file is decides what is done with it (fileKindOf):
 //
 //   markdown  .md .markdown: read, written and created (New File makes one);
+//   sheet     .jsheet: a Jacarium sheet (New Sheet makes one). It is JSON TEXT,
+//             and accepted here on purpose as exactly that: read, written and
+//             created through the text path below, under the same checks and
+//             the same size limit as every text file. The renderer validates
+//             what the JSON says (src/utils/sheets/model.js); this process
+//             never parses it;
 //   text      every other file that IS text: read and written exactly like a
 //             Markdown file. "Is text" is decided on the bytes, not on an
 //             extension list (sniffText / decodeFile): valid UTF-8 without a
@@ -85,6 +91,9 @@ const crypto = require('crypto');
 const { watchTree, watchingState } = require('./fs-tree-watch.cjs');
 
 const MARKDOWN_EXTENSIONS = ['.md', '.markdown'];
+// A Jacarium sheet: text (JSON). Named here so that the kind is a decision and not a fall-through to 'text'
+// (src/utils/fileKinds.js and backend/runner/fslib.py have the same list; tests/sheets-files.test.mjs compares them).
+const SHEET_EXTENSIONS = ['.jsheet'];
 // The images the viewer shows (what Chromium renders), with the type their bytes are handed over as. The type
 // comes from this table - never from the file's content, never from the renderer.
 const IMAGE_TYPES = Object.freeze({
@@ -170,10 +179,11 @@ const isInternalName = (name) => name.endsWith(TEMP_SUFFIX);
 /** A name that is not listed by default, not walked, not watched and not given to a new entry: an excluded one, or an internal one. */
 const isExcludedName = (name) => EXCLUDED_NAMES.has(name) || isInternalName(name);
 const isMarkdownName = (name) => MARKDOWN_EXTENSIONS.includes(path.extname(name).toLowerCase());
-/** 'markdown' | 'image' | 'pdf' | 'audio' | 'binary' | 'text' by the NAME alone ('text': to be proven on the bytes when it is read). */
+/** 'markdown' | 'sheet' | 'image' | 'pdf' | 'audio' | 'binary' | 'text' by the NAME alone ('text': to be proven on the bytes when it is read). */
 function fileKindOf(name) {
   const ext = path.extname(String(name || '')).toLowerCase();
   if (MARKDOWN_EXTENSIONS.includes(ext)) return 'markdown';
+  if (SHEET_EXTENSIONS.includes(ext)) return 'sheet';
   if (Object.prototype.hasOwnProperty.call(IMAGE_TYPES, ext)) return 'image';
   if (Object.prototype.hasOwnProperty.call(PDF_TYPES, ext)) return 'pdf';
   if (Object.prototype.hasOwnProperty.call(AUDIO_TYPES, ext)) return 'audio';
@@ -199,7 +209,7 @@ function webmHasVideo(head) {
 }
 const isMediaName = (name) => Object.prototype.hasOwnProperty.call(MEDIA_KINDS, fileKindOf(name));
 /** May this name hold text (Markdown, or anything that is not of an image or binary kind)? */
-const isTextName = (name) => { const kind = fileKindOf(name); return kind === 'markdown' || kind === 'text'; };
+const isTextName = (name) => { const kind = fileKindOf(name); return kind === 'markdown' || kind === 'sheet' || kind === 'text'; };
 const NOT_TEXT = 'This file is binary or uses an unsupported encoding. Text files in UTF-8, or in UTF-16 with a byte order mark, can be opened.';
 const megabytes = (bytes) => { const mb = bytes / (1024 * 1024); return mb >= 10 ? String(Math.round(mb)) : mb.toFixed(1); };
 const sha = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
@@ -1011,7 +1021,7 @@ async function previewFolder(realRoot, { limits: limitOverrides = {} } = {}) {
 }
 
 module.exports = {
-  MARKDOWN_EXTENSIONS, IMAGE_TYPES, PDF_TYPES, AUDIO_TYPES, BINARY_EXTENSIONS, SNIFF_BYTES, EXCLUDED_NAMES, SKIPPED_DIRECTORIES, LIMITS, FsLibraryError,
+  MARKDOWN_EXTENSIONS, SHEET_EXTENSIONS, IMAGE_TYPES, PDF_TYPES, AUDIO_TYPES, BINARY_EXTENSIONS, SNIFF_BYTES, EXCLUDED_NAMES, SKIPPED_DIRECTORIES, LIMITS, FsLibraryError,
   EXTENSIONLESS_NAMES, newFileName, webmHasVideo,
   parseRelative, validName, displayPath, sniffText, decodeFile, encodeFile, encodeKeepingEndings, checkRoot, createFsLibrary, previewFolder,
   isMarkdownName, isImageName, isTextName, fileKindOf, isHiddenName, isExcludedName, isInternalName,

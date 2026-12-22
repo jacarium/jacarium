@@ -108,7 +108,8 @@ export default function DraftSidebar({ isOpen, side = 'left' }) {
   async function loadDocuments() {
     // Metadata only: this list is just searched/rendered by title;
     // opening a document goes through getDocument(id) for the full content.
-    const docs = await getDocumentsMetadata();
+    // (a sheet is not text to draft in: its content is the sheet's JSON, edited by the Sheet editor only)
+    const docs = (await getDocumentsMetadata()).filter((doc) => doc.kind !== 'sheet');
     setAllDocuments(docs);
   }
 

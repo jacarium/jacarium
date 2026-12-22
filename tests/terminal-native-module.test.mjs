@@ -16,8 +16,9 @@
  *   - no @lydell or @xterm package has an install script, a binding.gyp, `gypfile` or a dependency - in the
  *     lock, and in what is installed here;
  *   - the binaries installed for this platform are byte for byte the reviewed ones: their sha256 is pinned
- *     below, and on 2026-12-04 each was compared with the same file in microsoft/node-pty@1.2.0-beta.18
- *     (published by Microsoft's own npm account) and found identical, for all six platforms;
+ *     below, and each was compared with the same file in microsoft/node-pty of the same version (published
+ *     by Microsoft's own npm account) and found identical, for all six platforms - 1.2.0-beta.18 on
+ *     2026-12-04, 1.2.0-beta.19 on 2026-12-22;
  *   - the tar provenance guard still passes UNCHANGED with the module in the tree (it is imported from the
  *     gate's own helper and run as it is);
  *   - the build configuration never rebuilds native modules (`npmRebuild: false`, no nodeGypRebuild, no
@@ -43,29 +44,29 @@ const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}:
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
-const VERSION = '1.2.0-beta.18';   // @lydell/node-pty, "based on node-pty@1.2.0-beta.18"
+const VERSION = '1.2.0-beta.19';   // @lydell/node-pty, "based on node-pty@1.2.0-beta.19"
 /** The tarball integrity of each package, as reviewed. */
 const INTEGRITY = {
-  '@lydell/node-pty': 'sha512-ryy4liRcw6QBBKWDIbJgTW7Pw8NI2xjri/5s/LZg/jJ8ZVg8MgA1xI/vjpT5qTvDvPjUpU5NybJBrKRgK/QvlA==',
-  '@lydell/node-pty-darwin-arm64': 'sha512-gJizeNHkkKCoggtj5Q0yf4btK6dPfr7E063SrOh1jHXp3IyjiErU4KwT7Cn29qb/OY5pBo/Utctenl03MyBtAg==',
-  '@lydell/node-pty-darwin-x64': 'sha512-xnJQz+i5v7pkR1xo14ffTwvMm2DoK3KqPACQaJqxtMVkM7ojv14/KmkaV2jte7Q0BIzfU+VbKVUL9Zmf23G8VQ==',
-  '@lydell/node-pty-linux-arm64': 'sha512-fM8jRcZDZwG7ihEOx/R7N1aGHdT4Fd6IQj1d6Jp7Qb9FeDWlIwLuVlxUkJOsW4V1ZmJe1xZl2+WR0RjqMvb2+Q==',
-  '@lydell/node-pty-linux-x64': 'sha512-LGikvfcvoPrxXO7o1gCsd5ErrRWnQFYLxjJfX0uwBpi0oGPiTERUBLzKspzZs7wjXZqF30mnNB/C09uotu5vRA==',
-  '@lydell/node-pty-win32-arm64': 'sha512-S6h4G3zYGe+pPQxhlNxg+MvJNUIwXFxhnUufx1QT45TgratKMxQfoGPidvnwoLwuXQ3hqQ7SsI93rH8RUoL09g==',
-  '@lydell/node-pty-win32-x64': 'sha512-wBSMeAwEL04t694ln+QbLnc98YeF3mAwWm/NP8acYDAobPw/WK7KKpk8z07iyxv0gRH2Z2/L/f6vgtnBgxE0Bg==',
+  '@lydell/node-pty': 'sha512-/L5do6rkKDreqfWshbcVrb4U49hiGcl2NKe4wMn/XfukEqC209qLIcSdNdD76dZp3d++aHemO49TDIfBgUXsTQ==',
+  '@lydell/node-pty-darwin-arm64': 'sha512-EZd2PIxyYyweMQvku/Q0FR2HJ704MSET/fmIjmNmlSJL79Fpw9ZuL1HZfTK+EKKxj4hHuPp1XrESRUZz5aO5aw==',
+  '@lydell/node-pty-darwin-x64': 'sha512-8ZLQfpZrLHWjER80OJRV4WYgoO5q/uCGnO7X8q2flcx3bGJ+3U30MjVsTwLB7xltlQ9J/q5m7qah0vDvvONOtg==',
+  '@lydell/node-pty-linux-arm64': 'sha512-tT0r1Po/VgbZk2wHyBX5dTJZ+LNa6lkCKBPUYVU9FTU0o7JVL6RCxkAqA6EW+m7w9gTwrZWkwSCjWxPnb9NGkw==',
+  '@lydell/node-pty-linux-x64': 'sha512-b7S42RQA6Sh4TMu4gS7xqKngi0UyjV+MIyPKDOCEKGe7eaC7yeP+6pDM2mhg9pS7tp6KOkcl3849cQjZbR+60A==',
+  '@lydell/node-pty-win32-arm64': 'sha512-waEKwusRNjDhNaC4nEYcAjnCpcV/Z8rsXt1XHpLRUnMd5qdzhjiQTvFrBqy5oEpGjYFpILznfh0ktqQmNxf8xQ==',
+  '@lydell/node-pty-win32-x64': 'sha512-Uwmuo/roPYPa5iSxuW4nQZlSgGYjF+td6oOOgtQvv29VU3BLyT7FiBfflirNbEVAoasy+kdpNkoe4rUbnbPX7Q==',
 };
-/** sha256 of every binary, per platform package: identical to microsoft/node-pty@1.2.0-beta.18's prebuilds. */
+/** sha256 of every binary, per platform package: identical to microsoft/node-pty@1.2.0-beta.19's prebuilds. */
 const BINARIES = {
-  'darwin-arm64': { 'prebuilds/darwin-arm64/pty.node': 'f983005bf974757273c43bf4f4d0aa06c9b8ed23727ac7216c360e8b4f910016', 'prebuilds/darwin-arm64/spawn-helper': 'b048430502a56571754816110c0c949de3db45bfd8d70f4c4ab77034ff8b84d3' },
-  'darwin-x64': { 'prebuilds/darwin-x64/pty.node': '18556f115c210c569a4e096b95d666fa46b55eb03e19b4c1ecbfb9550b844639', 'prebuilds/darwin-x64/spawn-helper': 'bc40532ee0c44ce57cc627dcd2934e189c09e17bc227a484df2eaa053acd0252' },
-  'linux-arm64': { 'prebuilds/linux-arm64/pty.node': '38feeae040a5368badc0c0124fdaeadb4ead9dc7bbfd910d85765ffe64e102eb' },
-  'linux-x64': { 'prebuilds/linux-x64/pty.node': 'adf50727d557bb6e6ecd2a8657f3758107576e6ff443db3f594b4e1330f3a305' },
+  'darwin-arm64': { 'prebuilds/darwin-arm64/pty.node': '154126fa3e72ab0d6ae485979fc0b4a257fecdc77c673a46b7be972b2eca9d43', 'prebuilds/darwin-arm64/spawn-helper': '4e419a4b22cafb02773d564b1a5247208ca4de7fe2bef2baf1815ad65146937e' },
+  'darwin-x64': { 'prebuilds/darwin-x64/pty.node': '488751fbf1866622a731ce11983d2d5b4ada2cdc840a270e41513d85eee8ce33', 'prebuilds/darwin-x64/spawn-helper': '53f41c374a81b4aa86c7e24ca4f387603df2b275289b0b17f07846854554dbdb' },
+  'linux-arm64': { 'prebuilds/linux-arm64/pty.node': '19e94a4605aa6f02be788434400621fad0ff1b018f449920fbe363b12230f313' },
+  'linux-x64': { 'prebuilds/linux-x64/pty.node': 'ab8de5ac0377b2695852c17189389aec041b1f3cb5ad5d7c6ad0dd3ae1c4df8d' },
   'win32-arm64': {
-    'prebuilds/win32-arm64/conpty.node': '308bebfe7811c45383ea21a67bb53d332ce6c7d46c41fc74e0417727874ce85d', 'prebuilds/win32-arm64/conpty_console_list.node': 'ad254f30cd4709ddf256bf4d05ee27a0e2d4381deb44c3c2cc9b29fbeca16383',
+    'prebuilds/win32-arm64/conpty.node': '035d196474c19a64df6f6c253a6dc9e1b8dfe16363298e32ded708c62c8fc9ff', 'prebuilds/win32-arm64/conpty_console_list.node': 'fa3c4bfecd09698ac116040826c9253e0da7b0f6ccc5c6a6c0098bedfc813e11',
     'prebuilds/win32-arm64/conpty/conpty.dll': 'b3a9f975c51d5b9b96d290bf784e990e3f85203b063c21614457353f566266ff', 'prebuilds/win32-arm64/conpty/OpenConsole.exe': '7fa560be0c9b6c81db5d1b855a4a6e0f3ee5a2ea75d36eebb3ae44443b8d4866',
   },
   'win32-x64': {
-    'prebuilds/win32-x64/conpty.node': '4d2112f9316c9927145e821f20d470369c7ac8ffe63e981fb62a57c303f7f488', 'prebuilds/win32-x64/conpty_console_list.node': 'e57843ce4fcac607c8c0fabc89c4c475c9aa5b98166fd6e10f4751882223e500',
+    'prebuilds/win32-x64/conpty.node': 'b1b023ece9192952fbd4e4b7138ed28fc7f48dddd669723653f904a60ba59f9f', 'prebuilds/win32-x64/conpty_console_list.node': '1af922b964b022f95e6b004f7e69decce932c957db3c9704dfd9eb8922f99565',
     'prebuilds/win32-x64/conpty/conpty.dll': '3319b484b80bb53d1f4d0a9eb0ea60fd0f61da69db7280ca43b84215f19245ff', 'prebuilds/win32-x64/conpty/OpenConsole.exe': '7f68c840226505004215c0b82d4e502c24b5bc3f4b93c4baaaa19bd679c0def8',
   },
 };

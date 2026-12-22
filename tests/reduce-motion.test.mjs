@@ -76,13 +76,53 @@ const css = read('src/index.css');
 check('3. no prefers-reduced-motion media query in the stylesheet (the switch decides; Off wins over the OS)', !/prefers-reduced-motion/.test(css));
 check('3. the blanket rule: under html.ra-reduce-motion every element, ::before and ::after ends its animations at once (0.01ms, one iteration, no delay - animationend still fires), runs no transition at all (0s: a property change is instant and a style read straight after sees it; nothing waits on transitionend) and scrolls without smoothing',
   /html\.ra-reduce-motion \*, html\.ra-reduce-motion \*::before, html\.ra-reduce-motion \*::after \{\s*animation-duration: 0\.01ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important;\s*transition-duration: 0s !important; transition-delay: 0s !important;\s*scroll-behavior: auto !important;\s*\}/.test(css));
-check('3. the shared panel motion (one place): none by design - 0 ms, no keyframes, the two classes read the tokens - and the switch zeroes the duration and removes the animation as well',
+check('3. the shared panel motion (one place): two tokens - 300 ms and the easing the Run panel always had - read by the Run panel\'s sections, the sidebar column\'s slide (keyframes on a margin, only while data-motion says so), the closing stand-in and the zen overlay; the switch zeroes the duration and removes the column\'s animation as well',
   /html\.ra-reduce-motion \{ --motion-panel-duration: 0ms; \}/.test(css)
-  && /html\.ra-reduce-motion :is\(\.sc-slide-in-left, \.sc-slide-in-right\) \{ animation: none; \}/.test(css)
-  && /:root \{ --motion-panel-duration: 0ms; --motion-panel-ease: cubic-bezier\(0\.2, 0, 0, 1\); --motion-panel-left: none; --motion-panel-right: none; \}/.test(css)
-  && /\.sc-slide-in-left \{ animation: var\(--motion-panel-left\) var\(--motion-panel-duration\) var\(--motion-panel-ease\); \}/.test(css)
-  && /\.sc-slide-in-right \{ animation: var\(--motion-panel-right\) var\(--motion-panel-duration\) var\(--motion-panel-ease\); \}/.test(css)
-  && !/@keyframes sc-slide-in/.test(css));
+  && /html\.ra-reduce-motion :is\(\.sc-slide-in-left, \.sc-slide-in-right, \.sc-slide-in-bottom\) \{ animation: none; \}/.test(css)
+  && /:root \{ --motion-panel-duration: 300ms; --motion-panel-ease: cubic-bezier\(0\.4, 0, 0\.2, 1\); \}/.test(css)
+  && /\.sc-motion-panel-height \{ transition: height var\(--motion-panel-duration\) var\(--motion-panel-ease\); \}/.test(css)
+  && /\.sc-slide-in-left\[data-motion="in"\] \{ animation: sc-panel-in-left var\(--motion-panel-duration\) var\(--motion-panel-ease\); will-change: margin-left, clip-path; \}/.test(css)
+  && /\.sc-slide-in-right\[data-motion="in"\] \{ animation: sc-panel-in-right var\(--motion-panel-duration\) var\(--motion-panel-ease\); will-change: margin-right, clip-path; \}/.test(css)
+  && /@keyframes sc-panel-in-left \{/.test(css) && /@keyframes sc-panel-in-right \{/.test(css)
+  && /\.sc-panel-ghost \{[^}]*transition: width var\(--motion-panel-duration\) var\(--motion-panel-ease\);/.test(css)
+  && /\.sc-zen-side-overlay \{ transition: transform var\(--motion-panel-duration\) var\(--motion-panel-ease\); \}/.test(css)
+  && (css.match(/--motion-panel-duration:/g) || []).length === 2);
+check('3. the Sheets charts panel moves by the same motion in both layouts: beside the grid it is the sidebar column (ResizableSidebar with `motion`), under the grid it comes up from the lower edge (.sc-slide-in-bottom: the same tokens, only while data-motion says so) and its stand-in closes in height - no duration of its own; the grid is not measured on every frame of it',
+  /\.sc-slide-in-bottom\[data-motion="in"\] \{ animation: sc-panel-in-bottom var\(--motion-panel-duration\) var\(--motion-panel-ease\); will-change: margin-bottom, clip-path; \}/.test(css)
+  && /@keyframes sc-panel-in-bottom \{/.test(css)
+  && /\.sc-panel-ghost\[data-side="bottom"\] \{[^}]*transition-property: height;/.test(css)
+  && /<ResizableSidebar overlay motion side="right"/.test(read('src/components/features/sheets/SheetEditor.jsx'))
+  && /slidePanelIn\(node, shownPx, 'bottom'\)/.test(read('src/components/features/sheets/SheetCharts.jsx')) && /slidePanelOut\(node, 'bottom', motionKey\)/.test(read('src/components/features/sheets/SheetCharts.jsx'))
+  && !/duration-\d+|transition-all|\b\d+ms\b/.test(read('src/components/features/sheets/SheetCharts.jsx').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''))
+  && /if \(!panelMotionRunning\(\)\) \{ exact\(\); return; \}/.test(read('src/components/features/sheets/SheetGrid.jsx')) && /forget = afterPanelMotion\(/.test(read('src/components/features/sheets/SheetGrid.jsx')));
+const divider = read('src/components/VerticalResizableDivider.jsx');
+check('3. the Run panel\'s divider (VerticalResizableDivider) moves by the shared class, both sections, never while dragging - no duration of its own', (divider.match(/\$\{!isDragging \? 'sc-motion-panel-height' : ''\}/g) || []).length === 2 && !/duration-\d+|transition-all/.test(divider));
+check('3. no panel carries a duration of its own: the sidebar column and the zen overlay name no Tailwind duration, the scripts read the computed style', !/duration-\d+/.test(read('src/components/ResizableSidebar.jsx')) && !/duration-\d+/.test(read('src/components/common/ZenSideOverlay.jsx')) && !/\b\d+ms\b|= 300\b/.test(read('src/utils/panelMotion.js').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')));
+const PM = await import(path.join(REPO, 'src/utils/panelMotion.js'));
+check('3. panelMotion.js: CSS times in ms ("300ms", "0.3s", the first of a list; 0 for none)', PM.cssTimeMs('300ms') === 300 && PM.cssTimeMs('0.3s') === 300 && PM.cssTimeMs('0s') === 0 && PM.cssTimeMs('0.3s, 0s') === 300 && PM.cssTimeMs('') === 0 && PM.cssTimeMs(undefined) === 0);
+check('3. panelMotion.js: what is costly to refit waits for the end of the motion - called at once when nothing moves, once after the last of several motions has ended, never when forgotten; an end reported twice counts once', (() => {
+  const calls = [];
+  PM.afterPanelMotion(() => calls.push('idle'));
+  const a = PM.beginPanelMotion(60000); const b = PM.beginPanelMotion(60000);
+  PM.afterPanelMotion(() => calls.push('waited'));
+  const forget = PM.afterPanelMotion(() => calls.push('forgotten')); forget();
+  const during = PM.panelMotionRunning() && calls.join() === 'idle';
+  a(); a();
+  const afterOne = PM.panelMotionRunning() && calls.join() === 'idle';
+  b();
+  return during && afterOne && !PM.panelMotionRunning() && calls.join() === 'idle,waited';
+})());
+check('3. panelMotion.js: a motion that never reports its end is ended by its own limit', await (async () => {
+  let called = false; PM.beginPanelMotion(20); PM.afterPanelMotion(() => { called = true; });
+  const before = called; await new Promise((r) => setTimeout(r, 80));
+  return !before && called && !PM.panelMotionRunning();
+})());
+check('3. panelMotion.js: a row is settled with the rows around it once a content column or a sidebar has been committed in it; a row not seen yet is not', (() => {
+  const root = { nodeType: 1, parentElement: null }; const row = { nodeType: 1, parentElement: root }; const shell = { nodeType: 1, parentElement: row }; const fresh = { nodeType: 1, parentElement: root };
+  const before = PM.isSettledRow(row); PM.settleRows(shell);
+  return !before && PM.isSettledRow(row) && PM.isSettledRow(root) && !PM.isSettledRow(fresh) && !PM.isSettledRow(null);
+})());
+check('3. the terminal is fitted once after a panel\'s motion, not on every frame of it (TerminalView asks panelMotion.js); the divider reports its sections\' motion', /const wait = \(\) => \{ if \(!forget\) forget = afterPanelMotion\(fit\); \};/.test(read('src/components/features/run/TerminalView.jsx')) && /new ResizeObserver\(\(\) => \{ if \(panelMotionRunning\(\)\) wait\(\); else fit\(\); \}\)/.test(read('src/components/features/run/TerminalView.jsx')) && /if \(panelMotionRunning\(\)\) wait\(\); else fitTerminal\(active\.id\);/.test(read('src/components/features/run/TerminalView.jsx')) && /onTransitionRun=\{handleMotionStart\} onTransitionEnd=\{handleMotionEnd\} onTransitionCancel=\{handleMotionEnd\}/.test(divider));
 check('3. the rule lives in the generated reading-aids block (after its marker), with the other ra-* rules',
   css.indexOf('html.ra-reduce-motion *, html.ra-reduce-motion *::before') > css.indexOf('/* ==== Reading aids (Settings > Accessibility; src/utils/readingAids.js) ===='));
 
@@ -106,6 +146,14 @@ check('4. the Diagnostics frame: Chart.js draws without animation while the fram
   /var still = document\.documentElement\.classList\.contains\('ra-reduce-motion'\);/.test(diag) && /Chart\.defaults\.animation = still \? false : chartAnimation;/.test(diag) && /o\.animation = still \? false : chartAnimation;/.test(diag));
 const surface = read('src/components/common/ReadingAidsSurface.jsx');
 check('4. Follow system is live: the surface hook listens to the media query\'s change event and re-applies the classes', /matchMedia\('\(prefers-reduced-motion: reduce\)'\)/.test(surface) && /mq\.addEventListener\('change', onChange\)/.test(surface) && /\[settings, systemMotion\]/.test(surface));
+const appSource = read('src/App.jsx');
+const frame = (/function AppFrame\(\{ children \}\) \{[\s\S]*?\n\}/.exec(appSource) || [''])[0];
+const branches = appSource.slice(appSource.indexOf('function App()')).split(/\n {2}(?:if \(standalone === '[a-z-]+'\) \{|\/\/ Normal app with full features)/).slice(1);
+check('4. every window carries the switch: the frame every window is (App.jsx AppFrame) keeps <html> carrying the app-wide options (useAppReadingAids), and each of the nine windows - the main one and the eight standalone pages - is drawn in that frame (a standalone window has no shell to do it)',
+  /^function AppFrame\(\{ children \}\) \{\s*useAppReadingAids\(\);/.test(frame) && /import \{ useAppReadingAids \} from '\.\/components\/common\/ReadingAidsSurface';/.test(appSource)
+  && branches.length === 9 && branches.every((b) => /<AppFrame>/.test(b)), `${branches.length} windows; ${frame.slice(0, 200)}`);
+check('4. a change made in another window is followed: the hook of the settings listens to the storage event of their key as well as to this window\'s change event, and forgets both',
+  /const onStorage = \(e\) => \{ if \(e\.key === null \|\| e\.key === READING_AIDS_KEY\) setSettings\(loadReadingAids\(\)\); \};/.test(surface) && /window\.addEventListener\('storage', onStorage\);/.test(surface) && /window\.removeEventListener\('storage', onStorage\);/.test(surface));
 const settings = read('src/components/common/modals/settings/AccessibilitySettings.jsx');
 check('4. Settings > Accessibility, the Everywhere group: a Reduce motion control with Follow system / On / Off (a Segmented, data-testid ra-reduce-motion)',
   /<Segmented value=\{settings\.reduceMotion\} onChange=\{\(reduceMotion\) => set\(\{ reduceMotion \}\)\} testId="ra-reduce-motion" options=\{\[\{ id: 'system', label: 'Follow system' \}, \{ id: 'on', label: 'On' \}, \{ id: 'off', label: 'Off' \}\]\} \/>/.test(settings)

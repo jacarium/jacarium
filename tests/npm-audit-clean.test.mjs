@@ -20,8 +20,10 @@
  * piped download; and where the archives come from - toolset archives with a
  * sha256 pinned in electron-builder's code and checked before extraction, no
  * configured route around it, no native module that would run node-gyp, the
- * electron-builder and node-gyp versions that were read). Each excepted finding
- * is printed. A decision without a
+ * electron-builder and node-gyp versions that were read; for plist: every
+ * installed copy is older than 5.0.0, the release that added the binary
+ * parser the advisory is in, and none of its files names it). Each excepted
+ * finding is printed. A decision without a
  * guard, a failing guard, another version, another advisory or a finding in
  * the shipped tree fails as before; the fixtures and a synthetic caller prove
  * each of those.
@@ -55,7 +57,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { GUARDS, loadDecisions, parseDecisions, tarCallerGuard, tarProvenanceGuard, TAR_CALLERS, TAR_REVIEWED_VERSIONS } from './helpers/audit-exceptions.mjs';
+import { GUARDS, loadDecisions, parseDecisions, plistBinaryParserGuard, tarCallerGuard, tarProvenanceGuard, TAR_CALLERS, TAR_REVIEWED_VERSIONS } from './helpers/audit-exceptions.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -362,6 +364,43 @@ function audit(dir, extra = []) {
   }
 }
 function rootLockForGuard() { return JSON.parse(fs.readFileSync(path.join(REPO, 'package-lock.json'), 'utf8')); }
+
+// ---------------------------------------------------------------------------
+// 1d. the plist guard (GHSA-rwwr-mcmf-whxp): the installed plist has no binary parser; what it must refuse
+// ---------------------------------------------------------------------------
+{
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-plist-'));
+  const tree = (files) => {
+    const root = path.join(fs.mkdtempSync(path.join(work, 'nm-')), 'node_modules');
+    for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); }
+    return root;
+  };
+  const xmlOnly = (version) => ({
+    'plist/package.json': JSON.stringify({ name: 'plist', version, main: 'index.js' }),
+    'plist/index.js': "exports.parse = require('./lib/parse').parse; exports.build = require('./lib/build').build;",
+    'plist/lib/parse.js': "const { DOMParser } = require('@xmldom/xmldom');\nexports.parse = function parse (xml) { return new DOMParser().parseFromString(xml); };",
+    'plist/lib/build.js': 'exports.build = function build (obj) { return String(obj); };',
+    'example-builder/out/util/plist.js': 'const plist_1 = require("plist");\nexports.read = (text) => (0, plist_1.parse)(text);',
+  });
+  const g0 = plistBinaryParserGuard(tree(xmlOnly('3.1.0')));
+  check('plist guard: a 3.x copy with the XML parser alone passes, and the files that load it are listed', g0.ok && g0.callers.join() === 'example-builder/out/util/plist.js' && /plist 3\.1\.0: no binary parser in 1 installed copy/.test(g0.facts.join()), JSON.stringify(g0));
+  const refuses = (name, files, rx) => { const g = plistBinaryParserGuard(tree(files)); check(`plist guard: ${name} turns it red`, !g.ok && g.problems.some((p) => rx.test(p)), JSON.stringify(g.problems)); };
+  refuses('plist 5.0.0, the release that added the binary parser,', xmlOnly('5.0.0'), /plist 5\.0\.0: from 5\.0\.0 on plist has a binary parser/);
+  refuses('a fixed plist 5.0.1 (the decision is then to be removed, not kept)', xmlOnly('5.0.1'), /is plist 5\.0\.1/);
+  refuses('a 3.x copy that grew a binary parser', { ...xmlOnly('3.2.0'), 'plist/lib/parse-binary.js': 'exports.parseBinary = function parseBinary (buf) { return buf; };' }, /plist\/lib\/parse-binary\.js names the binary property-list format/);
+  refuses('a parse() that looks for the bplist header', { ...xmlOnly('3.1.0'), 'plist/lib/parse.js': "exports.parse = (x) => (String(x).startsWith('bplist00') ? null : x);" }, /plist\/lib\/parse\.js names the binary property-list format/);
+  refuses('a nested copy at 5.x beside a 3.x one', { ...xmlOnly('3.1.0'), 'example-sign/node_modules/plist/package.json': JSON.stringify({ name: 'plist', version: '5.1.2' }), 'example-sign/node_modules/plist/dist/index.js': 'export const parse = (x) => x;' }, /example-sign\/node_modules\/plist is plist 5\.1\.2/);
+  const none = plistBinaryParserGuard(tree({ 'example-builder/index.js': 'module.exports = {};' }));
+  check('plist guard: with no copy installed it does not pass silently (the exception is to be removed)', !none.ok && /remove the decision/.test(none.problems[0]), JSON.stringify(none));
+  if (!fs.existsSync(path.join(REPO, 'node_modules', 'plist', 'package.json'))) console.log('SKIP: the plist guard on the installed tree needs node_modules (npm ci)');
+  else {
+    const real = plistBinaryParserGuard(path.join(REPO, 'node_modules'));
+    check('plist guard: the installed tree passes - every copy of plist is 3.x without a binary parser', real.ok && real.callers.length > 0, JSON.stringify(real));
+    const lockCopies = copiesOf(rootLockForGuard(), 'plist');
+    check('plist guard: package-lock.json resolves plist to 3.x in every copy, each marked dev (the decision names these versions)', lockCopies.length > 0 && lockCopies.every((c) => /^3\./.test(c.version) && c.dev), lockCopies.map((c) => `${c.key}@${c.version}${c.dev ? '' : ' (not dev)'}`).join(', '));
+  }
+  fs.rmSync(work, { recursive: true, force: true });
+}
 
 // ---------------------------------------------------------------------------
 // 2. the root app: the lock guards (offline), then the two audits

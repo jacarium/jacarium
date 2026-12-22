@@ -1,4 +1,5 @@
 import { getDocuments } from './documents';
+import { readableContent } from './sheets/text.js';
 import { apiFetch } from './backendUrl';
 
 /**
@@ -25,7 +26,7 @@ export async function indexDatasetDocuments(backendUrl, documentIds) {
   const all = await getDocuments();
   const documents = all
     .filter((doc) => wanted.has(Number(doc.id)))
-    .map((doc) => ({ id: doc.id, title: doc.title, content: doc.content || '', category: doc.category || 'Uncategorized' }));
+    .map((doc) => ({ id: doc.id, title: doc.title, content: readableContent(doc), category: doc.category || 'Uncategorized' }));
   if (!documents.length) return null;
   const response = await apiFetch(`${backendUrl}/api/embeddings/index`, {
     method: 'POST',

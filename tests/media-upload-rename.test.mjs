@@ -154,4 +154,4 @@ await waitFor(() => /same-2\.png/.test(document.body.textContent));
 check('the Browse tab lists the stored names', /diagram\.png/.test(document.body.textContent) && /same-2\.png/.test(document.body.textContent) && new RegExp(pastedName.replace('.', '\\.')).test(document.body.textContent));
 
 mod.unmountModal();
-summary();
+process.exit(summary());

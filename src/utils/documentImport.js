@@ -32,6 +32,7 @@ import { db } from '../db/database';
 import { createDocument, getCategories, getDocumentsMetadata } from './documents';
 import { importDocumentMedia, newImportSession } from './documentAttachments';
 import { generateStableId } from './stableId';
+import { SHEET_KIND, readSheet } from './sheets/model.js';
 
 const DEFAULT_CATEGORY = 'General';
 
@@ -53,6 +54,9 @@ const NOT_OBJECT = 'not a document object';
 const WRONG_TYPES = 'title or content is not text';
 const MISSING_BOTH = 'missing both title and content';
 const BAD_MEDIA = 'its "media" field is not a list of images';
+// A sheet (kind 'sheet': src/utils/sheets/model.js) travels in these files like a document, its content being
+// the sheet's JSON. It is read as strictly here as when it is opened: one that cannot be read is an invalid row.
+const isSheetItem = (doc) => isPlainObject(doc) && doc.kind === SHEET_KIND;
 
 export function itemProblem(doc) {
   if (!isPlainObject(doc)) return NOT_OBJECT;
@@ -63,6 +67,7 @@ export function itemProblem(doc) {
   // Optional embedded images: absent in older files, which is fine;
   // present but not a list is a broken file.
   if (!isAbsent(doc.media) && !Array.isArray(doc.media)) return BAD_MEDIA;
+  if (isSheetItem(doc)) { const { error } = readSheet(doc.content); if (error) return `its sheet cannot be read (${error})`; }
   return null;
 }
 
@@ -126,7 +131,7 @@ export function validateDocumentsImport(data) {
 
 /**
  * Map one imported record onto the fields a new document is created with.
- * Only title/content/category/locked are taken; a missing or non-text
+ * Only title/content/category/locked are taken (and `kind` for a sheet); a missing or non-text
  * category falls back to "General" (a non-string category would never show
  * up in the sidebar, which lists categories from the string keys of the
  * `category` index), and `locked` is coerced to a boolean.
@@ -140,6 +145,7 @@ export function toImportedDocument(documentData) {
     content: typeof data.content === 'string' ? data.content : '',
     category: isGiven(data.category) ? data.category : DEFAULT_CATEGORY,
     locked: data.locked === true,
+    ...(isSheetItem(data) && { kind: SHEET_KIND }),
   };
 }
 
@@ -242,28 +248,31 @@ export async function runDocumentsImport(items, { dryRun = false, mergeMode = fa
   // indexed like the database import does - stableId first, title+category
   // as the fallback (trimmed, with the create defaults). Rows created in
   // this run join the index so a duplicate inside the file matches it.
-  const keyOf = (title, category) => JSON.stringify([String(title ?? '').trim() || 'Untitled', String(category ?? '').trim() || DEFAULT_CATEGORY]);
+  // (a sheet and a document that share a name are two items, each found under its own key)
+  const keyOf = (title, category, kind) => JSON.stringify([String(title ?? '').trim() || 'Untitled', String(category ?? '').trim() || DEFAULT_CATEGORY, ...(kind === SHEET_KIND ? [SHEET_KIND] : [])]);
   const byStableId = new Map();
   const byKey = new Map();
   if (mergeMode) {
     for (const row of await getDocumentsMetadata()) {
       if (typeof row.stableId === 'string' && row.stableId && !byStableId.has(row.stableId)) byStableId.set(row.stableId, row);
-      const key = keyOf(row.title, row.category);
+      const key = keyOf(row.title, row.category, row.kind);
       if (!byKey.has(key)) byKey.set(key, row);
     }
   }
   const findLocal = (item, mapped) => {
     const sid = typeof item.stableId === 'string' && item.stableId !== '' ? item.stableId : null;
     if (sid && byStableId.has(sid)) return byStableId.get(sid);
-    const candidate = byKey.get(keyOf(mapped.title, mapped.category));
+    const candidate = byKey.get(keyOf(mapped.title, mapped.category, mapped.kind));
     if (!candidate) return undefined;
+    // A sheet and a document that share a name are two items: neither is merged into the other
+    if ((candidate.kind === SHEET_KIND) !== (mapped.kind === SHEET_KIND)) return undefined;
     // Both carry ids and they differ: distinct documents that share a name
     if (sid && typeof candidate.stableId === 'string' && candidate.stableId !== '') return undefined;
     return candidate;
   };
   const remember = (row) => {
     if (typeof row.stableId === 'string' && row.stableId && !byStableId.has(row.stableId)) byStableId.set(row.stableId, row);
-    const key = keyOf(row.title, row.category);
+    const key = keyOf(row.title, row.category, row.kind);
     if (!byKey.has(key)) byKey.set(key, row);
   };
   const categoryRow = (name) => {
@@ -317,7 +326,7 @@ export async function runDocumentsImport(items, { dryRun = false, mergeMode = fa
         tally(documents, 'created', mapped.title);
         tally(categoryRow(mapped.category), 'created', mapped.title);
         tallyImages({ ...result, title: mapped.title });
-        if (mergeMode) remember({ id: result.id, title: mapped.title, category: mapped.category, stableId: typeof item.stableId === 'string' && item.stableId ? item.stableId : null, locked: mapped.locked, updatedAt: Date.now(), content: mapped.content });
+        if (mergeMode) remember({ id: result.id, title: mapped.title, category: mapped.category, stableId: typeof item.stableId === 'string' && item.stableId ? item.stableId : null, locked: mapped.locked, kind: mapped.kind, updatedAt: Date.now(), content: mapped.content });
         report({ current: i + 1, total: list.length, log: `✓ ${dryRun ? 'Would import' : 'Imported'} "${mapped.title}"`, logType: 'success' });
         continue;
       }
@@ -354,10 +363,12 @@ export async function runDocumentsImport(items, { dryRun = false, mergeMode = fa
           ...full,
           ...incoming,
           locked: mapped.locked,
+          kind: mapped.kind,
           updatedAt: toMillis(item.updatedAt),
           stableId: full.stableId || (typeof item.stableId === 'string' && item.stableId) || generateStableId(),
           id: local.id,
         };
+        if (replaced.kind === undefined) delete replaced.kind;
         await session.writer.put(db.documents, replaced);
         outcome = 'updated';
       } else {

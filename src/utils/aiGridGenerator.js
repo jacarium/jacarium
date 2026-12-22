@@ -171,7 +171,7 @@ Generate exactly 5 questions (1 per difficulty level: 100, 200, 300, 400, 500).`
       parsedResponse = JSON.parse(cleanedResponse);
     } catch (parseError) {
       console.error('[AI Grid] Failed to parse AI response:', parseError);
-      throw new Error('Failed to parse AI response. Please try again.');
+      throw new Error('Failed to parse AI response. Please try again.', { cause: parseError });
     }
 
     if (!Array.isArray(parsedResponse) || parsedResponse.length !== 5) {
@@ -222,7 +222,7 @@ export async function generateCategoryFromURL({ categoryName, url, urlTopic = ''
       console.log('[AI Grid] Fetched URL content:', urlContent.length, 'characters');
     } catch (fetchError) {
       console.error('[AI Grid] Failed to fetch URL:', fetchError);
-      throw new Error(`Cannot access URL: ${fetchError.message}. Make sure the URL is publicly accessible and doesn't require authentication.`);
+      throw new Error(`Cannot access URL: ${fetchError.message}. Make sure the URL is publicly accessible and doesn't require authentication.`, { cause: fetchError });
     }
 
     const estimatedTokens = Math.max(4000, 5 * 300 + 1500);
@@ -384,7 +384,7 @@ Generate exactly 5 questions (1 per difficulty level: 100, 200, 300, 400, 500).`
       console.error('[AI Grid] ❌ JSON Parse Error:', parseError.message);
       console.error('[AI Grid] 📋 Failed to parse this content:');
       console.error(cleanedResponse.substring(0, 1000));
-      throw new Error(`Failed to parse AI response: ${parseError.message}. The AI may have returned malformed JSON.`);
+      throw new Error(`Failed to parse AI response: ${parseError.message}. The AI may have returned malformed JSON.`, { cause: parseError });
     }
 
     if (!Array.isArray(parsedResponse) || parsedResponse.length === 0) {

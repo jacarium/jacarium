@@ -65,7 +65,7 @@ export async function getJiraBaseUrl() {
   }
   const raw = String(values.JIRA_URL || inherited.JIRA_URL || import.meta.env.VITE_JIRA_URL || '').trim().replace(/\/+$/, '');
   if (!raw) throw new Error(JIRA_URL_MISSING);
-  let url = null;
+  let url;
   try { url = new URL(raw); } catch { url = null; }
   if (!url || url.protocol !== 'https:') throw new Error('The Jira URL must be an https:// address (Settings > Integrations > Jira).');
   return url.origin;
@@ -276,7 +276,7 @@ async function jiraFetch(endpoint, options = {}) {
       throw new Error('Rate limit exceeded. Cooling down for 60 seconds.');
     }
     const text = await response.text();
-    let data = null;
+    let data;
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
     if (!response.ok) {
       throw new Error(

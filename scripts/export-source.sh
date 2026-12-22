@@ -120,7 +120,7 @@ if [ -d "$DEST" ] && ! $IS_GIT && [ -n "$(ls -A "$DEST")" ]; then
 fi
 if $IS_GIT; then
     ORIGIN="$(git -C "$DEST" remote get-url origin 2>/dev/null || true)"
-    if [ -n "$ORIGIN" ] && ! printf '%s' "$ORIGIN" | grep -qi 'jacarium'; then
+    if [ -n "$ORIGIN" ] && ! grep -qi 'jacarium' < <(printf '%s' "$ORIGIN"); then
         $FORCE || die "$DEST is a clone of $ORIGIN, not of a jacarium repository - wrong folder? (--force if it is right)"
     fi
 fi

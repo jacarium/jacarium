@@ -148,7 +148,7 @@ export async function importCustomWords(importData, { dryRun = false } = {}) {
   return summary;
 }
 import { normaliseInstancePaths } from './taskwarriorPaths';
-import { importedIsNewer, keyPart, joinKey, missingFieldFills, withCreateDefaults, indexableTimestamp } from './mergeCore';
+import { importedIsNewer, keyPart, joinKey, documentNaturalKey, missingFieldFills, withCreateDefaults, indexableTimestamp } from './mergeCore';
 
 /**
  * Complete a matched local row from the imported record without touching
@@ -680,6 +680,7 @@ export async function mergeImportDatabase(importData, { dryRun = false } = {}) {
         title: doc.title,
         category: doc.category,
         updatedAt: doc.updatedAt,
+        ...(doc.kind !== undefined && { kind: doc.kind }),   // a sheet pairs with a sheet (documentNaturalKey)
       };
       localDocMeta.push(meta);
       if (typeof doc.stableId === 'string' && doc.stableId !== '') {
@@ -693,7 +694,7 @@ export async function mergeImportDatabase(importData, { dryRun = false } = {}) {
     summary.documents = await merge(
       db.documents,
       importData.documents,
-      (d) => joinKey(keyPart(d.title, 'Untitled'), keyPart(d.category, 'General')),
+      documentNaturalKey,
       (d) => d.updatedAt,
       {
         localRows: localDocMeta,
@@ -712,7 +713,7 @@ export async function mergeImportDatabase(importData, { dryRun = false } = {}) {
           const sid = importedStableId(imported);
           if (sid != null && localByStableId.has(sid)) return localByStableId.get(sid);
           const candidate = localByKey.get(
-            joinKey(keyPart(imported.title, 'Untitled'), keyPart(imported.category, 'General'))
+            documentNaturalKey(imported)
           );
           if (!candidate) return undefined;
           if (sid != null && typeof candidate.stableId === 'string' && candidate.stableId !== '') {

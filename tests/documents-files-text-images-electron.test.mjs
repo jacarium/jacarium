@@ -248,7 +248,7 @@ try {
   await waitFor(async () => ((await editorValue()) || '').length === FIXTURE['big.txt'].length);
   await typeAtEnd('tail');
   await sleep(1500);
-  check('the size tiers apply to a text file: over the tier\'s lines it is not saved after the delay, and the bar says why', same('big.txt') && /Auto save: off \(large file\)/.test((await text('status-bar-autosave-rule')) || ''), await text('status-bar-autosave-rule'));
+  check('the size tiers apply to a text file: over the tier\'s lines it is not saved after the delay, and the bar says why', same('big.txt') && /Auto save off \(large file\) – press (⌘S|Ctrl\+S) to save/.test((await text('status-bar-autosave-rule')) || ''), await text('status-bar-autosave-rule'));
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s');
   await waitFor(() => !same('big.txt'));
   await page.evaluate(async () => { const m = await import('/src/utils/filesAutoSave.js'); m.setFilesAutoSave(m.DEFAULT_FILES_AUTO_SAVE); });

@@ -63,7 +63,7 @@ function ask(path) {
 async function check(paths) {
   if (paths.length === 0 || !isFsLibraryOpen()) return;
   const mine = round;
-  let answers = null;
+  let answers;
   try { answers = await fsPathsExist(paths); } catch { answers = null; }
   if (mine !== round || !answers) return;   // (another folder meanwhile, or a host that cannot say: nothing is known)
   let differs = false;

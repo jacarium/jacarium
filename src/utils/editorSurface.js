@@ -82,7 +82,7 @@ export function isRightPress(event) {
 export function takeBrowserMenuPress(surface, event, { win = typeof window !== 'undefined' ? window : undefined } = {}) {
   if (!surface || !isRightPress(event) || !leavesMenuToBrowser(event, win)) return false;
   event.preventDefault();
-  let pos = null;
+  let pos;
   try { pos = surface.view.posAtCoords({ x: event.clientX, y: event.clientY }); } catch { pos = null; }
   if (pos != null) {
     const { selectionStart: from, selectionEnd: to } = surface;

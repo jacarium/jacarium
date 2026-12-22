@@ -184,7 +184,9 @@ try {
     labels = await h.menuLabels();
     check('with a document selected the target is its category: New Document in General', labels.includes('New Document in General'), labels.join(' | '));
     await h.closeMenus();
+    // (the + opens a menu: New Document / New Sheet)
     await page.locator('[data-testid="documents-header"] button[title="Add new"]').click();
+    await page.locator('[data-menu-item="new-document"]').click();
     await sleep(1200);
     all = await h.docs();
     check('the + creates in the selected document\'s category too', all.filter((d) => /:General$/.test(d)).length === 3 && all.filter((d) => /:Work$/.test(d)).length === 2, all.join(', '));

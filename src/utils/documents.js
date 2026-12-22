@@ -102,6 +102,9 @@ export async function createDocument(document, { writer = null } = {}) {
       // document can never join live collaboration (yjsEnabled stays false)
       ...(document.cloudDocumentId && { cloudDocumentId: document.cloudDocumentId }),
       ...(document.permissions !== undefined && { permissions: document.permissions }),
+      // What the record is, when it is not a Markdown document: 'sheet' (src/utils/sheets/model.js - its
+      // content is the sheet's JSON). Kept through every import, copy and sync, or the sheet would open as text.
+      ...(document.kind === 'sheet' && { kind: 'sheet' }),
     };
 
     console.log('[Documents] Creating document:', {
@@ -152,11 +155,22 @@ export async function updateDocument(id, updates) {
     });
 
     await db.documents.put(updated);
+    updateFailures.delete(id);
     return updated;
   } catch (error) {
     console.error('Failed to update document:', error);
+    updateFailures.set(id, error);
     return null;
   }
+}
+// updateDocument answers null when the record could not be written (it always did, and its callers go on): WHY is
+// kept here for the caller that must say so - a save. takeUpdateFailure(id) answers the error of the document's
+// last failed update, once (null: it did not fail, or the document was not there).
+const updateFailures = new Map();
+export function takeUpdateFailure(id) {
+  const error = updateFailures.get(id) || null;
+  updateFailures.delete(id);
+  return error;
 }
 
 /**

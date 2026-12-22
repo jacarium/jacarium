@@ -134,7 +134,7 @@ if [ -f "$SSO_ENV" ]; then
       JACARIUM_PUBLIC_URL|JACARIUM_OIDC_*) ;;
       *) log "sso.env: ignoring $sso_name (only JACARIUM_OIDC_* and JACARIUM_PUBLIC_URL are read)"; continue ;;
     esac
-    if ! printf '%s' "$sso_name" | grep -Eq '^[A-Z][A-Z0-9_]*$' || [ "$sso_name" = "$sso_line" ]; then
+    if ! grep -Eq '^[A-Z][A-Z0-9_]*$' < <(printf '%s' "$sso_name") || [ "$sso_name" = "$sso_line" ]; then
       log "sso.env: ignoring a line that is not NAME=value"; continue
     fi
     if [ -z "$(printenv "$sso_name" || true)" ]; then

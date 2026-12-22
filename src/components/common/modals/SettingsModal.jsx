@@ -200,7 +200,7 @@ export default function SettingsModal({
   }
   useEffect(() => {
     if (!isOpen || !runScope?.linked || runScope.scope !== 'device' || !migrationFlag) return;
-    let answered = null;
+    let answered;
     try { answered = localStorage.getItem(migrationFlag); } catch { answered = 'unknown'; }
     if (answered) return;
     // opened on its own: focus returns to the dialog, no opener to name

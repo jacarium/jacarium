@@ -29,7 +29,8 @@ import { SubTabs } from '../ui/primitives';
  * The merge checkbox (MergeModeOption) appears only with `mergeLabel`:
  * unchecked, every item is added as new; checked, the page's merge rule
  * applies (Documents: src/utils/documentImport.js). `mergeHint(checked)`
- * supplies its wording. `accept` is the file dialog's filter.
+ * supplies its wording. `accept` is the file dialog's filter. The import
+ * button's options also carry `fileName` (the uploaded file's name, or null).
  */
 export default function ImportJsonModal({
   isOpen,
@@ -48,6 +49,10 @@ export default function ImportJsonModal({
   exampleData = null,
   accept = '.json,application/json',
   testId = 'import-json-modal',
+  // What the text is called, for a format that is not JSON ("CSV": the Sheets' Import CSV) - the tabs, the
+  // labels and the parse error say it; `exampleText` is then what "Paste Example" pastes, as it is.
+  noun = 'JSON',
+  exampleText = null,
 }) {
   const [mode, setMode] = useState('paste'); // 'paste' or 'file'
   const [jsonInput, setJsonInput] = useState('');
@@ -128,7 +133,7 @@ export default function ImportJsonModal({
     const types = accept.split(',').map((a) => a.trim()).filter((a) => a.includes('/'));
     const ok = types.includes(file.type) || extensions.some((ext) => (file.name || '').toLowerCase().endsWith(ext.toLowerCase()));
     if (!ok) {
-      const label = extensions.length ? extensions.map((ext) => ext.slice(1).toUpperCase()).join(' / ') : 'JSON';
+      const label = extensions.length ? extensions.map((ext) => ext.slice(1).toUpperCase()).join(' / ') : noun;
       setValidationError(`Please drop a ${label} file`);
       return;
     }
@@ -152,7 +157,7 @@ export default function ImportJsonModal({
       setValidationError(typeof validationResult === 'string' ? validationResult : 'Validation failed');
     } catch (error) {
       if (error instanceof SyntaxError) {
-        setValidationError(`Invalid JSON: ${error.message}`);
+        setValidationError(`Invalid ${noun}: ${error.message}`);
       } else {
         setValidationError(`Error: ${error.message}`);
       }
@@ -183,7 +188,7 @@ export default function ImportJsonModal({
     if (busy) return;
     const data = validate();
     if (!data) return;
-    onValidated(data, { mergeMode });
+    onValidated(data, { mergeMode, fileName: selectedFile ? selectedFile.name : null });
     handleClose();
   };
 
@@ -221,7 +226,7 @@ export default function ImportJsonModal({
       }
     ];
 
-    const example = JSON.stringify(exampleData || defaultExample, null, 2);
+    const example = exampleText != null ? exampleText : JSON.stringify(exampleData || defaultExample, null, 2);
     setJsonInput(example);
     clearOutcome();
   };
@@ -254,14 +259,14 @@ export default function ImportJsonModal({
 
         {/* Mode Tabs (the app's tab bar, src/components/ui/primitives.jsx) */}
         <SubTabs className="mb-4" active={mode} onChange={setMode}
-          tabs={[{ id: 'paste', label: 'Paste JSON', testId: 'import-tab-paste' }, { id: 'file', label: 'Upload File', testId: 'import-tab-file' }]} />
+          tabs={[{ id: 'paste', label: `Paste ${noun}`, testId: 'import-tab-paste' }, { id: 'file', label: 'Upload File', testId: 'import-tab-file' }]} />
 
         {/* JSON Input - Paste Mode */}
         {mode === 'paste' && (
           <div className="mb-4 last:mb-0">
             <div className="flex items-center justify-between mb-2">
               <label className="text-sm text-os-text-secondary">
-                JSON Data
+                {noun} Data
               </label>
               <button
                 onClick={handlePasteExample}
@@ -293,7 +298,7 @@ export default function ImportJsonModal({
         {mode === 'file' && (
           <div className="mb-4 last:mb-0">
             <label className="text-sm text-os-text-secondary mb-2 block">
-              Upload JSON File
+              Upload {noun} File
             </label>
 
             {/* Hidden file input */}
@@ -347,7 +352,7 @@ export default function ImportJsonModal({
               <FileUp size={48} className="mx-auto mb-3 text-os-text-muted" />
               <div>
                 <p className="text-sm font-medium text-os-text-primary mb-1">
-                  Click to select a JSON file
+                  Click to select a {noun} file
                 </p>
                 <p className="text-xs text-os-text-secondary">
                   or drag and drop

@@ -40,6 +40,9 @@ import threading
 import time
 
 MARKDOWN_EXTENSIONS = ('.md', '.markdown')
+# A Jacarium sheet: JSON text, accepted on purpose as a text file (read, written and created through the text path,
+# under the same checks and limits). The same list as electron/fs-library.cjs and src/utils/fileKinds.js.
+SHEET_EXTENSIONS = ('.jsheet',)
 IMAGE_TYPES = {
     '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
     '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.ico': 'image/x-icon', '.avif': 'image/avif',
@@ -139,6 +142,8 @@ def file_kind_of(name):
     ext = extname(name).lower()
     if ext in MARKDOWN_EXTENSIONS:
         return 'markdown'
+    if ext in SHEET_EXTENSIONS:
+        return 'sheet'
     if ext in IMAGE_TYPES:
         return 'image'
     if ext in PDF_TYPES:
@@ -151,7 +156,7 @@ def file_kind_of(name):
 
 
 def is_text_name(name):
-    return file_kind_of(name) in ('markdown', 'text')
+    return file_kind_of(name) in ('markdown', 'sheet', 'text')
 
 
 def megabytes(count):

@@ -37,7 +37,7 @@ self.onmessage = async (event) => {
   // preview of 900,000 lines opened in 5.8 s instead of 3.3 s).
   await new Promise((resolve) => setTimeout(resolve, VERIFY_AFTER_MS));
   if (latest !== id) return;
-  let verdict = null;
+  let verdict;
   try {
     verdict = await verifyBlockIndex({ tokens }, { shouldStop: () => latest !== id });
   } catch {

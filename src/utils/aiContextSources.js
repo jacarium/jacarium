@@ -24,6 +24,8 @@ import { getBoard, getCards } from './kanban';
 import { getWorkflow } from './workflows';
 import { documentContextPayload, kanbanContextPayload } from './aiContext';
 import { workflowContextPayload } from './workflowMarkdown';
+import { isSheetDocument } from './sheets/model.js';
+import { readableContent } from './sheets/text.js';
 
 /** The event an open DocumentEditor answers with the document's live text (detail: { documentId, content }). */
 export const LIVE_CONTENT_EVENT = 'aiContextDocumentContent';
@@ -49,7 +51,9 @@ export async function loadDocumentContext(docOrId) {
     : stored && typeof stored.content === 'string' ? stored.content
       : docOrId && typeof docOrId === 'object' && typeof docOrId.content === 'string' ? docOrId.content
         : undefined;
-  const payload = documentContextPayload({ ...meta, content: content ?? '' });
+  // (a sheet is handed over as its tabs' tables - the values its cells show - never as its JSON)
+  const readable = content !== undefined && isSheetDocument(meta) ? readableContent({ ...meta, content }) : content;
+  const payload = documentContextPayload({ ...meta, content: readable ?? '' });
   if (content === undefined) payload.error = 'The document\'s content could not be loaded.';
   else if (!content.trim()) payload.error = 'The document is empty.';
   return payload;

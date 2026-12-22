@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import useScrollSelectedIntoView from '../hooks/useScrollSelectedIntoView';
 import { Search, FileText, Zap, RefreshCw, ChevronRight, Clock, Hash, Plus, Activity, Link2, Focus } from 'lucide-react';
 import { getDocuments } from '../utils/documents';
+import { readableContent } from '../utils/sheets/text.js';
 import { zenMode } from '../utils/readingAids';
 import { getTemplates } from '../templates/jqlTemplates';
 import { getEngineTemplates } from '../utils/engineTemplates';
@@ -196,7 +197,7 @@ export default function CommandPalette({ isOpen, onClose, onNavigate, onRefreshJ
     const documentResults = documents
       .filter(doc =>
         doc.title.toLowerCase().includes(searchLower) ||
-        (doc.content && doc.content.toLowerCase().includes(searchLower))
+        (doc.content && (doc.kind === 'sheet' ? readableContent(doc) : doc.content).toLowerCase().includes(searchLower))
       )
       .slice(0, 5)
       .map(doc => ({

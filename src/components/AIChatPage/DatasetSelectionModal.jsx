@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import BaseModal from '../common/modals/BaseModal';
 import { X, Search, ChevronRight, ChevronDown, Database, Loader2 } from 'lucide-react';
 import { getDocuments } from '../../utils/documents';
+import { readableContent } from '../../utils/sheets/text.js';
 import { getDocumentCategories } from '../../utils/documentCategories';
 import { getBackendUrl, apiFetch } from '../../utils/backendUrl';
 
@@ -116,7 +117,7 @@ export default function DatasetSelectionModal({ isOpen, onClose, selectedDocumen
       const docsToIndex = documents.filter(doc => selectedDocs.has(doc.id)).map(doc => ({
         id: doc.id,
         title: doc.title,
-        content: doc.content || '',
+        content: readableContent(doc),   // (a sheet: its tabs' tables, not its JSON)
         category: doc.category || 'Uncategorized'
       }));
 

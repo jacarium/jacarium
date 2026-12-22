@@ -162,7 +162,7 @@ async function call(method, path, body, { retried = false } = {}) {
       credentials: 'include',
     });
   }
-  let data = null;
+  let data;
   try { data = await response.json(); } catch { data = null; }
   if (!response.ok) {
     if (remote && !retried && response.status === 403 && data?.code === 'STEP_UP_REQUIRED' && stepUpPrompt) {

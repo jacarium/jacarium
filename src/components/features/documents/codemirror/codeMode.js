@@ -76,7 +76,7 @@ const OWN_LOADERS = {
  */
 export function completionLevelOf(extension) {
   if (!extension || (Array.isArray(extension) && !extension.length)) return 'words';
-  let sources = [];
+  let sources;
   try { sources = EditorState.create({ doc: '', extensions: extension }).languageDataAt('autocomplete', 0); } catch { sources = []; }
   if (sources.some((source) => typeof source === 'function')) return 'language';
   return sources.length ? 'keywords' : 'words';

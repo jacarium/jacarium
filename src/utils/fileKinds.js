@@ -3,6 +3,8 @@
  * (electron/fs-library.cjs fileKindOf; tests/fs-library-text.test.mjs compares the two lists):
  *
  *   markdown  .md .markdown             opens in the Markdown editor
+ *   sheet     .jsheet                   opens in the Sheet editor: a Jacarium sheet (src/utils/sheets/model.js), which
+ *                                       is JSON text - read, written and created like every other text file
  *   image     IMAGE_EXTENSIONS          opens in the image viewer (read-only)
  *   pdf       .pdf                      opens in the PDF viewer (read-only)
  *   audio     AUDIO_EXTENSIONS          opens in the audio player (read-only). A .webm is audio by its name only:
@@ -16,6 +18,8 @@
  * The name decides which VIEW a file gets; it never decides that a file is text.
  */
 export const MARKDOWN_EXTENSIONS = Object.freeze(['.md', '.markdown']);
+/** A Jacarium sheet: JSON text that the Sheet editor opens (never the code editor). */
+export const SHEET_EXTENSIONS = Object.freeze(['.jsheet']);
 /** What the image viewer shows (what Chromium renders). */
 export const IMAGE_EXTENSIONS = Object.freeze(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico', '.avif']);
 /** What the PDF viewer and the audio player open (what Chromium plays). */
@@ -42,10 +46,11 @@ export function extensionOf(pathOrName) {
   return dot > 0 ? base.slice(dot).toLowerCase() : '';
 }
 
-/** 'markdown' | 'image' | 'pdf' | 'audio' | 'binary' | 'text' for a file's path or name. */
+/** 'markdown' | 'sheet' | 'image' | 'pdf' | 'audio' | 'binary' | 'text' for a file's path or name. */
 export function fileKindOfPath(pathOrName) {
   const ext = extensionOf(pathOrName);
   if (MARKDOWN_EXTENSIONS.includes(ext)) return 'markdown';
+  if (SHEET_EXTENSIONS.includes(ext)) return 'sheet';
   if (IMAGES.has(ext)) return 'image';
   if (PDF_EXTENSIONS.includes(ext)) return 'pdf';
   if (AUDIO.has(ext)) return 'audio';
@@ -56,6 +61,10 @@ export const isImagePath = (pathOrName) => fileKindOfPath(pathOrName) === 'image
 /** The kinds a read-only viewer shows from the file's bytes (never text, never written). */
 export const VIEWER_KINDS = Object.freeze(['image', 'pdf', 'audio']);
 export const isViewerKind = (kind) => VIEWER_KINDS.includes(kind);
+/** The kinds whose content is text the app reads and writes (Markdown, a sheet's JSON, any other text file). */
+export const TEXT_KINDS = Object.freeze(['markdown', 'sheet', 'text']);
+export const isTextKind = (kind) => TEXT_KINDS.includes(kind);
+export const isSheetPath = (pathOrName) => fileKindOfPath(pathOrName) === 'sheet';
 /** A text file that is not Markdown: the editor's code mode. */
 export const isCodePath = (pathOrName) => fileKindOfPath(pathOrName) === 'text';
 /** Can the Files section open it at all (the editor or the viewer)? */

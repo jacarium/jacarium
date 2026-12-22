@@ -319,4 +319,4 @@ for (const sections of process.env.PREVIEW_HUGE ? [2000, 20000] : [2000]) {
   el.remove();
 }
 
-summary();
+process.exit(summary());

@@ -155,7 +155,7 @@ export default function AskAIPopup({
     setResponse('');
 
     // Settings > Default AI through /api/ai/models (src/utils/aiRequestSettings.js)
-    let aiSettings = null;
+    let aiSettings;
     try {
       aiSettings = await resolveAiRequestSettings({ saved: savedAiChatSettings() });
     } catch (error) {
@@ -217,7 +217,7 @@ export default function AskAIPopup({
   const handleCancel = () => { abortRef.current?.abort(); };
   const handleContinue = async () => {
     if (loading || !response) return;
-    let aiSettings = null;
+    let aiSettings;
     try { aiSettings = await resolveAiRequestSettings({ saved: savedAiChatSettings() }); } catch { aiSettings = null; }
     if (!aiSettings) return;
     const question = prompt.trim() ? `${prompt}\n\n${editableSelectedText}` : editableSelectedText;

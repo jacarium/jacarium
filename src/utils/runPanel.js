@@ -244,7 +244,7 @@ export async function runFile(path) {
   if (!state.config || state.config.runIn !== 'terminal') setRunPanelTab('output');
   if (existing && existing.running) { setRunPanelTab('output'); set({ activeKey: path }); return false; }
   if (saver) {
-    let saved = true;
+    let saved;
     try { saved = await saver(path); } catch { saved = false; }
     if (saved === false) { failedRun(path, 'The file could not be saved, so it was not run. Answer the notice in the editor (Keep mine / Reload theirs), then run again.'); return false; }
   }

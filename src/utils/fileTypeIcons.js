@@ -3,6 +3,7 @@
  * icon library the app already uses (lucide):
  *
  *   markdown  .md .markdown                          the files Jacarium opens
+ *   sheet     .jsheet                                a Jacarium sheet (the grid: told apart by its shape, in the row's colours)
  *   text      .txt .log .rst .csv ...                plain text
  *   code      source files, scripts, styles, markup
  *   data      .json .yaml .toml .xml .ini .env ...   configuration and data (dotfiles such as .gitignore too)
@@ -14,10 +15,11 @@
  *
  * The icon says what the file is; it takes the row's colours (the theme's tokens) like the Markdown rows' icon.
  */
-import { File, FileArchive, FileAudio, FileCode, FileCog, FileImage, FileText, FileType, FileType2 } from 'lucide-react';
+import { File, FileArchive, FileAudio, FileCode, FileCog, FileImage, FileText, FileType, FileType2, Sheet } from 'lucide-react';
 
 const KINDS = {
   markdown: ['md', 'markdown'],
+  sheet: ['jsheet'],
   text: ['txt', 'text', 'log', 'rst', 'adoc', 'org', 'csv', 'tsv', 'rtf'],
   code: ['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'swift', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'php', 'pl', 'lua', 'r', 'sh', 'bash', 'zsh', 'fish', 'ps1', 'bat', 'sql', 'html', 'htm', 'css', 'scss', 'less', 'vue', 'svelte', 'tex', 'diff', 'patch'],
   data: ['json', 'jsonl', 'yaml', 'yml', 'toml', 'xml', 'ini', 'conf', 'cfg', 'env', 'properties', 'lock', 'plist'],
@@ -31,6 +33,7 @@ const KIND_OF = new Map(Object.entries(KINDS).flatMap(([kind, extensions]) => ex
 /** The app-wide kind -> icon map of the FILES tree. */
 export const FILE_TYPE_ICONS = Object.freeze({
   markdown: FileText,
+  sheet: Sheet,
   text: FileType,
   code: FileCode,
   data: FileCog,
@@ -41,7 +44,7 @@ export const FILE_TYPE_ICONS = Object.freeze({
   file: File,
 });
 /** What a kind is called (the icon's tooltip, and what a screen reader says). */
-export const FILE_TYPE_NAMES = Object.freeze({ markdown: 'Markdown file', text: 'Text file', code: 'Code file', data: 'Configuration or data file', image: 'Image', pdf: 'PDF document', audio: 'Audio file', archive: 'Archive', file: 'File' });
+export const FILE_TYPE_NAMES = Object.freeze({ markdown: 'Markdown file', sheet: 'Sheet', text: 'Text file', code: 'Code file', data: 'Configuration or data file', image: 'Image', pdf: 'PDF document', audio: 'Audio file', archive: 'Archive', file: 'File' });
 
 /** '.png' of 'photo.PNG'; '' for a name without an extension (and for a dotfile such as '.gitignore'). */
 export function fileExtension(name) {
@@ -61,5 +64,7 @@ export function fileKind(name) {
   return 'file';
 }
 
+/** The icon of a Sheet everywhere it is named: the trees, the tabs, the menus. It takes its row's colours, as a document's icon does. */
+export const SHEET_ICON = Sheet;
 /** The lucide icon component for a file name. */
 export const fileTypeIcon = (name) => FILE_TYPE_ICONS[fileKind(name)];

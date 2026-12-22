@@ -9,7 +9,8 @@
  *          'off'             only when asked: Cmd / Ctrl+S, Save All, or the answer to "unsaved changes?"
  *
  * By SIZE (Advanced): a big file is saved less often, because every save writes the whole file. Three tiers,
- * each "above N lines: <mode / delay>". A tier can only make saving LESS frequent than the chosen mode, never
+ * each "above N lines / rows: <mode / delay>" - lines of a text, ROWS of a sheet (a .jsheet file: the rows of its
+ * tabs together, src/utils/sheets/model.js sheetRows; its text is one line of JSON). A tier can only make saving LESS frequent than the chosen mode, never
  * more, and a bigger file never saves more often than a smaller one; an explicit Off stays Off for every size.
  * The defaults come from measurement (tests/documents-files-autosave-electron.test.mjs prints the numbers):
  *
@@ -18,7 +19,7 @@
  *     above 100,000 lines    on focus change
  *     above 500,000 lines    off (Cmd / Ctrl+S)
  *
- * effectiveRule(settings, lines) answers the rule for a file of that many lines; the page re-reads it as the file
+ * effectiveRule(settings, lines) answers the rule for a file of that many lines (a sheet: rows); the page re-reads it as the file
  * grows or shrinks across a threshold.
  */
 import { useSyncExternalStore } from 'react';
@@ -89,6 +90,22 @@ export function ruleLabel(rule) {
   if (rule.mode === 'onFocusChange') return 'on focus change';
   if (rule.mode === 'onWindowChange') return 'on window change';
   return 'off';
+}
+
+/**
+ * The status bar's note for a rule the file's SIZE chose (effectiveRule's `tiered`): what saves the file now, and
+ * the key that always does. `saveKey`: the Save shortcut as this platform shows it ("⌘S", "Ctrl+S").
+ *
+ *   after a delay       "Auto save (3 s)"
+ *   on focus change     "Auto save on tab change or ⌘S"   (the tab is left - or the editor, or the window, loses the focus)
+ *   on window change    "Auto save on window change or ⌘S"
+ *   off                 "Auto save off (large file) – press ⌘S to save"
+ */
+export function statusNote(rule, saveKey = 'Ctrl+S') {
+  if (rule.mode === 'afterDelay') return `Auto save (${seconds(rule.delay)})`;
+  if (rule.mode === 'onFocusChange') return `Auto save on tab change or ${saveKey}`;
+  if (rule.mode === 'onWindowChange') return `Auto save on window change or ${saveKey}`;
+  return `Auto save off (large file) – press ${saveKey} to save`;
 }
 
 /** The number of lines of a text (its line breaks + 1), counted without splitting it. */

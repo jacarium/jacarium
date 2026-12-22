@@ -329,4 +329,4 @@ check('rawHtmlIsSelfContained: an open or crossed tag, a stray closer, a comment
   check('no blocks: the top, and no line', previewOffsetForLine(document.createElement('div'), 40) === 0 && previewLineAtOffset(document.createElement('div')) === null);
 }
 
-summary();
+process.exit(summary());

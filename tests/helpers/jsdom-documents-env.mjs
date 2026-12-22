@@ -51,6 +51,8 @@ export function makeChecker() {
       console.log('Failed:');
       for (const f of failed) console.log(`  - ${f.name}`);
     }
+    // (the exit code is set here too: a test that only calls summary() cannot end with 0 over a FAIL)
+    if (failed.length) process.exitCode = 1;
     return failed.length ? 1 : 0;
   }
   return { check, summary, results };
@@ -166,6 +168,12 @@ export async function setupDocumentsEnv(name, { entry = path.join(here, 'documen
         }));
         b.onResolve({ filter: /^[a-zA-Z][^:]*$|^@[a-zA-Z]/ }, (args) => {
           if (isBuiltin(args.path)) return { path: args.path, external: true };
+          // From the importing file first, as Node and Vite resolve: a package's own copy of a dependency
+          // (pkijs 4 and asn1js 4 each carry @peculiar/utils 4 beside the tree's @peculiar/utils 2) must not be
+          // replaced by the repository's top-level one. The repository root is the fallback.
+          if (args.resolveDir) {
+            try { return { path: createRequire(path.join(args.resolveDir, 'noop.js')).resolve(args.path) }; } catch { /* fall through */ }
+          }
           try { return { path: req.resolve(args.path) }; } catch { return null; }
         });
       },

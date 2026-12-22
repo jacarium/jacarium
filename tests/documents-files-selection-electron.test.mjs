@@ -154,7 +154,9 @@ try {
   // the + button follows the selection too
   await folder('Other').click();
   check('(Other is selected)', await isSelected('folder:Other'));
+  // (the + opens a menu: New File / New Sheet)
   await page.locator('[data-testid="files-header"] button[title^="New file"]').click();
+  await page.locator('[data-menu-item="new-file"]').click();
   await inline().waitFor({ timeout: 5000 });
   check('the + creates inside the selected folder too: Other/Untitled.md, as an inline rename', exists('Other', 'Untitled.md') && (await inlineState()).path === 'Other/Untitled.md');
   await inline().fill('From plus');

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { beginPanelMotion } from '../utils/panelMotion';
 
 /**
  * VerticalResizableDivider - Allows vertical resizing of two sections
@@ -99,11 +100,28 @@ export default function VerticalResizableDivider({
     setIsDragging(true);
   };
 
+  // A section collapsing or opening moves with the shared panel motion (.sc-motion-panel-height: the tokens in
+  // src/index.css; a drag is immediate). While the two sections move, what is costly to refit waits for the end
+  // (src/utils/panelMotion.js: the terminal in the Run panel).
+  const motion = useRef({ moving: 0, end: null });
+  const isSection = (e) => e.propertyName === 'height' && e.target.parentElement === containerRef.current;
+  const handleMotionStart = (e) => {
+    if (!isSection(e)) return;
+    const m = motion.current;
+    if (m.moving++ === 0) m.end = beginPanelMotion();
+  };
+  const handleMotionEnd = (e) => {
+    if (!isSection(e)) return;
+    const m = motion.current;
+    if (m.moving > 0 && --m.moving === 0 && m.end) { m.end(); m.end = null; }
+  };
+  useEffect(() => () => { const m = motion.current; if (m.end) m.end(); m.end = null; m.moving = 0; }, []);
+
   return (
-    <div ref={containerRef} className="flex flex-col h-full bg-os-card">
+    <div ref={containerRef} className="flex flex-col h-full bg-os-card" onTransitionRun={handleMotionStart} onTransitionEnd={handleMotionEnd} onTransitionCancel={handleMotionEnd}>
       {/* Top Section */}
       <div
-        className={`overflow-hidden flex flex-col shrink-0 relative ${!isDragging ?'transition-all duration-300':''}`}
+        className={`overflow-hidden flex flex-col shrink-0 relative ${!isDragging ? 'sc-motion-panel-height' : ''}`}
         style={{ height: topCollapsed ? `${topCollapsedHeight}px` : bottomCollapsed ? `calc(100% - ${bottomCollapsedHeight}px)` : `${topHeight}%` }}
       >
         {topContent}
@@ -120,7 +138,7 @@ export default function VerticalResizableDivider({
 
       {/* Bottom Section */}
       <div
-        className={`overflow-hidden flex flex-col shrink-0 ${!isDragging ?'transition-all duration-300':''}`}
+        className={`overflow-hidden flex flex-col shrink-0 ${!isDragging ? 'sc-motion-panel-height' : ''}`}
         style={{ height: bottomCollapsed ? `${bottomCollapsedHeight}px` : topCollapsed ? `calc(100% - ${topCollapsedHeight}px)` : `${100 - topHeight}%` }}
       >
         {handleContent && (

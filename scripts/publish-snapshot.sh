@@ -21,7 +21,7 @@
 # No tag, no version bump, no deploy, no release notes, no GitHub release. A push to the public main runs the
 # CodeQL, Scan and Scorecard workflows; release.yml (tags only), the image publishing and COPR do not start.
 #
-# Settings: the same ~/.config/jacarium/release.env as publish-release.sh (PUBLIC_DIR, GITHUB_REPO), or
+# Settings: the same ~/.config/jacarium/release.env as publish-release.sh (PUBLIC_DIR is read), or
 #   --public-dir <dir>       the public clone (tests)
 #   --allow-any-branch       snapshot the current branch instead of refusing a branch other than main (tests)
 #   --skip-checks            skip the branch check and the lint (the privacy scan always runs)
@@ -52,7 +52,7 @@ done
 
 # --- settings ----------------------------------------------------------------
 CONFIG="${JACARIUM_RELEASE_ENV:-$HOME/.config/jacarium/release.env}"
-PUBLIC_DIR=""; GITHUB_REPO="jacarium/jacarium"
+PUBLIC_DIR=""
 if [ -f "$CONFIG" ]; then
     # shellcheck disable=SC1090
     . "$CONFIG"

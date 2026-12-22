@@ -28,6 +28,8 @@ const { purgeDocument, reseedDegradedDocument } = require('./yjs-sync');
 // record of who may write to each shared item, enforced by yjs-sync.js).
 const sharePermissions = require('./share-permissions');
 const { emptyStore, validIdentity, logValue } = require('./untrusted');
+const { documentKindProblem, isSheetUpload } = require('./sheet-payload');
+const { clientError } = require('./client-errors');
 
 // ============================================================================
 // WebSocket Handlers
@@ -106,6 +108,21 @@ function handleDocumentUpload(data, socket) {
     return;
   }
 
+  // A Sheet (kind 'sheet') is checked against the sheet model's rules and caps before it is queued or relayed;
+  // any other kind is not relayed (sheet-payload.js). The check reads an untrusted payload: should it ever
+  // throw, the sender gets the upload's own sentence and an id, the details go to the log (client-errors.js).
+  let kindError;
+  try {
+    kindError = documentKindProblem(document);
+  } catch (error) {
+    socket.emit('upload-error', { error: clientError(error, 'The document upload failed', '[WebSocket] Upload error').message });
+    return;
+  }
+  if (kindError) {
+    socket.emit('upload-error', { error: kindError });
+    return;
+  }
+
   // Remember which Yjs documentId this (ownerId, title) refers to, so a later
   // remove-document (which carries only ownerId+title) can delete the
   // encrypted snapshot for the right document.
@@ -115,7 +132,8 @@ function handleDocumentUpload(data, socket) {
     // could not be loaded), this explicit re-upload is the designated escape
     // hatch: rebuild the Yjs doc from exactly this uploaded copy. No-op for
     // healthy documents.
-    reseedDegradedDocument(document.cloudDocumentId, document.content);
+    // (a sheet has no Yjs state: its text is not a document's text)
+    if (!isSheetUpload(document)) reseedDegradedDocument(document.cloudDocumentId, document.content);
   }
 
   messageQueue.activeMachines.add(machine_id);

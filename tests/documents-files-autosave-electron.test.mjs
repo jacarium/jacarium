@@ -182,7 +182,7 @@ try {
   await type(`\n${'filler line\n'.repeat(1500)}`);
   await sleep(1800);
   const note = await waitFor(async () => ((await tid('status-bar-autosave-rule').count()) ? (await tid('status-bar-autosave-rule').textContent()).trim() : null), 5000);
-  check('grown past the top tier (1,400 lines) the rule switches at once: "Auto save: off (large file)" in the status bar', note === 'Auto save: off (large file)', String(note));
+  check('grown past the top tier (1,400 lines) the rule switches at once: "Auto save off (large file) – press ⌘S to save" in the status bar (Ctrl+S off a Mac)', note === `Auto save off (large file) – press ${process.platform === 'darwin' ? '⌘S' : 'Ctrl+S'} to save`, String(note));
   const grownOnDisk = disk('grow.md').length;
   await type('tail');
   await sleep(1500);

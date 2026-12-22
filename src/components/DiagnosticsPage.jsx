@@ -861,7 +861,7 @@ export default function DiagnosticsPage() {
         // highlighter of its own. Not a backend path: handled here, before the allowlist.
         const text = body && typeof body.text === 'string' ? body.text.slice(0, 2 * 1024 * 1024) : '';
         const language = body && body.language === 'yaml' ? 'yaml' : 'json';
-        let html = null;
+        let html;
         try { html = highlightCode(text, language); } catch { html = null; }
         post({ type: 'response', requestId, ok: typeof html === 'string', status: 200, json: { html } });
         return;

@@ -25,7 +25,7 @@ export function isChunkLoadError(error) {
  */
 export function recoverFromChunkLoadError(error, { storage = defaultStorage(), reload = () => window.location.reload() } = {}) {
   if (!isChunkLoadError(error)) return 'not-chunk';
-  let already = false;
+  let already;
   try { already = storage?.getItem(FLAG) === '1'; } catch { already = false; }
   if (already) return 'failed';
   try { storage?.setItem(FLAG, '1'); } catch { /* no storage: reload anyway, once per page load is the best we can do */ }

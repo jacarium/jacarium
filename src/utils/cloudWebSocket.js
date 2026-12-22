@@ -526,7 +526,7 @@ async function connectWebSocketNow() {
       });
     } catch (e) {
       console.error('[WebSocket] URL parsing error:', e);
-      throw new Error('Invalid server URL');
+      throw new Error('Invalid server URL', { cause: e });
     }
 
     // Create socket connection (the engine path lives under the server

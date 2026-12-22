@@ -41,6 +41,7 @@ const sharePermissions = require('./share-permissions');
 const { validIdentity, logValue } = require('./untrusted');
 // an unexpected failure: a sentence and a log id for the client, the error for the log
 const { sendServerError } = require('./client-errors');
+const { documentKindProblem, isSheetUpload } = require('./sheet-payload');
 
 const router = express.Router();
 
@@ -283,6 +284,14 @@ router.post('/api/documents', requireClientAuth, (req, res) => {
       return res.status(403).json({ error: ownershipError });
     }
 
+    // A Sheet (kind 'sheet') is checked against the sheet model's rules and caps before it is queued or relayed;
+    // any other kind is not relayed (sheet-payload.js). A throw in the check is a 500 through sendServerError below.
+    const kindError = documentKindProblem(document);
+    if (kindError) {
+      console.log(`  ❌ ${logValue(kindError)}`);
+      return res.status(400).json({ error: kindError });
+    }
+
     // Remember which Yjs documentId this (ownerId, title) refers to, so a
     // later removal can delete the right encrypted snapshot.
     if (document.cloudDocumentId) {
@@ -290,7 +299,8 @@ router.post('/api/documents', requireClientAuth, (req, res) => {
       // Explicit re-upload of a DEGRADED document (snapshot exists but could
       // not be loaded) rebuilds its Yjs state from this uploaded copy - the
       // designated escape hatch. No-op for healthy documents.
-      reseedDegradedDocument(document.cloudDocumentId, document.content);
+      // (a sheet has no Yjs state: its text is not a document's text)
+      if (!isSheetUpload(document)) reseedDegradedDocument(document.cloudDocumentId, document.content);
     }
 
     // Track active machine

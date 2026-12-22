@@ -1034,7 +1034,7 @@ export function createPreviewRenderer() {
         if (prefix + commonSuffix(lexed.text, processedText, prefix) >= Math.min(lexed.text.length, processedText.length) / 2) return true;
       }
       if (processedText.length < limit) return false;
-      let answer = null;
+      let answer;
       const before = lexed;
       try { answer = await indexSource.request(processedText); } catch { answer = null; }
       if (!answer || !answer.index || broken) return false;

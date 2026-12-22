@@ -664,7 +664,8 @@ export default function FloatingDraft({ instanceId = 'default' }) {
   async function loadAllDocuments() {
     // Metadata only: this list is just searched/rendered by title/category;
     // opening a document goes through getDocument(id) for the full content.
-    const docs = await getDocumentsMetadata();
+    // (a sheet is not text to draft in: its content is the sheet's JSON, edited by the Sheet editor only)
+    const docs = (await getDocumentsMetadata()).filter((doc) => doc.kind !== 'sheet');
     setAllDocuments(docs);
   }
 
@@ -980,7 +981,7 @@ export default function FloatingDraft({ instanceId = 'default' }) {
     setAskAIResponse('');
 
     // Settings > Default AI through /api/ai/models (src/utils/aiRequestSettings.js)
-    let aiSettings = null;
+    let aiSettings;
     try {
       aiSettings = await resolveAiRequestSettings({ saved: savedAiChatSettings() });
     } catch (error) {
@@ -1082,7 +1083,7 @@ export default function FloatingDraft({ instanceId = 'default' }) {
     setQuickAIResponse('');
 
     // Settings > Default AI through /api/ai/models (src/utils/aiRequestSettings.js)
-    let aiSettings = null;
+    let aiSettings;
     try {
       aiSettings = await resolveAiRequestSettings({ saved: savedAiChatSettings() });
     } catch (error) {

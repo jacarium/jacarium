@@ -2780,6 +2780,7 @@ code, pre, kbd, samp, .font-mono, .font-reading, .os-terminal, .hljs { letter-sp
    textarea stay square too (the [class] forms outrank a single utility
    class). */
 .sc-tab-strip > *, [data-testid="document-tab"] { border-radius: 0; }
+.sc-sheet-tabs > * { border-radius: 0; }   /* the tabs of a Sheet and its "New tab": square, as the document tabs are */
 .sc-row, .sc-row:hover, .sc-row:focus-visible { border-radius: 0; }   /* sidebar list rows (src/components/common/sidebar/ItemList.jsx) */
 td, th, td[class], th[class] { border-radius: 0; }
 textarea.resize-none.h-full { border-radius: 0; }
@@ -2909,6 +2910,49 @@ textarea.resize-none.h-full { border-radius: 0; }
   background-color: currentColor;
 }
 :root { --file-link-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3Cpath d='M10 9H8'/%3E%3Cpath d='M16 13H8'/%3E%3Cpath d='M16 17H8'/%3E%3C/svg%3E"); }
+
+/* ==== Sheets (src/components/features/sheets): the grid of a Sheet, from the theme's tokens only ====
+   A cell's own borders (the toolbar's Borders) are drawn inside the cell, over the grid lines, in the text
+   colour - so they read in every theme and under high contrast. The formula bar colours a formula's
+   references and literals with the code tokens the editor uses. */
+/* on a phone a field is 16px (no zoom on focus, above): the colours drawn under the formula bar's text follow it */
+@media (max-width: 767px) {
+  .sc-sheet-formula { font-size: max(1em, 16px); }
+}
+/* The column letters and row numbers of the selection: the "on" tint and text of the app (the tokens of
+   .btn-selected-soft) over the card surface (the light tint it had) - opaque, so nothing scrolls through under a sticky header -
+   and ONE thin accent line, at the top of a column letter and at the left of a row number. Their borders are the
+   header's ordinary grid lines: the class sets no border colour. */
+.sc-sheet-head-selected { background: linear-gradient(var(--btn-selected-tint), var(--btn-selected-tint)), var(--os-card); color: var(--btn-selected-text); }
+.sc-sheet-head-selected[data-header="col"] { box-shadow: inset 0 2px 0 0 color-mix(in srgb, var(--os-blue) 45%, transparent); }
+.sc-sheet-head-selected[data-header="row"] { box-shadow: inset 2px 0 0 0 color-mix(in srgb, var(--os-blue) 45%, transparent); }
+.sc-sheet-cell { box-shadow: var(--sheet-bt, 0 0 transparent), var(--sheet-br, 0 0 transparent), var(--sheet-bb, 0 0 transparent), var(--sheet-bl, 0 0 transparent); }
+.sc-sheet-cell[data-bd*="t"] { --sheet-bt: inset 0 1px 0 0 var(--os-text-secondary); }
+.sc-sheet-cell[data-bd*="r"] { --sheet-br: inset -1px 0 0 0 var(--os-text-secondary); }
+.sc-sheet-cell[data-bd*="b"] { --sheet-bb: inset 0 -1px 0 0 var(--os-text-secondary); }
+.sc-sheet-cell[data-bd*="l"] { --sheet-bl: inset 1px 0 0 0 var(--os-text-secondary); }
+.sc-sheet-formula [data-kind="ref"] { color: var(--os-code-variable); }
+.sc-sheet-formula [data-kind="xref"] { color: var(--os-code-title); }   /* a reference to another tab */
+.sc-sheet-formula [data-kind="num"] { color: var(--os-code-number); }
+.sc-sheet-formula [data-kind="str"] { color: var(--os-code-string); }
+.sc-sheet-formula [data-kind="fn"] { color: var(--os-text-primary); }
+/* what is wrong with the formula as it is written (src/utils/sheets/formulaCheck.js): a wavy line under it, in the
+   colour of an error - the text keeps the colour of its kind */
+.sc-sheet-formula [data-problem] { text-decoration: underline wavy var(--chart-bad); text-decoration-skip-ink: none; text-underline-offset: 3px; }
+/* the formula bar's field is part of the bar: no surface and no corners of its own (the app-wide field rule above
+   gives every input the input surface and the control radius; this is that rule's selector, one class heavier) */
+.sc-sheet-formula > textarea { background-color: transparent; border-radius: 0; }
+/* "fx", the button before the formula bar: the bar's square corners */
+.sc-sheet-fx { border-radius: 0; }
+/* the field over a cell that is being edited: the cell's own square corners */
+.sc-sheet-grid textarea.sc-sheet-cell-editor { border-radius: 0; }
+/* a cell of several lines: Wrap text breaks long text within the column (anywhere, when a word is wider than it);
+   a row shows ten lines at most (src/utils/sheets/rowHeights.js MAX_LINES) - the cell ends in an ellipsis then */
+.sc-sheet-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sc-sheet-lines { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 10; overflow: hidden; }
+.sc-sheet-formula-input { color: transparent; caret-color: var(--os-text-primary); }
+.sc-sheet-formula-input::selection { color: transparent; }
+/* ==== End of sheets ==== */
 
 /* ==== The theme editor, docked (src/components/theme/ThemeEditorPanel.jsx) ====
    A panel at the window's right edge, the app beside it: while it is docked the app's root
@@ -3069,15 +3113,46 @@ html.ra-high-contrast .sc-zen-tab { opacity: 1; background: var(--os-text-primar
 .sc-zen-goto-item[aria-current="page"] > svg { color: var(--os-blue); }
 /* the overlay's panel fills its dialog; the resize handle is the dialog's inner edge */
 .sc-zen-side-overlay > [data-side] { height: 100%; }
-/* the panels' motion, shared and in one place: a sidebar column opening normally and a zen overlay move the same way.
-   The maintainer wants them instant: the motion is none - 0 ms, no keyframes - so a panel shows fully on the frame it
-   mounts and goes on the frame it unmounts (resizing by drag was always immediate). To bring a slide back for both,
-   define keyframes and set the three tokens here; nothing else changes. Reduce motion zeroes the duration as well. */
-:root { --motion-panel-duration: 0ms; --motion-panel-ease: cubic-bezier(0.2, 0, 0, 1); --motion-panel-left: none; --motion-panel-right: none; }
-.sc-slide-in-left { animation: var(--motion-panel-left) var(--motion-panel-duration) var(--motion-panel-ease); }
-.sc-slide-in-right { animation: var(--motion-panel-right) var(--motion-panel-duration) var(--motion-panel-ease); }
+/* the panels' motion, shared and in one place: the Run panel, a sidebar column and a zen overlay open and close the
+   same way - one duration, one easing, the two tokens here (2026-12-22: the maintainer wants the sidebars to move as
+   the Run panel does; from 2026-11-11 until then they were instant). The Run panel's two sections change height
+   (.sc-motion-panel-height: src/components/VerticalResizableDivider.jsx). A sidebar column opened beside a page that
+   is already there slides in from its edge at its full width - a margin, so its content is laid out once and only the
+   page beside it follows frame by frame - clipped to what has come in; closed, an empty stand-in of its surface
+   (.sc-panel-ghost) closes in its place, as the Run panel's room does (src/utils/panelMotion.js). A column that
+   arrives with its page shows in place, and a resize by drag is immediate as ever. A zen overlay slides over the page
+   (transform). Reduce motion zeroes the duration and stops all of it (below, and the blanket rule). */
+:root { --motion-panel-duration: 300ms; --motion-panel-ease: cubic-bezier(0.4, 0, 0.2, 1); }
+.sc-motion-panel-height { transition: height var(--motion-panel-duration) var(--motion-panel-ease); }
+@keyframes sc-panel-in-left {
+  from { margin-left: calc(-1 * var(--motion-panel-from, 0px)); clip-path: inset(0 0 0 var(--motion-panel-from, 0px)); }
+  to { margin-left: 0; clip-path: inset(0); }
+}
+@keyframes sc-panel-in-right {
+  from { margin-right: calc(-1 * var(--motion-panel-from, 0px)); clip-path: inset(0 var(--motion-panel-from, 0px) 0 0); }
+  to { margin-right: 0; clip-path: inset(0); }
+}
+.sc-slide-in-left[data-motion="in"] { animation: sc-panel-in-left var(--motion-panel-duration) var(--motion-panel-ease); will-change: margin-left, clip-path; }
+.sc-slide-in-right[data-motion="in"] { animation: sc-panel-in-right var(--motion-panel-duration) var(--motion-panel-ease); will-change: margin-right, clip-path; }
+/* (a panel UNDER what it opens beside - the Sheets charts on a phone and in a narrow pane - comes up from the row's
+   lower edge the same way: at its full height, a margin, clipped to what has come up; its stand-in closes in height) */
+@keyframes sc-panel-in-bottom {
+  from { margin-bottom: calc(-1 * var(--motion-panel-from, 0px)); clip-path: inset(0 0 var(--motion-panel-from, 0px) 0); }
+  to { margin-bottom: 0; clip-path: inset(0); }
+}
+.sc-slide-in-bottom[data-motion="in"] { animation: sc-panel-in-bottom var(--motion-panel-duration) var(--motion-panel-ease); will-change: margin-bottom, clip-path; }
+.sc-panel-ghost { flex: none; overflow: hidden; background: var(--os-card); box-shadow: inset -1px 0 0 var(--os-border); transition: width var(--motion-panel-duration) var(--motion-panel-ease); will-change: width; pointer-events: none; }
+.sc-panel-ghost[data-side="right"] { order: 9999; box-shadow: inset 1px 0 0 var(--os-border); }
+.sc-panel-ghost[data-side="bottom"] { order: 9999; box-shadow: inset 0 1px 0 var(--os-border); transition-property: height; will-change: height; }
+.sc-zen-side-overlay { transition: transform var(--motion-panel-duration) var(--motion-panel-ease); }
+.sc-zen-side-overlay[data-zen-edge="left"][data-state="closing"] { transform: translateX(-100%); }
+.sc-zen-side-overlay[data-zen-edge="right"][data-state="closing"] { transform: translateX(100%); }
+@starting-style {
+  .sc-zen-side-overlay[data-zen-edge="left"] { transform: translateX(-100%); }
+  .sc-zen-side-overlay[data-zen-edge="right"] { transform: translateX(100%); }
+}
 /* Reduce motion (Settings > Accessibility; the one switch on <html>, never the media query - Off wins over the OS) */
-html.ra-reduce-motion :is(.sc-slide-in-left, .sc-slide-in-right) { animation: none; }
+html.ra-reduce-motion :is(.sc-slide-in-left, .sc-slide-in-right, .sc-slide-in-bottom) { animation: none; }
 html.ra-reduce-motion :is(.sc-zen-tab, .sc-zen-tab-label) { transition: none; }   /* the chip's delay goes with the motion: instant */
 
 /* -- icons scale with the interface (Settings > Accessibility, "Scale the interface too"): icons are controls, so they
@@ -3520,8 +3595,8 @@ html.dark.ra-cv-tritanopia body {
       readingAids.js from the setting and the OS query - never a media query anywhere in the app's CSS, so
       Off keeps the motion when the OS asks for less. Every animation ends at once (0.01ms keeps the
       animationend events firing for scripts that wait on them) and no transition runs at all (0s: a property change is
-      instant, so a script reading the style straight after sees the new value - nothing in the app waits on
-      transitionend), smooth scrolling stops, and the shared
+      instant, so a script reading the style straight after sees the new value - a script that waits on
+      transitionend reads the computed duration first and does not wait for 0s: src/utils/panelMotion.js), smooth scrolling stops, and the shared
       panel motion's token is zero; scripts ask scrollBehavior() for scrollIntoView, the Diagnostics frame turns
       Chart.js's animation off -- */
 html.ra-reduce-motion { --motion-panel-duration: 0ms; }

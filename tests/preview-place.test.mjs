@@ -114,4 +114,4 @@ scrollTop = 0;
 scrollPreviewToBlock(container, blocks[2]);
 check('scrollPreviewToBlock: the offset that puts the block at the top edge (100 px for the third block)', scrollTop === 100, String(scrollTop));
 
-summary();
+process.exit(summary());

@@ -1615,3 +1615,65 @@ decisions:
       ignore pattern as given, without pasting the root into it.
     decided_by: maintainer
     decided_on: 2026-12-05
+
+  # ---- plist 3.1.0 in the installer tooling only (electron-builder > app-builder-lib, which pins it exactly, with
+  # @electron/osx-sign and @electron/universal): GHSA-rwwr-mcmf-whxp / CVE-2026-124078 (reviewed 2026-12-21,
+  # high), fixed in plist 5.0.1. The flaw is in parseBinary(), the binary property-list parser that plist 5.0.0
+  # added (2026-05-03; parse() hands binary input to it from then on): chained shared object references are
+  # resolved again and again, so a binary plist under 200 bytes exhausts memory. The advisory's range is "before
+  # 5.0.1", which names every older release; plist 3.1.0 (2023-07-06) is lib/parse.js over @xmldom/xmldom and
+  # lib/build.js over xmlbuilder - no file of it names parseBinary or the bplist format, and the fix commit
+  # (ac871e6) changes src/parse-binary.ts alone, a file 3.x does not have. `npm ls plist --omit=dev` is empty.
+  # No parent has moved: app-builder-lib 26.18.0 and 27.0.0-alpha.18 pin plist 3.1.0, @electron/osx-sign 2.7.2
+  # asks for ^3.0.5 and @electron/universal 3.0.6 for ^3.1.0, so no release of electron-builder brings plist 5,
+  # and an override to 5.x would put the binary parser into the build tooling for the first time (5.0.1's fix
+  # was completed only in 5.1.2; 5.x is ESM-only where app-builder-lib calls require()). The guard
+  # (tests/helpers/audit-exceptions.mjs, plistBinaryParserGuard) fails the audit gate the day a copy of plist
+  # is 5 or later or names the binary format. docs/security/urgent-updates.md, 2026-12-22. REMOVE when the
+  # tree holds plist 5.0.1 or later (read what the callers parse then).
+  - id: GHSA-rwwr-mcmf-whxp
+    aliases: [CVE-2026-124078]
+    status: not_affected
+    justification: vulnerable_code_not_present
+    versions: ['>=4.6.0']
+    products: [image, desktop]
+    components: [pkg:npm/plist@3.1.0]
+    impact: >-
+      plist 3.1.0 is only part of the installer tooling (electron-builder's app-builder-lib, @electron/osx-sign
+      and @electron/universal) and is not shipped in the desktop installers or the container image. The advisory
+      is in parseBinary(), the binary property-list parser that plist 5.0.0 introduced; plist 3.1.0 parses and
+      builds XML property lists alone and has no binary parser - no file of the installed package names
+      parseBinary or the bplist format, and the fix changes a file 3.x does not have. The advisory's range
+      ("before 5.0.1") covers 3.1.0 by version number only.
+    decided_by: maintainer
+    decided_on: 2026-12-22
+
+  # ---- pillow 13.0.0 in the backend's environment (backend/requirements.lock since 3.3.8; in the container image
+  # and in the desktop installers' bundled backend): GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (published 2026-12-22,
+  # moderate, CVSS 5.7), no fixed release yet - the fix (Pillow commit f1d7ae1 of 2026-11-27, six lines in
+  # src/_imagingmath.c) is on main for 13.1.0, whose milestone is 2027-01-02. ImageMath's integer division and
+  # modulo guard against a zero divisor but not against INT32_MIN / -1, which raises a hardware exception: a
+  # process that runs an ImageMath divide or modulo with a -1 operand over a mode-"I" image an attacker supplied
+  # (a crafted TIFF) is killed. Read on 2026-12-22: no module of the backend imports PIL at all; pillow is
+  # installed because fastembed requires it (for its image models; backend/vector_db.py uses TextEmbedding
+  # alone), and in the environment the lock installs, PIL/ImageMath.py is the only file that names ImageMath -
+  # fastembed's image code (fastembed/image/transform) resizes, crops and converts with PIL.Image and numpy.
+  # tests/pillow_imagemath_unused.test.py holds both. RECHECK when pillow 13.1.0 is on PyPI (expected
+  # 2027-01-02; the security lane from two days of age, the ordinary lane from seven): take it, and mark this
+  # fixed from that release on. docs/security/urgent-updates.md, 2026-12-22.
+  - id: GHSA-rr9w-vmjp-9cg9
+    aliases: [CVE-2026-137940]
+    status: not_affected
+    justification: vulnerable_code_not_in_execute_path
+    versions: ['>=3.3.8']
+    products: [image, desktop]
+    components: [pkg:pypi/pillow@13.0.0]
+    impact: >-
+      The flaw is in PIL.ImageMath's integer division and modulo (INT32_MIN by -1 raises a hardware exception),
+      reached only by a program that evaluates an ImageMath expression over an image. No module of the backend
+      imports PIL; pillow is installed because fastembed requires it for its image-embedding models, which
+      Jacarium never loads (backend/vector_db.py uses fastembed's TextEmbedding alone). In the installed
+      environment no package other than pillow itself names ImageMath - fastembed's image transforms use
+      PIL.Image and numpy - so nothing calls the vulnerable operators, with or without an image from a user.
+    decided_by: maintainer
+    decided_on: 2026-12-22

@@ -27,7 +27,7 @@ export function parseJQL(jqlString) {
     return group;
   } catch (error) {
     console.error('Failed to parse JQL:', error);
-    throw new Error(`Failed to parse JQL: ${error.message}`);
+    throw new Error(`Failed to parse JQL: ${error.message}`, { cause: error });
   }
 }
 
@@ -179,7 +179,7 @@ function parseRule(tokens, startIndex) {
   }
 
   // Get field name
-  let field = '';
+  let field;
   let fieldWasQuoted = false;
   if (tokens[i].type === 'STRING') {
     // Quoted field name - this is a custom field

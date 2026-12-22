@@ -56,13 +56,13 @@ export default function FilesAutoSaveSettings() {
         <Note testId="files-autosave-tiers-note">
           {off
             ? 'Auto save is off: files of every size are saved only when you ask (Cmd/Ctrl+S).'
-            : 'Big files are saved less often, because every save writes the whole file. A rule can only make saving less frequent than the mode above.'}
+            : 'Big files are saved less often, because every save writes the whole file. A text is counted in lines, a sheet in rows. A rule can only make saving less frequent than the mode above.'}
         </Note>
         {settings.tiers.map((tier, i) => {
           const applied = effectiveRule(settings, tier.lines + 1);
           return (
             <div key={i} className="flex flex-wrap items-end gap-3" data-testid={`files-autosave-tier-${i}`}>
-              <Field label={`Above (lines)`} htmlFor={`files-autosave-tier-lines-${i}`} className="w-36">
+              <Field label="Above (lines/rows)" htmlFor={`files-autosave-tier-lines-${i}`} className="w-36">
                 <ClampedNumber id={`files-autosave-tier-lines-${i}`} value={tier.lines} range={LINES_RANGE} onCommit={(v) => updateTier(i, { lines: v })} testId={`files-autosave-tier-lines-${i}`} disabled={off} />
               </Field>
               <Field label="Auto save" htmlFor={`files-autosave-tier-mode-${i}`} className="w-48">

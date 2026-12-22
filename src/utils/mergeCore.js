@@ -112,6 +112,13 @@ export function indexableTimestamp(value) {
 }
 
 const updatedOrCreated = (row) => row.updatedAt ?? row.createdAt;
+/**
+ * A document's natural key: title + category - and, for a Sheet (kind 'sheet'), that it is one: a sheet and a
+ * document of the same name in the same category are two things, never paired (a document's key is unchanged).
+ */
+export const documentNaturalKey = (d) => (d && d.kind === 'sheet'
+  ? joinKey(keyPart(d.title, 'Untitled'), keyPart(d.category, 'General'), 'sheet')
+  : joinKey(keyPart(d.title, 'Untitled'), keyPart(d.category, 'General')));
 const byName = (row) => joinKey(keyPart(row.name));
 const byNameCategory = (row) => joinKey(keyPart(row.name), keyPart(row.category, 'General'));
 
@@ -125,7 +132,7 @@ const byNameCategory = (row) => joinKey(keyPart(row.name), keyPart(row.category,
  *   blobFields  Blob fields carried as data URLs through the server
  */
 export const SYNC_TABLES = {
-  documents:              { idField: 'stableId', naturalKey: (d) => joinKey(keyPart(d.title, 'Untitled'), keyPart(d.category, 'General')), timestamp: (d) => d.updatedAt },
+  documents:              { idField: 'stableId', naturalKey: documentNaturalKey, timestamp: (d) => d.updatedAt },
   documentTemplates:      { idField: 'syncId', naturalKey: (t) => joinKey(keyPart(t.name, 'Untitled Template'), keyPart(t.category, 'General')), timestamp: (t) => t.updatedAt },
   templates:              { idField: 'syncId', naturalKey: byNameCategory, timestamp: updatedOrCreated },
   engineTemplates:        { idField: 'syncId', naturalKey: byNameCategory, timestamp: updatedOrCreated },

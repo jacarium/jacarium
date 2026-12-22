@@ -143,4 +143,4 @@ await sleep(30);
 check('on close the focus is back on the control that opened the library', document.activeElement === opener, document.activeElement && document.activeElement.tagName);
 mod.unmountModal();
 
-summary();
+process.exit(summary());

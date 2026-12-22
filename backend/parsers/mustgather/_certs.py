@@ -38,16 +38,23 @@ def strength(cert):
     Weak: an RSA or DSA key under RSA_MIN_BITS, a SHA-1 or MD5 signature."""
     key, signature, weak = '', '', []
     try:
-        from cryptography.hazmat.primitives.asymmetric import dsa, ec, rsa
-        pub = cert.public_key()
-        if isinstance(pub, (rsa.RSAPublicKey, dsa.DSAPublicKey)):
-            key = f"{'RSA' if isinstance(pub, rsa.RSAPublicKey) else 'DSA'} {pub.key_size}"
+        import warnings
+        from cryptography.hazmat.primitives.asymmetric import ec, rsa
+        # cryptography 51 deprecates DSA: reading a DSA certificate's key and naming the dsa module's types warn
+        # (CryptographyDeprecationWarning, a UserWarning, so it would reach the log). A DSA key is still named
+        # and judged here, by the name of its type; once a release no longer reads one, the key is left empty.
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            pub = cert.public_key()
+        kind = type(pub).__name__.replace('PublicKey', '').lstrip('_')
+        if isinstance(pub, rsa.RSAPublicKey) or kind == 'DSA':
+            key = f"{'DSA' if kind == 'DSA' else 'RSA'} {pub.key_size}"
             if pub.key_size < RSA_MIN_BITS:
                 weak.append(key)
         elif isinstance(pub, ec.EllipticCurvePublicKey):
             key = f"EC {pub.curve.name}"
         else:
-            key = type(pub).__name__.replace('PublicKey', '').lstrip('_')
+            key = kind
     except Exception:  # noqa: BLE001 - a key type this build does not read
         key = ''
     try:

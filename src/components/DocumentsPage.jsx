@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useSyncExternalStore, lazy, Suspense } from 'react';
 import ContentShell from './common/ContentShell';
-import { useShortcut } from '../shortcuts/useShortcut';
+import { useShortcut, useShortcutLabel } from '../shortcuts/useShortcut';
+import { formatShortcut } from '../utils/shortcuts';
 import { usePopupPosition } from '../hooks/usePopupPosition.js';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import useSyncedOpenTabs from '../hooks/useSyncedOpenTabs';
@@ -13,6 +14,11 @@ import TemplateSidebar from './features/documents/TemplateSidebar';
 import DocumentSidebar from './features/documents/DocumentSidebar';
 import DocumentEditor from './features/documents/DocumentEditor';
 import ImageViewer from './features/documents/ImageViewer';
+import SheetCsvImportModal from './features/sheets/SheetCsvImportModal';
+import { SHEET_KIND, emptySheet, emptySheetText, isSheetDocument, serializeSheet, sheetFileName, sheetRowsOfText } from '../utils/sheets/model.js';
+import { pendingSheets } from '../utils/sheets/large.js';
+import { csvToSheet } from '../utils/sheets/csvImport.js';
+import { readableContent } from '../utils/sheets/text.js';
 import AudioPlayer from './features/documents/AudioPlayer';
 import { isViewerKind } from '../utils/fileKinds';
 import { audioState, audioTabsVersion, hasAudio, playingAudioTabs, rekeyAudio, subscribeAllAudio, toggleAudio, toggleAudioMuted } from '../utils/audioTabs';
@@ -32,7 +38,7 @@ import { isSyncStarted, pullNow } from '../sync/syncEngine';
 import ConfirmationModal from './common/ConfirmationModal';
 import IconPickerModal from './modals/IconPickerModal';
 import { FileText, Copy, Edit, Trash2, Lock, Unlock } from 'lucide-react';
-import { getDocumentsMetadata, getCategories, renameCategory } from '../utils/documents';
+import { getDocumentsMetadata, getCategories, renameCategory, takeUpdateFailure } from '../utils/documents';
 // The page's two libraries, open side by side (src/storage/library.js): Documents - the local database, exactly the
 // functions of ../utils/documents for a database id - and Files, Markdown files in a folder (the desktop app).
 // Each call goes to the library its document id belongs to.
@@ -63,7 +69,7 @@ import {
   dirtyBufferIds, dropBuffer, fileBuffersVersion, forgetEditorState, forgetFile, getBuffer, hasBuffer, keepOnlyFiles, markBufferConflict,
   rekeyFileBuffers, saveBuffer, setSaveAllHandler, stashBuffer, subscribeFileBuffers,
 } from '../utils/fileBuffers';
-import { countLines, effectiveRule, ruleLabel, useFilesAutoSave } from '../utils/filesAutoSave';
+import { countLines, effectiveRule, statusNote, useFilesAutoSave } from '../utils/filesAutoSave';
 import UnsavedFilesDialog from './features/documents/storage/UnsavedFilesDialog';
 import FilesSidebar from './features/documents/storage/FilesSidebar';
 import { filterListing, getFilesHidden, isPathListed, useFilesHidden } from '../utils/filesHidden';
@@ -98,6 +104,8 @@ import { MenuItemIcon } from './common/menus/MenuItemIcon';
 
 // --- Files (the File System library) in the page -------------------------------------------------------------
 const PdfViewer = lazy(() => import('./features/documents/PdfViewer'));
+// (the Sheet editor is its own chunk: loaded when the first sheet is opened)
+const SheetEditor = lazy(() => import('./features/sheets/SheetEditor'));
 const NO_FILES = Object.freeze({ documents: [], folders: [], loadedFolders: [], totalBytes: 0, error: null, loaded: false });
 /** The folders the Files tree has open (the sidebar's own, per device): what a refresh lists besides the library folder. */
 const storedExpandedFolders = () => { try { const v = JSON.parse(localStorage.getItem('expandedFileFolders') || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
@@ -109,7 +117,9 @@ async function loadSearchDocuments() {
   const all = await getAllDocumentsWithContent();
   // (hidden files - dot names - are searched only while the Files menu's "Show hidden files" is on)
   const hidden = getFilesHidden();
-  return all.filter((d) => d.library !== LIBRARY_FS || isPathListed(d.path, hidden)).map((d) => (d.library === LIBRARY_FS ? { ...d, category: filesScopeOf(d.category) } : d));
+  // (a sheet is searched as its tabs' tables - what its cells show - not as its JSON)
+  const readable = (d) => (isSheetDocument(d) ? { ...d, content: readableContent(d) } : d);
+  return all.filter((d) => d.library !== LIBRARY_FS || isPathListed(d.path, hidden)).map((d) => readable(d.library === LIBRARY_FS ? { ...d, category: filesScopeOf(d.category) } : d));
 }
 
 /**
@@ -278,7 +288,7 @@ export default function DocumentsPage({
   const [dirtyFiles, setDirtyFiles] = useState(() => new Set());   // files whose pane holds edits that are not on disk
   const [savedTick, setSavedTick] = useState(0);                   // a save landed, edits were given up, a file was reloaded
   const [unsavedPrompt, setUnsavedPrompt] = useState(null);        // { names, resolve }: Save / Don't Save / Cancel
-  const lineCountRef = useRef({ left: { length: -1, lines: 1, at: 0 }, right: { length: -1, lines: 1, at: 0 } });
+  const lineCountRef = useRef({ left: { id: null, length: -1, lines: 1, at: 0 }, right: { id: null, length: -1, lines: 1, at: 0 } });
   const fileRuleRef = useRef({ left: null, right: null });
   const [statusMessage, setStatusMessage] = useState('');
   // an action offered with the message ({ label, title, run }): "Reveal in Finder" for a file that is not opened
@@ -327,6 +337,7 @@ export default function DocumentsPage({
   function tabBufferOf(id) {
     const stored = getBuffer(id);
     if (stored) return { ...stored, stored: true };
+    settleSheet('left'); settleSheet('right');
     if (currentDocumentRef.current?.id === id && paneIsDirty('left')) return { content: leftPaneTextRef.current.content, saved: lastSavedRef.current.content, stored: false };
     if (rightPaneRef.current?.currentDocument?.id === id && paneIsDirty('right')) return { content: rightPaneRef.current.content, saved: lastSavedRightRef.current.content, stored: false };
     return null;
@@ -348,8 +359,10 @@ export default function DocumentsPage({
     }
     return { ...(fresh || fsDocumentOf(id)), content: buffer.content };
   }
-  /** Has this document a Markdown preview (a database document, or a Markdown file)? */
-  const canPreview = (id) => !isFsId(id) || isMarkdownPath(fsPathOf(id));
+  /** Is this id a sheet's (a .jsheet file, or a record of the database whose kind is 'sheet')? */
+  const isSheetId = (id) => (isFsId(id) ? isSheetDocument(id) : documents.some((d) => d.id === id && d.kind === SHEET_KIND));
+  /** Has this document a Markdown preview (a database document, or a Markdown file - never a sheet)? */
+  const canPreview = (id) => (isFsId(id) ? isMarkdownPath(fsPathOf(id)) : !isSheetId(id));
   // what the viewer of each pane shows (an image, a PDF, an audio file), for the status bar: { [id]: info }
   const [imageInfo, setImageInfo] = useState({});
   const imageInfoHandlers = useRef(new Map());
@@ -533,7 +546,8 @@ export default function DocumentsPage({
   // second, or while a save is still in flight (lastSavedRightRef moves only once a save has landed)? Such text
   // must never be replaced by a re-read of the stored copy.
   const rightPaneHasUnsavedEdits = (pane) => rightPaneEditedRef.current && !!pane && (
-    pane.title !== lastSavedRightRef.current.title
+    pendingSheets.has(sheetKeyOf('right'))
+    || pane.title !== lastSavedRightRef.current.title
     || pane.content !== lastSavedRightRef.current.content
     || pane.category !== lastSavedRightRef.current.category
   );
@@ -544,7 +558,8 @@ export default function DocumentsPage({
   // Does the left pane hold edits the autosave has not written yet (lastSavedRef moves once a save has landed)?
   // Such text must never be replaced by a copy that arrived from another device.
   const leftPaneHasUnsavedEdits = () => (
-    leftPaneTextRef.current.title !== lastSavedRef.current.title
+    pendingSheets.has(sheetKeyOf('left'))
+    || leftPaneTextRef.current.title !== lastSavedRef.current.title
     || leftPaneTextRef.current.content !== lastSavedRef.current.content
     || leftPaneTextRef.current.category !== lastSavedRef.current.category
   );
@@ -587,6 +602,23 @@ export default function DocumentsPage({
   useEffect(() => {
     leftPaneTextRef.current = { title, content, category };
   }, [title, content, category]);
+  // A LARGE sheet's text is written a moment after its last change, not with every change (src/utils/sheets/
+  // large.js): until then its editor holds a change this page has not seen. settleSheet(pane) has the text written
+  // now and puts it where the page reads a pane's text - called before a pane's text is saved, stashed or left.
+  // Answers the text, or null when nothing was pending.
+  function sheetKeyOf(pane) {
+    const doc = pane === 'left' ? currentDocumentRef.current : rightPaneRef.current?.currentDocument;
+    return doc ? `${pane}:${doc.id}` : '';
+  }
+  function settleSheet(pane) {
+    const key = sheetKeyOf(pane);
+    if (!key || !pendingSheets.has(key)) return null;
+    const text = pendingSheets.take(key);
+    if (typeof text !== 'string') return null;
+    if (pane === 'left') { leftPaneTextRef.current = { ...leftPaneTextRef.current, content: text }; setContent(text); }
+    else { rightPaneRef.current = { ...rightPaneRef.current, content: text }; editRightPane({ content: text }); }
+    return text;
+  }
 
   // Listen to WebSocket connection status
   useEffect(() => {
@@ -644,7 +676,7 @@ export default function DocumentsPage({
     if (!isSafeFilePath(path)) return;
     const unavailable = fileLinksUnavailableReason();
     if (unavailable) { showStatusMessage(unavailable); return; }
-    let there = null;
+    let there;
     try { there = await fsPathsExist([path]); } catch { there = null; }
     if (there && there[path] !== true) {
       noteFileLinkMissing(path);
@@ -1324,16 +1356,18 @@ export default function DocumentsPage({
 
   // Files: the rule of each pane's file - the chosen mode, made less frequent by the file's size (its lines are
   // counted again when its length has changed enough, or a moment has passed: not on every keystroke)
-  const linesOfPane = (pane, text) => {
+  // (a sheet - a .jsheet file - is counted in ROWS: its text is one line of JSON)
+  const linesOfText = (id, text) => (isSheetDocument(id) ? sheetRowsOfText(text) : countLines(text));
+  const linesOfPane = (pane, id, text) => {
     const c = lineCountRef.current[pane];
     const now = Date.now();
-    if (c.length === text.length) return c.lines;
-    if (c.length >= 0 && Math.abs(text.length - c.length) < 4000 && now - c.at < 1500) return c.lines;
-    lineCountRef.current[pane] = { length: text.length, lines: countLines(text), at: now };
+    if (c.id === id && c.length === text.length) return c.lines;
+    if (c.id === id && c.length >= 0 && Math.abs(text.length - c.length) < 4000 && now - c.at < 1500) return c.lines;
+    lineCountRef.current[pane] = { id, length: text.length, lines: linesOfText(id, text), at: now };
     return lineCountRef.current[pane].lines;
   };
-  const leftRuleKey = currentDocument && isFsId(currentDocument.id) ? JSON.stringify(effectiveRule(filesAutoSave, linesOfPane('left', content || ''))) : '';
-  const rightRuleKey = rightPane.currentDocument && isFsId(rightPane.currentDocument.id) ? JSON.stringify(effectiveRule(filesAutoSave, linesOfPane('right', rightPane.content || ''))) : '';
+  const leftRuleKey = currentDocument && isFsId(currentDocument.id) ? JSON.stringify(effectiveRule(filesAutoSave, linesOfPane('left', currentDocument.id, content || ''))) : '';
+  const rightRuleKey = rightPane.currentDocument && isFsId(rightPane.currentDocument.id) ? JSON.stringify(effectiveRule(filesAutoSave, linesOfPane('right', rightPane.currentDocument.id, rightPane.content || ''))) : '';
   const leftRule = useMemo(() => (leftRuleKey ? JSON.parse(leftRuleKey) : null), [leftRuleKey]);
   const rightRule = useMemo(() => (rightRuleKey ? JSON.parse(rightRuleKey) : null), [rightRuleKey]);
   useEffect(() => { fileRuleRef.current = { left: leftRule, right: rightRule }; }, [leftRule, rightRule]);
@@ -1385,9 +1419,13 @@ export default function DocumentsPage({
   useEffect(() => () => {
     for (const pane of ['left', 'right']) {
       const doc = pane === 'left' ? currentDocumentRef.current : rightPaneRef.current?.currentDocument;
+      // (a large sheet whose last change is not written yet: a file's goes into its buffer below, a record's is saved)
+      const settled = settleSheet(pane);
+      if (doc && !isFsId(doc.id) && settled !== null) updateDocument(doc.id, { content: settled }).catch((error) => console.error('Failed to save sheet:', error));
       if (!doc || !isFsId(doc.id) || !paneIsDirty(pane)) continue;
       stashBuffer(doc.id, pane === 'left' ? leftPaneTextRef.current.content : rightPaneRef.current.content, (pane === 'left' ? lastSavedRef : lastSavedRightRef).current.content);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- settleSheet reads the panes through refs
   }, []);
   const filesAutoSaveRef = useRef(filesAutoSave);
   useEffect(() => { filesAutoSaveRef.current = filesAutoSave; }, [filesAutoSave]);
@@ -1401,7 +1439,9 @@ export default function DocumentsPage({
     const onFocusOut = (e) => {
       for (const pane of ['left', 'right']) {
         const box = document.querySelector(`[data-testid="documents-pane-${pane}"]`);
-        if (box && box.contains(e.target) && e.target.closest?.('.cm-editor') && !(e.relatedTarget && box.contains(e.relatedTarget) && e.relatedTarget.closest?.('.cm-editor'))) saveIf(pane, ['onFocusChange']);
+        // (the editor of a text, or of a sheet: the focus left it - not when it moved on inside it)
+        const EDITOR = '.cm-editor, [data-testid="sheet-editor"]';
+        if (box && box.contains(e.target) && e.target.closest?.(EDITOR) && !(e.relatedTarget && box.contains(e.relatedTarget) && e.relatedTarget.closest?.(EDITOR))) saveIf(pane, ['onFocusChange']);
       }
     };
     const onWindowBlur = () => {
@@ -1418,6 +1458,7 @@ export default function DocumentsPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the handlers read the panes and the rules through refs
   }, []);
   useShortcut('editor.save', () => { saveActivePane(); });
+  const saveKeyLabel = useShortcutLabel('editor.save');   // ("⌘S" / "Ctrl+S", or what Save was rebound to: the status bar's Auto save note names it)
   useShortcut('editor.saveAll', () => { saveAllPanes(); });
 
   // Auto-save when content changes (left pane)
@@ -2032,12 +2073,14 @@ export default function DocumentsPage({
   // the new document goes where the active tab lives: a file's tab makes a file beside it, anything else a note.
   // (`open: false`: the Files tree names a new file in place first - an inline rename where it landed - and opens
   // it then; the new file's id is answered)
-  async function handleCreateDocument(category, library, { open = true } = {}) {
+  // (`kind: 'sheet'`: a new Sheet in place of a document - a record with that kind, or "Untitled.jsheet")
+  async function handleCreateDocument(category, library, { open = true, kind = null } = {}) {
+    const sheet = kind === SHEET_KIND;
     const target = library || (currentDocument && isFileDocument(currentDocument) && fsRef.current.visible && !fsRef.current.missing ? LIBRARY_FS : 'db');
     if (target === LIBRARY_FS) {
       try {
         const folder = typeof category === 'string' ? category : (currentDocument && isFileDocument(currentDocument) ? folderOf(fsPathOf(currentDocument.id)) : '');
-        const newId = await createDocument({ library: LIBRARY_FS, title: 'Untitled', content: '', category: folder });
+        const newId = await createDocument({ library: LIBRARY_FS, title: sheet ? sheetFileName('Untitled') : 'Untitled', content: sheet ? emptySheetText() : '', category: folder });
         await refreshFiles();
         if (open) await handleSelectDocument({ id: newId });
         return newId;
@@ -2055,9 +2098,10 @@ export default function DocumentsPage({
       const targetCategory = category || (currentDocument && !isFileDocument(currentDocument) && currentDocument.category) || 'General';
 
       const newDocId = await createDocument({
-        title: 'Untitled Document',
-        content: '',
+        title: sheet ? 'Untitled Sheet' : 'Untitled Document',
+        content: sheet ? emptySheetText() : '',
         category: targetCategory,
+        ...(sheet && { kind: SHEET_KIND }),
       });
 
       await loadDocuments();
@@ -2069,8 +2113,8 @@ export default function DocumentsPage({
       window.dispatchEvent(new CustomEvent('documentUpdated', {
         detail: {
           id: newDocId,
-          title: 'Untitled Document',
-          content: '',
+          title: sheet ? 'Untitled Sheet' : 'Untitled Document',
+          content: sheet ? emptySheetText() : '',
           category: targetCategory
         }
       }));
@@ -2085,6 +2129,30 @@ export default function DocumentsPage({
         title: 'Creation Failed',
         message: 'Failed to create document.'
       });
+    }
+  }
+
+  // "Import Sheet" (the Documents and Files menus): a CSV - or a .jsheet file - becomes a NEW sheet in the category /
+  // folder the menu was opened for. The same dialog and the same sheet in both libraries; only where it is kept differs.
+  const [sheetImport, setSheetImport] = useState(null);   // { library, category }
+  async function handleImportSheet(data) {
+    const where = sheetImport;
+    if (!where) return;
+    try {
+      const text = serializeSheet(csvToSheet(data) || emptySheet());
+      const name = (data.fileName || '').replace(/\.[A-Za-z0-9]+$/, '').trim() || 'Imported sheet';
+      if (where.library === LIBRARY_FS) {
+        const newId = await createDocument({ library: LIBRARY_FS, title: sheetFileName(name), content: text, category: where.category || '' });
+        await refreshFiles();
+        await handleSelectDocument({ id: newId });
+      } else {
+        const newId = await createDocument({ title: name, content: text, category: where.category || 'General', kind: SHEET_KIND });
+        await loadDocuments();
+        await handleSelectDocument({ id: newId });
+      }
+    } catch (error) {
+      console.error('Failed to import the sheet:', error);
+      addNotification({ type: 'error', title: 'Import Failed', message: error.message || 'The sheet could not be imported.' });
     }
   }
 
@@ -2494,10 +2562,37 @@ export default function DocumentsPage({
   // changed or went on disk since the editor read it - nothing is overwritten, the pane's conflict notice asks
   // (Keep mine / Reload theirs) - or the write failed.
   const saveFailureRef = useRef({ message: '', at: 0 });
+  // A record of the Local Database that could not be written. The database's update answers null then (and logs),
+  // and the page went on as if the text were saved - which is how a document or a sheet too large to be stored
+  // was lost without a word: the browser's database keeps one value of about 127 MB at most ("The serialized
+  // keys and/or value are too large"), and a sheet of a million rows and more can pass it. Now a save that was
+  // not written is not counted as saved, and it is said (once, not once per attempt - the autosave tries again
+  // with every change). The text stays in the editor. Answers true when the record was written.
+  function recordSaved(doc, result, body = '') {
+    if (result !== null && result !== undefined) return true;
+    const error = doc ? takeUpdateFailure(doc.id) : null;
+    if (!error) return true;   // (no failure: the record is gone - a document deleted meanwhile, as before)
+    const text = `${error.name || ''} ${error.message || ''} ${error.inner?.message || ''}`;
+    const now = Date.now();
+    if (saveFailureRef.current.message === text && now - saveFailureRef.current.at <= 30000) return false;
+    saveFailureRef.current = { message: text, at: now };
+    // (a text past the limit: the database says "too large" - or, in a transaction it gave up, nothing but "UnknownError")
+    const tooLarge = /too large|quota/i.test(text) || (typeof body === 'string' && body.length >= 60 * 1024 * 1024 && /UnknownError|AbortError|DataCloneError/.test(text));
+    const what = isSheetDocument(doc) ? 'sheet' : 'document';
+    const name = doc.title ? `"${doc.title}"` : `This ${what}`;
+    addNotification({
+      type: 'error', title: 'Save Failed',
+      message: tooLarge
+        ? `${name} is too large to be saved in the Local Database: one ${what} can hold about 127 MB there. Your changes are still in the editor - make the ${what} smaller, or split it, and it is saved again.`
+        : `${name} could not be saved in the Local Database: ${error.message || error.name || 'the database refused it'}. Your changes are still in the editor.`,
+    });
+    return false;
+  }
   async function saveFilePane(pane) {
     const isLeft = pane === 'left';
     const doc = isLeft ? currentDocumentRef.current : rightPaneRef.current?.currentDocument;
     if (!doc) return true;
+    settleSheet(pane);   // (a large sheet: the text of its last change)
     const text = isLeft ? leftPaneTextRef.current.content : rightPaneRef.current.content;
     const last = isLeft ? lastSavedRef : lastSavedRightRef;
     if (text === last.current.content) return true;
@@ -2535,6 +2630,7 @@ export default function DocumentsPage({
   const paneIsDirty = (pane) => {
     const doc = pane === 'left' ? currentDocumentRef.current : rightPaneRef.current?.currentDocument;
     if (!doc || !isFsId(doc.id)) return false;
+    if (pendingSheets.has(`${pane}:${doc.id}`)) return true;   // (a large sheet's change, its text not written yet)
     const text = pane === 'left' ? leftPaneTextRef.current.content : rightPaneRef.current.content;
     return text !== (pane === 'left' ? lastSavedRef : lastSavedRightRef).current.content;
   };
@@ -2553,7 +2649,7 @@ export default function DocumentsPage({
     const pane = paneOfFile(id);
     if (pane) return fileRuleRef.current[pane];
     const buffer = getBuffer(id);
-    return buffer ? effectiveRule(filesAutoSaveRef.current, countLines(buffer.content)) : null;
+    return buffer ? effectiveRule(filesAutoSaveRef.current, linesOfText(id, buffer.content)) : null;
   };
   /** Write a file's unsaved text. true: it is on disk. false: it is not (changed outside: its notice asks; or the write failed). */
   async function saveFileNow(id) {
@@ -2684,6 +2780,7 @@ export default function DocumentsPage({
   }
   /** Give up what a pane typed into a file (it is being closed or deleted): the next save has nothing to write. */
   function discardFileEdits(id) {
+    settleSheet('left'); settleSheet('right');
     if (currentDocumentRef.current?.id === id) lastSavedRef.current = { ...lastSavedRef.current, content: leftPaneTextRef.current.content };
     if (rightPaneRef.current?.currentDocument?.id === id) lastSavedRightRef.current = { ...lastSavedRightRef.current, content: rightPaneRef.current.content };
   }
@@ -2696,6 +2793,7 @@ export default function DocumentsPage({
     if (!doc || !fileConflictsRef.current[doc.id]) return;
     try {
       if (choice === 'mine') {
+        settleSheet(pane);
         const text = isLeft ? leftPaneTextRef.current.content : rightPaneRef.current.content;
         await updateDocument(doc.id, { content: text }, { force: true });
         const last = isLeft ? lastSavedRef : lastSavedRightRef;
@@ -3033,7 +3131,9 @@ export default function DocumentsPage({
     // stale (frozen at doc-open time). Don't write it back over the
     // Yjs-fresh IndexedDB copy, and don't upload a full snapshot unless the
     // title/category - which do NOT travel over Yjs - actually changed.
-    const yjsLive = !!(doc.inCloud && doc.cloudDocumentId);
+    // (never a Sheet: a shared sheet has no live channel - its whole text is saved here and uploaded below, like
+    // a document's first share)
+    const yjsLive = !!(doc.inCloud && doc.cloudDocumentId) && !isSheetDocument(doc);
 
     if (yjsLive && !titleChanged && !categoryChanged) {
       lastSavedRef.current = { title, content, category };
@@ -3041,13 +3141,14 @@ export default function DocumentsPage({
     }
 
     try {
-      await updateDocument(doc.id, {
+      const written = await updateDocument(doc.id, {
         title: title || 'Untitled',
         category,
         // Yjs-live docs: leave `content` to the Yjs observer (partial
         // updates merge, so the stored body is untouched)
         ...(yjsLive ? {} : { content }),
       });
+      if (!recordSaved(doc, written, content)) return;
 
       lastSavedRef.current = { title, content, category };
 
@@ -3103,27 +3204,31 @@ export default function DocumentsPage({
     // Use ref to get latest currentDocument value
     const doc = currentDocumentRef.current;
     if (!doc) return;
+    // (a large sheet: the text of its last change, which this render's `content` does not have yet)
+    const settled = settleSheet('left');
     if (isFsId(doc.id)) return leaveFilePane('left');   // false: the pane stays (a conflict notice is up, or "Cancel")
+    const body = settled === null ? content : settled;
 
     // Check if anything changed
     const hasChanges =
       title !== lastSavedRef.current.title ||
-      content !== lastSavedRef.current.content ||
+      body !== lastSavedRef.current.content ||
       category !== lastSavedRef.current.category;
 
     if (!hasChanges) return;
 
     try {
-      await updateDocument(doc.id, {
+      const written = await updateDocument(doc.id, {
         title: title || 'Untitled',
         category,
         // Yjs-live docs: `content` state can be stale (body is owned by the
         // Yjs channel, which persists to IndexedDB itself) - don't write it
         // back over the Yjs-fresh copy. See handleAutoSave.
-        ...((doc.inCloud && doc.cloudDocumentId) ? {} : { content }),
+        ...((doc.inCloud && doc.cloudDocumentId && !isSheetDocument(doc)) ? {} : { content: body }),
       });
+      if (!recordSaved(doc, written, body)) return;
 
-      lastSavedRef.current = { title, content, category };
+      lastSavedRef.current = { title, content: body, category };
 
       // Update tab title and category
       setOpenTabs(prev =>
@@ -3154,7 +3259,7 @@ export default function DocumentsPage({
     // See handleAutoSave: for Yjs-live docs the body is owned by the Yjs
     // channel and `rPane.content` can be stale - only title/category edits
     // (which don't travel over Yjs) warrant a save + snapshot upload.
-    const yjsLive = !!(rPane.currentDocument.inCloud && rPane.currentDocument.cloudDocumentId);
+    const yjsLive = !!(rPane.currentDocument.inCloud && rPane.currentDocument.cloudDocumentId) && !isSheetDocument(rPane.currentDocument);
 
     if (yjsLive && !titleChanged && !categoryChanged) {
       lastSavedRightRef.current = {
@@ -3166,11 +3271,12 @@ export default function DocumentsPage({
     }
 
     try {
-      await updateDocument(rPane.currentDocument.id, {
+      const written = await updateDocument(rPane.currentDocument.id, {
         title: rPane.title || 'Untitled',
         category: rPane.category,
         ...(yjsLive ? {} : { content: rPane.content }),
       });
+      if (!recordSaved(rPane.currentDocument, written, rPane.content)) return;
 
       lastSavedRightRef.current = {
         title: rPane.title,
@@ -3224,6 +3330,7 @@ export default function DocumentsPage({
   // Save right pane document if there are unsaved changes
   async function saveRightPaneDocument() {
     // Use ref to get latest rightPane value
+    settleSheet('right');   // (a large sheet: the text of its last change)
     const rPane = rightPaneRef.current;
     if (!rPane || !rPane.currentDocument) return;
     if (isFsId(rPane.currentDocument.id)) return leaveFilePane('right');   // false: the pane stays
@@ -3236,12 +3343,13 @@ export default function DocumentsPage({
     if (!hasChanges) return;
 
     try {
-      await updateDocument(rPane.currentDocument.id, {
+      const written = await updateDocument(rPane.currentDocument.id, {
         title: rPane.title || 'Untitled',
         category: rPane.category,
         // Yjs-live docs: content state can be stale - see handleAutoSave.
-        ...((rPane.currentDocument.inCloud && rPane.currentDocument.cloudDocumentId) ? {} : { content: rPane.content }),
+        ...((rPane.currentDocument.inCloud && rPane.currentDocument.cloudDocumentId && !isSheetDocument(rPane.currentDocument)) ? {} : { content: rPane.content }),
       });
+      if (!recordSaved(rPane.currentDocument, written, rPane.content)) return;
 
       lastSavedRightRef.current = {
         title: rPane.title,
@@ -3396,6 +3504,19 @@ export default function DocumentsPage({
   }
 
   // Duplicate document
+  // "Export XLSX" of a .jsheet file's menu: the workbook of all its tabs, from the file as it is in the folder
+  // (it need not be open).
+  async function handleExportSheetXlsx(doc) {
+    try {
+      const stored = await getStoredDocument(doc.id);
+      if (!stored || typeof stored.content !== 'string') throw new Error('The file could not be read.');
+      const { downloadSheetXlsx } = await import('../utils/sheets/exportFiles.js');
+      await downloadSheetXlsx(stored.content, nameOf(fsPathOf(doc.id)));
+    } catch (error) {
+      console.error('Failed to export the sheet:', error);
+      addNotification({ type: 'error', title: 'Export Failed', message: `Failed to export sheet to XLSX: ${error.message || error}` });
+    }
+  }
   async function handleDuplicateDocument(doc) {
     if (isFsId(doc.id)) {
       // a file: "Plan (Copy).md", "photo (Copy).png" beside it - copied by the file system (a free name is
@@ -3405,7 +3526,7 @@ export default function DocumentsPage({
         if (!(await settleUnsavedFiles([doc.id], { operation: 'duplicate' }))) return;
         const newId = await duplicateFsFile(doc.id);
         await refreshFiles();
-        if (isMarkdownPath(fsPathOf(newId))) await handleSelectDocument({ id: newId });
+        if (isMarkdownPath(fsPathOf(newId)) || isSheetDocument(newId)) await handleSelectDocument({ id: newId });
       } catch (error) {
         console.error('Failed to duplicate file:', error);
         addNotification({ type: 'error', title: 'Duplicate Failed', message: error.message || 'The file could not be duplicated.' });
@@ -3420,6 +3541,7 @@ export default function DocumentsPage({
           title: `${original.title} (Copy)`,
           content: original.content,
           category: original.category,
+          ...(original.kind === SHEET_KIND && { kind: SHEET_KIND }),
         });
 
         await loadDocuments();
@@ -3443,7 +3565,8 @@ export default function DocumentsPage({
       try {
         if (!(await settleUnsavedFiles([docId], { operation: 'rename' }))) return;
         // (the name is used exactly as typed; `newFile`: the naming of a file just created - a bare name gets .md)
-        const result = await updateDocument(docId, { title: newTitle }, { newFile: options.newFile === true });
+        // (a sheet stays a sheet: a name typed without an extension keeps .jsheet - one typed with another is what was typed)
+        const result = await updateDocument(docId, { title: isSheetDocument(docId) ? sheetFileName(newTitle) : newTitle }, { newFile: options.newFile === true });
         applyMovedFiles(result.moved);
         await refreshFiles();
         return result.id;   // (the id is the path: where the file is now)
@@ -4231,6 +4354,9 @@ export default function DocumentsPage({
       onSelectDocument={selectDocumentInFront}
       onOpenInRightPane={handleOpenInRightPane}
       onCreateFile={(folder) => handleCreateDocument(folder || '', LIBRARY_FS, { open: false })}
+      onCreateSheet={(folder) => handleCreateDocument(folder || '', LIBRARY_FS, { open: false, kind: SHEET_KIND })}
+      onImportSheet={(folder) => setSheetImport({ library: LIBRARY_FS, category: folder || '' })}
+      onExportSheetXlsx={handleExportSheetXlsx}
       onCreateFolder={handleCreateFolder}
       onRenameDocument={handleRenameDocument}
       onDuplicateDocument={handleDuplicateDocument}
@@ -4258,6 +4384,8 @@ export default function DocumentsPage({
       rightPaneDocument={rightPane.currentDocument}
       onSelectDocument={selectDocumentInFront}
       onCreateDocument={(category) => handleCreateDocument(category, 'db')}
+      onCreateSheet={(category) => handleCreateDocument(category, 'db', { kind: SHEET_KIND })}
+      onImportSheet={(category) => setSheetImport({ library: 'db', category: category || 'General' })}
       collapsed={notesCollapsed}
       onToggleCollapsed={() => setNotesCollapsed((v) => !v)}
       view={sidebarView}
@@ -4343,6 +4471,31 @@ export default function DocumentsPage({
     if (kind === 'audio') return <AudioPlayer key={doc.id} {...props} />;
     return <Suspense key={doc.id} fallback={<div className="flex-1 bg-os-card-secondary" data-testid="pdf-loading-chunk" />}><PdfViewer {...props} /></Suspense>;
   };
+  // A SHEET - a record of the database whose kind is 'sheet', or a .jsheet file - gets the Sheet editor in place of
+  // the Markdown editor. It is handed the pane's text and answers with the new text, exactly like the Markdown
+  // editor: saving, the unsaved marker, the tab's buffer and Keep mine / Reload theirs are the page's, unchanged.
+  const sheetFor = (pane, doc) => {
+    if (!doc || !isSheetDocument(doc)) return null;
+    const left = pane === 'left';
+    return (
+      <Suspense key={doc.id} fallback={<div className="flex-1 bg-os-card" data-testid="sheet-loading-chunk" />}>
+        <SheetEditor
+          documentId={doc.id}
+          title={left ? title : rightPane.title}
+          content={left ? content : rightPane.content}
+          onContentChange={left ? (e) => setContent(e.target.value) : (e) => editRightPane({ content: e.target.value })}
+          pendingKey={`${pane}:${doc.id}`}
+          document={doc}
+          locked={doc.locked === true}
+          fileConflict={fileConflictOf(doc)}
+          onResolveFileConflict={(choice) => resolveFileConflict(pane, choice)}
+          statusActive={statusDocument === doc}   /* the app's status bar speaks for one document: the active pane's */
+        />
+      </Suspense>
+    );
+  };
+  // the tabs that are sheets (their icon in the strip, "Sheet" under a database sheet's name)
+  const sheetTabIds = new Set([...openTabs, ...rightPane.openTabs].map((t) => t.id).filter((id) => (isFsId(id) ? isSheetDocument(id) : documents.some((d) => d.id === id && d.kind === SHEET_KIND))));
   // the audio tabs that are playing now (the speaker on their tab): { [id]: 'playing' | 'muted' }
   const audioVersion = useSyncExternalStore(subscribeAllAudio, audioTabsVersion, audioTabsVersion);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- recomputed when any tab's audio changes
@@ -4351,13 +4504,15 @@ export default function DocumentsPage({
   const unavailableTabIds = fs.visible && fs.missing
     ? new Set([...openTabs, ...rightPane.openTabs].map((t) => t.id).filter(isFsId))
     : unavailableFiles;
-  // "New Document" with nothing open: a note - and, with Files showing, the file beside it, each named
-  const emptyAction = filesShown ? (
-    <div className="flex items-center justify-center gap-2">
+  // "New Document" with nothing open: a note or a sheet - and, with Files showing, the file beside them, each named
+  // (on a phone this is where a new item is made without opening the sidebar)
+  const emptyAction = (
+    <div className="flex flex-wrap items-center justify-center gap-2">
       <Button variant="primary" size="lg" onClick={() => handleCreateDocument(undefined, 'db')}>New Document</Button>
-      <Button size="lg" onClick={() => handleCreateDocument('', LIBRARY_FS)} data-testid="empty-new-file">New File</Button>
+      <Button size="lg" onClick={() => handleCreateDocument(undefined, 'db', { kind: SHEET_KIND })} data-testid="empty-new-sheet">New Sheet</Button>
+      {filesShown && <Button size="lg" onClick={() => handleCreateDocument('', LIBRARY_FS)} data-testid="empty-new-file">New File</Button>}
     </div>
-  ) : null;
+  );
 
   return (
     <div className="flex h-full overflow-hidden font-text">
@@ -4390,12 +4545,12 @@ export default function DocumentsPage({
             {/* a phone still needs the header (its sidebar button) with nothing open */}
             <TabBar tabs={[]} pageTitle="Documents" />
             <div className="flex-1 flex items-center justify-center">
-              <EmptyState icon={FileText} title="No Document Selected" description="Create a new document or select one from the list" action={emptyAction || <Button variant="primary" size="lg" onClick={() => handleCreateDocument()}>New Document</Button>} />
+              <EmptyState icon={FileText} title="No Document Selected" description="Create a new document or select one from the list" action={emptyAction} />
             </div>
           </div>
         ) : !currentDocument && openTabs.length === 0 && !splitActive ? (
           <div className="flex-1 flex items-center justify-center">
-            <EmptyState icon={FileText} title="No Document Selected" description="Create a new document or select one from the list" action={emptyAction || <Button variant="primary" size="lg" onClick={() => handleCreateDocument()}>New Document</Button>} />
+            <EmptyState icon={FileText} title="No Document Selected" description="Create a new document or select one from the list" action={emptyAction} />
           </div>
         ) : (
           <div id="editor-container" className="flex-1 flex overflow-hidden relative">
@@ -4437,6 +4592,7 @@ export default function DocumentsPage({
                   modifiedTabIds={modifiedFiles}
                   conflictTabIds={conflictFileIds}
                   audioTabs={audioTabs}
+                  sheetTabIds={sheetTabIds}
                 />
 
                 {/* A side preview in front: the editor stays mounted behind it (hidden), so its document, its
@@ -4445,7 +4601,7 @@ export default function DocumentsPage({
 
                 {/* Editor (a reading-aids surface: Settings > Accessibility applies here) */}
                 {openTabs.length > 0 && <ReadingAidsSurface className="flex-1 flex flex-col min-h-0 overflow-hidden" testId="reading-aids-surface" hidden={leftSidePreview != null}>
-                  {viewerFor('left', currentDocument) || <DocumentEditor
+                  {viewerFor('left', currentDocument) || sheetFor('left', currentDocument) || <DocumentEditor
                     documentId={currentDocument?.id}
                     document={currentDocument}
                     title={title}
@@ -4508,6 +4664,7 @@ export default function DocumentsPage({
                   modifiedTabIds={modifiedFiles}
                   conflictTabIds={conflictFileIds}
                   audioTabs={audioTabs}
+                  sheetTabIds={sheetTabIds}
               />
 
               {/* A side preview in front (the right editor, when the pane has documents, stays mounted behind it) */}
@@ -4515,7 +4672,7 @@ export default function DocumentsPage({
 
               {/* Right Editor (a reading-aids surface too) */}
               {rightPaneTabs.length > 0 && <ReadingAidsSurface className="flex-1 flex flex-col min-h-0 overflow-hidden" testId="reading-aids-surface-right" hidden={rightSidePreview != null}>
-                {viewerFor('right', rightPane.currentDocument) || <DocumentEditor
+                {viewerFor('right', rightPane.currentDocument) || sheetFor('right', rightPane.currentDocument) || <DocumentEditor
                   documentId={rightPane.currentDocument?.id}
                   document={rightPane.currentDocument}
                   title={rightPane.title}
@@ -4545,6 +4702,7 @@ export default function DocumentsPage({
         {/* The page's items in the app's status bar (the editor's line and the "changed outside Jacarium"
             messages, at the bar's left); it also tells the bar which library the active document is of, so
             the connection indicator says "Not synced" for a file. */}
+        <SheetCsvImportModal isOpen={sheetImport !== null} allowSheet onClose={() => setSheetImport(null)} onImport={handleImportSheet} target={sheetImport && sheetImport.library === LIBRARY_FS ? 'a new .jsheet file' : 'a new sheet'} />
         {unsavedPrompt && (
           <UnsavedFilesDialog
             names={unsavedPrompt.names}
@@ -4559,7 +4717,7 @@ export default function DocumentsPage({
           messageAction={statusAction}
           saving={fileSaving}
           unsaved={!!statusDocument && dirtyFiles.has(statusDocument.id)}
-          autoSaveNote={(() => { const rule = statusDocument && isFsId(statusDocument.id) ? (statusDocument.id === currentDocument?.id ? leftRule : rightRule) : null; return rule && rule.tiered ? `Auto save: ${ruleLabel(rule)} (large file)` : ''; })()}
+          autoSaveNote={(() => { const rule = statusDocument && isFsId(statusDocument.id) ? (statusDocument.id === currentDocument?.id ? leftRule : rightRule) : null; return rule && rule.tiered ? statusNote(rule, saveKeyLabel || formatShortcut('Mod+KeyS')) : ''; })()}
           fileInfo={statusDocument ? fileInfo[statusDocument.id] : null}
           imageInfo={statusDocument ? imageInfo[statusDocument.id] : null}
         />

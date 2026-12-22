@@ -238,7 +238,7 @@ export async function createNewDocument(app) {
 
 /**
  * Create another document with the Documents sidebar header's "+" button
- * (title "Add new"); the new document becomes the current one and opens in
+ * (title "Add new") and its menu's "New Document"; the new document becomes the current one and opens in
  * its own tab. Returns true when the button existed.
  */
 export async function createDocumentViaSidebar(app) {
@@ -251,8 +251,15 @@ export async function createDocumentViaSidebar(app) {
     b.click();
     return true;
   })()`);
+  if (!ok) return false;
+  // the + opens a menu (New Document / New Sheet): choose New Document
+  let chosen = false;
+  for (let i = 0; i < 20 && !chosen; i++) {
+    await sleep(100);
+    chosen = await app.evaluate(`(() => { const item = document.querySelector('[data-menu-item="new-document"]'); if (!item) return false; item.click(); return true; })()`);
+  }
   await sleep(1500);
-  return ok;
+  return chosen;
 }
 
 /** The open editor tabs (TabBar) in open order, as their visible titles. */

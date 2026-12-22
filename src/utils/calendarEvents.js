@@ -19,8 +19,8 @@ import { getBackendUrl, apiFetch } from './backendUrl';
 function parseEventTimes(event) {
   const isAllDay = !!(event.start?.date && event.end?.date);
 
-  let startDateTime = null;
-  let endDateTime = null;
+  let startDateTime;
+  let endDateTime;
 
   if (isAllDay) {
     // All-day event: use date field

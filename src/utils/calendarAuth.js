@@ -147,7 +147,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function connectGoogleCalendar({ onBrowserOpened = null, pollMs = 2000, timeoutMs = 5 * 60 * 1000 } = {}) {
   const backendUrl = await getBackendUrl();
   const response = await apiFetch(`${backendUrl}/api/calendar/authenticate`, { method: 'POST' });
-  let data = {};
+  let data;
   try { data = await response.json(); } catch { data = {}; }
   if (!response.ok) {
     const error = new Error(data.message || data.error || `Authentication failed (HTTP ${response.status})`);

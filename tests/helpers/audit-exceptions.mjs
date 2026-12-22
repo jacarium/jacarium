@@ -25,6 +25,13 @@
  * after the extraction and proves nothing here - never runs, because nothing packaged has a binding.gyp. It is
  * bound to the versions that were read (TAR_REVIEWED_VERSIONS): an update of electron-builder or node-gyp turns
  * the gate red until the code is read again.
+ *
+ * plist (GHSA-rwwr-mcmf-whxp, 2026-12-22): the advisory is in parseBinary(), the binary property-list parser
+ * that plist 5.0.0 added (and that parse() calls by itself for a binary input from then on). The advisory's
+ * range is "before 5.0.1", so it names the 3.x that electron-builder's packages pin, which has no binary parser
+ * at all. The guard holds that: every installed copy of plist is older than 5 and no source file of it names
+ * parseBinary or the bplist format. REMOVE the decision and the guard's entry once the tree holds plist 5.0.1 or
+ * later - and read the callers first: with plist 5 a binary input reaches the parser the advisory is about.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -338,8 +345,65 @@ export function tarProvenanceGuard(dir, { reviewed = TAR_REVIEWED_VERSIONS } = {
   return { ok: problems.length === 0, problems, facts };
 }
 
+// ---------------------------------------------------------------------------
+// the plist guard: the installed plist has no binary parser
+// ---------------------------------------------------------------------------
+/** the first plist with parseBinary() (and a parse() that hands binary input to it) */
+export const PLIST_BINARY_PARSER_SINCE = 5;
+const PLIST_BINARY = /\bparseBinary\b|\bbuildBinary\b|bplist/;
+
+/** every installed copy of `name` under `nodeModules`, nested ones included: [{ dir, rel, version }] */
+function copiesInstalled(nodeModules, name) {
+  const found = [];
+  const walk = (nm) => {
+    let entries = [];
+    try { entries = fs.readdirSync(nm, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name === '.bin' || e.name === '.cache') continue;
+      const dirs = e.name.startsWith('@') ? (() => { try { return fs.readdirSync(path.join(nm, e.name), { withFileTypes: true }).filter((x) => x.isDirectory()).map((x) => path.join(nm, e.name, x.name)); } catch { return []; } })() : [path.join(nm, e.name)];
+      for (const dir of dirs) {
+        const pkg = readJson(path.join(dir, 'package.json'));
+        if (pkg && pkg.name === name) found.push({ dir, rel: path.relative(nodeModules, dir).split(path.sep).join('/'), version: String(pkg.version || '') });
+        walk(path.join(dir, 'node_modules'));
+      }
+    }
+  };
+  walk(nodeModules);
+  return found.sort((a, b) => a.rel.localeCompare(b.rel));
+}
+
+/**
+ * { ok, problems, callers, facts }: ok when every installed copy of plist is older than the release that added
+ * the binary parser and none of its source files names parseBinary, buildBinary or the bplist format - the
+ * vulnerable code of GHSA-rwwr-mcmf-whxp is not in the tree. `callers` are the files that load plist, for the
+ * record: what they parse does not matter while the parser is not there.
+ */
+export function plistBinaryParserGuard(nodeModules) {
+  const problems = [];
+  const copies = copiesInstalled(nodeModules, 'plist');
+  if (!copies.length) problems.push('no copy of plist is installed any more: the exception has nothing to stand on - remove the decision and this guard');
+  for (const { dir, rel, version } of copies) {
+    const major = Number(version.split('.')[0]);
+    if (!Number.isInteger(major) || major >= PLIST_BINARY_PARSER_SINCE) problems.push(`${rel} is plist ${version || '?'}: from ${PLIST_BINARY_PARSER_SINCE}.0.0 on plist has a binary parser and parse() uses it for binary input - the decision is about 3.x; take 5.0.1 or later (5.1.2 completes the fix) and read what the callers parse`);
+    const walk = (d) => {
+      let entries = [];
+      try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        const full = path.join(d, e.name);
+        if (e.isDirectory()) { if (e.name !== 'node_modules') walk(full); } else if (e.isFile() && SOURCE.test(e.name)) {
+          const source = readText(full);
+          if (source && PLIST_BINARY.test(source)) problems.push(`${rel}/${path.relative(dir, full).split(path.sep).join('/')} names the binary property-list format (parseBinary / buildBinary / bplist): the vulnerable code may be present`);
+        }
+      }
+    };
+    walk(dir);
+  }
+  return { ok: problems.length === 0, problems, callers: filesLoading(nodeModules, 'plist').map((f) => f.rel), facts: [`plist ${[...new Set(copies.map((c) => c.version))].join(', ') || '-'}: no binary parser in ${copies.length} installed cop${copies.length === 1 ? 'y' : 'ies'}`] };
+}
+
 /** package name -> (repo directory) => { ok, problems, callers }: the guard a decision for that package needs */
 export const GUARDS = {
+  plist: (dir) => plistBinaryParserGuard(path.join(dir, 'node_modules')),
   tar: (dir) => {
     const callers = tarCallerGuard(path.join(dir, 'node_modules'));
     const provenance = tarProvenanceGuard(dir);

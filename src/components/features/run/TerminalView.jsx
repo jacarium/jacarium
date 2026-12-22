@@ -6,6 +6,7 @@ import { useShortcut, useShortcutLabel } from '../../../shortcuts/useShortcut';
 import { hostKind } from '../../../transport/hostBridge';
 import { runnerUnavailableHint } from '../../../utils/filesAvailability';
 import FilesUnavailableText from '../../common/FilesUnavailableText';
+import { afterPanelMotion, panelMotionRunning } from '../../../utils/panelMotion';
 import {
   clearTerminal, copyTerminalSelection, fitTerminal, focusTerminal, mountTerminal, newTerminal, pasteIntoTerminal, selectAllInTerminal, terminalSelection, useTerminals,
 } from '../../../utils/runTerminals';
@@ -42,9 +43,18 @@ export default function TerminalView({ folder = '' }) {
     const detach = mountTerminal(active.id, el);
     focusTerminal(active.id);
     let frame = 0;
-    const observer = new ResizeObserver(() => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; fitTerminal(active.id); }); });
+    let forget = null;
+    // (while a panel slides - the Run panel itself, a sidebar beside the content - the size changes on every frame:
+    // the terminal is fitted once, when the motion has ended; a motion that began after the size changed counts too)
+    const wait = () => { if (!forget) forget = afterPanelMotion(fit); };
+    function fit() {
+      forget = null;
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; if (panelMotionRunning()) wait(); else fitTerminal(active.id); });
+    }
+    const observer = new ResizeObserver(() => { if (panelMotionRunning()) wait(); else fit(); });
     observer.observe(el);
-    return () => { observer.disconnect(); if (frame) cancelAnimationFrame(frame); detach(); };
+    return () => { observer.disconnect(); if (forget) forget(); if (frame) cancelAnimationFrame(frame); detach(); };
   }, [active?.id, ready]);   // eslint-disable-line react-hooks/exhaustive-deps -- the terminal's id is what the screen follows
 
   useShortcut('terminal.copy', () => { if (!active || !terminalSelection(active.id)) return false; copyTerminalSelection(active.id); return undefined; }, { enabled: !!active });

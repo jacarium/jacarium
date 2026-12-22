@@ -57,6 +57,8 @@ const PUSH_BATCH = 200;
  * and uploaded them - on every cycle, for good (a 55 MB document did exactly that, every 30 seconds and after
  * every edit). It stays on this device, marked in its sync state (`tooLarge`: its size) and named by the
  * status; everything else goes on synchronising. A later change to the row has it looked at again.
+ * A Sheet is such a row like any document (its content is the sheet's text): one over the limit is kept here in
+ * exactly the same way, and the status calls it a sheet.
  * The server says its own limit when it refuses a record (RECORD_TOO_LARGE): that one is then used.
  */
 export const MAX_RECORD_BYTES = 16 * 1024 * 1024;
@@ -80,7 +82,7 @@ const status = {
   lastErrorStatus: null,   // the HTTP status behind lastError (401: the session/link is gone), else null
   pending: 0,
   tooLarge: 0,        // rows kept on this device only: over the server's record size (tooLargeItems names them)
-  tooLargeItems: [],  // [{ collection, key, title, bytes, limit }] - the first few
+  tooLargeItems: [],  // [{ collection, key, title, kind ('sheet' for a Sheet), bytes, limit }] - the first few
   conflicts: 0,
   serverSkewMs: 0,
   snapshotCount: 0,
@@ -531,7 +533,7 @@ async function call(path, options = {}) {
 
 async function callOnce(path, options = {}) {
   const response = await transport.fetch(path, options);
-  let data = null;
+  let data;
   try { data = await response.json(); } catch { data = null; }
   if (!response.ok) {
     const error = new Error(data?.error || `sync request failed (HTTP ${response.status})`);
@@ -751,9 +753,10 @@ async function countStates() {
     const blocked = dirty.filter((entry) => entry.tooLarge);
     const tooLargeItems = [];
     for (const entry of blocked.slice(0, 5)) {
-      let title = null;
-      try { const row = await findLocal(entry.collection, entry.key); title = row && typeof row.title === 'string' ? row.title : (row && typeof row.name === 'string' ? row.name : null); } catch { title = null; }
-      tooLargeItems.push({ collection: entry.collection, key: entry.key, title, bytes: entry.tooLarge, limit: entry.tooLargeLimit || recordLimit });
+      let title = null; let kind = null;
+      // (`kind`: a Sheet is a record of the documents with kind 'sheet' - the status names it as what it is)
+      try { const row = await findLocal(entry.collection, entry.key); title = row && typeof row.title === 'string' ? row.title : (row && typeof row.name === 'string' ? row.name : null); kind = row && row.kind === 'sheet' ? 'sheet' : null; } catch { title = null; }
+      tooLargeItems.push({ collection: entry.collection, key: entry.key, title, ...(kind ? { kind } : {}), bytes: entry.tooLarge, limit: entry.tooLargeLimit || recordLimit });
     }
     return { pending: dirty.length - blocked.length, tooLarge: blocked.length, tooLargeItems };
   } catch {
@@ -773,7 +776,7 @@ async function cycle({ pullFirst = true } = {}) {
     try { await window?.electronAPI?.accountSettingsRefresh?.(); } catch { /* the settings are not what this cycle is about */ }
     if (gate) {
       // the versions must match before a single record travels
-      let verdict = { ok: true };
+      let verdict;
       try { verdict = await gate(); } catch (error) { verdict = { ok: false, reason: error.message, transient: true }; }
       if (!verdict.ok) {
         setStatus({ syncing: false, paused: verdict.transient ? null : verdict.reason, lastError: verdict.transient ? verdict.reason : null, lastErrorStatus: null, ...(await countStates()) });

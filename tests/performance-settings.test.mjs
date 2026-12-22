@@ -192,4 +192,4 @@ fresh();
   check('the loader works without a store (the lexer worker): the defaults', JSON.stringify(S.loadPerformance(null)) === JSON.stringify(S.DEFAULT_PERFORMANCE));
 }
 
-summary();
+process.exit(summary());

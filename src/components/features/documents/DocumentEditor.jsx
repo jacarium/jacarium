@@ -1948,7 +1948,7 @@ export default function DocumentEditor({
     // The provider and model from Settings > Default AI (through
     // /api/ai/models, so the desktop and the web agree); nothing
     // configured -> a plain message, not the backend's key error
-    let aiSettings = null;
+    let aiSettings;
     try {
       aiSettings = await resolveAiRequestSettings({ saved: savedAiChatSettings() });
     } catch (error) {
@@ -2018,7 +2018,7 @@ export default function DocumentEditor({
   // Continue a reply the token limit cut off: the same question with the partial answer, asked to go on
   const handleQuickAIContinue = async () => {
     if (quickAILoading || !quickAIResponse) return;
-    let aiSettings = null;
+    let aiSettings;
     try { aiSettings = await resolveAiRequestSettings({ saved: savedAiChatSettings() }); } catch { aiSettings = null; }
     if (!aiSettings) return;
     const question = quickAIContext ? `Selected text:\n${quickAIContext.text}\n\nQuestion: ${quickAIInput}` : quickAIInput;

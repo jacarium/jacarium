@@ -143,7 +143,7 @@ export async function saveSettings({ values = {}, secrets = {}, scope = 'device'
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ values, secrets, ...(ifRevision ? { ifRevision } : {}) }),
     });
-    let data = null;
+    let data;
     try { data = await response.json(); } catch { data = null; }
     if (!response.ok) throw withStatus(null, data, `Backend refused to save the settings (HTTP ${response.status})`);
     announceSaved();

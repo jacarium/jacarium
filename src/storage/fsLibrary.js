@@ -30,7 +30,7 @@
  * page then asks: Keep mine / Reload theirs.
  */
 import { readFrontMatter } from './frontMatter.js';
-import { fileKindOfPath, isViewerKind } from '../utils/fileKinds.js';
+import { fileKindOfPath, isTextKind, isViewerKind } from '../utils/fileKinds.js';
 import { hostFsLibrary, hostKind } from '../transport/hostBridge.js';
 import { filesUnavailable } from '../utils/filesAvailability.js';
 import { getFilesHidden, isPathListed } from '../utils/filesHidden.js';
@@ -298,7 +298,7 @@ export async function getFsDocument(id) {
   if (isViewerKind(kind)) {   // (an image, a PDF, an audio file: no text - its viewer reads the bytes)
     // (.webm is audio by its name only: the main process looks inside - one with a video track is not opened)
     if (/\.webm$/i.test(path) && typeof bridge()?.mediaKind === 'function') {
-      let inside = null;
+      let inside;
       try { inside = (await call('mediaKind', path)).kind; } catch (error) { if (error.code === 'not-found' || error.code === 'ENOENT') return null; throw error; }
       if (inside === 'video') throw new FsLibraryError('not-text', 'This .webm file has a video track. Video files are not played here.');
     }
@@ -357,9 +357,9 @@ export async function readFsMedia(id) {
  * last saw (or is gone) - unless `force` (the user chose Keep mine).
  */
 export function writeFsDocument(id, content, { force = false } = {}) {
-  // (only text is ever written: an image or a binary file has no text to save)
+  // (only text is ever written - Markdown, a sheet's JSON, any other text file: an image or a binary file has no text to save)
   const kind = fsKindOf(id);
-  if (kind !== 'markdown' && kind !== 'text') return Promise.reject(new FsLibraryError('not-text', 'Only text files can be saved here.'));
+  if (!isTextKind(kind)) return Promise.reject(new FsLibraryError('not-text', 'Only text files can be saved here.'));
   // One save of a file at a time. A big file takes a moment to write; a second save that started meanwhile
   // would name the version from BEFORE the first one landed and be refused as a conflict with the app's own
   // write. So each save waits for the one before it and names the version that one wrote.

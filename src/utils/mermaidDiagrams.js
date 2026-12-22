@@ -829,7 +829,7 @@ export function markerTransform(marker, vertex, tangentAngle, strokeWidth = 1, i
   const units = (marker.getAttribute('markerUnits') || 'strokeWidth').trim();
   const k = viewScale * (units === 'userSpaceOnUse' ? 1 : (strokeWidth || 1));
   const orient = (marker.getAttribute('orient') || '0').trim();
-  let angle = 0;
+  let angle;
   if (orient === 'auto') angle = tangentAngle;
   else if (orient === 'auto-start-reverse') angle = isStart ? tangentAngle + 180 : tangentAngle;
   else angle = parseFloat(orient) || 0;

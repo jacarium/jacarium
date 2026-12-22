@@ -499,7 +499,7 @@ podman_machine_name() {
     [ -n "$machines" ] || return 1
     conn="$(podman system connection list --format '{{.Name}} {{.Default}}' 2>/dev/null | awk '$2=="true"{print $1; exit}')"
     conn="${conn%-root}"
-    if [ -n "$conn" ] && printf '%s\n' "$machines" | awk '{print $1}' | grep -qx -- "$conn"; then echo "$conn"; return 0; fi
+    if [ -n "$conn" ] && grep -qx -- "$conn" < <(printf '%s\n' "$machines" | awk '{print $1}'); then echo "$conn"; return 0; fi
     name="$(printf '%s\n' "$machines" | awk '$2=="true"{print $1; exit}')"
     [ -n "$name" ] || name="$(printf '%s\n' "$machines" | awk 'NR==1{print $1}')"
     echo "$name"

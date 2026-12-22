@@ -77,6 +77,15 @@ for (const f of files) {
 }
 check('no arbitrary rounded-[...] utility in the components', arbitrary.length === 0, arbitrary.slice(0, 6).join(', '));
 check('inline border radii use the tokens (var(--radius-*)) outside the allow-list', inline.length === 0, inline.slice(0, 6).join(' ; '));
+// a canvas takes a number, not var(): the Sheets charts' bars read the scale's token (its computed px), never a literal
+{
+  const sc = read('src/components/features/sheets/SheetCharts.jsx');
+  check("a chart's bars take their radius from the scale (--radius-xs, read from the page), a line none",
+    /const borderRadius = type === 'line' \? 0 : \(parseFloat\(cssVar\('--radius-xs', '6px'\)\) \|\| 0\);/.test(sc)
+    && /borderColor: colours\[i % colours\.length\], borderWidth: type === 'line' \? 2 : 0, borderRadius, spanGaps/.test(sc)
+    && !/borderRadius:/.test(sc)
+    && SCALE['--radius-xs'] === '6px');
+}
 
 // the whole scale is in use somewhere, and rounded-full stays for pills
 const all = files.map(read).join('\n');

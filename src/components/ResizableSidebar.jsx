@@ -8,6 +8,7 @@ import { useShortcutLabel } from '../shortcuts/useShortcut';
 import { createPortal } from 'react-dom';
 import ZenSideOverlay from './common/ZenSideOverlay';
 import { useZenGoToSlot } from './common/zenGoToSlot';
+import { isSettledRow, settleRows, slidePanelIn, slidePanelOut, takePanelGhost } from '../utils/panelMotion';
 
 /** The "Show sidebar / sections" shortcut in zen (the shell raises it): the page's sidebar overlay opens or closes. */
 export const ZEN_SHOW_SIDEBAR_EVENT = 'zenShowSidebar';
@@ -50,6 +51,9 @@ export const ZEN_SHOW_SIDEBAR_EVENT = 'zenShowSidebar';
  *   min / max widths. A page whose content is several panes side by side
  *   marks each with `data-canvas-pane`: the floor then holds for the
  *   narrowest pane (the editor beside a side preview), not for their sum
+ * Opened beside a page that is already there, the column slides in from its edge, and closed it slides out, by
+ * the shared panel motion (the Run panel's duration and easing: src/index.css, src/utils/panelMotion.js; not under
+ * Reduce motion); a column that arrives with its page shows in place, and a drag of the handle is immediate.
  * @param {string} props.className - Additional CSS classes for the sidebar
  * @param {string} props.testId - data-testid of the sidebar's column
  * The column (and the zen overlays) is a reading area for the reading ruler
@@ -223,6 +227,7 @@ export default function ResizableSidebar({
   zenLabel = 'Sidebar',
   zenPanelId = null,
   overlay = false,
+  motion: moves = !overlay,
   zenCloseOn
 }) {
   // the width is remembered per side: `<storageKey>` on the left, `<storageKey>Right` on the right
@@ -301,6 +306,7 @@ export default function ResizableSidebar({
     const column = columnRef.current;
     if (!column) return undefined;
     const measure = () => {
+      if (column.hasAttribute('data-motion')) return;   // sliding in (measured before it started, at the layout it ends in)
       const next = Math.max(minWidth, widthLimitOf(column, canvasMinWidth, chromeScale()));   // from the DOM as laid out now
       setLimit((l) => (l === next || Math.abs(l - next) < 0.5 ? l : next));
     };
@@ -311,6 +317,26 @@ export default function ResizableSidebar({
     return () => { window.removeEventListener('resize', measure); if (observer) observer.disconnect(); };
     // (`shown`: measured again after a narrowing - a page that had no width at all is known only then)
   }, [widthKey, canvasMinWidth, minWidth, width, shown, columnShown]);
+
+  // The column's motion (the shared panel motion: src/index.css, src/utils/panelMotion.js): opened beside a page that
+  // was already there it slides in, and closed it slides out (an empty stand-in closes in its place); a column that
+  // arrives with its page, or comes back from zen or the phone layout, shows in place. A drag is immediate as ever.
+  const motionRef = useRef({ node: null, side, key: '', cameBack: false });
+  useLayoutEffect(() => {
+    const motion = motionRef.current;
+    const node = moves ? columnRef.current : null;
+    const before = motion.node;
+    motion.node = node;
+    motion.side = side;
+    motion.key = widthKey || testId || side;
+    if (!node) { motion.cameBack = true; return; }
+    if (node === before) return;
+    const row = node.parentElement;
+    const shownPx = takePanelGhost(row, motion.key);   // closed a moment ago and still closing: carry on from there
+    if (!motion.cameBack && isSettledRow(row)) slidePanelIn(node, shownPx);
+  });
+  useLayoutEffect(() => () => { const { node, side: at, key } = motionRef.current; slidePanelOut(node, at, key); }, []);
+  useEffect(() => { if (columnRef.current) settleRows(columnRef.current.parentElement); });
 
   // Handle resize drag
   useEffect(() => {
@@ -427,7 +453,7 @@ export default function ResizableSidebar({
   if (!overlay && zen && !isMobile) {
     if (zenLabel == null) return null;
     // the page's sidebar in zen: a left-edge pull-out tab opening it as the shared zen side overlay - resizable from its
-    // inner edge with its own remembered width (never the column's), instant; a click on the tab or the shortcut opens
+    // inner edge with its own remembered width (never the column's), sliding by the shared panel motion; a click on the tab or the shortcut opens
     // it (never a hover), the focus moves in; Esc, an outside click or a pick closes it. A temporary view: the column's
     // state is untouched.
     return (

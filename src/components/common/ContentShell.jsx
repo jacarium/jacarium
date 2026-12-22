@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { registerStatusBarPlace } from './statusBarSlot';
+import { settleRows } from '../../utils/panelMotion';
 
 /**
  * A page's content column: its content, and under it the place of the app's status bar.
@@ -37,5 +38,8 @@ export default function ContentShell({ className = '', children, ...props }) {
 function StatusBarPlace() {
   const ref = useRef(null);
   useLayoutEffect(() => registerStatusBarPlace(ref.current), []);
+  // the rows around this content column have been on screen from here on: a sidebar or a panel opened in one of
+  // them slides in (src/utils/panelMotion.js); one that arrived in this same commit showed in place
+  useEffect(() => { settleRows(ref.current); }, []);
   return <div ref={ref} className="sc-status-bar-place shrink-0 min-w-0" data-testid="status-bar-place" />;
 }

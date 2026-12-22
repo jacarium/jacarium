@@ -271,4 +271,4 @@ await waitFor(() => downloads.length > n);
 z = await readZip(n);
 check('the single-document ZIP too', z.image !== null && same(z.image, PNG_Z) && /images\/pic\.png/.test(z.md), z.names.join(','));
 
-summary();
+process.exit(summary());

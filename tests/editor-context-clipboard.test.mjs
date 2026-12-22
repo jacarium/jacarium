@@ -205,4 +205,4 @@ const icons = fs.readFileSync(path.join(REPO, 'src', 'components', 'common', 'me
 check('the clipboard items have shared icons (cut, copy, paste in MENU_ICONS)', /cut: Scissors,/.test(icons) && /copy: Copy,/.test(icons) && /paste: ClipboardPaste,/.test(icons));
 
 mod.unmountMenu();
-summary();
+process.exit(summary());

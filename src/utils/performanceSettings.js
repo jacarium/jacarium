@@ -24,12 +24,13 @@ export const PERFORMANCE_CHANGED_EVENT = 'documentsPerformanceChanged';
  */
 export const PERFORMANCE_FIELDS = Object.freeze([
   // --- large documents
-  { id: 'largeDocumentLines', group: 'large', label: 'Large document mode starts at', unit: 'lines', def: 500000, min: 20000, max: 5000000, step: 10000, applies: 'live',
-    hint: 'From this many lines a preview opens behind a "Rendering preview" notice instead of holding the window while it is made.' },
+  // (lines of a document, ROWS of a sheet - src/utils/sheets/large.js: the same number for both; the id and what is stored are as they were)
+  { id: 'largeDocumentLines', group: 'large', label: 'Large document mode starts at', unit: 'lines/rows', def: 500000, min: 20000, max: 5000000, step: 10000, applies: 'live',
+    hint: 'From this many lines a preview opens behind a "Rendering preview" notice instead of holding the window while it is made. A sheet with this many rows opens behind an "Opening sheet" notice and keeps a shorter undo history.' },
   { id: 'largeDocumentChars', group: 'large', label: '... or at this many characters', unit: 'characters', def: 20000000, min: 1000000, max: 200000000, step: 1000000, applies: 'live',
     hint: 'The same, by size: whichever of the two is reached first.' },
   { id: 'backgroundFromChars', group: 'large', label: 'Background thread from', unit: 'characters', def: 2000000, min: 100000, max: 100000000, step: 100000, applies: 'reopen',
-    hint: 'A document at least this long is read by the background thread when its preview opens (about 20 characters to a line). Lower: fewer short freezes; higher: fewer "Rendering preview" notices.' },
+    hint: 'A document at least this long is read by the background thread when its preview opens (about 20 characters to a line); a sheet whose text is this long is read there when it opens. Lower: fewer short freezes; higher: fewer "Rendering preview" notices.' },
   // --- the preview of a long document
   { id: 'virtualFromBlocks', group: 'preview', label: 'Show only what is on screen from', unit: 'blocks', def: 3000, min: 200, max: 100000, step: 100, applies: 'live',
     hint: 'A preview with at least this many blocks (paragraphs, headings, lists - about four lines each) holds only the part near the view. Below it the whole document is in the preview, as the browser\'s own Find expects.' },

@@ -188,4 +188,4 @@ for (const units of process.env.PREVIEW_HUGE ? [20000, 400000] : [20000]) {
   }
 }
 
-summary();
+process.exit(summary());

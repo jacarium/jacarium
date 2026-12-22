@@ -21,6 +21,7 @@ import { updateWorkflow } from './workflows';
 import { updateInstance } from './taskwarriorInstances';
 import { generateUUID } from './uuid';
 import { noteRemoteEdit } from './runBlockEdits';
+import { SHEET_KIND, readSheet } from './sheets/model.js';
 import { getBackendInfo, platformReady } from './platform';
 
 // Cache machine ID
@@ -67,7 +68,7 @@ export async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
   } catch (error) {
     clearTimeout(timeoutId);
     if (error.name === 'AbortError') {
-      throw new Error('Request timeout - central server not reachable');
+      throw new Error('Request timeout - central server not reachable', { cause: error });
     }
     throw error;
   }
@@ -779,6 +780,20 @@ export async function receiveDocumentFromCentral(incomingDoc) {
     cloudLastUpdated: incomingDoc.cloudLastUpdated
   });
 
+  // A Sheet from the team is untrusted like a sheet from a file: it is read strictly (src/utils/sheets/model.js)
+  // and one that cannot be read is not stored. A kind this version does not know is not stored either.
+  if (incomingDoc.kind !== undefined && incomingDoc.kind !== null && incomingDoc.kind !== SHEET_KIND) {
+    return { action: 'rejected', reason: 'Unknown kind of document' };
+  }
+  const incomingIsSheet = incomingDoc.kind === SHEET_KIND;
+  if (incomingIsSheet) {
+    const { error } = readSheet(incomingDoc.content);
+    if (error) {
+      console.warn('[receiveDocumentFromCentral] ✗ Rejected: the sheet cannot be read:', error);
+      return { action: 'rejected', reason: `The sheet cannot be read: ${error}` };
+    }
+  }
+
   // Find existing document by ownerId and title
   const allDocs = await getDocumentsMetadata();
   console.log('[receiveDocumentFromCentral] Searching in', allDocs.length, 'local documents');
@@ -800,6 +815,10 @@ export async function receiveDocumentFromCentral(incomingDoc) {
     const existingTime = existing.cloudLastUpdated || 0;
     const incomingTime = incomingDoc.cloudLastUpdated || 0;
 
+    // (a sheet stays a sheet and a document a document: one never replaces the other under the same title)
+    if ((existing.kind === SHEET_KIND) !== incomingIsSheet) {
+      return { action: 'rejected', reason: 'A sheet and a document of the same title are different items' };
+    }
     if (existing.ownerId === incomingDoc.ownerId && incomingTime > existingTime) {
       const updatedDoc = {
         ...incomingDoc,

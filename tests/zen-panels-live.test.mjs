@@ -8,7 +8,8 @@
  * and the panels (AI Chat, Quick Notes, Team Chat, Notifications). A page
  * switches at once, zen stays; a panel shows inside the overlay, with a
  * back control to the list. Both overlays: resizable from their inner edge
- * (a width of their own), instant (the shared panel motion is none), the
+ * (a width of their own), sliding in and out by the shared panel motion (instant in this test: its
+ * window asks for reduced motion), the
  * focus moves in, Esc and an outside click close them.
  *
  * Zen's overlays are temporary views: entering zen snapshots the panels'
@@ -78,7 +79,10 @@ const storage = () => page.evaluate((keys) => Object.fromEntries(keys.map((k) =>
 // the panels drawn as columns (outside any zen overlay), told apart by their header titles
 const panelsOpen = () => page.evaluate(() => { const names = Array.from(document.querySelectorAll('[data-side][data-ra-area]')).filter((el) => !el.closest('[data-zen-overlay]') && el.getBoundingClientRect().width > 0).map((el) => { const h = el.querySelector('h2, h3, [data-testid="sidebar-title"]'); return (h ? h.textContent : el.textContent).trim().slice(0, 24); }); return { aiChat: names.some((n) => /^AI Chat/.test(n)), notification: names.some((n) => /^Notifications/.test(n)), draft: names.some((n) => /^Quick Notes/.test(n)), chat: names.some((n) => /^Team Chat/.test(n)), names }; });
 const columns = () => page.evaluate(() => Array.from(document.querySelectorAll('[data-side][data-ra-area]')).filter((el) => el.getBoundingClientRect().width > 0 && !el.closest('[data-zen-overlay]')).map((el) => el.getAttribute('data-testid') || el.className.slice(0, 30)));
-const state = () => page.evaluate(() => {
+// (the overlays slide in and out over the shared panel motion: the state is read when none of them is moving)
+const overlaysAtRest = () => page.waitForFunction(() => !document.getAnimations().some((a) => a.effect && a.effect.target && a.effect.target.classList && a.effect.target.classList.contains('sc-zen-side-overlay')) && !document.querySelector('.sc-zen-side-overlay[data-state="closing"]'), null, { timeout: 5000 }).catch(() => {});
+const state = async () => { await overlaysAtRest(); return stateNow(); };
+const stateNow = () => page.evaluate(() => {
   const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, midY: (r.top + r.bottom) / 2 }; };
   const left = document.querySelector('[data-testid="zen-sidebar-button"]'); const right = document.querySelector('[data-testid="zen-panels-button"]');
   const overlay = document.querySelector('[data-zen-overlay]');
@@ -87,7 +91,7 @@ const state = () => page.evaluate(() => {
   return { zen: document.documentElement.classList.contains('zen-mode'), vw: window.innerWidth, vh: window.innerHeight,
     left: left && { ...box(left), label: left.getAttribute('aria-label'), expanded: left.getAttribute('aria-expanded') },
     right: right && { ...box(right), label: right.getAttribute('aria-label'), expanded: right.getAttribute('aria-expanded'), opacity: parseFloat(getComputedStyle(right).opacity), bg: getComputedStyle(right).backgroundColor },
-    overlay: overlay ? { side: overlay.getAttribute('data-zen-overlay'), role: overlay.getAttribute('role'), label: overlay.getAttribute('aria-label'), ...box(overlay), focusInside: overlay.contains(active), animation: getComputedStyle(overlay).animationName, testId: overlay.getAttribute('data-testid') } : null,
+    overlay: overlay ? { side: overlay.getAttribute('data-zen-overlay'), role: overlay.getAttribute('role'), label: overlay.getAttribute('aria-label'), ...box(overlay), focusInside: overlay.contains(active), animation: getComputedStyle(overlay).animationName, transition: getComputedStyle(overlay).transitionProperty + ' ' + getComputedStyle(overlay).transitionDuration, testId: overlay.getAttribute('data-testid') } : null,
     goTo: goTo ? { title: (goTo.querySelector('[data-testid="zen-go-to-title"]') || {}).textContent, back: !!goTo.querySelector('[data-testid="zen-go-to-back"]'), list: !!goTo.querySelector('[data-testid="zen-panels-menu"]'), pages: Array.from(goTo.querySelectorAll('[data-testid^="zen-page-"]')).map((b) => b.textContent.trim()), panels: Array.from(goTo.querySelectorAll('[data-testid^="zen-panel-"]')).map((b) => b.textContent.trim()), current: Array.from(goTo.querySelectorAll('[aria-current="page"]')).map((b) => b.dataset.name), slot: (goTo.querySelector('[data-testid="zen-go-to-slot"]') || {}).getAttribute ? goTo.querySelector('[data-testid="zen-go-to-slot"]').getAttribute('data-zen-panel') : null, slotText: goTo.querySelector('[data-testid="zen-go-to-slot"]') ? goTo.querySelector('[data-testid="zen-go-to-slot"]').textContent.trim().slice(0, 40) : null, width: box(goTo).width } : null,
     activeTestId: active && active.getAttribute ? active.getAttribute('data-testid') : null, activeName: active && active.dataset ? active.dataset.name : null,
     badge: (() => { const b = document.querySelector('[data-testid="zen-badge"]'); const c = document.querySelector('[data-testid="connection-indicator"]'); const a = document.querySelector('[data-testid="zen-announce"]'); return { shown: !!b, title: b && b.getAttribute('title'), box: box(b), indicator: box(c), announce: a ? a.textContent : null, color: b && getComputedStyle(b).color, bg: b && getComputedStyle(b).backgroundColor }; })(),
@@ -137,7 +141,7 @@ try {
   await tab('left').click(); await sleep(350);
   let s = await state();
   check('Tasks: a click on the left tab opens the sidebar overlay (a dialog from the left edge); zen stays; the tab says expanded', s.zen && s.overlay && s.overlay.side === 'left' && s.overlay.role === 'dialog' && s.overlay.left === 0 && s.left.expanded === 'true' && s.overlay.focusInside, JSON.stringify(s));
-  check('the overlay opens instantly (the shared panel motion is none)', s.overlay && s.overlay.animation === 'none', JSON.stringify(s.overlay));
+  check('the overlay opens instantly here: its slide is the shared panel motion (a transform, no keyframes), which this window\'s reduced motion (the OS asks, Follow system) brings to 0 s - the slide itself is in reduce-motion-live', s.overlay && s.overlay.animation === 'none' && s.overlay.transition === 'transform 0s' && s.overlay.left === 0, JSON.stringify(s.overlay));
   await page.keyboard.press('Escape'); await sleep(300);
   s = await state();
   check('Esc closes the sidebar overlay first; zen stays; the focus returns to the tab', s.zen && !s.overlay && s.left.expanded === 'false' && s.activeTestId === 'zen-sidebar-button', JSON.stringify(s));
@@ -210,7 +214,7 @@ try {
   check('the right tab opens the "Navigation" overlay (a dialog from the right edge), the focus inside', s.overlay && s.overlay.side === 'right' && s.overlay.role === 'dialog' && Math.abs(s.vw - s.overlay.right) <= 1 && s.goTo && s.goTo.title === 'Navigation' && s.goTo.list && s.overlay.focusInside, JSON.stringify(s));
   check(`it lists every page in the rail's order (${s.goTo && s.goTo.pages.length} of ${PAGES.length}) and the four panels`, s.goTo && s.goTo.pages.length === PAGES.length && PAGES.every((p, i) => s.goTo.pages[i].startsWith(p)) && s.goTo.panels.length === 4 && PANELS.every(([, l], i) => s.goTo.panels[i] === l), JSON.stringify(s.goTo));
   check('the current page (Tasks) is marked with aria-current and the word "current", and holds the focus', s.goTo.current.join() === 'Tasks' && s.goTo.pages.find((p) => /^Tasks/.test(p)).includes('current') && s.activeName === 'Tasks', JSON.stringify({ current: s.goTo.current, active: s.activeName }));
-  check('the overlay opens instantly', s.overlay.animation === 'none');
+  check('the overlay opens instantly here too (reduced motion)', s.overlay.animation === 'none' && s.overlay.transition === 'transform 0s', JSON.stringify(s.overlay));
   await shot('go-to-list');
   // keyboard: arrows across both groups, Home / End, type-ahead
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');

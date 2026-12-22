@@ -19,7 +19,7 @@ export default function LoremIpsumTool() {
   const [copied, setCopied] = useState(null);
 
   const generateLorem = () => {
-    let result = '';
+    let result;
 
     if (type === 'words') {
       const words = [];

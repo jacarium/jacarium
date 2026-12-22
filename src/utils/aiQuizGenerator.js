@@ -203,7 +203,7 @@ Requirements:
       console.error('[AI Quiz] ❌ JSON Parse Error:', parseError.message);
       console.error('[AI Quiz] 📋 Failed to parse this content:');
       console.error(aiResponse.substring(0, 1000));
-      throw new Error(`Failed to parse AI response: ${parseError.message}. The AI may have returned malformed JSON.`);
+      throw new Error(`Failed to parse AI response: ${parseError.message}. The AI may have returned malformed JSON.`, { cause: parseError });
     }
 
     console.log('[AI Quiz] 📦 AI Response:');
@@ -272,7 +272,7 @@ export async function generateQuizFromURL({ url, focusTopic = '', numQuestions =
       console.log('[AI Quiz] Fetched URL content:', urlContent.length, 'characters');
     } catch (fetchError) {
       console.error('[AI Quiz] Failed to fetch URL:', fetchError);
-      throw new Error(`Cannot access URL: ${fetchError.message}. Make sure the URL is publicly accessible and doesn't require authentication.`);
+      throw new Error(`Cannot access URL: ${fetchError.message}. Make sure the URL is publicly accessible and doesn't require authentication.`, { cause: fetchError });
     }
 
     const estimatedTokens = Math.max(6000, numQuestions * 500 + 2000);
@@ -452,7 +452,7 @@ Generate exactly ${numQuestions} questions that demonstrate deep understanding o
       questions = JSON.parse(aiResponse);
     } catch (parseError) {
       console.error('[AI Quiz] ❌ JSON Parse Error:', parseError.message);
-      throw new Error(`Failed to parse AI response: ${parseError.message}`);
+      throw new Error(`Failed to parse AI response: ${parseError.message}`, { cause: parseError });
     }
 
     if (!Array.isArray(questions) || questions.length === 0) {

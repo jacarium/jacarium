@@ -1,23 +1,37 @@
 /**
- * The Documents page on a phone (the browser build, src/components/features/
- * documents/TabBar.jsx and the page layout): Playwright WebKit with the
- * iPhone 14 Pro descriptor (393x852 CSS px, DPR 3, portrait and landscape)
- * and Chromium mobile emulation at 393 and 375 px wide, with 1, 5 and 15
- * open tabs carrying long titles - synthetic documents seeded straight into
- * the app's IndexedDB through the Vite dev server.
+ * The Documents page's open documents on a phone (the browser build): Playwright
+ * WebKit with the iPhone 14 Pro descriptor (393x852 CSS px, DPR 3, portrait
+ * and landscape) and Chromium mobile emulation at 393 and 375 px wide, with
+ * 1, 5 and 15 open documents carrying long titles - synthetic documents
+ * seeded straight into the app's IndexedDB through the Vite dev server.
  *
- * Checks, per browser/viewport/tab count:
+ * Since the phone layout (src/utils/mobile.js: narrower than 768 px with a
+ * coarse pointer; src/components/mobile/) a phone has no tab strip: TabBar
+ * renders MobilePageHeader in its place - the active document's title and,
+ * in the right slot, the "N open" menu that lists every open document,
+ * switches between them and closes them - and the document list is a
+ * drawer the header's button opens. The four phone viewports are all that
+ * layout (the landscape one is 734 px wide in WebKit).
+ *
+ * Checks, per browser/viewport/document count:
+ *   - the phone layout is on, and every document opened from the drawer
+ *     counts in the header ("N open");
  *   - the page never scrolls horizontally (documentElement.scrollWidth <=
- *     innerWidth) and the editor pane stays within the viewport;
- *   - with many tabs the tab strip scrolls INSIDE itself (scrollWidth >
- *     clientWidth of the strip, not of the page);
- *   - the active tab is visible (scrolled into view) and its close button
- *     is at least 32 px and clickable (elementFromPoint hits it);
- *   - the "N open" overflow menu lists every open document and switches;
+ *     innerWidth), the editor pane and the header stay within the viewport;
+ *   - the header names the active document, its title within the viewport;
+ *   - the "N open" menu is offered at every count, is a tap target of at
+ *     least 32 px, lists every open document and marks the active one;
+ *   - the menu stays within the viewport and, with more rows than fit,
+ *     scrolls INSIDE itself (scrollHeight > clientHeight, not the page);
+ *   - the active document's close button in the menu is at least 32 px
+ *     and clickable (elementFromPoint hits it);
+ *   - picking a row switches to that document and closes the menu; the X
+ *     of a row closes that document ("N-1 open");
  *   - inputs are >= 16 px (no iOS zoom on focus); viewport-fit=cover is set.
+ * A desktop window at the end keeps the tab strip: full titles, hover-only
+ * close buttons, no "N open" menu while the tabs fit.
  * Screenshots go to MOBILE_SHOTS_DIR (kept) or a temp dir (removed).
- * MOBILE_AUDIT_MODE=before only captures (no layout checks) - the record of
- * the state before the fix.
+ * MOBILE_AUDIT_MODE=before only captures (no layout checks).
  *
  * Skips without the Playwright browsers (npm install --no-save playwright &&
  * npx playwright install webkit chromium) or when the Vite port is busy.
@@ -77,6 +91,7 @@ async function seedAndOpen(page, n) {
     await db.documents.clear();
     const now = Date.now();
     await db.documents.bulkAdd(titles.map((title, i) => ({ title, content: `# ${title}\n\nSynthetic body ${i}.`, category: 'General', createdAt: new Date(now - i * 1000), updatedAt: new Date(now - i * 1000), stableId: `sid-mobile-${i}` })));
+    localStorage.removeItem('documentOpenTabs');
   }, TITLES(n));
   await page.reload({ waitUntil: 'load' });
   await page.waitForTimeout(2500);
@@ -88,6 +103,7 @@ async function seedAndOpen(page, n) {
   // document (each click opens a tab), then hide the sidebar as a phone
   // user would (the rail's "Toggle Sidebar") so the editor gets the width
   const titles = TITLES(n);
+  if (await page.evaluate(() => document.documentElement.getAttribute('data-mobile') === 'true')) { await openFromDrawer(page, titles); return; }
   const first = () => page.getByText(titles[0], { exact: true }).first();
   const toggle = page.getByRole('button', { name: /Toggle Sidebar/i }).first();
   const general = page.getByText('General', { exact: true }).first();
@@ -99,6 +115,58 @@ async function seedAndOpen(page, n) {
   }
   for (let i = 0; i < 3 && (await general.isVisible().catch(() => false)) && (await toggle.count()); i++) { await toggle.click().catch(() => {}); await page.waitForTimeout(500); }
   await page.waitForTimeout(300);
+}
+
+// On a phone the list is a drawer: the header's sidebar button opens it, a
+// tap on a document opens that document and closes the drawer again. With
+// no document open the page's own header carries the button, afterwards
+// the one TabBar renders - the same test id either way.
+async function openFromDrawer(page, titles) {
+  const drawer = page.locator('[data-testid="mobile-drawer"]');
+  for (const title of titles) {
+    if (!(await drawer.count())) { await page.locator('[data-testid="mobile-open-sidebar"]').first().click({ timeout: 5000 }); await page.waitForTimeout(400); }
+    const item = drawer.getByText(title, { exact: true }).first();
+    if (!(await item.isVisible().catch(() => false))) { const general = drawer.getByText('General', { exact: true }).first(); if (await general.count()) { await general.click({ timeout: 5000 }).catch(() => {}); await page.waitForTimeout(400); } }
+    await item.scrollIntoViewIfNeeded().catch(() => {});
+    await item.click({ timeout: 5000 }).catch(() => {});
+    for (let i = 0; i < 20 && (await drawer.count()); i++) await page.waitForTimeout(100);
+  }
+  await page.waitForTimeout(300);
+}
+
+// The phone header and what hangs from it; `menu` is null while the "N open" menu is closed.
+async function measurePhone(page) {
+  return page.evaluate(() => {
+    const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right), top: Math.round(b.top), bottom: Math.round(b.bottom), width: Math.round(b.width), height: Math.round(b.height) }; };
+    const header = document.querySelector('[data-testid="mobile-page-header"]');
+    const titleEl = header ? header.querySelector('.sc-mobile-header-title') : null;
+    const button = header ? header.querySelector('[data-testid="tabs-overflow"]') : null;
+    const panel = document.querySelector('[data-testid="tabs-overflow-menu"]');
+    let menu = null;
+    if (panel) {
+      const rows = Array.from(panel.querySelectorAll('[data-testid="tabs-overflow-item"]'));
+      const isActive = (row) => /(^|\s)text-os-text-primary(\s|$)/.test(row.className);
+      const activeRows = rows.filter(isActive);
+      const closeBtn = activeRows.length === 1 ? activeRows[0].parentElement.querySelector('[title="Close tab"]') : null;
+      let closeHit = null;
+      if (closeBtn) { closeBtn.scrollIntoView({ block: 'nearest' }); const b = closeBtn.getBoundingClientRect(); const el = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); closeHit = !!el && (closeBtn === el || closeBtn.contains(el)); }
+      menu = {
+        box: r(panel), scrollHeight: panel.scrollHeight, clientHeight: panel.clientHeight, overflowY: getComputedStyle(panel).overflowY,
+        titles: rows.map((row) => row.querySelector('span')?.textContent || ''), active: activeRows.map((row) => row.querySelector('span')?.textContent || ''),
+        close: r(closeBtn), closeHit,
+      };
+    }
+    const editor = document.getElementById('editor-container');
+    const inputs = Array.from(document.querySelectorAll('input, textarea, select')).map((i) => parseFloat(getComputedStyle(i).fontSize)).filter((n) => !Number.isNaN(n));
+    return {
+      mobile: document.documentElement.getAttribute('data-mobile') === 'true', strip: !!document.querySelector('[data-testid="document-tabs"]'),
+      innerWidth: window.innerWidth, innerHeight: window.innerHeight, pageScrollWidth: document.documentElement.scrollWidth, bodyScrollWidth: document.body.scrollWidth, pageScrollY: Math.round(window.scrollY),
+      header: r(header), title: titleEl ? titleEl.textContent : null, titleBox: r(titleEl), button: r(button), open: button ? button.textContent.trim() : null,
+      drawer: !!document.querySelector('[data-testid="mobile-drawer"]'), menu,
+      editor: r(editor), minInputFont: inputs.length ? Math.min(...inputs) : null,
+      viewportMeta: document.querySelector('meta[name=viewport]')?.getAttribute('content') || '',
+    };
+  });
 }
 
 const STRIP = '[data-testid="document-tabs"], [data-testid="tab-bar"]';
@@ -164,29 +232,50 @@ try {
     try {
       for (const n of counts) {
         await seedAndOpen(page, n);
-        const m = await measure(page);
+        const titles = TITLES(n);
+        const last = titles[n - 1];
+        const m = await measurePhone(page);
         const shot = path.join(outDir, `${label}-${n}tabs.png`);
         await page.screenshot({ path: shot, fullPage: false });
         const tag = `${label} / ${n} tab(s)`;
-        console.log(`  ${tag}: ${JSON.stringify({ innerWidth: m.innerWidth, pageScrollWidth: m.pageScrollWidth, strip: m.strip?.width, stripScroll: m.stripScrollWidth, tabs: m.tabCount, active: m.active, close: m.close, closeHit: m.closeHit, overflow: m.overflowMenu, editor: m.editor?.width, minInput: m.minInputFont })}`);
-        check(`${tag}: ${n} tab(s) opened`, m.tabCount === n, `${m.tabCount}`);
+        console.log(`  ${tag}: ${JSON.stringify({ mobile: m.mobile, innerWidth: m.innerWidth, pageScrollWidth: m.pageScrollWidth, header: m.header, title: m.title, open: m.open, button: m.button, editor: m.editor?.width, minInput: m.minInputFont })}`);
+        check(`${tag}: the phone layout is on (the header in place of the tab strip)`, m.mobile && !!m.header && !m.strip && !m.drawer, JSON.stringify({ mobile: m.mobile, header: !!m.header, strip: m.strip, drawer: m.drawer }));
+        check(`${tag}: ${n} tab(s) opened`, m.open === `${n} open`, String(m.open));
         if (BEFORE) continue;
         check(`${tag}: no horizontal page scroll`, m.pageScrollWidth <= m.innerWidth && m.bodyScrollWidth <= m.innerWidth, `${m.pageScrollWidth}/${m.bodyScrollWidth} vs ${m.innerWidth}`);
         check(`${tag}: the editor pane fits the viewport`, m.editor && m.editor.right <= m.innerWidth && m.editor.width > 0, JSON.stringify(m.editor));
-        check(`${tag}: the tab strip fits the viewport`, m.strip && m.strip.right <= m.innerWidth, JSON.stringify(m.strip));
-        if (n >= 5) check(`${tag}: the strip scrolls inside itself`, m.stripScrollWidth > m.stripClientWidth, `${m.stripScrollWidth} > ${m.stripClientWidth}`);
-        check(`${tag}: the active tab is visible within the strip`, m.active && m.strip && m.active.left >= m.strip.left - 1 && m.active.right <= m.strip.right + 1, JSON.stringify({ active: m.active, strip: m.strip }));
-        check(`${tag}: the active tab's close button is >= 32 px and clickable`, m.close && m.close.width >= 32 && m.close.height >= 32 && m.closeHit === true, JSON.stringify({ close: m.close, hit: m.closeHit }));
+        check(`${tag}: the header fits the viewport`, m.header && m.header.left >= 0 && m.header.right <= m.innerWidth && m.header.width > 0, JSON.stringify(m.header));
+        check(`${tag}: the header names the active document, its title within the viewport`, m.title === last && m.titleBox && m.titleBox.width > 0 && m.titleBox.left >= 0 && m.titleBox.right <= m.innerWidth, JSON.stringify({ title: m.title, box: m.titleBox }));
+        check(`${tag}: the "N open" menu is offered, a tap target of 32 px or more inside the header`, m.button && m.header && m.button.width >= 32 && m.button.height >= 32 && m.button.left >= m.header.left && m.button.right <= m.header.right, JSON.stringify({ button: m.button, header: m.header }));
+        await page.locator('[data-testid="tabs-overflow"]').click({ timeout: 5000 });
+        await page.waitForTimeout(300);
+        const opened = await measurePhone(page);
+        await page.screenshot({ path: path.join(outDir, `${label}-${n}tabs-menu.png`), fullPage: false });
+        const menu = opened.menu;
+        console.log(`  ${tag}, the menu: ${JSON.stringify(menu && { box: menu.box, scrollHeight: menu.scrollHeight, clientHeight: menu.clientHeight, rows: menu.titles.length, active: menu.active, close: menu.close, closeHit: menu.closeHit })}`);
+        check(`${tag}: ...and lists every open document`, !!menu && menu.titles.length === n && titles.every((t) => menu.titles.includes(t)), menu ? `${menu.titles.length}` : 'no menu');
+        check(`${tag}: ...marks the active one alone`, !!menu && menu.active.length === 1 && menu.active[0] === last, menu ? JSON.stringify(menu.active) : 'no menu');
+        check(`${tag}: the menu fits the viewport`, !!menu && menu.box.left >= 0 && menu.box.right <= opened.innerWidth && menu.box.top >= 0 && menu.box.bottom <= opened.innerHeight, menu ? `${JSON.stringify(menu.box)} in ${opened.innerWidth}x${opened.innerHeight}` : 'no menu');
+        check(`${tag}: ...with no horizontal page scroll, the page itself not scrolled`, opened.pageScrollWidth <= opened.innerWidth && opened.bodyScrollWidth <= opened.innerWidth && opened.pageScrollY === 0, `${opened.pageScrollWidth}/${opened.bodyScrollWidth} vs ${opened.innerWidth}, scrollY ${opened.pageScrollY}`);
+        if (n >= 15) check(`${tag}: the menu scrolls inside itself`, !!menu && menu.scrollHeight > menu.clientHeight && /auto|scroll/.test(menu.overflowY), menu ? `${menu.scrollHeight} > ${menu.clientHeight}, ${menu.overflowY}` : 'no menu');
+        else check(`${tag}: no row of the menu is out of reach`, !!menu && (menu.scrollHeight <= menu.clientHeight || /auto|scroll/.test(menu.overflowY)), menu ? `${menu.scrollHeight} / ${menu.clientHeight}, ${menu.overflowY}` : 'no menu');
+        check(`${tag}: the active document's close button is >= 32 px and clickable`, !!menu && menu.close && menu.close.width >= 32 && menu.close.height >= 32 && menu.closeHit === true, menu ? JSON.stringify({ close: menu.close, hit: menu.closeHit }) : 'no menu');
         if (n >= 5) {
-          check(`${tag}: the "N open" menu is offered`, !!m.overflowMenu && new RegExp(`${n}`).test(m.overflowMenu), m.overflowMenu);
-          await page.locator('[data-testid="tabs-overflow"]').click();
-          await page.waitForTimeout(300);
-          const listed = await page.locator('[data-testid="tabs-overflow-item"]').count();
-          check(`${tag}: ...and lists every open document`, listed === n, String(listed));
-          await page.locator('[data-testid="tabs-overflow-item"]').first().click();
+          const firstRow = menu ? menu.titles[0] : null;
+          await page.locator('[data-testid="tabs-overflow-item"]').first().click({ timeout: 5000 });
           await page.waitForTimeout(400);
-          const after = await measure(page);
-          check(`${tag}: picking one switches to it and scrolls it into view`, after.active && after.strip && after.active.left >= after.strip.left - 1 && after.active.right <= after.strip.right + 1, JSON.stringify(after.active));
+          const after = await measurePhone(page);
+          check(`${tag}: picking one switches to it and closes the menu`, !!firstRow && firstRow !== last && after.title === firstRow && after.menu === null && after.open === `${n} open`, JSON.stringify({ picked: firstRow, title: after.title, menu: !!after.menu, open: after.open }));
+          await page.locator('[data-testid="tabs-overflow"]').click({ timeout: 5000 });
+          await page.waitForTimeout(300);
+          await page.locator('[data-testid="tabs-overflow-menu"] [title="Close tab"]').last().click({ timeout: 5000 });
+          await page.waitForTimeout(400);
+          const closed = await measurePhone(page);
+          check(`${tag}: the X of a row closes that document ("${n - 1} open"), the active one stays`, closed.open === `${n - 1} open` && closed.title === firstRow && (!closed.menu || (closed.menu.titles.length === n - 1 && !closed.menu.titles.includes(last))), JSON.stringify({ open: closed.open, title: closed.title, rows: closed.menu?.titles.length }));
+        } else {
+          await page.locator('[data-testid="tabs-overflow"]').click({ timeout: 5000 });
+          await page.waitForTimeout(300);
+          check(`${tag}: the menu's button closes it again`, (await measurePhone(page)).menu === null);
         }
         check(`${tag}: inputs are 16 px or larger (no zoom on focus)`, m.minInputFont === null || m.minInputFont >= 16, String(m.minInputFont));
         check(`${tag}: viewport-fit=cover is set`, /viewport-fit=cover/.test(m.viewportMeta), m.viewportMeta);

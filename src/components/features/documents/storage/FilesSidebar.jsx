@@ -13,7 +13,7 @@ import InlineEdit from '../../../common/inputs/InlineEdit';
 import HamburgerMenu, { HamburgerMenuDivider, HamburgerMenuItem } from '../../../common/menus/HamburgerMenu';
 import ContextMenu, { ContextMenuDivider, ContextMenuItem, ContextMenuLabel } from '../../../common/menus/ContextMenu';
 import { countOf, multiSelectClick, topLevelSelection } from '../../../../utils/multiSelect';
-import { rowOffsets, scrollTopToReveal, visibleRange } from '../../../../utils/windowedRows';
+import { rowOffsets, scrollHeightCap, scrollScale, scrollTopToReveal, visibleRange } from '../../../../utils/windowedRows';
 import CategorySubmenu from '../../../common/menus/CategorySubmenu';
 import { MENU_ICONS } from '../../../common/menus/menuIcons';
 import ConfirmationModal from '../../../common/ConfirmationModal';
@@ -28,6 +28,7 @@ import { middleEllipsis } from '../../../../utils/middleEllipsis';
 import { FILE_TYPE_ICONS, FILE_TYPE_NAMES, fileKind } from '../../../../utils/fileTypeIcons';
 import NameDialog from '../../../common/modals/NameDialog';
 import ViewMenu from './ViewMenu';
+import { isSheetDocument } from '../../../../utils/sheets/model.js';
 import { plural, revealLabel } from './storageText';
 import { FILES_DRAG_TYPE, NOTES_DRAG_TYPE } from './dragTypes';
 import { filterListing, isHiddenPath, isPathListed, revealHiddenPath, setShowHiddenFiles, useFilesHidden } from '../../../../utils/filesHidden';
@@ -100,6 +101,9 @@ export default function FilesSidebar({
   onSelectDocument,
   onOpenInRightPane,
   onCreateFile,            // (folder) => Promise<id>: creates "Untitled.md" there, not opened
+  onCreateSheet,           // (folder) => Promise<id>: creates "Untitled.jsheet" (an empty sheet) there, not opened
+  onExportSheetXlsx,       // (doc): "Export XLSX" of a .jsheet file - the workbook of all its tabs, the file need not be open
+  onImportSheet,           // (folder): "Import Sheet" - a CSV (or a .jsheet file) as a new .jsheet file there
   onCreateFolder,          // (parent, name) => Promise<path>
   onRenameDocument,        // (id, newName) => Promise<id | undefined>: where the file is now
   onDuplicateDocument,     // (doc)
@@ -198,7 +202,12 @@ export default function FilesSidebar({
     return rows;
   }, [tree, expanded]);
   const offsets = useMemo(() => rowOffsets(flatRows.length, (i) => (flatRows[i].kind === 'folder' ? rowHeight.folder : rowHeight.file)), [flatRows, rowHeight]);
-  const range = visibleRange(offsets, scroll.top, scroll.height, ROW_BUFFER);
+  // (more rows than an element can be high - hundreds of thousands of files: the scroll space is scaled, as the
+  // Sheet grid's is - windowedRows.js scrollScale; under that nothing changes)
+  const scale = useMemo(() => scrollScale(offsets[flatRows.length], scroll.height, scrollHeightCap()), [offsets, flatRows.length, scroll.height]);
+  const virtualTop = scale.toVirtual(scroll.top);
+  const shift = virtualTop - (scale.scaled ? scroll.top : virtualTop);
+  const range = visibleRange(offsets, virtualTop, scroll.height, ROW_BUFFER);
   const visibleRows = () => flatRows;
   // --- the selection: one row - a folder, a file, or the root - and the keyboard: the shared tree hook ---------
   const nav = useTreeSelection({
@@ -210,7 +219,7 @@ export default function FilesSidebar({
     // (a row that is not rendered is scrolled to by its place in the list)
     revealRow: (row, el) => {
       const index = flatRows.findIndex((r) => r.kind === row.kind && r.id === row.id);
-      if (index >= 0) { const top = scrollTopToReveal(offsets, index, el.scrollTop, el.clientHeight); if (top !== el.scrollTop) el.scrollTop = top; }
+      if (index >= 0) { const now = scale.toVirtual(el.scrollTop); const top = scrollTopToReveal(offsets, index, now, el.clientHeight); if (top !== now) el.scrollTop = scale.scaled ? Math.round(scale.toPhysical(top)) : top; }
     },
     isContainer: (row) => row.kind === 'folder',
     isExpanded: (row) => expanded.includes(row.id),
@@ -310,9 +319,10 @@ export default function FilesSidebar({
 
   // --- creating in place ----------------------------------------------------------------------------------------
   /** A new "Untitled.md" in `folder`: the folder opens, the file is selected and named in place; it opens once named. */
-  const createFileIn = async (folder) => {
+  // (`sheet`: "Untitled.jsheet" - an empty sheet - in place of "Untitled.md"; named in place the same way)
+  const createFileIn = async (folder, { sheet = false } = {}) => {
     expand(folder);
-    const id = await onCreateFile?.(folder || TOP);
+    const id = await (sheet ? onCreateSheet : onCreateFile)?.(folder || TOP);
     if (!id) return;
     pendingNew.current = { id, named: false };
     select('file', fsPathOf(id));
@@ -504,6 +514,11 @@ export default function FilesSidebar({
         onToggleCollapsed={onToggleCollapsed}
         addTitle={`New file${targetLabel || ' in Files'}`}
         onAddClick={fs.missing ? undefined : () => createFileIn(targetFolder)}
+        // (the + offers both: a file, or a sheet - a .jsheet file - in the same folder)
+        addMenu={fs.missing || !onCreateSheet ? null : [
+          { id: 'new-file', label: 'New File', Icon: MENU_ICONS.newDocument, onSelect: () => createFileIn(targetFolder) },
+          { id: 'new-sheet', label: 'New Sheet', Icon: MENU_ICONS.newSheet, onSelect: () => createFileIn(targetFolder, { sheet: true }) },
+        ]}
         onMenuClick={(e) => { menuTrigger.current = e.currentTarget; if (ownTrash) refreshFilesTrashTotals(); openMenu(e, { align: 'right' }); }}
       />
 
@@ -568,11 +583,11 @@ export default function FilesSidebar({
             ) : (
               <>
                 {/* only the rows in view (and a few around them) are in the page: two spacers stand for the rest */}
-                <div aria-hidden="true" className="shrink-0" style={{ height: offsets[range.start] }} data-testid="files-rows-before" />
+                <div aria-hidden="true" className="shrink-0" style={{ height: Math.max(0, offsets[range.start] - shift) }} data-testid="files-rows-before" />
                 {flatRows.slice(range.start, range.end).map((row) => (row.kind === 'folder'
                   ? renderFolder(row.id, row.depth)
                   : <ItemList key={`file:${row.id}`} className="shrink-0" items={[tree.byPath.get(row.id)]} {...itemListProps(row.depth)} />))}
-                <div aria-hidden="true" className="shrink-0" style={{ height: offsets[flatRows.length] - offsets[range.end] }} data-testid="files-rows-after" />
+                <div aria-hidden="true" className="shrink-0" style={{ height: Math.max(0, scale.height - (offsets[range.end] - shift)) }} data-testid="files-rows-after" />
                 {/* The folder itself: the strip under the last row is always there, however long the tree is. A click
                     selects the root (new items then go to the top level), a file dropped here moves to the top level.
                     Selected, it looks as it does at rest - the list's own surface (no row is marked, the + and the
@@ -646,6 +661,12 @@ export default function FilesSidebar({
             {menuTarget.markdown !== false && <ContextMenuItem action="preview" label="Preview" onClick={() => { onSelectDocument?.(menuTarget); setTimeout(() => onPreview?.(menuTarget), 50); closeContextMenu(); }} />}
             <ContextMenuItem action="rename" label="Rename" onClick={() => { setEditingId(menuTarget.id); closeContextMenu(); }} testId="files-rename" />
             {!fs.remote && <ContextMenuItem action="revealInFolder" label={revealLabel()} onClick={() => { storage.reveal('fs', menuTarget.id); closeContextMenu(); }} />}
+            {onExportSheetXlsx && isSheetDocument(menuTarget.id) && (
+              <>
+                <ContextMenuDivider />
+                <ContextMenuItem action="exportXlsx" label="Export XLSX" onClick={() => { const doc = menuTarget; closeContextMenu(); onExportSheetXlsx(doc); }} testId="files-export-xlsx" />
+              </>
+            )}
             <ContextMenuDivider />
             <ContextMenuItem action="delete" danger label="Delete File" onClick={() => { setDeleting({ kind: 'file', doc: menuTarget }); closeContextMenu(); }} testId="files-delete" />
           </>
@@ -654,6 +675,7 @@ export default function FilesSidebar({
           <>
             {/* (a folder's own menu creates inside that folder) */}
             <ContextMenuItem action="newDocument" label="New File" onClick={() => { closeContextMenu(); createFileIn(menuTarget); }} testId="files-folder-new-file" />
+            {onCreateSheet && <ContextMenuItem action="newSheet" label="New Sheet" onClick={() => { closeContextMenu(); createFileIn(menuTarget, { sheet: true }); }} testId="files-folder-new-sheet" />}
             <ContextMenuItem action="newFolder" label="New Folder" onClick={() => { closeContextMenu(); createFolderIn(menuTarget); }} testId="files-folder-new-folder" />
             <ContextMenuItem action="findInFiles" label="Find in Files" onClick={() => { onFindInFiles?.({ category: menuTarget, library: 'fs' }); closeContextMenu(); }} />
             <ContextMenuDivider />
@@ -668,10 +690,12 @@ export default function FilesSidebar({
       {/* the section's menu: New File / New Folder go where the selection is (the label says where) */}
       <HamburgerMenu isOpen={menuOpen} position={menuPosition} onClose={closeMenu} ref={menuRef}>
         <HamburgerMenuItem icon={MENU_ICONS.newDocument} label={`New File${targetLabel}`} disabled={fs.missing} onClick={() => { closeMenu(); createFileIn(targetFolder); }} />
+        {onCreateSheet && <HamburgerMenuItem icon={MENU_ICONS.newSheet} label={`New Sheet${targetLabel}`} disabled={fs.missing} onClick={() => { closeMenu(); createFileIn(targetFolder, { sheet: true }); }} />}
         <HamburgerMenuItem icon={MENU_ICONS.newFolder} label={`New Folder${targetLabel}`} disabled={fs.missing} onClick={() => { closeMenu(); createFolderIn(targetFolder); }} />
         <HamburgerMenuDivider />
         <HamburgerMenuItem icon={MENU_ICONS.selectMultiple} label={selectionMode ? 'Cancel selection' : 'Select multiple'} disabled={fs.missing} onClick={() => { onToggleSelectionMode?.(); closeMenu(); }} />
         <HamburgerMenuItem icon={MENU_ICONS.findInFiles} label="Find in Files" onClick={() => { onFindInFiles?.(null); closeMenu(); }} />
+        {onImportSheet && <HamburgerMenuItem icon={MENU_ICONS.import} label={`Import Sheet (CSV)${targetLabel}`} disabled={fs.missing} onClick={() => { closeMenu(); onImportSheet(targetFolder); }} />}
         <ViewMenu view={view} onDone={closeMenu} />
         {/* (a checked row, as the View submenu's: names that start with a dot, off by default, kept per device) */}
         <ContextMenuItem checked={hidden.show} label="Show hidden files" title="Files and folders whose name starts with a dot" onClick={() => { setShowHiddenFiles(!hidden.show); closeMenu(); }} testId="files-show-hidden" />

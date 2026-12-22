@@ -2,13 +2,14 @@
 #
 # One origin for everything: the built UI is served from /app/ui and every
 # other path is forwarded to Flask on 127.0.0.1:8080 inside the container,
-# which is the only way to reach it (JACARIUM_AUTH_MODE=none: the
-# backend trusts the proxy, so the proxy must stay the only entry point).
+# which is the only way to reach it: the proxy must stay the only entry point.
 #
-# No sign-in: anyone who can reach the published port can use the app and
-# the SSH / Taskwarrior / settings APIs. Bind it to 127.0.0.1 or a trusted
-# network only (deploy/deploy-podman.sh refuses 0.0.0.0 unless asked).
-# (With JACARIUM_AUTH_MODE=accounts the backend itself asks for a sign-in.)
+# Sign-in: with JACARIUM_AUTH_MODE=accounts (the default) the backend itself
+# asks for a sign-in. Only with JACARIUM_AUTH_MODE=none, the earlier open
+# deployment, the backend trusts the proxy and anyone who can reach the
+# published port can use the app and the SSH / Taskwarrior / settings APIs:
+# bind that one to 127.0.0.1 or a trusted network only
+# (deploy/deploy-podman.sh refuses 0.0.0.0 unless asked).
 
 {
 	admin off

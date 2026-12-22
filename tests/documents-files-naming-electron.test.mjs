@@ -104,7 +104,9 @@ try {
   await fileRow('a.md').waitFor({ timeout: 10000 });
 
   // === New File: the + ==============================================================================================
+  // (the + opens a menu: New File / New Sheet)
   await page.locator('[data-testid="files-header"] button[aria-label^="New file"]').click();
+  await page.locator('[data-menu-item="new-file"]').click();
   let field = await naming();
   check('New File starts as "Untitled.md" in a naming field, the base name selected', field.value === 'Untitled.md' && field.selected === 'Untitled' && field.focused, JSON.stringify(field));
   await nameIt('script.py');

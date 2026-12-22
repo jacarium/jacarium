@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- the hooks belong with the surface they feed */
 import { useEffect, useState } from 'react';
 import {
-  READING_AIDS_CHANGED_EVENT, ZEN_CHANGED_EVENT, applyAppReadingAids, loadReadingAids, readingAidsClasses, readingAidsVars, systemReducesMotion, zenMode, ZEN_PANEL_CHANGED_EVENT, zenPanel } from '../../utils/readingAids';
+  READING_AIDS_CHANGED_EVENT, READING_AIDS_KEY, ZEN_CHANGED_EVENT, applyAppReadingAids, loadReadingAids, readingAidsClasses, readingAidsVars, systemReducesMotion, zenMode, ZEN_PANEL_CHANGED_EVENT, zenPanel } from '../../utils/readingAids';
 import { ensureReadingFont } from '../../utils/readingFonts';
 
 /**
@@ -13,13 +13,19 @@ import { ensureReadingFont } from '../../utils/readingFonts';
  *    Accessibility settings' sample is another.
  */
 
-/** The current reading aids, following Settings > Accessibility live (the change event). */
+/**
+ * The current reading aids, following Settings > Accessibility live: the change event in this window, and the
+ * storage event for a change made in another one (a standalone window has no Settings of its own - it follows
+ * the main window's, which the browser reports to every other window of the app).
+ */
 export function useReadingAids() {
   const [settings, setSettings] = useState(() => loadReadingAids());
   useEffect(() => {
     const onChange = (e) => setSettings(e.detail ? e.detail : loadReadingAids());
+    const onStorage = (e) => { if (e.key === null || e.key === READING_AIDS_KEY) setSettings(loadReadingAids()); };
     window.addEventListener(READING_AIDS_CHANGED_EVENT, onChange);
-    return () => window.removeEventListener(READING_AIDS_CHANGED_EVENT, onChange);
+    window.addEventListener('storage', onStorage);
+    return () => { window.removeEventListener(READING_AIDS_CHANGED_EVENT, onChange); window.removeEventListener('storage', onStorage); };
   }, []);
   return settings;
 }

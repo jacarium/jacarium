@@ -29,7 +29,7 @@ export default function CentralStatus() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      let served = null;
+      let served;
       try { served = await providedCentralServer(); } catch { served = null; }
       if (cancelled) return;
       setProvided(served);

@@ -8,7 +8,7 @@
  * @returns {string} - Generated JQL query string
  */
 export function generateJQL(rulesOrGroup, logic = 'AND', sortFields = [], projectsData = [], customFields = []) {
-  let jql = '';
+  let jql;
 
   // Handle new group structure
   if (rulesOrGroup && rulesOrGroup.type === 'group') {

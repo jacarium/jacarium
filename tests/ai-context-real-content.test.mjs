@@ -118,7 +118,9 @@ try {
       const { context, page, requests } = await open(theme, '/');
       try {
         await goRail(page, 'Documents');
+        // (the + opens a menu: New Document / New Sheet)
         await page.locator('button[title="Add new"]').first().click();
+        await page.locator('[data-menu-item="new-document"]').click();
         await page.waitForTimeout(800);
         const TYPED = 'Runbook body: restart app on node-12 at 10.0.0.5, token=abcd1234secret.';
         await editor(page).click(); await editor(page).fill(TYPED);

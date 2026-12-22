@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ResizableSidebar from '../ResizableSidebar';
+import { beginPanelMotion, cssTimeMs } from '../../utils/panelMotion';
 
 /**
  * The zen side overlay - the one way a sidebar shows in zen mode, on either
@@ -10,8 +11,14 @@ import ResizableSidebar from '../ResizableSidebar';
  * zen), the focus moves in when it opens,
  * the panel is a ResizableSidebar in `overlay` mode - resizable from its
  * inner edge, the width remembered under its own key (`<storageKey>.zen`,
- * never the normal column's), instant through the shared panel motion -
- * and a reading area for the reading aids. The overlay is a temporary
+ * never the normal column's) - and a reading area for the reading aids.
+ * It slides in from its edge and out again with the shared panel motion
+ * (src/index.css: the Run panel's and the sidebar columns' duration and
+ * easing; nothing moves under Reduce motion). While it slides out it is
+ * no dialog any more: inert, without its name, id, test id and
+ * data-zen-overlay, so the
+ * focus cannot stay in it and nothing finds it - and opened again before
+ * it is gone, it turns round from where it is. The overlay is a temporary
  * view: nothing done in it changes the layout after zen (the shell's
  * snapshot restores the panels, the page sidebar's state is never
  * touched).
@@ -42,22 +49,43 @@ export default function ZenSideOverlay({ side = 'left', label, open, onClose, st
     }
     return () => window.removeEventListener('keydown', onKey, true);
   }, [open, focus]);
-  if (!open) return null;
+  // closing: the panel stays until it has slid out (state adjusted during render when `open` changes)
+  const [closing, setClosing] = useState(false);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) { setWasOpen(open); setClosing(!open); }
+  useLayoutEffect(() => {
+    if (!closing) return undefined;
+    const el = ref.current;
+    const duration = el ? cssTimeMs(getComputedStyle(el).transitionDuration) : 0;
+    const gone = () => setClosing(false);
+    if (!(duration > 0)) { gone(); return undefined; }   // no motion (Reduce motion): gone before the next paint
+    const end = beginPanelMotion(duration + 500);
+    const onEnd = (e) => { if (e.target === el && e.propertyName === 'transform') gone(); };
+    el.addEventListener('transitionend', onEnd);
+    const timer = setTimeout(gone, duration + 200);
+    return () => { el.removeEventListener('transitionend', onEnd); clearTimeout(timer); end(); };
+  }, [closing]);
+  if (!open && !closing) return null;
+  const live = open ? testId : undefined;
   return (
     <>
-      <div className="fixed inset-0 z-40" onClick={() => onCloseRef.current && onCloseRef.current('outside')} data-testid={`${testId || 'zen-side-overlay'}-backdrop`} />
+      {open && <div className="fixed inset-0 z-40" onClick={() => onCloseRef.current && onCloseRef.current('outside')} data-testid={`${testId || 'zen-side-overlay'}-backdrop`} />}
       <div
         ref={ref}
-        role="dialog"
-        aria-label={label}
-        id={testId}
+        role={open ? 'dialog' : undefined}
+        aria-label={open ? label : undefined}
+        aria-hidden={open ? undefined : true}
+        inert={!open}
+        id={live}
         tabIndex={-1}
-        className={`sc-zen-side-overlay sc-slide-in-${side} fixed inset-y-0 ${side === 'right' ? 'right-0' : 'left-0'} z-50 flex shadow-lg bg-os-card`}
-        data-testid={testId}
-        data-zen-overlay={side}
-        data-ra-area
+        className={`sc-zen-side-overlay fixed inset-y-0 ${side === 'right' ? 'right-0' : 'left-0'} z-50 flex shadow-lg bg-os-card`}
+        data-testid={live}
+        data-zen-overlay={open ? side : undefined}
+        data-zen-edge={side}
+        data-state={open ? 'open' : 'closing'}
+        data-ra-area={open ? true : undefined}
       >
-        <ResizableSidebar overlay side={side} storageKey={storageKey} defaultWidth={defaultWidth} minWidth={minWidth} maxWidth={maxWidth} className={`h-full ${className}`} testId={testId ? `${testId}-panel` : undefined}>
+        <ResizableSidebar overlay side={side} storageKey={storageKey} defaultWidth={defaultWidth} minWidth={minWidth} maxWidth={maxWidth} className={`h-full ${className}`} testId={live ? `${live}-panel` : undefined}>
           {children}
         </ResizableSidebar>
       </div>

@@ -561,7 +561,7 @@ async function executeNodeByType(node, inputData, ctx) {
           throw new Error('Value is not an array');
         }
       } catch (err) {
-        throw new Error(`Invalid JSON in Array variable: ${err.message}`);
+        throw new Error(`Invalid JSON in Array variable: ${err.message}`, { cause: err });
       }
     }
 
@@ -593,7 +593,7 @@ async function executeNodeByType(node, inputData, ctx) {
         // have been synced from another machine. See runTransformation.
         return await runTransformation(code, inputData);
       } catch (error) {
-        throw new Error(`Transformation error: ${error.message}`);
+        throw new Error(`Transformation error: ${error.message}`, { cause: error });
       }
     }
 

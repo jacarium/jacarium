@@ -10,6 +10,7 @@ import { usePopupPosition } from '../../../hooks/usePopupPosition.js';
 import { isFsId, fsPathOf, folderOf, folderLabel } from '../../../storage/fsLibrary';
 import { useFsLibrary } from '../../../hooks/useFsLibrary';
 import { middleEllipsis } from '../../../utils/middleEllipsis';
+import { SHEET_ICON as SheetIcon } from '../../../utils/fileTypeIcons';
 
 /**
  * TabBar - Document tabs component
@@ -57,6 +58,7 @@ export default function TabBar({
   modifiedTabIds = null,     // files changed outside Jacarium and not seen yet: the same "M"
   conflictTabIds = null,     // files with both
   audioTabs = null,          // audio tabs that are playing now: { [id]: 'playing' | 'muted' } (the speaker on the tab)
+  sheetTabIds = null,        // tabs that are sheets: the sheet icon before the name, in the tab's own colours
 }) {
   const { isMobile } = useMobile();
   // The line under a tab's title. A note: its category, as ever. A file of the File System library (its id is
@@ -65,7 +67,8 @@ export default function TabBar({
   const fileRootName = useFsLibrary().name;
   // (a deep folder is shortened in the middle - the tab never grows with the path; the whole path is the tooltip)
   const tabFolder = (tab) => folderLabel(folderOf(fsPathOf(tab.id)), fileRootName);
-  const tabSubtitle = (tab) => (isFsId(tab.id) ? middleEllipsis(tabFolder(tab), 28) : tab.category);
+  // (a sheet of the database says so after its category: "Kubernetes · Sheet"; a .jsheet file's name says it already)
+  const tabSubtitle = (tab) => (isFsId(tab.id) ? middleEllipsis(tabFolder(tab), 28) : sheetTabIds?.has(tab.id) ? `${tab.category ? `${tab.category} · ` : ''}Sheet` : tab.category);
   // choosing another item from the drawer changes the active tab: the drawer closes
   useCloseDrawerOn(activeTabId);
   const [draggedTab, setDraggedTab] = useState(null);
@@ -411,6 +414,8 @@ export default function TabBar({
               {/* the title line: the name, then - on the same line, never cut off by a long name - the "M" of a file
                   that changed (unsaved edits, an outside change, or both: the tooltip says which) */}
               <span className="flex items-center gap-1.5 min-w-0" data-testid="tab-title-line">
+                {/* a sheet's tab: the grid icon - told apart by its shape, coloured as the tab's text is */}
+                {sheetTabIds?.has(tab.id) && <SheetIcon size={14} className="shrink-0" aria-hidden="true" data-testid="tab-sheet-icon" />}
                 <span className={`text-sm font-medium whitespace-nowrap min-w-0 max-md:block max-md:truncate ${unavailableTabIds?.has(tab.id) ? 'line-through text-os-text-muted' : ''}`} data-tab-unavailable={unavailableTabIds?.has(tab.id) ? 'true' : undefined} title={unavailableTabIds?.has(tab.id) ? 'Not available: the file is not in the folder' : undefined}>
                   {tab.title || 'Untitled'}
                   {unavailableTabIds?.has(tab.id) && <span className="sr-only"> (not available)</span>}

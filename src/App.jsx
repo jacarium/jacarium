@@ -18,6 +18,7 @@ import CloudSyncNotification from './components/common/CloudSyncNotification';
 import WhatsNew from './components/WhatsNew';
 import UpdateAvailable from './components/UpdateAvailable';
 import { MobileProvider } from './contexts/MobileContext';
+import { useAppReadingAids } from './components/common/ReadingAidsSurface';
 
 const ToolsPage = lazy(() => import('./components/ToolsPage'));
 const DiagnosticsPage = lazy(() => import('./components/DiagnosticsPage'));
@@ -41,7 +42,11 @@ function StandaloneLoadingFallback() {
 // (src/components/common/AppStatusBar.jsx) - mounted here, once per window.
 // The bar shows under the content column of the page that is showing: each
 // page's content column is a ContentShell, and the bar moves into its place.
+// Every window also carries the app-wide options of Settings > Accessibility on its <html> (useAppReadingAids:
+// the ra-* classes the stylesheet keys on - Reduce motion's one switch among them): the main window's shell asks
+// for them itself, a standalone window (?standalone=<page>) has no shell and gets them here.
 function AppFrame({ children }) {
+  useAppReadingAids();
   return (
     <div className="sc-app-frame">
       {children}

@@ -84,7 +84,7 @@ export default function SqlFormatterTool() {
 
       return formatted;
     } catch (err) {
-      throw new Error('Failed to format SQL: ' + err.message);
+      throw new Error('Failed to format SQL: ' + err.message, { cause: err });
     }
   };
 

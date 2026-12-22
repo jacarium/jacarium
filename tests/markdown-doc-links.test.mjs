@@ -141,7 +141,8 @@ check('flattenDocLinksForPdf: the links become plain spans with the title, the "
 const pdfNative = read('src/utils/pdfExportNative.js');
 check('the native exporter renders with the resolver and flattens the links before layout', /processInteractiveMarkdown\(source, \{ resolveDocLink \}\)/.test(pdfNative) && /renderDocumentInSlices\(source, \{ container, resolveDocLink,/.test(pdfNative) && pdfNative.lastIndexOf('flattenDocLinksForPdf(container)') > pdfNative.indexOf("container.innerHTML = processInteractiveMarkdown") && pdfNative.lastIndexOf('flattenDocLinksForPdf(container)') < pdfNative.indexOf('await resolveAttachmentImages(container)'));
 const importExport = read('src/hooks/useImportExport.js');
-check('useImportExport builds the resolver from the documents metadata and hands it to the exporter', /createDocLinkResolver\(await getDocumentsMetadata\(\)\)/.test(importExport) && /exportDocumentToPDFNative\(freshDoc, \{[^}]*resolveDocLink/.test(importExport));
+// (what is printed is `printable`: the fresh record itself, or for a sheet the fresh record with its tabs as tables)
+check('useImportExport builds the resolver from the documents metadata and hands it to the exporter, with the fresh record', /const resolveDocLink = createDocLinkResolver\(await getDocumentsMetadata\(\)\);/.test(importExport) && /const printable = isSheetDocument\(freshDoc\) \? \{ \.\.\.freshDoc, content: [^;]* \} : freshDoc;/.test(importExport) && /exportDocumentToPDFNative\(printable, \{[^}]*\bresolveDocLink \}\)/.test(importExport) && !/exportDocumentToPDFNative\((?!printable, )/.test(importExport.replace(/^import .*$/m, '')));
 
 console.log('\n--- 7. the editor wiring (static) ---');
 const linkCmd = BLOCK_COMMANDS.find((c) => c.id === 'block-doclink');
@@ -158,4 +159,4 @@ check('the spell-check skip list covers the directive', /\\\[\\\[\(\?:doc\|file\
 const im = read('src/utils/interactiveMarkdown.js');
 check('the renderer documents the directive with the others and renders it before marked', /\[\[doc:<stableId>\]\]/.test(im) && im.indexOf('renderDocLinks(processedText') < im.indexOf("Replace [[input:id:placeholder]]"));
 
-summary();
+process.exit(summary());
