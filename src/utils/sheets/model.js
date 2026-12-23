@@ -368,14 +368,16 @@ export function readFilter(f, where = 'The filter', usedCols = 0) {
   const filter = { row: f.row, c1: f.c1, c2: f.c2 };
   if (f.by !== undefined) {
     if (f.by === null || typeof f.by !== 'object' || Array.isArray(f.by)) fail(`${where}: "by" must be an object.`);
-    const by = {};
+    // (the entries become the object's own properties in one step - Object.fromEntries defines them, it never
+    // assigns under a name a file chose; and a name is a column's, 'A' to 'ZZZ', or the filter is refused)
+    const by = [];
     for (const key of Object.keys(f.by)) {
       const col = colIndex(key);
       if (col < f.c1 || col > f.c2) fail(`${where}: "${String(key).slice(0, 24)}" is not one of its columns.`);
       const criterion = readCriterion(f.by[key], `${where}, column ${key}`);
-      if (criterion) by[key] = criterion;
+      if (criterion) by.push([key, criterion]);
     }
-    if (Object.keys(by).length) filter.by = by;
+    if (by.length) filter.by = Object.fromEntries(by);
   }
   return filter;
 }
@@ -399,6 +401,8 @@ function readTab(raw, index, names) {
   const cells = {}; let filled = 0;
   const rawCells = raw.cells === undefined ? {} : raw.cells;
   if (rawCells === null || typeof rawCells !== 'object' || Array.isArray(rawCells)) fail(`${where}: "cells" must be an object.`);
+  // (a cell is written under its own address: parseKey accepts 'A1' to 'ZZZ9999999' and nothing else, so
+  // "__proto__", "constructor" or "prototype" end the reading on the next line and are never a name here)
   for (const key of Object.keys(rawCells)) {
     const at = parseKey(key);
     if (!at) fail(`${where}: "${String(key).slice(0, 24)}" is not a cell address.`);
@@ -410,7 +414,8 @@ function readTab(raw, index, names) {
     if (at.row >= rows) rows = at.row + 1;
     if (at.col >= cols) cols = at.col + 1;
   }
-  const widths = {};
+  // (as the filter's columns: the widths are defined in one step, never assigned under a name a file chose)
+  const widthOf = [];
   if (raw.widths !== undefined) {
     if (raw.widths === null || typeof raw.widths !== 'object' || Array.isArray(raw.widths)) fail(`${where}: "widths" must be an object.`);
     for (const key of Object.keys(raw.widths)) {
@@ -418,9 +423,10 @@ function readTab(raw, index, names) {
       if (col < 0 || col >= SHEET_LIMITS.maxCols) fail(`${where}: "${String(key).slice(0, 24)}" is not a column.`);
       const width = raw.widths[key];
       if (typeof width !== 'number' || !Number.isFinite(width)) fail(`${where}: the width of column ${key} must be a number.`);
-      widths[key] = Math.round(Math.min(SHEET_LIMITS.maxWidth, Math.max(SHEET_LIMITS.minWidth, width)));
+      widthOf.push([key, Math.round(Math.min(SHEET_LIMITS.maxWidth, Math.max(SHEET_LIMITS.minWidth, width)))]);
     }
   }
+  const widths = Object.fromEntries(widthOf);
   const tab = { id, name, rows, cols, cells, widths };
   if (raw.filter !== undefined && raw.filter !== null) {
     tab.filter = readFilter(raw.filter, `${where}: the filter`, usedExtent(tab).cols);

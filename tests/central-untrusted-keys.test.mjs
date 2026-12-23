@@ -149,6 +149,11 @@ const untrusted = centralRequire('./untrusted.js');
     !wrongUnit && all === everythingEscaped && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(all), wrongUnit || `${all.length} characters`);
   const manyLines = logValue('\r\n'.repeat(50) + '\n\n\r\r', Infinity);
   check('A11c. logValue: every line break of a value is escaped, not only the first', manyLines === '\\r\\n'.repeat(50) + '\\n\\n\\r\\r', manyLines.slice(0, 60));
+  // the form CodeQL's js/log-injection reads as its sanitizer: the value singleLine() returns is a replace() of
+  // \n and \r by a regular expression literal with the empty string (a callback as the replacement is not it)
+  const untrustedSource = fs.readFileSync(path.join(SERVER_DIR, 'untrusted.js'), 'utf8');
+  check('A11d. singleLine returns a replace() of \\n and \\r with the empty string - the form the code scanner knows',
+    /return out\.replace\(\/\\n\|\\r\/g, ''\);/.test(untrustedSource) && !/\.replace\([^)]*=>/.test(untrustedSource));
 
   const lines = [];
   const fakeConsole = { log: (...a) => lines.push(['log', ...a]), warn: (...a) => lines.push(['warn', ...a]), error: (...a) => lines.push(['error', ...a]) };

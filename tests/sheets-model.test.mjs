@@ -95,6 +95,28 @@ check('untrusted: another format, no version, a newer version (named)', /not a J
 check('untrusted: an unknown key at the top, in a tab, in a cell', /Unknown key "evil"/.test(problem({ ...base(), evil: 1 })) && problem((() => { const s = base(); s.tabs[0].script = 'x'; return s; })()) !== '' && problem(withCell({ v: 1, onclick: 'x' })) !== '');
 check('untrusted: no tabs, too many tabs, a tab that is not an object', problem({ ...base(), tabs: [] }) !== '' && problem({ ...base(), tabs: Array.from({ length: m.SHEET_LIMITS.maxTabs + 1 }, (_, i) => ({ id: `t${i}`, name: `T${i}`, rows: 1, cols: 1, cells: {} })) }) !== '' && problem({ ...base(), tabs: ['x'] }) !== '');
 check('untrusted: a cell key that is no cell, a cell outside the sheet', /not a cell address/.test(problem('{"format":"jacarium-sheet","version":1,"tabs":[{"name":"A","cells":{"__proto__":{"v":1}}}]}')) && /not a cell address/.test(problem('{"format":"jacarium-sheet","version":1,"tabs":[{"name":"A","cells":{"constructor":{"v":1}}}]}')) && problem(withCell({ v: 1 }, 'A0')) !== '' && problem(withCell({ v: 1 }, 'ZZZ1')) !== '' && problem(withCell({ v: 1 }, `A${m.SHEET_LIMITS.maxRows + 1}`)) !== '');
+{
+  // names every object answers to, as a cell's address, a column's width, a filter's column, a key of a tab, of a
+  // cell and of the sheet: each is refused, and nothing is left on Object.prototype (or on a new object) afterwards
+  const names = ['__proto__', 'constructor', 'prototype', 'toString', 'hasOwnProperty'];
+  const tabWith = (inner) => `{"format":"jacarium-sheet","version":1,"tabs":[{"name":"A",${inner}}]}`;
+  const before = Object.getOwnPropertyNames(Object.prototype).sort().join();
+  const refused = names.every((name) => [
+    tabWith(`"cells":{"${name}":{"v":1,"polluted":true}}`),
+    tabWith(`"cells":{"A1":{"v":1}},"widths":{"${name}":80}`),
+    tabWith(`"cells":{"A1":{"v":1}},"filter":{"row":0,"c1":0,"c2":2,"by":{"${name}":{"op":"empty","polluted":true}}}`),
+    tabWith(`"cells":{"A1":{"v":1,"${name}":{"polluted":true}}}`),
+    tabWith(`"cells":{"A1":{"v":1}},"${name}":{"polluted":true}`),
+    `{"format":"jacarium-sheet","version":1,"${name}":{"polluted":true},"tabs":[{"name":"A"}]}`,
+  ].every((text) => problem(text) !== ''));
+  const clean = Object.getOwnPropertyNames(Object.prototype).sort().join() === before && {}.polluted === undefined && [].polluted === undefined && Object.getPrototypeOf({}) === Object.prototype;
+  check('untrusted: "__proto__", "constructor", "prototype" as a cell, a width, a filter column or a key are refused and leave Object.prototype as it was', refused && clean, `refused ${refused}, clean ${clean}`);
+  // what IS read keeps its shape: plain objects with the file's columns as their own properties
+  const read = m.readSheet(tabWith('"cells":{"A1":{"v":1},"B2":{"v":"x"}},"widths":{"A":80,"C":120},"filter":{"row":0,"c1":0,"c2":2,"by":{"B":{"op":"empty"}}}')).sheet;
+  const tab = read && read.tabs[0];
+  check('untrusted: the widths and the filter\'s columns that are read are a plain object\'s own properties', !!tab && Object.getPrototypeOf(tab.widths) === Object.prototype && Object.getPrototypeOf(tab.filter.by) === Object.prototype && Object.getPrototypeOf(tab.cells) === Object.prototype
+    && J(tab.widths) === '{"A":80,"C":120}' && J(tab.filter.by) === '{"B":{"op":"empty"}}' && J(Object.keys(tab.cells)) === '["A1","B2"]' && J(m.readSheet(tabWith('"cells":{"A1":{"v":1}}')).sheet.tabs[0].widths) === '{}');
+}
 check('untrusted: a value that is an object or an array, an over-long text', problem(withCell({ v: { a: 1 } })) !== '' && problem(withCell({ v: [1] })) !== '' && problem(withCell({ v: 'x'.repeat(m.SHEET_LIMITS.maxText + 1) })) !== '');
 check('untrusted: bad flags, alignment, number format, decimals, borders', problem(withCell({ v: 1, b: 'yes' })) !== '' && problem(withCell({ v: 1, a: 'justify' })) !== '' && problem(withCell({ v: 1, f: 'url(x)' })) !== '' && problem(withCell({ v: 1, d: 99 })) !== '' && problem(withCell({ v: 1, bd: 'x' })) !== '');
 check('untrusted: bad sizes, widths and filter', problem((() => { const s = base(); s.tabs[0].rows = -1; return s; })()) !== '' && problem((() => { const s = base(); s.tabs[0].cols = m.SHEET_LIMITS.maxCols + 1; return s; })()) !== '' && problem((() => { const s = base(); s.tabs[0].widths = { A: 'wide' }; return s; })()) !== '' && problem((() => { const s = base(); s.tabs[0].widths = { '1': 100 }; return s; })()) !== '' && problem((() => { const s = base(); s.tabs[0].filter = { col: 'A', q: 1 }; return s; })()) !== '');

@@ -4494,7 +4494,7 @@ export default function DocumentsPage({
       </Suspense>
     );
   };
-  // the tabs that are sheets (their icon in the strip, "Sheet" under a database sheet's name)
+  // the tabs that are sheets ("Sheet" under a database sheet's name; no icon in the strip, as a document's tab)
   const sheetTabIds = new Set([...openTabs, ...rightPane.openTabs].map((t) => t.id).filter((id) => (isFsId(id) ? isSheetDocument(id) : documents.some((d) => d.id === id && d.kind === SHEET_KIND))));
   // the audio tabs that are playing now (the speaker on their tab): { [id]: 'playing' | 'muted' }
   const audioVersion = useSyncExternalStore(subscribeAllAudio, audioTabsVersion, audioTabsVersion);

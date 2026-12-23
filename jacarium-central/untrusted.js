@@ -98,6 +98,8 @@ function validRoomId(value) {
 
 function escapeControl(code) {
   if (code === 0x09) return '\\t';
+  if (code === 0x0a) return '\\n';
+  if (code === 0x0d) return '\\r';
   return `\\u${code.toString(16).padStart(4, '0')}`;
 }
 
@@ -107,13 +109,17 @@ function singleLine(text) {
   let out = '';
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
-    // CR and LF are left to the last step
-    out += isControlCode(code) && code !== 0x0a && code !== 0x0d ? escapeControl(code) : text[i];
+    out += isControlCode(code) ? escapeControl(code) : text[i];
   }
-  // The line breaks last, by name, and as the expression that is returned:
-  // a replace() of \n and \r is the form a static analyser (CodeQL's
-  // js/log-injection) knows as "this value cannot start a new log line".
-  return out.replace(/\n|\r/g, (lineBreak) => (lineBreak === '\n' ? '\\n' : '\\r'));
+  // No line break is left in `out`: the loop wrote each one as its escape.
+  // The returned expression removes them all the same, in the one form a
+  // static analyser (CodeQL's js/log-injection) accepts as "this value
+  // cannot start a new log line": a replace() of \n and \r, by a regular
+  // expression literal, with the EMPTY STRING. A replacement the analyser
+  // cannot read (a callback choosing '\\n' or '\\r', the form used before)
+  // is not that sanitizer to it, and every log line of a client's value
+  // stayed an alert.
+  return out.replace(/\n|\r/g, '');
 }
 
 /**

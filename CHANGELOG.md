@@ -4,6 +4,29 @@ What changed in each release of Jacarium. The app shows the same notes
 under What's New; `npm run release` adds each new version at the top
 (see [docs/HOW_TO_RELEASE.md](docs/HOW_TO_RELEASE.md)).
 
+## What's New in v4.16.2
+
+_2026-12-23_
+
+### [DOCUMENTS]
+
+A sheet's tab no longer shows an icon, the same as a document's tab; "&lt;category> · Sheet" under the name says what it is
+
+Code blocks: highlight.js 11.13.0 colours a bash command's options (-la, --color), highlights more of Go (methods with a receiver, min, max, clear, any, comparable), and handles Python f-strings and YAML anchors better
+
+### [SECURITY]
+
+highlight.js 11.13.0 fixes slow highlighting of crafted bash and YAML code (ReDoS)
+
+Central server: log lines with values from a request remove line breaks in the form CodeQL recognises (js/log-injection)
+
+Sheets: a filter's columns and a tab's column widths are built without writing a property named by the file; tests show a sheet with prototype-polluting names (constructor, prototype and the like) is refused
+
+### [MISC]
+
+Dependencies updated: vite 8.4.4 (with rolldown 1.5.0), lucide-react 1.92.0
+
+
 ## What's New in v4.16.1
 
 _2026-12-23_

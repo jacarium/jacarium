@@ -5,7 +5,7 @@
  *
  *  A. Documents (the local database)
  *     - the + of the section is a menu: New Document, New Sheet (the sheet's icon); New Sheet makes a RECORD of
- *       kind 'sheet' in the category, opened in a tab that carries the sheet icon and "General · Sheet"; the ☰
+ *       kind 'sheet' in the category, opened in a tab built as a document's is (no icon) that says "General · Sheet"; the ☰
  *       menu has New Sheet beside New Document, and Import Sheet (CSV);
  *     - the tree's row of a sheet has the sheet icon in the very colour a document's icon has (no colour of its
  *       own), in Light and in Dark;
@@ -236,8 +236,22 @@ try {
   let all = await records(page);
   let rec = all.find((d) => d.kind === 'sheet');
   check('New Sheet makes a record of kind "sheet" in the category, holding an empty sheet', !!rec && rec.title === 'Untitled Sheet' && rec.category === 'General' && sheetOf(rec) && sheetOf(rec).tabs.length === 1 && all.length === 2, JSON.stringify(all.map((d) => [d.title, d.kind, d.category])));
-  const tabInfo = await page.evaluate(() => { const line = Array.from(document.querySelectorAll('[data-testid="tab-title-line"]')).find((l) => /Untitled Sheet/.test(l.textContent)); return line ? { text: line.parentElement.textContent, icon: !!line.querySelector('[data-testid="tab-sheet-icon"]') } : null; });
-  check('its tab carries the sheet icon and says "General · Sheet"', !!tabInfo && tabInfo.icon && /General · Sheet/.test(tabInfo.text), JSON.stringify(tabInfo));
+  // (a sheet's tab is a document's tab: no icon before the name - "Sheet" after the category says what it is;
+  // the document is opened beside it for the comparison and closed again, so the sheet is the one open tab after)
+  await page.locator('[data-document-list="true"] .sc-row', { hasText: /^Runbook$/ }).first().click();
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('[data-testid="tab-title-line"]')).some((l) => /Runbook/.test(l.textContent)), null, { timeout: 30000 }); await sleep(300);
+  const tabInfo = await page.evaluate(() => {
+    const lines = Array.from(document.querySelectorAll('[data-testid="tab-title-line"]'));
+    const shapeOf = (line) => { const tab = line.closest('[draggable]') || line.parentElement.parentElement; const name = line.firstElementChild; return { icons: line.querySelectorAll('svg').length, lineChildren: Array.from(line.children).map((c) => `${c.tagName}.${c.className}`), tabChildren: Array.from(line.parentElement.children).map((c) => `${c.tagName}.${c.className}`), nameOffset: Math.round(name.getBoundingClientRect().left - tab.getBoundingClientRect().left), firstIsName: name === line.firstElementChild && name.tagName === 'SPAN' }; };
+    const sheet = lines.find((l) => /Untitled Sheet/.test(l.textContent)); const doc = lines.find((l) => !/Untitled Sheet/.test(l.textContent));
+    return sheet && doc ? { text: sheet.parentElement.textContent, subtitle: sheet.nextElementSibling ? sheet.nextElementSibling.textContent.trim() : null, testIdIcon: !!document.querySelector('[data-testid="tab-sheet-icon"]'), sheet: shapeOf(sheet), doc: shapeOf(doc) } : null;
+  });
+  await page.locator('button[aria-label="Close Runbook"]').first().click({ force: true });
+  await page.locator('[data-document-list="true"] .sc-row', { hasText: /^Untitled Sheet$/ }).first().click();
+  await page.waitForSelector('[data-testid="sheet-grid"]', { timeout: 30000 }); await sleep(300);
+  check('its tab has no icon: the name is the first thing on the title line, and no svg is on it', !!tabInfo && !tabInfo.testIdIcon && tabInfo.sheet.icons === 0 && tabInfo.sheet.firstIsName, JSON.stringify(tabInfo));
+  check('...and is built as a document\'s tab is: the same elements and classes, the name at the same offset from the tab\'s edge', !!tabInfo && tabInfo.doc.icons === 0 && JSON.stringify(tabInfo.sheet.lineChildren) === JSON.stringify(tabInfo.doc.lineChildren) && JSON.stringify(tabInfo.sheet.tabChildren) === JSON.stringify(tabInfo.doc.tabChildren) && tabInfo.sheet.nameOffset === tabInfo.doc.nameOffset, JSON.stringify(tabInfo));
+  check('...and still says "General · Sheet" under the name', !!tabInfo && tabInfo.subtitle === 'General · Sheet', JSON.stringify(tabInfo));
   check('the status bar names it: Sheet', (await page.locator('[data-testid="status-bar-language"]').first().textContent()).trim() === 'Sheet');
 
   stage = 'A: hamburger';
@@ -556,8 +570,6 @@ try {
   const restingDoc = light.documents.find((s) => !/os-blue|chart-good|status-brand/.test(s.cls)) || light.documents[0];
   check('the tree: a sheet\'s row has the sheet icon (a grid, by its shape) in the same colour class and colour as a document\'s icon', !!restingSheet && !!restingDoc && restingSheet.cls === restingDoc.cls && restingSheet.colour === restingDoc.colour && restingSheet.shape !== restingDoc.shape, JSON.stringify(light));
   check('...no sheet icon has a colour of its own: every one is one of the classes a document\'s icon takes', light.sheets.every((s) => /^(text-os-text-muted|text-os-blue|text-os-text-primary|text-\(--chart-good\)|text-\(--status-brand-fg\))$/.test(s.cls)), JSON.stringify(light.sheets));
-  const tabIcon = await page.evaluate(() => { const icon = document.querySelector('[data-testid="tab-sheet-icon"]'); const title = icon.parentElement; return { icon: getComputedStyle(icon).color, text: getComputedStyle(title).color }; });
-  check('the tab\'s sheet icon is drawn in the tab\'s own text colour', tabIcon.icon === tabIcon.text, JSON.stringify(tabIcon));
 
   stage = 'A: menus of a sheet row';
   const sheetRow = page.locator('[data-document-list="true"] .sc-row', { hasText: 'Untitled Sheet' }).first();
@@ -880,8 +892,8 @@ try {
   check('a name typed without an extension keeps .jsheet (not .md), and the sheet opens', fileNames.includes('Capacity/cluster-capacity.jsheet') && !fileNames.some((n) => /cluster-capacity\.md$|Untitled\.jsheet$/.test(n)), JSON.stringify(fileNames));
   const fileRow = await page.evaluate(() => { const r = document.querySelector('[data-testid="files-file"][data-file-path="Capacity/cluster-capacity.jsheet"]'); const md = document.querySelector('[data-testid="files-file"][data-file-path="Capacity/runbook.md"]'); const icon = (el) => el && el.querySelector('[data-testid="files-file-icon"]'); return r ? { type: r.dataset.fileType, title: icon(r).getAttribute('title'), svg: !!icon(r).querySelector('svg'), colour: getComputedStyle(icon(r).querySelector('svg')).color, shape: icon(r).querySelector('svg').innerHTML, mdShape: icon(md).querySelector('svg').innerHTML } : null; });
   check('its row in the Files tree is the kind "sheet" with the sheet\'s icon (named "Sheet")', !!fileRow && fileRow.type === 'sheet' && fileRow.title === 'Sheet' && fileRow.svg && fileRow.shape !== fileRow.mdShape, JSON.stringify(fileRow));
-  const fileTab = await page.evaluate(() => { const line = Array.from(document.querySelectorAll('[data-testid="tab-title-line"]')).find((l) => /cluster-capacity\.jsheet/.test(l.textContent)); return line ? { text: line.parentElement.textContent, icon: !!line.querySelector('[data-testid="tab-sheet-icon"]') } : null; });
-  check('its tab shows the file\'s name with the sheet icon, and the folder under it', !!fileTab && fileTab.icon && /cluster-capacity\.jsheet/.test(fileTab.text) && /Capacity/.test(fileTab.text.replace('cluster-capacity.jsheet', '')), JSON.stringify(fileTab));
+  const fileTab = await page.evaluate(() => { const line = Array.from(document.querySelectorAll('[data-testid="tab-title-line"]')).find((l) => /cluster-capacity\.jsheet/.test(l.textContent)); return line ? { text: line.parentElement.textContent, icon: line.querySelectorAll('svg').length > 0 } : null; });
+  check('its tab shows the file\'s name with no icon before it (as a Markdown file\'s tab), and the folder under it', !!fileTab && !fileTab.icon && /cluster-capacity\.jsheet/.test(fileTab.text) && /Capacity/.test(fileTab.text.replace('cluster-capacity.jsheet', '')), JSON.stringify(fileTab));
   await type(page, 'A1', 'Cluster', 'Tab'); await page.keyboard.type('Nodes'); await page.keyboard.press('Enter');
   await type(page, 'A2', 'alpha', 'Tab'); await page.keyboard.type('12'); await page.keyboard.press('Enter');
   await type(page, 'B3', '=B2*2');

@@ -4469,3 +4469,73 @@ second fixable finding behind sqlite. 295 matches are ignored: 294 without a fix
 them sqlite-libs, not-fixed) and one by the VEX. linux/amd64 (`localhost/jacarium:4.16.1-amd64`, built the same
 way under emulation): the same one-package upgrade (sqlite-libs-3.34.1-13.el9_9.x86_64), the same three commands,
 "No vulnerabilities found", the gate exits 0, nothing fixable without the VEX, 295 ignored.
+
+## 2026-12-23 - Dependabot #86 through the ordinary lane (highlight.js 11.13.0, lucide-react 1.92.0, vite 8.4.4 with rolldown 1.5.0); #85, the base image, is held: the build is four hours old
+
+Checked 2026-12-22 22:45 UTC. Nothing through the security lane.
+
+**npm, one commit.** Three pins raised in package.json, then `npm install` under `min-release-age=7`. 21
+entries of the root lock move, none leaves, none is new: the three packages, rolldown 1.4.0 -> 1.5.0 (vite
+8.4.4 asks for `~1.5.0`; 1.5.1 of 2026-12-16 12:51 is 6.4 days old and was not taken), its sixteen
+`@rolldown/binding-*` packages and `@oxc-project/types` 0.161.0 -> 0.162.0 (2026-12-07). Each was looked up in
+the registry: none younger than seven days, the lock's integrity is the registry's, the same publisher as the
+version it replaces (trusted publishing from GitHub Actions) with SLSA provenance as before, no install script,
+no new dependency. `npm ls --all` is clean, `npm audit signatures` passes (855 packages with verified registry
+signatures, 209 with verified attestations), tests/npm-audit-clean.test.mjs passes.
+
+| Package | From | To | Published (UTC) | Age at the check | Lane |
+|---|---|---|---|---|---|
+| highlight.js | 11.12.0 | 11.13.0 | 2026-12-15 04:12 | 7.8 days | ordinary |
+| lucide-react | 1.91.0 | 1.92.0 | 2026-12-15 06:13 | 7.7 days | ordinary |
+| vite (dev) | 8.4.3 | 8.4.4 | 2026-12-15 11:32 | 7.5 days | ordinary |
+| rolldown (with vite) | 1.4.0 | 1.5.0 | 2026-12-10 11:24 | 12.5 days | ordinary |
+
+- **highlight.js 11.13.0** (the installed package compared with 11.12.0 file by file). The app loads the core
+  and five grammars (src/utils/codeHighlight.js: python, go, bash, yaml, json). The class names are the same
+  scheme (`hljs-` and the scope); `highlight(code, { language, ignoreIllegals })` and `.value` are unchanged.
+  The core replaces the mode chain with an explicit stack and inlines `deepFreeze`; `_top`, which changes
+  shape, is not read here. The release fixes regular expressions that backtrack (issues #4529 and #4582):
+  of the five, bash (three rules no longer scan across blank lines) and yaml (an implicit key is bounded at
+  1024 characters; a long line without a key was rescanned from every word). What a reader sees differently:
+  **bash** colours command-line options (`-la`, `--color`) as `hljs-attr`, the colour of a YAML key, and keeps
+  doctags in comments; **go** highlights the name of a method
+  with a receiver and knows `min`, `max`, `clear`, `any` and `comparable`; **python** reads nested
+  replacement fields and format specs in f-strings and an indented `>>>` prompt; **yaml** marks anchors and
+  aliases only where a node can start and lets a block scalar begin with blank lines; **json** is byte for
+  byte the same file. No theme rule had to change: every class these grammars now give was styled already.
+- **lucide-react 1.92.0**: thirteen icons added, none removed or renamed (7520 exports before, 7559 after,
+  every earlier name still there). All 288 names the app imports exist; `lucide-react/icons/play` and
+  `/square` (src/utils/runBlockButton.js) are unchanged files; `Icon.mjs` differs in its licence line only.
+- **vite 8.4.4**: fixes for the dev server and bundled dev (imported assets watched, source maps for the glob
+  plugin, `server.sourcemapIgnoreList`), error positions for worker options. **rolldown 1.5.0** is a minor:
+  faster builds, `output.codeSplitting.inlineChunks` no longer experimental, source phase imports; the two
+  names it deprecates (`experimentalInlineCommonChunks`, `isolatedDeclarationPlugin`) are not used in
+  vite.config.js. `npm run build` passes without a deprecation notice; `npm run lint` is clean.
+
+**The base image stays at 9.9-1797496055 (#85).** The tag the pull request names, `9.9-1797957565`, does not
+exist: the registry answers 404 for it. Red Hat's catalogue lists that build as **`9.9-1797957508`** (the
+floating tag of the same images is `1797957565`; the pinned base's pair is 9.9-1797496055 / 1797496119),
+manifest list `sha256:ef035740c07083958046691de352cf88de710866187d28116e9616afb55e8215`, which the registry
+serves for both names. Pushed 2026-12-22 18:34:34 to 18:35:01 UTC (per architecture), about four hours old at
+the check: **seven days on 2026-12-29 18:35 UTC** (two days, the security lane's floor, on 2026-12-24 18:35
+UTC - only for an erratum that calls for it, which was not established here). By the catalogue's package
+lists (arm64 and amd64, 111 packages each) it differs from the pinned base in three packages: **sqlite-libs
+3.34.1-12.el9_9 -> 3.34.1-13.el9_9** (the build `SECURITY_LANE_EVRS` raises now, RHSA-2026:120656), gnutls
+3.8.10-9.el9_8 -> 3.8.10-10.el9_9 and shadow-utils 4.9-17.el9 -> 4.9-17.el9_9.1 (their errata were not looked
+up). 9.9-1797914194 (pushed 2026-12-22 05:21 to 05:22 UTC; seven days on 2026-12-29 05:22 UTC) has the first
+two of the three. So the sqlite-libs entry stays in `SECURITY_LANE_EVRS`; a base with 3.34.1-13.el9_9, once
+past its floor, empties the list and puts the package back in `LANE_BASE_EVRS`. deploy/Containerfile is
+unchanged, so nothing was built or scanned in this round; the image's signature was not checked.
+
+**Tests** (this branch; node_modules, backend/venv and jacarium-central/node_modules as copy-on-write clones
+of the main checkout's). Highlighting: documents-code-highlight (185), documents-code-highlight-live (63),
+editor-code-colours, editor-code-colours-live, editor-code-colours-perf, editor-code-blocks,
+editor-code-blocks-live, editor-code-block-seams-live, editor-codeblock-selection-live,
+editor-codeblocks-visible-live, run-blocks-renderer, yaml-text, diagnostics-frame-bridge,
+diagnostics-detail-pages, ai-chat-formatting (19), marked-sanitised-html, no-remote-assets (51). Icons:
+icon-scale, icons-scale-live, diagnostics-icons, ui-consistency. Dependencies and the lock: npm-audit-clean,
+audit-mitigations, urgent-dep-update, cooldown_exceptions (16), about-credits-licences, scripts,
+app-version-consistency (20), whats-new-from-git (43), release-command (37),
+electron-spellcheck-dictionaries, express5-servers (39), terminal-native-module, brand, github_workflows; and,
+with the Containerfile as it was, container_reproducible and vex. 37 files, all pass. The full suite was not
+run.

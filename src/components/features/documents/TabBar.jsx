@@ -10,7 +10,6 @@ import { usePopupPosition } from '../../../hooks/usePopupPosition.js';
 import { isFsId, fsPathOf, folderOf, folderLabel } from '../../../storage/fsLibrary';
 import { useFsLibrary } from '../../../hooks/useFsLibrary';
 import { middleEllipsis } from '../../../utils/middleEllipsis';
-import { SHEET_ICON as SheetIcon } from '../../../utils/fileTypeIcons';
 
 /**
  * TabBar - Document tabs component
@@ -58,7 +57,7 @@ export default function TabBar({
   modifiedTabIds = null,     // files changed outside Jacarium and not seen yet: the same "M"
   conflictTabIds = null,     // files with both
   audioTabs = null,          // audio tabs that are playing now: { [id]: 'playing' | 'muted' } (the speaker on the tab)
-  sheetTabIds = null,        // tabs that are sheets: the sheet icon before the name, in the tab's own colours
+  sheetTabIds = null,        // tabs that are sheets: "Sheet" after the category under the name - no icon, as a document's tab has none
 }) {
   const { isMobile } = useMobile();
   // The line under a tab's title. A note: its category, as ever. A file of the File System library (its id is
@@ -414,8 +413,6 @@ export default function TabBar({
               {/* the title line: the name, then - on the same line, never cut off by a long name - the "M" of a file
                   that changed (unsaved edits, an outside change, or both: the tooltip says which) */}
               <span className="flex items-center gap-1.5 min-w-0" data-testid="tab-title-line">
-                {/* a sheet's tab: the grid icon - told apart by its shape, coloured as the tab's text is */}
-                {sheetTabIds?.has(tab.id) && <SheetIcon size={14} className="shrink-0" aria-hidden="true" data-testid="tab-sheet-icon" />}
                 <span className={`text-sm font-medium whitespace-nowrap min-w-0 max-md:block max-md:truncate ${unavailableTabIds?.has(tab.id) ? 'line-through text-os-text-muted' : ''}`} data-tab-unavailable={unavailableTabIds?.has(tab.id) ? 'true' : undefined} title={unavailableTabIds?.has(tab.id) ? 'Not available: the file is not in the folder' : undefined}>
                   {tab.title || 'Untitled'}
                   {unavailableTabIds?.has(tab.id) && <span className="sr-only"> (not available)</span>}
