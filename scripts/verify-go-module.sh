@@ -86,16 +86,38 @@ escape() {
 ESC_MODULE="$(escape "$MODULE")"
 ESC_VERSION="$(escape "$VERSION")"
 
+# fetch URL FILE: the body into FILE, true only on an HTTP 200. The answer is read from the status code curl
+# reports (-w), never from curl's exit status alone: with --retry, macOS's curl 8.14.1 exits 0 after a request
+# that failed with 404 under --fail, and an unknown version then passed for a known one. On a failure
+# FETCH_ERROR says why ("HTTP 404", or curl's own last line when there was no answer at all).
+FETCH_ERROR=""
+fetch() {
+    local url="$1" out="$2" code status
+    rm -f "$out"
+    set +e
+    code="$(curl -sSL --proto '=https,http' --retry 2 --connect-timeout 20 --max-time 120 -o "$out" -w '%{http_code}' "$url" 2>"$WORK/fetch.err")"
+    status=$?
+    set -e
+    code="${code##*$'\n'}"
+    if [ "$code" = "200" ] && [ "$status" = "0" ] && [ -f "$out" ]; then
+        FETCH_ERROR=""
+        return 0
+    fi
+    rm -f "$out"
+    case "$code" in
+        [1-9][0-9][0-9]) FETCH_ERROR="HTTP $code" ;;
+        *) FETCH_ERROR="$(tail -1 "$WORK/fetch.err" 2>/dev/null)"; FETCH_ERROR="${FETCH_ERROR:-curl exit $status}" ;;
+    esac
+    return 1
+}
+
 # ---------------------------------------------------------------- the checksum database
 echo "== $MODULE $VERSION"
-set +e
-lookup="$(curl -fsSL --proto '=https,http' --retry 2 "$SUMDB/lookup/$ESC_MODULE@$ESC_VERSION" 2>"$WORK/lookup.err")"
-status=$?
-set -e
-if [ "$status" != "0" ]; then
-    flag "not in the checksum database ($SUMDB/lookup/$ESC_MODULE@$ESC_VERSION: $(tail -1 "$WORK/lookup.err" 2>/dev/null || echo "curl $status"))"
+if ! fetch "$SUMDB/lookup/$ESC_MODULE@$ESC_VERSION" "$WORK/lookup.txt"; then
+    flag "not in the checksum database ($SUMDB/lookup/$ESC_MODULE@$ESC_VERSION: $FETCH_ERROR)"
     sum_line=""; mod_line=""
 else
+    lookup="$(cat "$WORK/lookup.txt")"
     record="$(printf '%s\n' "$lookup" | sed -n '1p')"
     sum_line="$(printf '%s\n' "$lookup" | awk -v m="$MODULE" -v v="$VERSION" '$1 == m && $2 == v {print $3}' | head -1)"
     mod_line="$(printf '%s\n' "$lookup" | awk -v m="$MODULE" -v v="$VERSION/go.mod" '$1 == m && $2 == v {print $3}' | head -1)"
@@ -124,14 +146,9 @@ else
 fi
 
 # ---------------------------------------------------------------- the proxy's record
-set +e
-info="$(curl -fsSL --proto '=https,http' --retry 2 "$PROXY/$ESC_MODULE/@v/$ESC_VERSION.info" 2>"$WORK/info.err")"
-status=$?
-set -e
-if [ "$status" != "0" ]; then
-    flag "the module proxy has no record of $VERSION ($PROXY/$ESC_MODULE/@v/$ESC_VERSION.info)"
+if ! fetch "$PROXY/$ESC_MODULE/@v/$ESC_VERSION.info" "$WORK/info.json"; then
+    flag "the module proxy has no record of $VERSION ($PROXY/$ESC_MODULE/@v/$ESC_VERSION.info: $FETCH_ERROR)"
 else
-    printf '%s' "$info" > "$WORK/info.json"
     parsed="$(python3 -I - "$WORK/info.json" "$MIN_AGE" "$NOW" <<'EOF'
 import datetime as dt, json, sys
 doc = json.load(open(sys.argv[1]))

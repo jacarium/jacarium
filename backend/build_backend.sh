@@ -46,16 +46,18 @@ echo "Python version: $($PYTHON_BIN --version)"
 # pulls it in. Needs pip >= 26.1; older pip hard-errors on it.
 PIP_COOLDOWN="--uploaded-prior-to=P7D"
 
-# Bring the venv's own pip up to date first (security fixes + bundled urllib3),
-# scoped to $PYTHON_BIN so the system pip is never touched. A bootstrapped pip
-# older than 26.1 cannot express the cooldown for its own upgrade: probe for the
-# option offline and do one plain upgrade in that case. Everything after this
-# block is cooldown-gated regardless.
+# Bring the venv's own pip to the pinned version first (requirements-pip.txt:
+# one exact version, checked against its sha256 digests; written by
+# scripts/lock-build-requirements.py), scoped to $PYTHON_BIN so the system pip
+# is never touched. A bootstrapped pip older than 26.1 cannot express the
+# cooldown for its own upgrade: probe for the option offline and install the
+# pinned pip without it in that case. Everything after this block is
+# cooldown-gated regardless.
 if "$PYTHON_BIN" -m pip install "$PIP_COOLDOWN" --help >/dev/null 2>&1; then
-    "$PYTHON_BIN" -m pip install -q "$PIP_COOLDOWN" --upgrade pip
+    "$PYTHON_BIN" -m pip install -q --disable-pip-version-check "$PIP_COOLDOWN" --require-hashes --no-deps --only-binary=:all: -r requirements-pip.txt
 else
-    echo "Bootstrapped pip predates 26.1 - upgrading it without the release cooldown"
-    "$PYTHON_BIN" -m pip install -q --upgrade pip
+    echo "Bootstrapped pip predates 26.1 - installing the pinned pip without the release cooldown"
+    "$PYTHON_BIN" -m pip install -q --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: -r requirements-pip.txt
 fi
 
 if [ "$FRESH_VENV" = "1" ]; then
@@ -64,9 +66,11 @@ if [ "$FRESH_VENV" = "1" ]; then
     "$PYTHON_BIN" -m pip install -q --disable-pip-version-check "$PIP_COOLDOWN" -r requirements.txt -c requirements.lock
 fi
 
-# Install PyInstaller if not already installed
+# PyInstaller and what it needs, at the pinned versions and sha256 digests of
+# requirements-build.txt (the whole set but `packaging`, which requirements.lock
+# pins - hence --no-deps)
 echo "Installing PyInstaller to venv..."
-"$PYTHON_BIN" -m pip install -q --disable-pip-version-check "$PIP_COOLDOWN" pyinstaller
+"$PYTHON_BIN" -m pip install -q --disable-pip-version-check "$PIP_COOLDOWN" --require-hashes --no-deps --only-binary=:all: -r requirements-build.txt
 
 # Clean previous builds
 rm -rf build dist

@@ -52,6 +52,7 @@ import time
 from flask import Blueprint, g, jsonify, make_response, request
 
 import accounts
+import audit_view
 from client_errors import client_error
 import oidc
 from accounts import AccountsError, RateLimiter
@@ -169,10 +170,22 @@ def require_admin_action():
 # short-lived signed ticket naming the account's identity on the central
 # server (backend/central_ticket.py); the central server verifies it with the
 # key the two share - the only way a client is recognised there. Minting is
-# cheap and happens at every (re)connect, so it is audited once per account
-# and hour, not per ticket; failures are audited.
+# cheap and happens at every (re)connect, so it is audited once an hour per
+# account, address and device, not per ticket: a ticket from another address
+# or device within the hour is logged, which is what Settings > Audit calls a
+# new address or a new device. The identity is the account's, the same on
+# every device, so a linked desktop is told apart by its device token: the
+# line carries device=token with device_id (accounts.device_ref: a digest of
+# the token record's id, never the token) and device_name, and two desktops
+# behind one address are each logged. A browser session has nothing stable
+# to be told apart by (its id is new at every sign-in): device=session. The
+# number of combinations logged per account and hour is bounded (accounts.AuditOnce:
+# the first one over it is logged once as 'central-ticket-unlogged', so
+# changing the address every time floods neither the log nor the memory);
+# failures are audited.
 ticket_limiter = RateLimiter(120, 60)
-_ticket_audited = {}   # user id -> last audit time
+TICKET_AUDIT_COMBINATIONS = 20
+ticket_audit = accounts.AuditOnce(3600, per_owner=TICKET_AUDIT_COMBINATIONS)
 
 
 @auth_api.route('/api/auth/central-ticket', methods=['POST'])
@@ -190,10 +203,15 @@ def central_ticket():
         accounts.audit('central-ticket-rate-limited', user=user['username'], ip=client_ip())
         return _too_many(retry)
     ticket, expires_at, machine_id = tickets.mint(user)
-    now = time.time()
-    if now - _ticket_audited.get(user['id'], 0) > 3600:
-        _ticket_audited[user['id']] = now
-        accounts.audit('central-ticket', user=user['username'], identity=machine_id, ip=client_ip(), device=('token' if bearer_token() else 'session'))
+    token = bearer_token()
+    kind = 'token' if token else 'session'
+    device = accounts.device_of_token(token) if token else None
+    named = accounts.device_audit_fields(device['id'], device['name']) if device else {}
+    verdict = ticket_audit.check(user['id'], (client_ip(), machine_id, kind, named.get('device_id', '')))
+    if verdict == 'log':
+        accounts.audit('central-ticket', user=user['username'], identity=machine_id, ip=client_ip(), device=kind, **named)
+    elif verdict == 'overflow':
+        accounts.audit('central-ticket-unlogged', user=user['username'], ip=client_ip(), reason=f'more-than-{TICKET_AUDIT_COMBINATIONS}-addresses-or-devices-in-an-hour')
     return jsonify({'ticket': ticket, 'expiresAt': expires_at, 'identity': machine_id, 'centralPath': tickets.central_path(), 'validFor': tickets.TICKET_SECONDS})
 
 
@@ -583,8 +601,9 @@ def create_device():
         token_id, raw = accounts.create_device_token(user['id'], body.get('name'))
     except AccountsError as exc:
         return jsonify({'error': str(exc)}), 400
-    print(f'[Accounts] {user["username"]} linked a device ({body.get("name") or "device"})')
-    accounts.audit('device-linked', user=user['username'], device=(body.get('name') or 'device').replace(' ', '_')[:40], ip=client_ip())
+    named = accounts.device_audit_fields(token_id, accounts.device_token_name(user['id'], token_id))
+    accounts.audit('device-linked', user=user['username'], device=named['device_name'], device_id=named['device_id'], ip=client_ip())
+    print(f'[Accounts] {user["username"]} linked a device ({named["device_name"]})')
     return jsonify({'ok': True, 'id': token_id, 'token': raw, 'user': user}), 201
 
 
@@ -595,7 +614,7 @@ def revoke_device(token_id):
         return jsonify({'error': 'Sign in first'}), 401
     if not accounts.revoke_device_token(user['id'], token_id):
         return jsonify({'error': 'No such device'}), 404
-    accounts.audit('device-revoked', user=user['username'], by=user['username'])
+    accounts.audit('device-revoked', user=user['username'], by=user['username'], **accounts.device_audit_fields(token_id, accounts.device_token_name(user['id'], token_id)))
     return jsonify({'ok': True})
 
 
@@ -835,7 +854,7 @@ def admin_revoke_device(user_id, token_id):
         return error
     if not accounts.revoke_device_token(user_id, token_id):
         return jsonify({'error': 'No such device'}), 404
-    accounts.audit('device-revoked', user=target['username'], by=current_user()['username'])
+    accounts.audit('device-revoked', user=target['username'], by=current_user()['username'], **accounts.device_audit_fields(token_id, accounts.device_token_name(user_id, token_id)))
     return jsonify({'ok': True})
 
 
@@ -845,6 +864,14 @@ def admin_audit():
     refusal = require_admin()
     if refusal:
         return refusal
+    # ?view=groups - the whole log grouped, filtered, summarised and paged (backend/audit_view.py);
+    # ?view=events - the filtered lines, flat (the export). Without `view` the answer is what it always
+    # was (the last `limit` lines), which is what a client older than the grouped view asks for.
+    view = request.args.get('view')
+    if view == 'groups':
+        return jsonify(audit_view.overview(audit_view.clean_filters(request.args), offset=request.args.get('offset'), limit=request.args.get('limit', 50)))
+    if view == 'events':
+        return jsonify(audit_view.events(audit_view.clean_filters(request.args), limit=request.args.get('limit', 5000)))
     try:
         limit = int(request.args.get('limit', 200))
     except ValueError:

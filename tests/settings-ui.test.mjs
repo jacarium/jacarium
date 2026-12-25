@@ -10,7 +10,10 @@
  *     form: its confirm button needs the typed username + the admin's
  *     password; the request carries includeFiles=false by default;
  *     a session can be ended and a device revoked from there;
- *   - the Audit tab lists entries newest first with readable labels.
+ *   - the Audit tab, against a server older than the grouped view (it answers
+ *     { entries } alone): the page groups the lines itself, says so, and lists
+ *     them newest first with readable labels (the grouped view itself:
+ *     tests/audit-settings-ui.test.mjs).
  * Run: node tests/settings-ui.test.mjs
  */
 import fs from 'node:fs';
@@ -168,8 +171,14 @@ try {
   // ---- Audit ----
   mount('audit');
   await settle(150);
-  const rows = Array.from(doc.querySelectorAll('[data-testid="audit-table"] tbody tr'));
-  check('the audit tab lists the entries newest first with readable labels', rows.length === 3 && /All data deleted on the server/.test(rows[0].textContent) && /bob by alice 12 record\(s\)/.test(rows[0].textContent) && /Sign-in failed/.test(rows[1].textContent) && /Signed in/.test(rows[2].textContent), rows.map((r) => r.textContent.slice(0, 60)).join(' / '));
+  // this mocked server answers as one older than the grouped view does ({ entries } alone): the page groups its lines itself and says so
+  check('an older server: the page asks for the grouped view first, then for the last lines', calls.some((c) => /\/api\/admin\/audit\?view=groups/.test(c.url)) && !!byTestId('audit-legacy-note') && /older than the grouped audit view/.test(byTestId('audit-legacy-note').textContent), byTestId('audit-legacy-note')?.textContent);
+  check('...its events are older than the 7 days shown first: the page says nothing matches and offers the whole log', !!byTestId('audit-empty') && /The log holds 3 events/.test(byTestId('audit-empty').textContent) && !!byTestId('audit-reset'), byTestId('audit-empty')?.textContent);
+  click(byTestId('audit-reset'));
+  await settle(150);
+  const rows = Array.from(doc.querySelectorAll('[data-testid="audit-group"]'));
+  check('the audit tab lists the entries newest first with readable labels', rows.length === 3 && /All data deleted on the server/.test(rows[0].textContent) && /bob by alice 12 record\(s\)/.test(rows[0].textContent) && /Sign-in failed/.test(rows[1].textContent) && /from 10\.0\.0\.5/.test(rows[1].textContent) && /Signed in/.test(rows[2].textContent), rows.map((r) => r.textContent.slice(0, 60)).join(' / '));
+  check('...marked by what they are (a deletion, a failure, a sign-in)', rows.map((r) => r.getAttribute('data-severity')).join(',') === 'danger,warning,info', rows.map((r) => r.getAttribute('data-severity')).join(','));
   unmount();
 } catch (error) {
   check('the scenario ran to the end', false, error.stack || error.message);

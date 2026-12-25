@@ -234,3 +234,28 @@ and container are judged on the same versions:
 ```bash
 pip-audit --no-deps -r backend/requirements.lock
 ```
+
+The build tools of the desktop venv are not in the lock (the container never
+installs them): `backend/requirements-pip.txt` pins pip itself and
+`backend/requirements-build.txt` pins PyInstaller with everything it needs
+(except `packaging`, which the lock holds), each at one exact version with
+the sha256 of every file PyPI publishes for it. `rebuild.sh` and
+`backend/build_backend.sh` install them with
+
+```bash
+pip install --require-hashes --no-deps --only-binary=:all: -r requirements-pip.txt
+pip install --require-hashes --no-deps --only-binary=:all: -r requirements-build.txt
+```
+
+so a build never takes "the newest pip" or "the newest PyInstaller". Move a
+version only through the script, which reads PyPI's JSON API (it downloads
+nothing), refuses a version younger than 7 days and checks that what the new
+version needs is pinned too:
+
+```bash
+python3 scripts/lock-build-requirements.py --set pyinstaller==<version>
+python3 scripts/lock-build-requirements.py --check   # the files still match PyPI
+```
+
+`tests/build_requirements_pinned.test.py` checks the two files and that the
+scripts install by hash (`npm ci` for the npm packages, never `npm install`).

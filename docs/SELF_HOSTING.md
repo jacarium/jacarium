@@ -883,8 +883,24 @@ password is never recreated by a click. Everyone sees their own sessions
 devices in Settings > General > Account. **Settings > Audit** shows the
 server's account log: sign-ins and failed attempts, password changes,
 resets and recoveries, accounts created/disabled/promoted/deleted,
-sessions and devices ended, and every data deletion
-(`/data/accounts-audit.log`; never a secret).
+sessions and devices ended, settings saved, and every data deletion
+(`/data/accounts-audit.log`; never a secret). Repeats of the same event
+(the same account, device and address) are one row with a count
+and its first and last time, by day or over the whole time range, and
+open to the single times; failed and refused attempts, deletions, and an
+account used from an address or a device it never used before are
+marked. A device is a linked desktop profile: its lines (linking, server
+tickets, revoking) carry `device_id`, a short digest of the device
+token's record - never the token - and `device_name`, so a second desktop
+behind a known address is a new device, and a ticket by a device after
+it was revoked would be marked "Revoked device". A browser session has no
+such reference (`device=session`), and lines written before the
+reference existed have none either: they are never called a new device.
+A summary counts the last 24 hours and 7 days; the events can be
+filtered (kind, account, time range, search), paged, and exported as CSV
+or JSON. The server groups the whole log, so the counts hold beyond the
+page shown; a desktop linked to a server older than this view groups the
+last 2,000 lines it is sent and says so.
 
 **Delete all my data on the server** (Settings > General, with sign-in):
 the opposite of Wipe Database, which resets only one device. It removes

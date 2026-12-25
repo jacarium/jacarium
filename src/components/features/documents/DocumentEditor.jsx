@@ -37,7 +37,7 @@ const CALLOUT_ICONS = { note: Info, tip: Lightbulb, important: MessageSquareWarn
  * across the editor's renders.
  */
 
-function ToolbarMenuButton({ Icon, title, label, menu, testId }) {
+function ToolbarMenuButton({ Icon, title, label, menu, testId, disabled = false }) {
   // (destructured: a value handed to a `ref` attribute is a ref to the React
   // Compiler, and it would then flag every other read of `menu`)
   const { anchor, toggle, open } = menu;
@@ -52,6 +52,7 @@ function ToolbarMenuButton({ Icon, title, label, menu, testId }) {
       aria-haspopup="menu"
       aria-expanded={open}
       data-testid={testId}
+      disabled={disabled}
     >
       {Icon ? <Icon size={16} aria-hidden="true" /> : null}
       {label ? <span className="text-sm leading-none min-w-[1.25rem] text-center" data-testid={`${testId}-label`}>{label}</span> : null}
@@ -175,6 +176,7 @@ import { usePreviewSection } from './usePreviewSection';
 import { useZenMode } from '../../common/ReadingAidsSurface';
 import { wordAtPointer } from '../../../utils/editorWords';
 import NoticeBanner, { NoticeBannerAction } from '../../common/NoticeBanner';
+import LockedNotice from '../../common/LockedNotice';
 import { MENU_ICONS } from '../../common/menus/menuIcons';
 
 /**
@@ -3526,7 +3528,12 @@ export default function DocumentEditor({
           tab stop; Left/Right move, Home/End jump), the dropdowns are
           WAI-ARIA menus (ToolbarMenu). On the phone the strip is seven
           controls wide so nothing scrolls: Bold, Italic, Heading, List,
-          Link, More (the rest), the toggle. */}
+          Link, More (the rest), the toggle.
+          A document that takes no edits (locked, or shared by someone else)
+          keeps every button in its place, disabled, as a sheet does: the
+          strip does not change shape when a document is locked or unlocked.
+          What does not edit stays enabled (the toggle, Run, Find, Word wrap). */}
+      {locked && !sidePreview && <LockedNotice what="document" testId="document-locked" />}
       {!sidePreview && <div
         ref={attachToolbar}
         onKeyDown={onToolbarKeyDown}
@@ -3541,43 +3548,43 @@ export default function DocumentEditor({
             {/* Run / Stop, for a code file whose language has an interpreter here (the desktop app, or a server's runner) */}
             <RunToolbarButton documentId={documentId} separator />
             <ToolbarButton Icon={Search} title={`Find${findHint}`} onClick={() => openFind(false)} testId="tb-find" />
-            {canEdit && <ToolbarButton Icon={Replace} title={`Find and replace${replaceHint}`} onClick={() => openFind(true)} testId="tb-replace" />}
+            <ToolbarButton Icon={Replace} title={`Find and replace${replaceHint}`} onClick={() => openFind(true)} disabled={!canEdit} testId="tb-replace" />
             <ToolbarSeparator />
             <ToolbarButton Icon={WrapText} title="Word wrap" pressed={codeSettings.wordWrap} onClick={() => setCodeEditor({ wordWrap: !codeSettings.wordWrap })} testId="tb-word-wrap" />
           </span>
         )}
-        {!codeMode && canEdit && !isMobile && (
+        {!codeMode && !isMobile && (
           <>
             <span className="sc-toolbar-group contents" data-testid="toolbar-group-text">
-              <ToolbarButton Icon={Bold} title={`Bold${shortcuts.bold}`} onClick={() => insertMarkdown('**', '**', 'bold')} testId="tb-bold" />
-              <ToolbarButton Icon={Italic} title={`Italic${shortcuts.italic}`} onClick={() => insertMarkdown('*', '*', 'italic')} testId="tb-italic" />
-              <ToolbarButton Icon={Strikethrough} title="Strikethrough" onClick={() => insertMarkdown('~~', '~~', 'strikethrough')} testId="tb-strike" />
-              <ToolbarButton Icon={Code} title="Code (inline, or a block for a multi-line selection)" onClick={insertCode} testId="tb-code" />
+              <ToolbarButton Icon={Bold} title={`Bold${shortcuts.bold}`} onClick={() => insertMarkdown('**', '**', 'bold')} disabled={!canEdit} testId="tb-bold" />
+              <ToolbarButton Icon={Italic} title={`Italic${shortcuts.italic}`} onClick={() => insertMarkdown('*', '*', 'italic')} disabled={!canEdit} testId="tb-italic" />
+              <ToolbarButton Icon={Strikethrough} title="Strikethrough" onClick={() => insertMarkdown('~~', '~~', 'strikethrough')} disabled={!canEdit} testId="tb-strike" />
+              <ToolbarButton Icon={Code} title="Code (inline, or a block for a multi-line selection)" onClick={insertCode} disabled={!canEdit} testId="tb-code" />
             </span>
             <div className="w-px h-6 bg-os-border mx-1" role="separator" aria-orientation="vertical" />
-            <ToolbarMenuButton title="Heading" label={headingLabel} menu={headingMenu} testId="heading-menu-button" />
+            <ToolbarMenuButton title="Heading" label={headingLabel} menu={headingMenu} disabled={!canEdit} testId="heading-menu-button" />
             <div className="w-px h-6 bg-os-border mx-1" role="separator" aria-orientation="vertical" />
             <span className="sc-toolbar-group contents" data-testid="toolbar-group-list">
-              <ToolbarMenuButton Icon={ListIcon} title="List" menu={listMenu} testId="list-menu-button" />
-              <ToolbarButton Icon={IndentDecrease} title={`Decrease indent (${shortcuts.outdent} in a list)`} onClick={() => indentText(false)} testId="tb-outdent" />
-              <ToolbarButton Icon={IndentIncrease} title={`Increase indent (${shortcuts.indent} in a list)`} onClick={() => indentText(true)} testId="tb-indent" />
+              <ToolbarMenuButton Icon={ListIcon} title="List" menu={listMenu} disabled={!canEdit} testId="list-menu-button" />
+              <ToolbarButton Icon={IndentDecrease} title={`Decrease indent (${shortcuts.outdent} in a list)`} onClick={() => indentText(false)} disabled={!canEdit} testId="tb-outdent" />
+              <ToolbarButton Icon={IndentIncrease} title={`Increase indent (${shortcuts.indent} in a list)`} onClick={() => indentText(true)} disabled={!canEdit} testId="tb-indent" />
             </span>
             <div className="w-px h-6 bg-os-border mx-1" role="separator" aria-orientation="vertical" />
             <span className="sc-toolbar-group contents" data-testid="toolbar-group-insert">
-              <ToolbarButton Icon={Link} title={`Insert link${shortcuts.link}`} onClick={insertLink} testId="tb-link" />
-              <ToolbarMenuButton Icon={Plus} title="Insert" menu={insertMenu} testId="insert-menu-button" />
+              <ToolbarButton Icon={Link} title={`Insert link${shortcuts.link}`} onClick={insertLink} disabled={!canEdit} testId="tb-link" />
+              <ToolbarMenuButton Icon={Plus} title="Insert" menu={insertMenu} disabled={!canEdit} testId="insert-menu-button" />
             </span>
             <div className="w-px h-6 bg-os-border mx-1" role="separator" aria-orientation="vertical" />
           </>
         )}
-        {!codeMode && canEdit && isMobile && (
+        {!codeMode && isMobile && (
           <>
-            <ToolbarButton Icon={Bold} title={`Bold${shortcuts.bold}`} onClick={() => insertMarkdown('**', '**', 'bold')} testId="tb-bold" />
-            <ToolbarButton Icon={Italic} title={`Italic${shortcuts.italic}`} onClick={() => insertMarkdown('*', '*', 'italic')} testId="tb-italic" />
-            <ToolbarMenuButton title="Heading" label={headingLabel} menu={headingMenu} testId="heading-menu-button" />
-            <ToolbarMenuButton Icon={ListIcon} title="List" menu={listMenu} testId="list-menu-button" />
-            <ToolbarButton Icon={Link} title={`Insert link${shortcuts.link}`} onClick={insertLink} testId="tb-link" />
-            <ToolbarMenuButton Icon={Ellipsis} title="More" menu={moreMenu} testId="more-menu-button" />
+            <ToolbarButton Icon={Bold} title={`Bold${shortcuts.bold}`} onClick={() => insertMarkdown('**', '**', 'bold')} disabled={!canEdit} testId="tb-bold" />
+            <ToolbarButton Icon={Italic} title={`Italic${shortcuts.italic}`} onClick={() => insertMarkdown('*', '*', 'italic')} disabled={!canEdit} testId="tb-italic" />
+            <ToolbarMenuButton title="Heading" label={headingLabel} menu={headingMenu} disabled={!canEdit} testId="heading-menu-button" />
+            <ToolbarMenuButton Icon={ListIcon} title="List" menu={listMenu} disabled={!canEdit} testId="list-menu-button" />
+            <ToolbarButton Icon={Link} title={`Insert link${shortcuts.link}`} onClick={insertLink} disabled={!canEdit} testId="tb-link" />
+            <ToolbarMenuButton Icon={Ellipsis} title="More" menu={moreMenu} disabled={!canEdit} testId="more-menu-button" />
             <div className="w-px h-6 bg-os-border mx-1" role="separator" aria-orientation="vertical" />
           </>
         )}

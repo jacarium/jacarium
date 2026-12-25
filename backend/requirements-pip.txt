@@ -1,0 +1,13 @@
+# The pip of the backend venv: one exact version, with the sha256 of every file PyPI publishes for it.
+# rebuild.sh and backend/build_backend.sh bring the venv's bootstrapped pip to this version first, with
+#   pip install --require-hashes --no-deps --only-binary=:all: -r requirements-pip.txt
+#
+# Written by scripts/lock-build-requirements.py - do not edit by hand. To move a version (on purpose,
+# after checking the release notes; at least 7 days old, like every other dependency):
+#   python3 scripts/lock-build-requirements.py --set <name>==<version>
+# It reads PyPI's JSON API only. tests/build_requirements_pinned.test.py checks the form of this file.
+
+pip==26.3.1 \
+    --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb \
+    --hash=sha256:ee241985dd691cdaad474d27452e5014a546fb24b174c8b6419f8b77792c6a79
+    # published 2026-12-10

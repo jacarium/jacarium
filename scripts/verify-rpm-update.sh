@@ -125,7 +125,7 @@ fi
 if [ -n "$ADVISORY" ]; then
     fetch "$API/csaf/$ADVISORY.json" "$WORK/csaf.json"
     csaf="$(python3 -I - "$WORK/csaf.json" "$MIN_AGE" "$NOW" "${PACKAGES[@]}" <<'EOF'
-import datetime as dt, json, sys
+import datetime as dt, json, re, sys
 doc = json.load(open(sys.argv[1]))
 min_age = float(sys.argv[2])
 now = dt.datetime.fromisoformat(sys.argv[3].replace("Z", "+00:00")) if sys.argv[3] else dt.datetime.now(dt.timezone.utc)
@@ -151,7 +151,9 @@ for v in doc.get("vulnerabilities") or []:
         fixed.add(p.split(":", 1)[1] if ":" in p else p)   # strip the product branch
 for nvr in packages:
     name, rest = nvr.rsplit("-", 2)[0], "-".join(nvr.rsplit("-", 2)[1:])
-    hits = sorted(f for f in fixed if f.startswith(f"{name}-0:{rest}.") or f.startswith(f"{name}-{rest}."))
+    # the erratum writes name-EPOCH:version-release.arch with whatever epoch the package has - curl 0,
+    # shadow-utils 2 - and rpm -q and the lists in the Containerfile name a build without it
+    hits = sorted(f for f in fixed if re.fullmatch(re.escape(name) + r"-(?:\d+:)?" + re.escape(rest) + r"\.[^.]+", f))
     if hits:
         print(f"fixed {nvr}: {', '.join(sorted({h.rsplit('.', 1)[1] for h in hits}))}")
     else:

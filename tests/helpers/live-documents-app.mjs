@@ -112,12 +112,15 @@ export function productionBuild() {
   return productionDist;
 }
 
-export async function launchDocumentsApp({ port, profilePrefix = 'documents-live-', debugPort = port + 1000, chromeArgs = [], build = process.env.LIVE_BUILD || 'dev', backendUrl = 'http://localhost:8080' }) {
+export async function launchDocumentsApp({ port, profilePrefix = 'documents-live-', debugPort = port + 1000, chromeArgs = [], build = process.env.LIVE_BUILD || 'dev', backendUrl = null }) {
   // debugPort / chromeArgs: a second Chrome against the SAME Vite port (two
   // browser contexts with their own storage, as two teammates) needs its own
   // CDP port; chromeArgs adds flags such as --ignore-certificate-errors.
   // build: 'dev' | 'production' (see the header); backendUrl: where the
-  // production build's app finds the backend.
+  // production build's app finds the backend (http://localhost:8080 unless
+  // given), and - when given - the dev server's app too, from its first
+  // request on: a test whose backend is on a port of its own never talks to
+  // whatever else listens on :8080 (the maintainer's running app).
   if (!['dev', 'production'].includes(build)) throw new Error(`launchDocumentsApp: build must be 'dev' or 'production', not ${JSON.stringify(build)}`);
   if (process.env.SKIP_BROWSER_TESTS) {
     return { skip: 'SKIP_BROWSER_TESTS is set - not launching Chrome. Unset it to run this real-browser check.' };
@@ -213,9 +216,9 @@ export async function launchDocumentsApp({ port, profilePrefix = 'documents-live
 
     await send('Runtime.enable');
     await send('Page.enable');
-    if (build === 'production') {
+    if (build === 'production' || backendUrl) {
       // the built app would take its own origin for the backend (the deployments' reverse proxy forwards the API); here the backend is a port of its own
-      await send('Page.addScriptToEvaluateOnNewDocument', { source: `globalThis.__JACARIUM_BACKEND_URL = ${JSON.stringify(backendUrl)};` });
+      await send('Page.addScriptToEvaluateOnNewDocument', { source: `globalThis.__JACARIUM_BACKEND_URL = ${JSON.stringify(backendUrl || 'http://localhost:8080')};` });
     }
     await send('Page.navigate', { url });
     await sleep(5000);

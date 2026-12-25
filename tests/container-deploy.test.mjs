@@ -69,6 +69,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { guardImages } from './helpers/image-guard.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(here, '..');
@@ -159,6 +160,16 @@ function request(method, urlPath, { body, headers = {}, json = true, anonymous =
   });
 }
 
+// ---- the images that are here already ---------------------------------------
+// The build below is followed by deploy/prune-images.sh, which removes the project's untagged images by their
+// label - and the image store is the developer's own. Every image of the project that is here before this run
+// (any registry, any tag, untagged) is written down and held until the end (tests/helpers/image-guard.mjs);
+// the test's own tag is the only one it may move or remove.
+const ownTag = (name) => name === IMAGE || name === `localhost/${IMAGE}` || name === `docker.io/library/${IMAGE}`;
+const guard = guardImages({ engine, own: ownTag });
+let imageReport = null;
+console.log(`image guard: ${guard.images.size} image(s) of the project that were here before this run are held`);
+
 // ---- build ------------------------------------------------------------------
 console.log(`Building ${IMAGE} with ${engine} (this can take a while)...`);
 // --format docker as deploy-podman.sh builds it: the OCI format has no
@@ -186,9 +197,11 @@ check('superseded project images are pruned after the build', pruned.status === 
 // What may remain untagged: the newest result of each intermediate stage
 // (ui, taskwarrior) - it is that stage's build cache - and nothing else: no
 // superseded final image, no second image of a stage.
-const danglingOurs = run(['images', '--filter', 'label=com.jacarium.image=deploy', '--filter', 'dangling=true',
+// (An untagged image that was here before this run is not this run's to judge: it is held, and left.)
+const danglingOurs = run(['images', '--no-trunc', '--filter', 'label=com.jacarium.image=deploy', '--filter', 'dangling=true',
   '--format', '{{.ID}} {{index .Labels "com.jacarium.stage"}}']);
-const leftover = (danglingOurs.stdout || '').trim().split('\n').filter(Boolean).map((l) => l.split(' '));
+const leftover = (danglingOurs.stdout || '').trim().split('\n').filter(Boolean).map((l) => l.replace(/^sha256:/, '').split(' '))
+  .filter(([id]) => !guard.images.has(id)).map(([id, stage]) => [id.slice(0, 12), stage]);
 const stagesLeft = leftover.map(([, stage]) => stage);
 check('no untagged final image of this project is left behind, at most one cached image per stage',
   !stagesLeft.includes('app') && new Set(stagesLeft).size === stagesLeft.length && stagesLeft.every((s) => ['ui', 'taskwarrior'].includes(s)),
@@ -206,7 +219,7 @@ const started = run(['run', '-d', '--name', NAME, '-p', `${BIND}:${PORT}:8443`, 
 check('the container starts', started.status === 0, started.stderr);
 
 const cleanup = () => {
-  if (process.env.CONTAINER_TEST_KEEP === '1') { console.log(`kept: container ${NAME}, image ${IMAGE}, data ${dataDir}`); return; }
+  if (process.env.CONTAINER_TEST_KEEP === '1') { console.log(`kept: container ${NAME}, image ${IMAGE}, data ${dataDir}`); imageReport = imageReport || guard.release(); return; }
   run(['rm', '-f', NAME]);
   fs.rmSync(dataDir, { recursive: true, force: true });
   // Drop the test tag (an image shared with another tag, e.g. :latest, is
@@ -214,6 +227,8 @@ const cleanup = () => {
   // layers stay, so the next run rebuilds in seconds when nothing changed.
   run(['rmi', IMAGE]);
   prune();
+  // (only now: the pruning above ran while the images that were here before were still held)
+  imageReport = imageReport || guard.release();
 };
 
 try {
@@ -447,6 +462,7 @@ try {
 } finally {
   cleanup();
 }
+if (imageReport) check('every image of the project that was on this machine before the run is still there, under the tags it had', imageReport.moved.length === 0 && imageReport.missing.length === 0 && imageReport.lost.length === 0, JSON.stringify(imageReport));
 
 async function centralInContainer() {
   const { createRequire } = await import('node:module');

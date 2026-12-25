@@ -246,6 +246,9 @@ export const admin = {
   endSession: (id, sessionId) => call('DELETE', `/api/admin/users/${encodeURIComponent(id)}/sessions/${encodeURIComponent(sessionId)}`),
   revokeDevice: (id, deviceId) => call('DELETE', `/api/admin/users/${encodeURIComponent(id)}/devices/${encodeURIComponent(deviceId)}`),
   audit: (limit = 200) => call('GET', `/api/admin/audit?limit=${limit}`),
+  // the grouped view ('groups') or the filtered lines ('events') of backend/audit_view.py; a server older than
+  // these ignores `view` and answers { entries } alone (src/utils/auditGroups.js then groups what it sent)
+  auditView: (view, params = {}) => call('GET', `/api/admin/audit?${new URLSearchParams({ view, ...Object.fromEntries(Object.entries(params).filter(([, v]) => v !== null && v !== undefined && v !== '' && v !== false)) })}`),
   backups: (id) => call('GET', `/api/admin/users/${encodeURIComponent(id)}/backups`),
   backupUrl: async (id, name) => (remoteAccount ? null : `${await getBackendUrl()}/api/admin/users/${encodeURIComponent(id)}/backups/${encodeURIComponent(name)}`),
   deleteData: (id, { password, confirmUsername, includeFiles }) => call('POST', `/api/admin/users/${encodeURIComponent(id)}/data/delete`, { password, confirmUsername, includeFiles }),

@@ -49,7 +49,11 @@
  *      heading chords are gone;
  *   8. the phone strip: exactly those seven controls, More holds the rest,
  *      the toggle follows the separator (no margin-left: auto, no spacer);
- *   9. a locked document: only the toggle.
+ *   9. a locked document: every button stays in its place, disabled (as a locked sheet's: the strip does not
+ *      change shape), only the toggle takes a press or the focus; the shared "Locked:" notice
+ *      (src/components/common/LockedNotice.jsx, the Sheet editor's too) sits above the strip; a press on a
+ *      disabled button and the editing chords change nothing; unlocked, everything is enabled again and the
+ *      notice is gone - on the desktop strip and the phone's.
  *
  * Run:  node tests/editor-toolbar.test.mjs
  * Preconditions: npm install; npm install --no-save jsdom fake-indexeddb
@@ -95,6 +99,7 @@ import DocumentEditor from '@worktree/src/components/features/documents/Document
 import { BUILTIN_COMMANDS } from '@worktree/src/utils/slashCommands.js';
 import { NotificationProvider } from '@worktree/src/contexts/NotificationContext.jsx';
 import { MobileProvider } from '@worktree/src/contexts/MobileContext.jsx';
+import LockedNotice from '@worktree/src/components/common/LockedNotice.jsx';
 
 const api = {};
 let setView = null;
@@ -121,8 +126,12 @@ function Host() {
 }
 const whenReady = (fn) => { const go = () => (setView ? fn() : setTimeout(go, 10)); go(); };
 api.mount = (opts = {}) => whenReady(() => setView({ ...opts, key: ++key }));
+// (the same editor, locked or unlocked while it is mounted: what Lock / Unlock in the document's menu does)
+api.setLocked = (locked) => whenReady(() => setView((view) => (view ? { ...view, locked } : view)));
 api.unmount = () => whenReady(() => setView(null));
 window.__harness = api;
+// the notice as the Sheet editor renders it (SheetEditor.jsx: <LockedNotice what="sheet" testId="sheet-locked" />), to compare with
+createRoot(document.getElementById('sheet-notice')).render(React.createElement(LockedNotice, { what: 'sheet', testId: 'sheet-locked' }));
 createRoot(document.getElementById('root')).render(React.createElement(NotificationProvider, null, React.createElement(Host)));
 `);
 const { build } = await import(req.resolve('esbuild'));
@@ -143,7 +152,7 @@ await build({
 // ---------- jsdom ----------
 await import(req.resolve('fake-indexeddb/auto'));
 const { JSDOM } = await import(req.resolve('jsdom'));
-const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true });
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div><div id="sheet-notice"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true });
 const { window } = dom;
 const define = (name, value) => { Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); };
 for (const name of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLTextAreaElement', 'HTMLInputElement', 'HTMLSelectElement',
@@ -479,8 +488,61 @@ key(document.activeElement, 'Escape');
 /* ================================================================== */
 report('\n--- 9. locked ---');
 /* ================================================================== */
-ta = await mount({ locked: true, content: 'x' });
-check('a locked document shows only the toggle', stripTestIds().join() === 'editor-mode-toggle', stripTestIds().join());
+const DESKTOP_STRIP = 'tb-bold,tb-italic,tb-strike,tb-code,heading-menu-button,list-menu-button,tb-outdent,tb-indent,tb-link,insert-menu-button,editor-mode-toggle';
+const PHONE_STRIP = 'tb-bold,tb-italic,heading-menu-button,list-menu-button,tb-link,more-menu-button,editor-mode-toggle';
+const stripButtons = () => $$('[data-testid="editor-toolbar"] > button, [data-testid="editor-toolbar"] > span > button');
+// the strip's shape: every element of it (a button, a group, a separator) with its classes - what must not change with the lock
+const stripShape = () => Array.from($('[data-testid="editor-toolbar"]').querySelectorAll('*')).filter((el) => !el.closest('svg')).map((el) => `${el.tagName}:${el.getAttribute('data-testid') || el.getAttribute('role') || ''}:${String(el.className).trim()}`).join('|');
+const enabledIds = () => stripButtons().filter((b) => !b.disabled).map((b) => b.getAttribute('data-testid')).join();
+const notice = () => $('#root [data-testid="document-locked"]');
+const sheetNotice = () => $('#sheet-notice [data-testid="sheet-locked"]');
+const editorSource = fs.readFileSync(path.join(REPO, 'src/components/features/documents/DocumentEditor.jsx'), 'utf8');
+const sheetSource = fs.readFileSync(path.join(REPO, 'src/components/features/sheets/SheetEditor.jsx'), 'utf8');
+check('both editors render the one shared notice: <LockedNotice> in DocumentEditor and in SheetEditor, and neither spells a "Locked:" strip of its own',
+  /<LockedNotice what="document" testId="document-locked" \/>/.test(editorSource) && /<LockedNotice what="sheet" testId="sheet-locked" \/>/.test(sheetSource) && !/title="Locked:"/.test(editorSource) && !/title="Locked:"/.test(sheetSource));
+
+for (const mobile of [false, true]) {
+  const where = mobile ? 'phone' : 'desktop';
+  const strip = mobile ? PHONE_STRIP : DESKTOP_STRIP;
+  ta = await mount({ content: 'x', mobile });
+  const unlockedShape = stripShape();
+  check(`${where}, unlocked: no notice, every button enabled`, !notice() && stripTestIds().join() === strip && enabledIds() === strip, enabledIds());
+
+  H.setLocked(true);
+  await waitFor(() => notice());
+  await sleep(30);
+  check(`${where}, locked: the same buttons in the same order - none is removed`, stripTestIds().join() === strip, stripTestIds().join());
+  check(`${where}, locked: the strip keeps its shape (the same elements, groups, separators and classes)`, stripShape() === unlockedShape, stripShape());
+  check(`${where}, locked: every editing button is disabled; only the Preview toggle is enabled`, enabledIds() === 'editor-mode-toggle' && stripButtons().filter((b) => b.disabled).every((b) => b.hasAttribute('disabled') && /disabled:opacity-50/.test(b.className)), enabledIds());
+  check(`${where}, locked: the disabled buttons keep their names (title and aria-label)`, stripButtons().every((b) => (b.getAttribute('aria-label') || '').length > 0 && b.getAttribute('title') === b.getAttribute('aria-label')));
+  const stops = stripButtons().filter((b) => !b.disabled && b.tabIndex === 0);
+  let stays = false;
+  if (stops.length === 1) { stops[0].focus(); key(stops[0], 'ArrowRight'); stays = document.activeElement === stops[0]; key(stops[0], 'Home'); stays = stays && document.activeElement === stops[0]; }
+  check(`${where}, locked: the strip's one tab stop is the toggle; the arrows stay on it`, stops.length === 1 && stops[0].getAttribute('data-testid') === 'editor-mode-toggle' && stays, stops.map((b) => b.getAttribute('data-testid')).join());
+  const n = notice(); const sn = sheetNotice();
+  const toolbarNow = $('[data-testid="editor-toolbar"]');
+  check(`${where}, locked: the notice is the sheet's - the same strip (classes, tone, role, icon), "Locked:", and the sheet's sentence with "document" for "sheet"`,
+    !!n && !!sn && n.className === sn.className && n.getAttribute('data-tone') === 'readonly' && n.getAttribute('data-tone') === sn.getAttribute('data-tone') && n.getAttribute('role') === sn.getAttribute('role')
+    && n.querySelector('svg').outerHTML === sn.querySelector('svg').outerHTML && n.querySelector('span').textContent === 'Locked:' && n.querySelector('span').className === sn.querySelector('span').className
+    && n.textContent === 'Locked:this document is read-only. Unlock it from its menu to edit.' && n.textContent.replace('document', 'sheet') === sn.textContent, `${n && n.textContent} | ${sn && sn.textContent}`);
+  check(`${where}, locked: the notice sits directly above the strip, as the sheet's does above its toolbar`, !!n && n.nextElementSibling === toolbarNow);
+  click($('[data-testid="tb-bold"]')); click($('[data-testid="heading-menu-button"]')); click($('[data-testid="list-menu-button"]')); click($(`[data-testid="${mobile ? 'more-menu-button' : 'insert-menu-button'}"]`));
+  await sleep(60);
+  check(`${where}, locked: a press on a disabled button does nothing - no text, no menu`, H.getContent() === 'x' && !$$('[role="menu"]').length, `${JSON.stringify(H.getContent())} menus=${$$('[role="menu"]').length}`);
+  ta.focus(); ta.setSelectionRange(0, 1);
+  key(ta, 'i', { ctrlKey: true }); key(ta, 'i', { metaKey: true }); key(ta, 'Tab');
+  await sleep(60);
+  check(`${where}, locked: the editing chords stay blocked (Ctrl/Cmd+I, Tab change nothing)`, H.getContent() === 'x', JSON.stringify(H.getContent()));
+
+  H.setLocked(false);
+  await waitFor(() => (!notice() ? true : null));
+  await sleep(30);
+  check(`${where}, unlocked again: the notice is gone, every button is enabled, the strip is as it was`, !notice() && enabledIds() === strip && stripShape() === unlockedShape, enabledIds());
+  check(`${where}, unlocked again: one tab stop`, stripButtons().filter((b) => b.tabIndex === 0).length === 1, stripButtons().map((b) => b.tabIndex).join());
+  await setContent(ta, 'word', 0, 4);
+  click($('[data-testid="tb-bold"]'));
+  check(`${where}, unlocked again: Bold works`, (await content('**word**')) === '**word**', JSON.stringify(H.getContent()));
+}
 
 report(`\n${total - failures}/${total} checks passed`);
 fs.rmSync(WORKDIR, { recursive: true, force: true });

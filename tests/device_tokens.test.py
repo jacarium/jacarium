@@ -14,7 +14,10 @@ What this test proves (Flask test client, accounts mode, synthetic data):
   - a bearer token cannot mint another token (password sign-in only);
   - a wrong token -> 401; a revoked token -> 401; a token of a disabled
     account -> 401; another account cannot revoke it (404);
-  - the token value never appears in the accounts database.
+  - the token value never appears in the accounts database;
+  - the audit log names the device at its linking and its revoking by the
+    same reference (accounts.device_ref), never by the token, its hash or
+    the token record's id.
 
 Self-contained, no test framework: run with the backend venv interpreter.
   backend/venv/bin/python tests/device_tokens.test.py
@@ -80,6 +83,7 @@ check('only the hash is stored', token not in open(accounts.db_path(), 'rb').rea
 device = app_module.app.test_client()   # no cookie: a device
 AUTH = {**HDR, 'Authorization': f'Bearer {token}'}
 r = device.get('/api/auth/me', headers=AUTH, base_url=BASE)
+check('device_of_token names the record of a live token (its id and name, nothing else)', accounts.device_of_token(token) == {'id': minted['id'], 'name': 'laptop (robin+work)'})
 check('a bearer token authenticates as the account', r.status_code == 200 and body(r)['user']['username'] == 'alice')
 r = device.get('/api/taskwarrior/check', headers=AUTH, base_url=BASE)
 check('...for an ordinary API route', r.status_code == 200)
@@ -103,6 +107,17 @@ r = alice.delete(f"/api/auth/devices/{minted['id']}", headers=HDR, base_url=BASE
 check('the owner revokes it', r.status_code == 200)
 check('a revoked token -> 401', device.get('/api/auth/me', headers=AUTH, base_url=BASE).status_code == 401)
 check('the list shows it as revoked', body(alice.get('/api/auth/devices', base_url=BASE))['devices'][0]['revoked'] is True)
+
+audit_log = open(os.path.join(HOME, 'accounts-audit.log'), encoding='utf-8').read()
+audit_lines = [dict(p.split('=', 1) for p in ln.split(' ')[2:]) | {'action': ln.split(' ')[1]} for ln in audit_log.splitlines()]
+linked = [f for f in audit_lines if f['action'] == 'device-linked']
+revoked = [f for f in audit_lines if f['action'] == 'device-revoked']
+ref = accounts.device_ref(minted['id'])
+check('the audit log names the device at its linking and its revoking by the same reference', len(linked) == 1 and len(revoked) == 1 and linked[0].get('device_id') == revoked[0].get('device_id') == ref and len(ref) == 12, (linked, revoked))
+check('...with its name as one word', linked[0].get('device') == revoked[0].get('device_name') == 'laptop_(robin+work)')
+check("...the refused revoke by another account wrote no line", [f.get('user') for f in revoked] == ['alice'])
+check('...and never the token, its hash or the id the revoke route takes', token not in audit_log and token[4:] not in audit_log and accounts._token_hash(token) not in audit_log and minted['id'] not in audit_log)
+check('device_of_token: the live token names its record; a wrong, a revoked or no token none', accounts.device_of_token(token) is None and accounts.device_of_token('scd_wrong') is None and accounts.device_of_token(None) is None and accounts.device_of_token('x' * 300) is None)
 
 r = bob.post('/api/auth/devices', json={'name': 'bobs phone'}, headers=HDR, base_url=BASE)
 bob_token = body(r)['token']

@@ -4539,3 +4539,336 @@ app-version-consistency (20), whats-new-from-git (43), release-command (37),
 electron-spellcheck-dictionaries, express5-servers (39), terminal-native-module, brand, github_workflows; and,
 with the Containerfile as it was, container_reproducible and vex. 37 files, all pass. The full suite was not
 run.
+
+## 2026-12-25 - base image ubi9-minimal 9.9-1797957508 through the security lane at 2.4 days (shadow-utils RHSA-2026:121299, CVE-2026-150246); it carries the sqlite-libs of RHSA-2026:120656, so `SECURITY_LANE_EVRS` is empty again
+
+The scan of the published 4.16.2 images (amd64 and arm64) reports **CVE-2026-150246, shadow-utils
+2:4.9-17.el9, fixed in 2:4.9-17.el9_9.1, High**. Grype 0.122.1 with the database built 2026-12-24 06:22:58 UTC
+says the same of an image on the pinned base (`--only-fixed`: that one line). An Important finding with a fix
+is what the release's gate fails on. Checked 2026-12-25 03:35 to 03:45 UTC.
+
+**The flaw** (Red Hat's security data: Important, CVSS 8.8, public 2026-12-15). The account tools of
+shadow-utils (useradd, usermod and the rest) look for `--prefix` anywhere on their command line before they
+parse their options, so an argument that only begins with `--prefix=` - a user's real name, say - is taken
+for the directory of the account files; with a symlink race the system's password file can be overwritten.
+It needs a privileged service that hands those tools a string an unprivileged user chose; AccountsService
+is the one known. Nothing in the image runs these tools or such a service: the build writes its one passwd
+line with printf, the image runs as uid 1001 (`USER 1001`), the runner's supervisor writes passwd files of
+its own for nss_wrapper. The package comes with the base. No
+`not_affected` statement is made: the fixed build is served, and taking it is the smaller claim.
+
+**The base, not the lane.** The 2026-12-23 entry found ubi9-minimal 9.9-1797957508 (Dependabot #85) four
+hours old and held it; it noted that two days would do "only for an erratum that calls for it". This is the
+erratum. The base carries the fixed shadow-utils and the sqlite-libs 3.34.1-13.el9_9 that
+`SECURITY_LANE_EVRS` has raised since 2026-12-23, so taking it empties the lane's list where a second lane
+entry would have lengthened it - and it is the way of 2026-12-11, 2026-12-12, 2026-12-18 and 2026-12-22.
+Both clocks are past the lane's two days: the erratum (2.9 days) and the image (2.4 days). No exception
+was needed.
+
+- **RHSA-2026:121299, shadow-utils 4.9-17.el9_9.1, Important, CVE-2026-150246.** Released 2026-12-22
+  05:19:39 UTC, 2.9 days old. `scripts/verify-rpm-update.sh --cve CVE-2026-150246 --image <the new base>
+  shadow-utils-4.9-17.el9_9.1`:
+
+      == CVE-2026-150246: public 2026-12-15T12:00:00Z severity Important
+         Red Hat Enterprise Linux 9: RHSA-2026:121299 2026-12-22T00:00:00Z shadow-utils-2:4.9-17.el9_9.1
+      == RHSA-2026:121299: Red Hat Security Advisory: shadow-utils security update
+         released 2026-12-22T05:19:39+00:00 severity Important cves CVE-2026-150246
+         age 2.9 days
+         fixed: shadow-utils-4.9-17.el9_9.1: aarch64, ppc64le, s390x, src, x86_64
+      == registry.access.redhat.com/ubi9-minimal:9.9-1797957508@sha256:ef035740c07083958046691de352cf88de710866187d28116e9616afb55e8215: microdnf upgrade shadow-utils
+         shadow-utils-4.9-17.el9_9.1.aarch64: signature RSA/SHA256, Mon Dec 21 13:49:07 2026, Key ID 199e2f91fd431d51
+         vendor Red Hat, Inc., built Tue Dec 15 16:31:36 2026, source shadow-utils-4.9-17.el9_9.1.src.rpm
+
+      no red flag
+
+  **The script was wrong about this package first**: shadow-utils has the epoch 2, the erratum's fixed list
+  writes `shadow-utils-2:4.9-17.el9_9.1.<arch>`, and the script looked for the name with the epoch 0 or with
+  none, so it raised "not among the erratum's fixed packages". It now accepts whatever epoch the erratum
+  writes in front of the exact version-release, for that package name alone (tests/verify_rpm_update.test.py,
+  2 more: the build is found under its epoch and `shadow-utils-subid` is not counted as it; another build of
+  the package is still a red flag).
+- **sqlite-libs 3.34.1-13.el9_9** is the build of RHSA-2026:120656, verified on 2026-12-23 (above); in the
+  new base it is the same RPM (signed Mon Dec 21 12:42:25 2026 on aarch64, key 199e2f91fd431d51).
+- **gnutls 3.8.10-9.el9_8 -> 3.8.10-10.el9_9: no erratum.** Red Hat's security data has no advisory that
+  names this build (`csaf.json?package=gnutls-3.8.10-10.el9_9` is empty) and no record of the two CVEs its
+  changelog names: "Fix CVE-2026-127039 (cert auth, Low, missing zeroization)" and "Fix CVE-2026-127040 (PSK
+  auth, Low, missing return)" (the entry of 2026-11-26, with nine upstream issues: ASN.1 boundary checks,
+  name constraints, PKCS#11 error checks and others). Both are GnuTLS's own records (published 2026-11-18,
+  rated Low by GnuTLS): a peer under memory pressure can be made to fail when a reallocation of its
+  certificate list (127039) or the copy of a PSK username in RSA-PSK (127040) fails; fixed upstream in 3.8.14.
+  The RPM is Red Hat's, built 2026-12-01, signed 2026-12-16 by the release key. Grype's database lists
+  neither CVE for the package (its three gnutls matches on the new image are CVE-2026-67693, 88647 and
+  88648, not-fixed). In the image glib2 and gnupg2 link gnutls, both there for microdnf; glib-networking is
+  not installed, and Python, Node and Caddy use OpenSSL or their own TLS. It is not named in `LANE_BASE_EVRS`: no
+  erratum and no lane decision stand behind it.
+- **The image.** The tag `9.9-1797957508` resolves in the registry to the manifest list
+  `sha256:ef035740c07083958046691de352cf88de710866187d28116e9616afb55e8215` (the bytes served hash to it;
+  amd64 `sha256:1a70dbaec52a9b353a17efb8715026023ed11b3c1fa7d63b7b8f5e356d8547f2`, arm64
+  `sha256:48151cb679f2dcd9caf75c46a33d523f7c304fd1243a90b87aad744b456acdda`), equal to the catalogue's;
+  `9.9-1797957565`, the name in #85, is still a 404. Pushed 2026-12-22 18:34:34 to 18:35:01 UTC, 2.4 days
+  old; seven days on 2026-12-29 18:35 UTC.
+- **Both architecture variants, pulled by digest** (`rpm -qa` in the old and the new base): 109 packages
+  in each; the lists differ in exactly three lines, the same on amd64 and arm64 - shadow-utils 2:4.9-17.el9
+  -> 2:4.9-17.el9_9.1, sqlite-libs 3.34.1-12.el9_9 -> 3.34.1-13.el9_9, gnutls 3.8.10-9.el9_8 ->
+  3.8.10-10.el9_9 - nothing added or removed. All 107 packages are signed by Red Hat's release key
+  (199e2f91fd431d51; the two `gpg-pubkey` entries aside), vendor Red Hat, Inc.
+- **The image signature was verified** as before: `skopeo copy` (1.16.1, in the podman machine, in a
+  temporary directory that was removed) under a policy that rejects everything but images signed with the
+  keys in the base's own /etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release (the same file as in the pinned base)
+  accepts the manifest list by digest and by tag and both architecture manifests, and the same policy
+  refuses an image from another registry.
+- **Noted, not taken:** ubi9-minimal 9.9-1798010985 (pushed 2026-12-23 09:11 UTC, what `9.9` and `latest`
+  name now) is 1.8 days old, under the lane's floor; what it changes was not looked up. It is the ordinary
+  lane's from 2026-12-30 09:11 UTC, unless an erratum calls for it earlier.
+
+**The change.** deploy/Containerfile: both `FROM` lines move to the new tag and digest;
+`SECURITY_LANE_EVRS=""` - nothing is upgraded at build time again; `LANE_BASE_EVRS` gains
+`sqlite-libs-3.34.1-13.el9_9` (back in the list, at the new build) and `shadow-utils-4.9-17.el9_9.1`, so a
+base without exactly these fails the build by name; the comments say why. `UTIL_LINUX_MIN` is unchanged.
+tests/container_reproducible.test.py: the label of the lane check names the base. No VEX decision changes:
+there is none for shadow-utils or gnutls, and the `fixed` statements for RHSA-2026:104830 name the sqlite
+build of the releases that carried it. This answers Dependabot #85 (applied as 9.9-1797957508 by digest).
+
+**Built and scanned**, both architectures as build.yml builds them (`podman build --platform linux/<arch>
+--format docker --timestamp <the commit's>`), tagged `localhost/jacarium:4.16.3-arm64` and `-amd64`. In
+both the runtime stage's microdnf upgrades nothing, both asserts pass, `rpm -q` answers shadow-utils
+4.9-17.el9_9.1, sqlite-libs 3.34.1-13.el9_9, gnutls 3.8.10-10.el9_9, openssl-libs 3.5.10-1.el9_9, util-linux
+2.37.4-28.el9_9.1 and python3.14 3.14.10-1.el9_9; `rpm -q sqlite` answers "not installed"; 136 packages.
+Grype 0.122.1 (fetched by .github/scripts/fetch-tool.sh: the recorded sha256, Anchore's signed checksums),
+after `grype db update` (the database built 2026-12-24 06:22:58 UTC), on the docker-archive of each image
+with a 4.16.3 VEX generated from vex/decisions.yaml and `--ignore-states not-fixed,wont-fix`, the gate's
+three commands: "No vulnerabilities found" and `--fail-on high` exits 0, on arm64 and on amd64; without the
+VEX, `--only-fixed` finds nothing either. 296 matches are ignored in each: 289 not-fixed and 6 wont-fix in
+the distribution (shadow-utils' CVE-2013-4235 among the wont-fix) and one by the VEX (GO-2026-6813, go-jose
+v3 in Caddy - a VEX statement is matched by the image's tag, so an image tagged otherwise shows that one
+line, Unknown severity, and the gate still exits 0). The control: the 4.16.1 image of 2026-12-23, on the
+old base, gives CVE-2026-150246 as its one fixable finding under the same database.
+
+**Tests** (this branch; node_modules, backend/venv and jacarium-central/node_modules as copy-on-write clones
+of the main checkout's; Node 26.15.1). On the Containerfile and its tools: container_reproducible (19), vex
+(66), verify_rpm_update (22), cooldown_exceptions (16), build_platform (16), apply_vex (12),
+github_workflows (170), scripts (shellcheck is not installed here, so its lint was a SKIP; the script's
+change is inside its Python part). On images built from this Containerfile: container-deploy (123, its own
+build), deploy-to-host (107, its own builds, the podman machine as the target), deploy-podman-machine (17),
+and on `localhost/jacarium:4.16.3-arm64` server-files-container (48) and kube-play-files-run (46). All
+pass. The full suite was not run: the change is the image's base and three RPMs in it.
+
+## 2026-12-25 - the workflow tools through the ordinary lane: syft 1.58.0, grype 0.124.0, cosign 3.1.7, osv-scanner 2.8.0; scorecard, actionlint and slsa-verifier are at their newest
+
+`.github/tools.env` only: no workflow, no script and no VEX handling changes. Release times read from the
+projects' release API on 2026-12-25 09:03 UTC; every release taken is past the seven days.
+
+| Tool | From | To | Published (UTC) | Age | Lane |
+|---|---|---|---|---|---|
+| syft | 1.57.2 | 1.58.0 | 2026-12-16 19:39 | 8.6 days | ordinary |
+| grype | 0.122.1 | 0.124.0 | 2026-12-17 13:51 | 7.8 days | ordinary |
+| cosign | 3.1.6 | 3.1.7 | 2026-12-17 18:32 | 7.6 days | ordinary |
+| osv-scanner | 2.7.1 | 2.8.0 | 2026-12-17 03:46 | 8.2 days | ordinary |
+
+**Left.** osv-scanner 2.8.1 (2026-12-22 06:14 UTC) is seven days old on 2026-12-29; its notes name a start-up
+crash on Apple M5 machines among its fixes, which the Linux runners do not meet. There is no grype 0.123.
+Unchanged because nothing newer exists: scorecard 5.7.0 (2026-11-19), actionlint 1.7.12 (2026-03-30),
+slsa-verifier 2.7.1 (2025-06-27; the v2.7.1-rc.2 beside it in the list is older).
+
+**Where each sha256 comes from, and what was verified** (macOS arm64; github.com release assets of
+anchore, sigstore, google and slsa-framework only; the tools in a directory of this round, not
+/tmp/jacarium-tools):
+
+- **syft, grype**: the eight lines of `syft_1.58.0_checksums.txt` and `grype_0.124.0_checksums.txt`. Each
+  file's `.sigstore.json` bundle verifies with the cosign pinned before (3.1.6) and with 3.1.7, for the
+  identity `https://github.com/anchore/<tool>/.github/workflows/release.yaml@refs/heads/main`. The same
+  values are the `digest` the release API reports for the assets. `.github/scripts/fetch-tool.sh syft` and
+  `grype` under the new tools.env: the sha256, the checksums' signature, the archive against the signed
+  checksums - all pass. Both releases are immutable.
+- **cosign** (a trust root): the four lines of `cosign_checksums.txt`, whose bundle verifies with cosign
+  3.1.6 for `keyless@projectsigstore.iam.gserviceaccount.com` (issuer accounts.google.com). All four
+  binaries (linux and darwin, amd64 and arm64) were fetched: each one's sha256 is the line of the file and
+  the API's digest, and each one's own `.sigstore.json` bundle verifies with 3.1.6: "Verified OK" four
+  times. `fetch-tool.sh cosign` under the new tools.env passes (the sha256, then 3.1.7 verifying its own
+  bundle). The release is immutable.
+- **osv-scanner**: the sha256 of `osv-scanner_linux_amd64` and `osv-scanner_linux_arm64` as downloaded,
+  equal to the API's digests (the release has no checksums file). slsa-verifier 2.7.1 (darwin arm64, its
+  sha256 `39abfcf5...8bcb05c` in the project's SHA256SUM.md and in the release API) on the release's
+  `multiple.intoto.jsonl` with `--source-uri github.com/google/osv-scanner --source-tag v2.8.0`: "PASSED:
+  SLSA verification passed" for both Linux binaries and the darwin arm64 one that ran the comparison below
+  (the same three of 2.7.1 pass too). fetch-tool.sh itself has no darwin pin for osv-scanner or
+  slsa-verifier, so its osv-scanner branch was followed by hand, not run.
+
+**Grype 0.122.1 and 0.124.0 on the same image, the same database** (`localhost/jacarium:4.16.3-arm64`,
+saved with `podman save --format docker-archive`, nothing pulled or built; database v6.1.11 built 2026-12-25
+06:20:05 UTC, one copy for both; the VEX from `scripts/vex.py --version 4.16.3`, 87 statements). 0.124.0's
+notes name changes to matching - Go aliases kept in the related vulnerabilities, a disputed status, scans
+that showed no match, architecture awareness, search rules per distribution - so the two were compared
+match by match:
+
+- The gate as build.yml runs it (`--vex ... --ignore-states not-fixed,wont-fix --fail-on high`): **exit 0
+  with both**; the table of both is "No vulnerabilities found"; the JSON of both has 0 matches and the same
+  296 ignored ones (289 not-fixed, 6 wont-fix, 1 by the VEX), with the same related ids, severities and fix
+  data on every one.
+- Without the VEX: the same one match in both, GO-2026-6813 in go-jose/v3 v3.0.5 (severity "Unknown"), the
+  one the VEX covers.
+- The weekly rescan's path (`grype sbom:... --only-fixed`, then `.github/scripts/apply-vex.py` on the JSON
+  and the SARIF): 0 matches with both. With no filter at all, so that apply-vex.py has something to do:
+  296 matches in both (6 High or Critical, none of them with a fix), identical by id, package, version,
+  severity and related ids; apply-vex.py drops the same five from both (GO-2026-6813 and three GHSA
+  entries of go-jose/v3, GHSA-rr9w-vmjp-9cg9 of pillow), 291 are left in the JSON and in the SARIF of both.
+  apply-vex.py already compares a statement's id and aliases with a finding's id and its related ids, so
+  more related ids can only match more; nothing in it needed a change.
+
+**Syft 1.57.2 and 1.58.0** on that archive with build.yml's flags: 513 packages and 4272 files in both
+SPDX documents, the packages equal name by name, version by version, purl and CPE by purl and CPE (so the
+VEX statements still name components as Syft names them); `sbom-packages.py` writes the same 513 packages
+and 1362 relationships from both.
+
+**OSV-Scanner 2.7.1 and 2.8.0** on the three lock files with scan.yml's command and the ignore list
+`scripts/vex.py --osv-config` writes (72 entries): **exit 0 with both**, "No issues found", an empty SARIF
+(0 rules, 0 results) from both, the same 23 "filtered out" lines. With an empty configuration instead, to
+see what the ignore list holds back: exit 1 with both, the same 23 vulnerabilities in the same 23 alias
+groups, and the two SARIF files carry the same 23 results - rule id, file, level and
+`primaryLocationLineHash` equal. 2.8.0's "one SARIF result per vulnerability alias group" changes nothing
+for these lock files: every group here already was one result. With the committed `osv-scanner.toml`
+(what Scorecard's check loads): the same one line from both, GHSA-rr9w-vmjp-9cg9 of pillow in
+backend/requirements.lock, which that file does not cover by design (npm components only). Code scanning's
+`osv-scanner` category is empty before and after, so no alert there is renumbered by this.
+
+**cosign 3.1.7's flags.** What build.yml uses - `login -u --password-stdin`, `sign --yes`, `attest --yes
+--type spdxjson|openvex --predicate`, `verify --certificate-identity --certificate-oidc-issuer` - and what
+fetch-tool.sh uses (`verify-blob --bundle`) are all in 3.1.7's help; `spdxjson` and `openvex` are still
+predicate types. `cosign verify` loses `--insecure-ignore-tlog` and `--use-signed-timestamps` for
+`--rekor-threshold` and `--timestamp-threshold`; neither old flag is used anywhere in the repository. The
+keyless signing itself runs only in the publish job, so the first release after this is its real test.
+
+**Tests** (this branch; node_modules as a copy-on-write clone, the main checkout's Python environment read
+only): github_workflows (170, with actionlint 1.7.12 over the workflows), vex (66), apply_vex (12),
+cooldown_exceptions (16), `npm run lint`. All pass. The full suite was not run: the change is eighteen
+values in one file that only the workflows read.
+
+## 2026-12-25 - the ordinary round of 2026-12-25: playwright-core 1.66.1, lucide-react 1.94.0, eight Python pins (PyYAML 6.0.5, google-auth 2.63.7, google-auth-oauthlib 1.6.0, google-genai 3.11.1, openai 3.72.0, anthropic 2.22.0, boto3 1.45.3, Flask-SocketIO 5.7.3), golang.org/x/crypto 0.62.0 for the Caddy build; nothing through the security lane
+
+Checked 2026-12-25 09:01 to 09:10 UTC. Every version here is past its seven days and none fixes an advisory:
+this is the ordinary lane, recorded here because the rounds are.
+
+| Package | From | To | Published (UTC) | Age at the check | Lane |
+|---|---|---|---|---|---|
+| playwright-core (dev) | 1.66.0 | 1.66.1 | 2026-12-17 23:46 | 7.4 days | ordinary |
+| lucide-react | 1.92.0 | 1.94.0 | 2026-12-17 06:11 | 8.1 days | ordinary |
+| PyYAML | 6.0.4 | 6.0.5 | 2026-12-15 00:31 | 10.4 days | ordinary |
+| google-auth | 2.63.6 | 2.63.7 | 2026-12-15 19:15 | 9.6 days | ordinary |
+| google-auth-oauthlib | 1.5.0 | 1.6.0 | 2026-12-15 19:27 | 9.6 days | ordinary |
+| google-genai | 3.9.0 | 3.11.1 | 2026-12-16 23:33 | 8.4 days | ordinary |
+| openai | 3.69.1 | 3.72.0 | 2026-12-16 22:30 | 8.4 days | ordinary |
+| anthropic | 2.21.0 | 2.22.0 | 2026-12-16 16:42 | 8.7 days | ordinary |
+| boto3 | 1.45.0 | 1.45.3 | 2026-12-17 20:29 | 7.5 days | ordinary |
+| botocore (with boto3) | 1.45.0 | 1.45.3 | 2026-12-17 20:29 | 7.5 days | ordinary |
+| Flask-SocketIO | 5.7.2 | 5.7.3 | 2026-12-16 00:06 | 9.4 days | ordinary |
+| golang.org/x/crypto (Caddy build) | v0.61.0 | v0.62.0 | 2026-12-15 17:53 | 9.6 days | ordinary |
+
+**Not taken, inside their seven days** (or behind the lock's cutoff, which is midnight: releases up to
+2026-12-18 00:00 UTC): openai 3.73.0 (2026-12-18 03:38, seven days old by the hour but after the cutoff) and
+later, anthropic 2.23.0 (2026-12-18 18:43) and later, google-genai 3.12.0 (2026-12-18 16:51), boto3 and botocore
+1.45.4 (2026-12-18 20:30) and later, lucide-react 1.95.0 (2026-12-22) and 1.96.0 (2026-12-23).
+
+**npm.** Two pins raised in package.json, then `npm install` under `min-release-age=7`: two entries of the
+root lock move, none leaves, none is new. Both are published by trusted publishing from GitHub Actions, like
+the versions they replace, with SLSA provenance and the registry's signatures; the lock's integrity is the
+registry's; neither has an install script or a dependency. `npm ls --all` is clean, `npm audit signatures`
+passes (855 packages with verified registry signatures, 209 with verified attestations).
+
+- **playwright-core 1.66.1** (the installed package compared with 1.66.0 file by file): new browser builds -
+  Chromium 161.0.8219.4 (revision 1260, from 160.0.8195.19 / 1259), Firefox 162.0.1 (1589, from 162.0 / 1586),
+  WebKit 2413 (from 2405) - with the device descriptors' user agents and the protocol types that follow them.
+  In the code: Firefox is started with Remote Settings turned off, and two environment switches for Firefox are
+  gone (`PLAYWRIGHT_FIREFOX_LEGACY_DOWNLOADS`, `PLAYWRIGHT_FIREFOX_UTILITY_PRINCIPAL`); nothing here sets them.
+  The browsers were installed beside the earlier ones (`npx playwright-core install chromium
+  chromium-headless-shell webkit firefox`); tests/helpers/check-playwright-browsers.mjs finds all four.
+- **lucide-react 1.94.0**: two icons added (`egg-crack`, `leather`), none removed or renamed; `Icon.mjs` differs
+  in its licence line only.
+
+**Python.** Eight pins raised in backend/requirements.txt, then `backend/lock-requirements.sh
+--upgrade-package botocore` (boto3 1.45.3 asks for botocore >= 1.45.3). Ten lines of the lock move - the eight
+and botocore, and the header's cutoff - and no other indirect pin: 111 entries as before.
+`scripts/verify-pypi-release.py` was run for each of the nine against the version it replaces: the same
+author on every one, the index's sha256 for the sdist and a wheel, no dependency added (boto3's botocore floor
+is its own version, as always). PEP 740 provenance as before: openai from its repository's
+`create-releases.yml` (environment `publish`), the three Google packages attested by Google; PyYAML,
+anthropic, boto3, botocore and Flask-SocketIO carry none, and carried none before. The script's flags are
+written for the security lane's diff review; each one was read:
+
+- **PyYAML 6.0.5** changes how a mapping's merge keys are resolved (`flatten_mapping`) and caps a base-60
+  integer at 1000 places (a `ConstructorError` past that). Compared on the same documents with 6.0.4, the pure
+  loader and the C one: `<<` with one mapping, with a list of mappings, nested merges and an explicit key
+  beside a merge give the same result. One difference: a mapping that writes `<<` twice (not valid YAML) now
+  keeps the last one, as 6.0.3 and earlier did; 6.0.4 merged both.
+- **anthropic 2.22.0** moves the platform clients (Vertex, Bedrock, AWS, Foundry, Google Cloud) from
+  `anthropic/lib` into `anthropic/_cloud_clients`; `anthropic/lib/vertex` and the others stay as modules that
+  re-export them, and the package imports them statically, so `from anthropic import AnthropicVertex`
+  (backend/ai_chat.py) and the frozen backend's import analysis are as before. That move is the whole of the
+  flags (the environment reads and the network use are the files at their new paths). `AnthropicVertex`
+  takes `project_id` and `region` as before. From the changelog: an API key with a line break or a space
+  around it is trimmed; token usage of fallbacks corrected; the beta telemetry-destination fields changed
+  (not used here).
+- **openai 3.70.0 to 3.72.0**: additions to the API surface (agent session events and outcomes, organization
+  webhook endpoints, image results in web search, a model name); the flags are those new resource and type
+  files. Nothing removed that the backend calls.
+- **google-genai 3.10.0 to 3.11.1**: Interactions and Live API additions, URL path parameters validated in
+  Files and downloadMedia; the flag is one more request in `file_search_stores.py` (not used here).
+- **google-auth-oauthlib 1.6.0**: a `universe_domain` in the client configuration is validated (a regular
+  expression - the "eval" flag) and passed to the credentials; `get_user_credentials` reads
+  `GOOGLE_CLOUD_UNIVERSE_DOMAIN` (the "env" flag; backend/google_calendar.py uses `InstalledAppFlow`, not
+  that function). **google-auth 2.63.7**: no flag; universe-domain handling in the credential classes
+  (`with_universe_domain` validates its argument, copies keep the domain); google/oauth2 is unchanged.
+- **boto3 / botocore 1.45.3**: service model updates (botocore's data files and its list of service names);
+  boto3's setup.py and setup.cfg change with the botocore floor, its code in the version line only.
+- **Flask-SocketIO 5.7.3**: docstrings only (the new server options of python-socketio described).
+
+**The Caddy build.** `ARG XCRYPTO_VERSION=v0.62.0` in deploy/Containerfile. `scripts/verify-go-module.sh
+golang.org/x/crypto v0.62.0 --min-age-days 7`: no red flag - sum.golang.org record 73933991, `h1:fnfBGeDTM7ALeYoo88VbAksoKfWscObCOiUvImAbwZo=`,
+go.mod `h1:qywgRrkk8CUzHAezvsBJWGQjrBXHTAgebh8POubonFg=`, tagged 2026-12-15 17:53:12 UTC from
+go.googlesource.com/crypto at e3d827ec689428c63f8691979ac3058a4b1a4cb9. Three commits since v0.61.0: the
+ssh package puts the X25519 and P-256 key exchanges later in its default order, ssh/agent documents its
+threat model, and the go.mod names x/net v0.65.0. Its x/sys, x/term and x/text requirements are those of
+v0.61.0 (0.51.0, 0.49.0, 0.45.0), so no other module of the build moves. No advisory against v0.61.0 or
+v0.62.0 (OSV). The build asserts the version from `caddy build-info`, and that no openpgp package is linked,
+as before.
+
+**Tests** (this branch; node_modules and backend/venv as copy-on-write clones of the main checkout's, the
+venv then installed from the new lock: `pip check` is clean and requirements_lock_consistency finds the venv
+equal to the lock). `npm run lint` is clean, `npm run build` passes. The lock and the pins:
+requirements_lock_consistency, cooldown_exceptions (16), verify_pypi_release, npm-audit-clean (72),
+audit-mitigations, urgent-dep-update, about-credits-licences, scripts (shellcheck is not installed here: its
+lint was a SKIP), app-version-consistency, whats-new-from-git, release-command, github_workflows,
+bundled_python_version (no frozen backend here: SKIP), run-all-preflight, run-all-node-preflight,
+no-remote-assets, bundle-code-splitting. The providers and the sockets: ai_sdk_wire (53),
+anthropic_sdk_params, ai_chat_gemini, ai_chat_timeout, ai_chat_tokens, ai_models_defaults,
+ssh_ai_chat_injection, client_error_messages, socket_origin (21), ssh_interactive_accounts_auth,
+ssh_interactive_session_binding, google_calendar_auth, google-calendar-optional, settings_reserved_keys,
+settings_scope_backend, browser_backend_routes, accounts_isolation, server_files, copr_assets,
+ai-stream-timeouts, ai-chat-second-question-stream, ai-chat-delete-conversation, ai-context-content,
+quick-ai-default-provider. YAML: yaml-text (55), the eight mustgather_* files that read YAML,
+diagnostics_components, diagnostics_findings_mustgather. Icons: icon-scale, icons-scale-live (26),
+diagnostics-icons (135), ui-consistency, button-primary-consistency, editor-toolbar, run-blocks-renderer,
+accounts-ui, browser-mode, calendar-sync-menu, notifications-clear-all, task-done-checkbox,
+markdown-callouts, tab-side-preview, panels-open-right, link-colour. The new browsers, live:
+editor-spell-menu-browser-live, rename-no-drag-live, documents-file-links-live,
+preview-html-document-live, context-submenu-stays-live, editor-section-line-live - Chromium 161.0.8219.4
+and WebKit 2413 start and pass. The Caddy build: vex (66), container_reproducible (19), apply_vex, and
+container-deploy (124), which builds deploy/Containerfile - the build's own check of `caddy build-info`
+against `XCRYPTO_VERSION` passed with v0.62.0, and the image installs the new lock. 78 files pass.
+
+Three things did not pass, none of them from this round's versions:
+
+- **Firefox did not start in the session that ran these tests**: "Could not find profile folder", with the
+  new build (1589, playwright-core 1.66.1) and equally with the previous one (1586, playwright-core 1.66.0),
+  also when started by hand with an existing profile folder. So editor-spell-menu-browser-live skipped its
+  Firefox part, and the new Firefox build is installed but not shown to start. The full suite on the
+  maintainer's session has to show it.
+- **verify_go_module: 13 of 14.** The check "a version the checksum database does not know is a red flag"
+  fails here because this session's `/usr/bin/curl` (8.14.1) exits 0 after a failed request when `--retry` is
+  given (`curl -f --retry 2` on a 404 prints error 22 and returns 0; without `--retry` it returns 22).
+  scripts/verify-go-module.sh still stops on such a version (no module hash in the record is a red flag, and
+  the empty proxy record ends the script), but not with the message the test expects. The script and the
+  test are unchanged in this round.
+- **diagnostics-ui-consistency** was cut by the 25-minute limit this run gave each file, after 3685 checks
+  with no failure.
+
+The full suite was not run.

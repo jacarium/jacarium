@@ -80,8 +80,8 @@ export function NumberInput({ className = '', ...props }) {
   return <input type="number" {...props} className={`${FIELD_CLASS} ${className}`} />;
 }
 
-export function SearchInput({ className = '', ...props }) {
-  return <input type="search" {...props} className={`${FIELD_CLASS} ${className}`} />;
+export function SearchInput({ size = 'md', className = '', ...props }) {
+  return <input type="search" {...props} className={`${size === 'sm' ? FIELD_SM_CLASS : FIELD_CLASS} ${className}`} />;
 }
 
 export function Select({ size = 'md', className = '', children, ...props }) {

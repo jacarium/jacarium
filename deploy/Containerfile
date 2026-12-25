@@ -65,7 +65,7 @@ LABEL com.jacarium.image=deploy com.jacarium.stage=ui
 # same ubi9-minimal the runtime stage uses, with the toolchain from the UBI
 # repos (tar for the tarball: minimal does not carry it).
 # ---------------------------------------------------------------------------
-FROM registry.access.redhat.com/ubi9-minimal:9.9-1797496055@sha256:47b58c9be571650bbf7007cd1a8249889cf72c0bfc2b01e62256284911d9d986 AS taskwarrior
+FROM registry.access.redhat.com/ubi9-minimal:9.9-1797957508@sha256:ef035740c07083958046691de352cf88de710866187d28116e9616afb55e8215 AS taskwarrior
 RUN microdnf -y --setopt=install_weak_deps=0 --nodocs install tar gzip gcc-c++ cmake make libuuid-devel \
  && microdnf clean all
 WORKDIR /build
@@ -144,8 +144,11 @@ ARG KCOMPRESS_VERSION=v1.21.0
 # (2026-12-04 22:11 UTC; sum.golang.org record 72875585) since 2026-12-11: x/net v0.64.0 requires it (its go.mod),
 # and with v0.59.0 named here `go get` takes x/net back to v0.63.0; no advisory of its own, past its seven days
 # when taken. v0.61.0 (2026-12-09 16:39 UTC; sum.golang.org record 73238614) since 2026-12-18: x/net v0.65.0
-# requires it (its go.mod); 8.2 days old, no advisory (v0.62.0 of 2026-12-15 is inside its seven days)
-ARG XCRYPTO_VERSION=v0.61.0
+# requires it (its go.mod); 8.2 days old, no advisory (v0.62.0 of 2026-12-15 is inside its seven days). v0.62.0
+# (2026-12-15 17:53 UTC; sum.golang.org record 73933991) since 2026-12-25: an ordinary update at 9.6 days, no
+# advisory; the same x/sys, x/term and x/text as v0.61.0, so no other module of the build moves (ssh: the X25519
+# and P-256 key exchanges come later in the default order - deploy/Caddyfile configures nothing that speaks SSH)
+ARG XCRYPTO_VERSION=v0.62.0
 # OpenTelemetry 1.47.0 (2026-10-02): GHSA-q7gw-24fr-5p69 / CVE-2026-128085 (AttributeValueLengthLimit bypassed by
 # U+FFFD runes) in otel/sdk, otel/sdk/log and otel/trace 1.46.0. The whole release set moves together, so the
 # build graph has no version skew: the 1.47.0 modules, the log exporters (0.23.0), the Prometheus exporter
@@ -198,12 +201,16 @@ RUN printf '%s\n' 'package main' '' 'import (' '	caddycmd "github.com/caddyserve
  && test "$(/usr/bin/caddy build-info | grep -E "^dep\s+go.opentelemetry.io/otel(/[a-z/]+)?\s" | grep -cvE "\s(${OTEL_VERSION}|${OTEL_LOG_EXPORTERS_VERSION}|${OTEL_PROMETHEUS_VERSION})\s")" = 0
 
 # ---------------------------------------------------------------------------
-# Runtime - ubi9-minimal 9.9-1797496055 (pushed 2026-12-17 09:21 UTC, RHEL 9.9; pinned
-# by its manifest-list digest, amd64 and arm64; taken on 2026-12-22 at 4.7 days
-# through the security lane, for RHSA-2026:115930 - glibc 2.34-290.el9_9.3,
-# Important, CVE-2026-146838 - and RHSA-2026:117416 - libxml2 2.9.13-18.el9_9.2,
-# Moderate; over 9.9-1797315903 (2026-12-18: gnupg2 2.3.3-6.el9_9) it changes
-# glibc, glibc-common, glibc-minimal-langpack and libxml2 and nothing else;
+# Runtime - ubi9-minimal 9.9-1797957508 (pushed 2026-12-22 18:34 UTC, RHEL 9.9; pinned
+# by its manifest-list digest, amd64 and arm64; taken on 2026-12-25 at 2.4 days
+# through the security lane, for RHSA-2026:121299 - shadow-utils 4.9-17.el9_9.1,
+# Important, CVE-2026-150246, the finding the scan of the published 4.16.2 images
+# reported - and with it the sqlite-libs 3.34.1-13.el9_9 of RHSA-2026:120656 that
+# the lane had raised since 2026-12-23; over 9.9-1797496055 (2026-12-22: glibc
+# 2.34-290.el9_9.3 of RHSA-2026:115930, libxml2 2.9.13-18.el9_9.2 of
+# RHSA-2026:117416) it changes shadow-utils, sqlite-libs and gnutls
+# (3.8.10-9.el9_8 -> 3.8.10-10.el9_9: no erratum in Red Hat's security data; its
+# changelog names CVE-2026-127039 and CVE-2026-127040, both Low) and nothing else;
 # the image's signature verified against Red Hat's release key -
 # docs/security/urgent-updates.md). It carries
 # glibc 2.34-290.el9_9.3 (CVE-2026-136270, CVE-2026-146838), the
@@ -215,7 +222,8 @@ RUN printf '%s\n' 'package main' '' 'import (' '	caddycmd "github.com/caddyserve
 # (RHSA-2026:99715), rpm / rpm-libs (4.16.1.3-43.el9_9 of RHSA-2026:99593, now
 # 4.16.1.3-45.el9_9 of RHSA-2026:111400) and
 # curl-minimal / libcurl-minimal 7.76.1-44.el9_9.1 (RHSA-2026:100686), and
-# sqlite-libs 3.34.1-12.el9_9 (RHSA-2026:104830: CVE-2026-119586 / 119379 / 119373), and the two
+# sqlite-libs (3.34.1-12.el9_9 of RHSA-2026:104830: CVE-2026-119586 / 119379 / 119373, now 3.34.1-13.el9_9
+# of RHSA-2026:120656), shadow-utils 4.9-17.el9_9.1 (RHSA-2026:121299), and the two
 # builds of 2026-12-01: json-glib 1.6.6-1.el9_9.1 and libmodulemd 2.13.0-3.el9_9, and the two of the
 # base before: libzstd 1.5.5-1.el9_9.1 (CVE-2026-124851) and glib2 2.68.4-29.el9_9.2 (CVE-2026-86469). 109 RPMs,
 # without the system Python 3.9, dnf, python3-urllib3, brotli and the s2i
@@ -228,13 +236,11 @@ RUN printf '%s\n' 'package main' '' 'import (' '	caddycmd "github.com/caddyserve
 # base-image bump (no blanket update in the build: the image stays
 # reproducible from the pinned digest); a package raised past the base by the
 # security lane is pinned by name and exact build in SECURITY_LANE_EVRS below
-# (sqlite-libs 3.34.1-13.el9_9 since 2026-12-23, RHSA-2026:120656, under the
-# maintainer's exception to the lane's two days; the base carries every other
-# build the lane had verified - glibc, util-linux 2.37.4-28.el9_9.1, krb5-libs,
-# rpm, curl, json-glib, libzstd and gnupg2 -
-# docs/security/urgent-updates.md).
+# (empty since 2026-12-25: the base carries every build the lane had verified -
+# glibc, util-linux 2.37.4-28.el9_9.1, krb5-libs, rpm, curl, json-glib, libzstd,
+# gnupg2 and sqlite-libs - docs/security/urgent-updates.md).
 # ---------------------------------------------------------------------------
-FROM registry.access.redhat.com/ubi9-minimal:9.9-1797496055@sha256:47b58c9be571650bbf7007cd1a8249889cf72c0bfc2b01e62256284911d9d986
+FROM registry.access.redhat.com/ubi9-minimal:9.9-1797957508@sha256:ef035740c07083958046691de352cf88de710866187d28116e9616afb55e8215
 LABEL org.opencontainers.image.title="Jacarium" \
       org.opencontainers.image.description="Jacarium UI + backend behind Caddy (HTTPS)" \
       org.opencontainers.image.url="https://jacarium.com"
@@ -268,7 +274,7 @@ LABEL org.opencontainers.image.title="Jacarium" \
 # whatever the repositories' newest is, and when the repositories stop serving it the build fails here, in one
 # place, with the name of the missing build - never silently with a newer, unvetted one (UBI's move from RHEL
 # 9.8 to 9.9 on 2026-11-11 dropped glibc 2.34-284.el9_8.4 and failed the 4.4.0 build that way). The
-# list was empty with the 9.9-1797496055 base from 2026-12-22 to 2026-12-23 (sqlite-libs, below; the base was taken for glibc and libxml2, which the lane never raised by itself), as with the 9.9-1797315903 base before it (2026-12-18), as it was with the 9.9-1796881798 base from 2026-12-12 to 2026-12-17 (gnupg2, below), as with 9.9-1796753429 before it (since 2026-12-11), as it was with the 9.9-1796160797 base from 2026-12-03 to 2026-12-08 (libzstd, below) and with 9.9-1795198179: it carries the builds the lane had raised past
+# list is empty with the 9.9-1797957508 base (since 2026-12-25; the base was taken for shadow-utils, which the lane never raised by itself, and carries the sqlite-libs it had raised), as it was with the 9.9-1797496055 base from 2026-12-22 to 2026-12-23 (sqlite-libs, below; the base was taken for glibc and libxml2, which the lane never raised by itself), as with the 9.9-1797315903 base before it (2026-12-18), as it was with the 9.9-1796881798 base from 2026-12-12 to 2026-12-17 (gnupg2, below), as with 9.9-1796753429 before it (since 2026-12-11), as it was with the 9.9-1796160797 base from 2026-12-03 to 2026-12-08 (libzstd, below) and with 9.9-1795198179: it carries the builds the lane had raised past
 # 9.9-1794467051 on 2026-11-22 - krb5-libs 1.21.1-10.el9_9.2 (RHSA-2026:99715), rpm / rpm-libs
 # 4.16.1.3-43.el9_9 (RHSA-2026:99593; superseded in the base by 4.16.1.3-45.el9_9), curl-minimal / libcurl-minimal 7.76.1-44.el9_9.1 (RHSA-2026:100686) -
 # as it carries glibc (2.34-290.el9_9.3 now) and the util-linux libraries 2.37.4-28.el9_9.1; LANE_BASE_EVRS asserts
@@ -305,16 +311,16 @@ LABEL org.opencontainers.image.title="Jacarium" \
 #
 # sqlite-libs 3.34.1-13.el9_9 (RHSA-2026:120656, Important, CVE-2026-154739 / 154740 / 154741 / 154742 - two heap
 # buffer overflows, a use-after-free and a heap over-read in SQLite's FTS5 full-text search, for crafted FTS5
-# tables or a crafted database file) is in the list since 2026-12-23, raised past the 9.9-1797496055 base, which
+# tables or a crafted database file) was in the list from 2026-12-23 to 2026-12-25, raised past the 9.9-1797496055 base, which
 # has 3.34.1-12.el9_9, under the maintainer's explicit exception of 2026-12-23 to the lane's two-day floor: the
 # erratum was released 2026-12-21 18:25:29 UTC (two days old on 2026-12-23 18:25:29 UTC) and was 1.0 days old
 # when taken, and the two High findings failed the 4.16.0 release's gate (v4.16.0 is tagged and was never
 # published). The build is Red Hat's, signed by the release key, served for both architectures, and the one
-# package the upgrade changes (docs/security/urgent-updates.md, 2026-12-23). It replaces the 3.34.1-12.el9_9 of
-# RHSA-2026:104830 that LANE_BASE_EVRS asserted - one package cannot be at two builds, so that entry is out of
-# the list below while this one is here; the base image that carries -13 (9.9-1797914194 of 2026-12-22 does)
-# empties this list again and puts sqlite-libs back below at the new build.
-ARG SECURITY_LANE_EVRS="sqlite-libs-3.34.1-13.el9_9"
+# package the upgrade changes (docs/security/urgent-updates.md, 2026-12-23). It replaced the 3.34.1-12.el9_9 of
+# RHSA-2026:104830 that LANE_BASE_EVRS asserted - one package cannot be at two builds, so that entry was out of
+# the list below while this one was here. The 9.9-1797957508 base carries -13, so the list is empty again and
+# sqlite-libs is asserted below at the new build (docs/security/urgent-updates.md, 2026-12-25).
+ARG SECURITY_LANE_EVRS=""
 # The lane's builds that the base now carries: asserted, never installed (rpm -q fails the build by name when the
 # base in use does not have exactly these). With the 9.9-1796881798 base (2026-12-12) the list also names the three
 # errata that base was taken for, none of which the lane ever raised by itself: glibc / glibc-common /
@@ -328,9 +334,17 @@ ARG SECURITY_LANE_EVRS="sqlite-libs-3.34.1-13.el9_9"
 # (RHSA-2026:115930, Important, CVE-2026-146838 - a buffer overflow in wcrtomb / wcsrtombs for the CP1255 and
 # CP1258 character sets, where MB_CUR_MAX is one too small; it replaces the 290.el9_9.2 of RHSA-2026:110819 in
 # the list) and libxml2 2.9.13-18.el9_9.2 is named (RHSA-2026:117416, Moderate, CVE-2026-137067 / 137068 /
-# 137072 / 137073 / 137075), the two errata that base was taken for. Since 2026-12-23 sqlite-libs is not named here:
-# the lane raises it to 3.34.1-13.el9_9 above (SECURITY_LANE_EVRS asserts that build), past the base's 3.34.1-12.el9_9.
-ARG LANE_BASE_EVRS="krb5-libs-1.21.1-10.el9_9.2 rpm-4.16.1.3-45.el9_9 rpm-libs-4.16.1.3-45.el9_9 curl-minimal-7.76.1-44.el9_9.1 libcurl-minimal-7.76.1-44.el9_9.1 json-glib-1.6.6-1.el9_9.1 libmodulemd-2.13.0-3.el9_9 libzstd-1.5.5-1.el9_9.1 glibc-2.34-290.el9_9.3 glibc-common-2.34-290.el9_9.3 glibc-minimal-langpack-2.34-290.el9_9.3 openssl-libs-3.5.10-1.el9_9 gnupg2-2.3.3-6.el9_9 libxml2-2.9.13-18.el9_9.2"
+# 137072 / 137073 / 137075), the two errata that base was taken for. From 2026-12-23 to 2026-12-25 sqlite-libs was
+# not named here: the lane raised it to 3.34.1-13.el9_9 above, past that base's 3.34.1-12.el9_9.
+# With the 9.9-1797957508 base (2026-12-25) sqlite-libs is back at 3.34.1-13.el9_9 (RHSA-2026:120656) and
+# shadow-utils 4.9-17.el9_9.1 is named (RHSA-2026:121299, Important, CVE-2026-150246 - useradd, usermod and the
+# other account tools look for --prefix anywhere on their command line, so an argument that begins with
+# "--prefix=" is taken for the directory of the account files, and with a symlink race /etc/passwd can be
+# overwritten; it needs a privileged service that hands them such an argument, AccountsService on a desktop -
+# nothing in this image runs those tools or such a service, the container runs as uid 1001), the erratum that
+# base was taken for. Its third change, gnutls 3.8.10-10.el9_9, has no erratum and no lane decision behind it,
+# so it is not named: it floats with the base as every other package the base ships.
+ARG LANE_BASE_EVRS="krb5-libs-1.21.1-10.el9_9.2 rpm-4.16.1.3-45.el9_9 rpm-libs-4.16.1.3-45.el9_9 curl-minimal-7.76.1-44.el9_9.1 libcurl-minimal-7.76.1-44.el9_9.1 json-glib-1.6.6-1.el9_9.1 libmodulemd-2.13.0-3.el9_9 libzstd-1.5.5-1.el9_9.1 glibc-2.34-290.el9_9.3 glibc-common-2.34-290.el9_9.3 glibc-minimal-langpack-2.34-290.el9_9.3 openssl-libs-3.5.10-1.el9_9 gnupg2-2.3.3-6.el9_9 libxml2-2.9.13-18.el9_9.2 sqlite-libs-3.34.1-13.el9_9 shadow-utils-4.9-17.el9_9.1"
 # util-linux, util-linux-core and libfdisk are not in the base: openssh-clients pulls them in from the
 # repositories (its dependency chain), where they can only be as new as the base's util-linux libraries or newer
 # (util-linux requires its libraries at the same build). UTIL_LINUX_MIN is the floor the lane verified

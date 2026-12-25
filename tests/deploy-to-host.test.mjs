@@ -48,8 +48,10 @@
  *      removes them.
  *
  * THE IMAGE STORE IS SHARED with whoever uses this machine (the "target" is
- * their podman machine). Every image that is there before the run is written
- * down and held (tests/helpers/image-guard.mjs); the run removes only the
+ * their podman machine). Every image of the project that is there before the
+ * run - by its label, so a pulled quay.io/... release and an untagged one as
+ * much as localhost/jacarium:latest - is written down and held
+ * (tests/helpers/image-guard.mjs); the run removes only the
  * tags of its own instance, never by force; and it FAILS when an image that
  * was there before has moved or gone (after putting it back).
  *
@@ -115,7 +117,7 @@ const ownImages = (instance) => [`localhost/jacarium:${instance}`, `localhost/ja
   `localhost/jacarium:previous-${instance}`, `localhost/jacarium:failed-${instance}`];
 const guard = guardImages({ own: (name) => ownImages(INSTANCE).includes(name) });
 let imageReport = null;
-console.log(`image guard: ${guard.before.size} tag(s) that were here before this run are held (${guard.held} image(s))`);
+console.log(`image guard: ${guard.images.size} image(s) of the project that were here before this run are held (${guard.before.size} tag(s), any registry; ${guard.unheld.length} could not be held)`);
 
 const OLD = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-310-'));
 const cleanup = () => {
@@ -125,9 +127,11 @@ const cleanup = () => {
   rssh(`systemctl --user disable --now ${CENTRAL}.service >/dev/null 2>&1; rm -f ~/.config/containers/systemd/${CENTRAL}.container; systemctl --user daemon-reload; podman rm -f ${CENTRAL} >/dev/null 2>&1; podman network rm jacarium-${INSTANCE} >/dev/null 2>&1; rm -rf ${stateDir}; true`);
   // (the images this run made, each by its own tag and never by force: see tests/helpers/image-guard.mjs)
   for (const name of ownImages(INSTANCE)) removeOwnTag(name);
-  imageReport = imageReport || guard.release();
+  // (what this run's builds left untagged goes while the guard still holds what was here before: an untagged
+  // image of the project that somebody had is theirs too)
   spawnSync('bash', [path.join(REPO, 'deploy', 'prune-images.sh'), '--component', 'deploy'], { stdio: 'ignore' });
   spawnSync('bash', [path.join(REPO, 'deploy', 'prune-images.sh'), '--component', 'central'], { stdio: 'ignore' });
+  imageReport = imageReport || guard.release();
   fs.rmSync(OLD, { recursive: true, force: true });
 };
 
@@ -436,7 +440,7 @@ try {
   cleanup();
 }
 // (the 3.1.0 scripts this test runs on purpose prune as they did: what they moved is put back and said here)
-check('every image that was on this machine before the run is still there, under the tags it had', !!imageReport && imageReport.moved.length === 0 && imageReport.missing.length === 0, JSON.stringify(imageReport));
+check('every image that was on this machine before the run is still there, under the tags it had', !!imageReport && imageReport.moved.length === 0 && imageReport.missing.length === 0 && imageReport.lost.length === 0, JSON.stringify(imageReport));
 
 const failed = results.filter((x) => !x.pass);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

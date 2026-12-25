@@ -11,6 +11,7 @@ import { useLongPress } from '../../../hooks/useLongPress';
 import { settleRows, stopPanelSlide, takePanelGhost } from '../../../utils/panelMotion';
 import ContextMenu, { ContextMenuDivider, ContextMenuItem } from '../../common/menus/ContextMenu';
 import NoticeBanner, { NoticeBannerAction } from '../../common/NoticeBanner';
+import LockedNotice from '../../common/LockedNotice';
 import StatusBarItems from '../../common/StatusBarItems';
 import NameDialog from '../../common/modals/NameDialog';
 import ConfirmationModal from '../../common/ConfirmationModal';
@@ -1209,7 +1210,7 @@ export default function SheetEditor({ documentId, document: sheetDocument = null
         </NoticeBanner>
       )}
       {!locked && !mayWrite && <NoticeBanner tone="readonly" testId="sheet-shared-read-only" title="Read only:">this sheet is shared with you to read. Its owner can give you Read &amp; Write.</NoticeBanner>}
-      {locked && <NoticeBanner tone="readonly" testId="sheet-locked" title="Locked:">this sheet is read-only. Unlock it from its menu to edit.</NoticeBanner>}
+      {locked && <LockedNotice what="sheet" testId="sheet-locked" />}
 
       {/* Toolbar: one tab stop, arrows between the buttons (the editor toolbar's model). On a phone it is the
           editor toolbar's phone form: a few buttons and "More", one swipeable row. */}

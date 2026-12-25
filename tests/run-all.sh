@@ -108,6 +108,12 @@ check_dependencies() {
     # `npm install --no-save` prunes every other extraneous package, so
     # installing them one at a time evicts the others (jsdom vanished mid-run
     # once, after playwright-core was installed on its own).
+    # This is the one `npm install` left in the scripts (rebuild.sh and run.sh
+    # use `npm ci`): jsdom and fake-indexeddb are in no lock file, so there is
+    # nothing for `npm ci` to install them from; .npmrc's min-release-age=7
+    # applies to them, and nothing of them is built into the app or the image
+    # (tests/build_requirements_pinned.test.py lists it with the other known
+    # installs that carry no hash).
     if [ -d "$REPO_ROOT/node_modules/jsdom" ] && [ -d "$REPO_ROOT/node_modules/fake-indexeddb" ] && [ -d "$REPO_ROOT/node_modules/playwright-core" ]; then
         echo "✓ jsdom + fake-indexeddb + playwright-core present"
     else

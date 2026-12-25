@@ -539,9 +539,19 @@ def audit_log_path():
     return os.path.join(os.path.expanduser('~'), 'accounts-audit.log')
 
 
+_AUDIT_UNSAFE = re.compile('[\\x00-\\x1f\\x7f\\x85\\u2028\\u2029]')
+
+
+def audit_value(value, cap=None):
+    """A value as the audit log holds it: one word on one line (no control character or line break of any kind,
+    spaces as underscores), capped when asked - so nothing a user typed (a device's name) can forge a line or
+    a field."""
+    return re.sub(r'\s', '_', _AUDIT_UNSAFE.sub('', str(value)))[:cap]
+
+
 def audit(action, **fields):
     """One line per administrative act (who, when, what) in the data directory; never a secret."""
-    line = ' '.join([time.strftime('%Y-%m-%dT%H:%M:%S%z'), action] + [f'{k}={v}' for k, v in fields.items()])
+    line = ' '.join([time.strftime('%Y-%m-%dT%H:%M:%S%z'), audit_value(action)] + [f'{k}={audit_value(v)}' for k, v in fields.items()])
     try:
         fd = os.open(audit_log_path(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(fd, 'a', encoding='utf-8') as fh:
@@ -872,6 +882,37 @@ def validate_device_token(raw, now=None):
     return _row_to_user(row)
 
 
+DEVICE_NAME_IN_AUDIT = 40
+
+
+def device_ref(token_id):
+    """What the audit log calls a device: a short one-way digest of the token RECORD's id (never of the token) -
+    stable for the life of the link, the same in 'device-linked', 'central-ticket' and 'device-revoked', and of
+    no use as a credential or as the id the revoke route takes."""
+    return hashlib.sha256(f'jacarium-audit-device:{token_id}'.encode('utf-8')).hexdigest()[:12]
+
+
+def device_audit_fields(token_id, name):
+    """The fields that name a device in an audit line: its reference and its name as the user gave it."""
+    return {'device_id': device_ref(token_id), 'device_name': audit_value(name or 'device', DEVICE_NAME_IN_AUDIT) or 'device'}
+
+
+def device_of_token(raw):
+    """{id, name} of the live (not revoked) device token presented, else None. Reads only: validate_device_token
+    is what authenticates."""
+    if not raw or not isinstance(raw, str) or len(raw) > 256:
+        return None
+    row = connection().execute('SELECT id, name, revoked FROM device_tokens WHERE token_hash = ?', (_token_hash(raw),)).fetchone()
+    if row is None or row['revoked']:
+        return None
+    return {'id': row['id'], 'name': row['name']}
+
+
+def device_token_name(user_id, token_id):
+    row = connection().execute('SELECT name FROM device_tokens WHERE id = ? AND user_id = ?', (token_id, user_id)).fetchone()
+    return row['name'] if row else None
+
+
 def list_device_tokens(user_id):
     rows = connection().execute(
         'SELECT id, name, created_at, last_seen, revoked FROM device_tokens WHERE user_id = ? ORDER BY created_at', (user_id,)).fetchall()
@@ -947,6 +988,59 @@ def clear_setup_code():
 # ---------------------------------------------------------------------------
 # rate limiting
 # ---------------------------------------------------------------------------
+class AuditOnce:
+    """Which repeats of a cheap, frequent event are written to the audit log: a combination (`key`: the address,
+    the device ...) of an owner (the account) once per `window` seconds. Bounded, so neither the memory nor the
+    log can be flooded by an owner who changes the key every time: at most `per_owner` combinations of one owner
+    are logged in a window (the first one over it is answered 'overflow' once, so the log says that more
+    followed; the rest 'skip'), and at most `max_owners` owners are remembered (the one unseen for the longest
+    goes first)."""
+
+    def __init__(self, window_seconds=3600, per_owner=20, max_owners=5000):
+        self.window = window_seconds
+        self.per_owner = per_owner
+        self.max_owners = max_owners
+        self._owners = {}     # owner -> {'keys': {key: time}, 'overflow': time or None, 'seen': time}
+        self._lock = threading.Lock()
+
+    def check(self, owner, key, now=None):
+        """'log' (write the event), 'skip' (written within the window, or over the bound) or 'overflow'
+        (the first combination over the bound in this window: write that more followed)."""
+        now = time.time() if now is None else now
+        with self._lock:
+            entry = self._owners.get(owner)
+            if entry is None:
+                if len(self._owners) >= self.max_owners:
+                    for k in [k for k, v in self._owners.items() if now - v['seen'] >= self.window]:
+                        del self._owners[k]
+                    while len(self._owners) >= self.max_owners:
+                        del self._owners[min(self._owners, key=lambda k: self._owners[k]['seen'])]
+                entry = self._owners[owner] = {'keys': {}, 'overflow': None, 'seen': now}
+            entry['seen'] = now
+            keys = entry['keys']
+            for k in [k for k, t in keys.items() if now - t >= self.window]:
+                del keys[k]
+            if entry['overflow'] is not None and now - entry['overflow'] >= self.window:
+                entry['overflow'] = None
+            if key in keys:
+                return 'skip'
+            if len(keys) >= self.per_owner:
+                if entry['overflow'] is None:
+                    entry['overflow'] = now
+                    return 'overflow'
+                return 'skip'
+            keys[key] = now
+            return 'log'
+
+    def size(self):
+        with self._lock:
+            return len(self._owners), sum(len(v['keys']) for v in self._owners.values())
+
+    def reset(self):
+        with self._lock:
+            self._owners.clear()
+
+
 class RateLimiter:
     """Sliding-window counter per key: at most `limit` hits per `window` seconds."""
 

@@ -17,9 +17,12 @@
  *   3. THE TESTS, read: none removes an image by force, prunes an engine's images, containers or volumes at
  *      large, or removes "all" of anything; the test that deploys uses the image guard and fails when an image
  *      that was there before it has moved.
- *   4. the image guard itself (tests/helpers/image-guard.mjs) against the fake engine: it holds what was there,
- *      leaves the test's own tags out, puts back and REPORTS a tag that moved or went, removes only its own
- *      holding containers, and removeOwnTag never forces.
+ *   4. the image guard itself (tests/helpers/image-guard.mjs) against the fake engine: it holds what was there -
+ *      every image with the project's label, whatever its registry (on 2026-12-25 the deploy test deleted a
+ *      pulled quay.io release: the guard knew localhost names only), and the untagged ones - leaves the test's
+ *      own tags out, puts back and REPORTS a tag that moved or went, names an image that is gone for good,
+ *      removes only its own holding containers, and removeOwnTag never forces.
+ *      (The same against a real engine, with throwaway images: tests/image-guard-live.test.mjs.)
  *
  * Hermetic: no container engine is used - a fake `podman` (a script of this test, in a temp dir) answers.
  *
@@ -128,6 +131,7 @@ try {
     { id: id('j'), name: 'localhost/jacarium:v1', label: 'deploy' },                // a tag dt1 deployed earlier
     { id: id('k'), name: 'localhost/other:latest', label: 'somebody-else' },
     { id: id('l'), name: '<none>:<none>', label: 'somebody-else' },
+    { id: id('m'), name: 'registry.example.invalid/team/jacarium:9.9.9', label: 'deploy' },   // a release somebody pulled
   ];
   setStore(machine(), [{ name: 'someones-container', image: id('g') }]);
   fs.mkdirSync(path.join(TMP, 'state', 'deploy'), { recursive: true });
@@ -137,7 +141,7 @@ try {
   check('pruning after a deploy of one instance removes the project\'s unused untagged image and the tag that instance deployed before - nothing else',
     r.status === 0 && JSON.stringify(gone.sort()) === JSON.stringify(['localhost/jacarium:v1', 'untagged-f']), `${gone.join(', ')} | ${r.stderr}`);
   check('...latest, the default instance\'s rollback image, a hand-made tag, the other instance and its rollback image are all still there',
-    ['localhost/jacarium:latest', 'localhost/jacarium:previous', 'localhost/jacarium:sf-test', 'localhost/jacarium:also-c', 'localhost/jacarium:dt2', 'localhost/jacarium:previous-dt2', 'localhost/jacarium:dt1', 'localhost/jacarium:previous-dt1', 'untagged-g', 'localhost/other:latest', 'untagged-l'].every((n) => names().includes(n)), names().join(', '));
+    ['localhost/jacarium:latest', 'localhost/jacarium:previous', 'localhost/jacarium:sf-test', 'localhost/jacarium:also-c', 'localhost/jacarium:dt2', 'localhost/jacarium:previous-dt2', 'localhost/jacarium:dt1', 'localhost/jacarium:previous-dt1', 'untagged-g', 'localhost/other:latest', 'untagged-l', 'registry.example.invalid/team/jacarium:9.9.9'].every((n) => names().includes(n)), names().join(', '));
   const removals = store().log.filter((l) => /^(rmi|untag|image prune|system prune)/.test(l));
   check('...nothing was removed by force, and nothing by a tag that is not this instance\'s', removals.length === 2 && !removals.some((l) => /(^| )(-f|--force|-a|--all)( |$)/.test(l)), removals.join(' ; '));
   check('...the instance writes down the tag it runs now', fs.readFileSync(path.join(TMP, 'state', 'deploy', 'jacarium-dt1.tags'), 'utf8') === 'dt1\n');
@@ -184,26 +188,48 @@ try {
   check(`no test removes an image by force, prunes an engine or removes "all" (${testFiles.length} files read)`, testFiles.length > 100 && offences.length === 0, offences.join(' | '));
   const deployTest = read('tests/deploy-to-host.test.mjs');
   check('the test that deploys holds the images that were there before it, removes its own by their tags, and fails when one moved',
-    /guardImages\(\{ own:/.test(deployTest) && /removeOwnTag\(/.test(deployTest) && /imageReport\.moved\.length === 0 && imageReport\.missing\.length === 0/.test(deployTest) && /guard\.release\(\)/.test(deployTest));
+    /guardImages\(\{ own:/.test(deployTest) && /removeOwnTag\(/.test(deployTest) && /imageReport\.moved\.length === 0 && imageReport\.missing\.length === 0 && imageReport\.lost\.length === 0/.test(deployTest) && /guard\.release\(\)/.test(deployTest));
+  // a test that runs the project's pruning script against a real engine does it under the guard, and lets go only after its last pruning
+  const pruners = testFiles.filter((f) => fs.readFileSync(f, 'utf8').split('\n').some((line) => !/^\s*(\/\/|\*|#)/.test(line) && /'prune-images\.sh'/.test(line)));
+  const unguarded = pruners.filter((f) => { const text = fs.readFileSync(f, 'utf8'); return !/guardImages\(/.test(text) || text.lastIndexOf('prune-images.sh') > text.lastIndexOf('guard.release()'); });
+  check(`every test that runs deploy/prune-images.sh holds the images that were there before it (${pruners.map((f) => path.basename(f)).join(', ')})`, pruners.length >= 2 && unguarded.length === 0, unguarded.map((f) => path.basename(f)).join(', '));
+  check('...tests/container-deploy.test.mjs lets go only after its last pruning, and fails when an image moved or went', /\n  prune\(\);\n[^\n]*\n  imageReport = imageReport \|\| guard\.release\(\);\n\};/.test(read('tests/container-deploy.test.mjs'))
+    && /imageReport\.moved\.length === 0 && imageReport\.missing\.length === 0 && imageReport\.lost\.length === 0/.test(read('tests/container-deploy.test.mjs')));
 
   // --- 4. the image guard ----------------------------------------------------------------------------------------------------
   setStore(machine(), [{ name: 'jacarium-test-image-guard-999999999-0', image: id('a') }, { name: 'someones-container', image: id('g') }]);
   const guard = guardImages({ engine: FAKE, own: (name) => /:(dt1|previous-dt1)$/.test(name) });
   check('the guard writes down every tag of the project that is not the test\'s own, and holds each image with a container of its own',
-    guard.before.size === 7 && !guard.before.has('localhost/jacarium:dt1') && !guard.before.has('localhost/other:latest') && guard.held === 6
-    && store().containers.filter((c) => c.name.startsWith(`jacarium-test-image-guard-${process.pid}-`)).length === 6, `${guard.before.size} ${guard.held}`);
+    guard.before.size === 8 && !guard.before.has('localhost/jacarium:dt1') && !guard.before.has('localhost/other:latest') && guard.held === 9
+    && store().containers.filter((c) => c.name.startsWith(`jacarium-test-image-guard-${process.pid}-`)).length === 9, `${guard.before.size} ${guard.held}`);
+  check('...by the project\'s label, whatever the registry: a pulled release is held, and so are the untagged images; somebody else\'s are not',
+    guard.before.get('registry.example.invalid/team/jacarium:9.9.9') === id('m') && guard.images.has(id('f')) && guard.images.has(id('g')) && !guard.images.has(id('k')) && !guard.images.has(id('l')) && !guard.images.has(id('d')) && !guard.images.has(id('e'))
+    && !store().containers.some((c) => /image-guard/.test(c.name) && [id('k'), id('l')].includes(c.image)), [...guard.images.keys()].map((k) => k[0]).join(''));
   check('...a holding container of a run that is gone was removed, nobody else\'s container', !store().containers.some((c) => /999999999/.test(c.name)) && store().containers.some((c) => c.name === 'someones-container'));
   spawnSync(FAKE, ['rmi', 'localhost/jacarium:also-c']);                              // a tag goes
   spawnSync(FAKE, ['tag', id('d'), 'localhost/jacarium:latest']);                     // a tag moves
+  spawnSync(FAKE, ['untag', 'registry.example.invalid/team/jacarium:9.9.9']);         // the pulled release loses its name (the 3.1.0 pruning)
+  check('...the pulled release cannot be removed either, by its tag or by its id', spawnSync(FAKE, ['rmi', id('m')]).status !== 0 && store().images.some((i) => i.id === id('m')));
   check('...a held image is not removed without force', spawnSync(FAKE, ['rmi', 'localhost/jacarium:previous']).status !== 0 && names().includes('localhost/jacarium:previous'));
   removeOwnTag('localhost/jacarium:dt1', { engine: FAKE });
   removeOwnTag('localhost/jacarium:nothing', { engine: FAKE });
   const report = guard.release();
-  check('release() reports what moved and what went, and puts both back', JSON.stringify(report.moved) === '["localhost/jacarium:latest"]' && JSON.stringify(report.missing) === '["localhost/jacarium:also-c"]' && report.restored.length === 2
-    && store().images.find((i) => i.name === 'localhost/jacarium:latest').id === id('a') && store().images.find((i) => i.name === 'localhost/jacarium:also-c').id === id('c'), JSON.stringify(report));
+  check('release() reports what moved and what went, and puts both back', JSON.stringify(report.moved) === '["localhost/jacarium:latest"]' && JSON.stringify(report.missing.sort()) === '["localhost/jacarium:also-c","registry.example.invalid/team/jacarium:9.9.9"]' && report.restored.length === 3 && report.lost.length === 0
+    && store().images.find((i) => i.name === 'localhost/jacarium:latest').id === id('a') && store().images.find((i) => i.name === 'localhost/jacarium:also-c').id === id('c')
+    && store().images.find((i) => i.name === 'registry.example.invalid/team/jacarium:9.9.9').id === id('m'), JSON.stringify(report));
   check('...removes its own holding containers and only those', JSON.stringify(store().containers.map((c) => c.name)) === '["someones-container"]');
   check('...and nothing here used force', !store().log.some((l) => /(^| )(-f|--force)( |$)/.test(l)) && !names().includes('localhost/jacarium:dt1'), store().log.filter((l) => /-f/.test(l)).join(' ; '));
   check('a second release() does nothing', guard.release().restored.length === 0);
+  // an image removed by force although it was held: nothing can put it back - said, by name, and the run fails
+  setStore(machine());
+  const second = guardImages({ engine: FAKE, loud: false });
+  spawnSync(FAKE, ['rmi', '--force', id('m')]);
+  const lostReport = second.release();
+  check('an image that is gone although it was held is reported as lost with its id and its tags (and not as restored)', lostReport.lost.length === 1 && lostReport.lost[0].id === id('m') && JSON.stringify(lostReport.lost[0].tags) === '["registry.example.invalid/team/jacarium:9.9.9"]'
+    && lostReport.missing.includes('registry.example.invalid/team/jacarium:9.9.9') && lostReport.restored.length === 0 && !store().containers.some((c) => /image-guard/.test(c.name)), JSON.stringify(lostReport));
+  const guardText = read('tests/helpers/image-guard.mjs').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+  check('...which a test cannot miss: the guard says it on stderr and sets the exit code; it releases on exit and on a signal too', /IMAGE GUARD: an image that was on this machine before the test is GONE/.test(guardText) && /process\.exitCode = 1/.test(guardText) && /process\.on\('exit', release\)/.test(guardText) && /SIGINT: 2, SIGTERM: 15, SIGHUP: 1/.test(guardText));
+  check('the guard itself pulls nothing, forces nothing, prunes nothing and makes no image or tag of its own', !/'(pull|build|load|import|commit|push)'/.test(guardText) && !/-f'|--force|prune/.test(guardText) && (guardText.match(/\['tag', /g) || []).length === 1);
 } finally {
   fs.rmSync(TMP, { recursive: true, force: true });
 }

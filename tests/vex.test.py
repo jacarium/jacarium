@@ -204,8 +204,8 @@ try:
     pgp = sorted((d['status'], tuple(d.get('versions') or []), d.get('justification')) for d in decisions if d['id'] == 'GO-2026-5932')
     check('x/crypto GO-2026-5932 (openpgp): not_affected before 4.4.4 (the package is not linked), fixed from 4.4.4 with v0.59.0',
           pgp == [('fixed', ('>=4.4.4',), None), ('not_affected', ('<4.4.4',), 'vulnerable_code_not_present')], pgp)
-    check('deploy/Containerfile builds Caddy with x/crypto v0.61.0 (v0.59.0 until 2026-12-11, v0.60.0 until 2026-12-18; x/net 0.65.0 requires it) and the OpenTelemetry 1.48.0 set (1.47.0 until 2026-12-18), both checked in caddy build-info (no openpgp linked, no otel module left behind)',
-          'ARG XCRYPTO_VERSION=v0.61.0' in containerfile and 'go get "golang.org/x/crypto@${XCRYPTO_VERSION}"' in containerfile and 'dep\\s+golang.org/x/crypto\\s+${XCRYPTO_VERSION}' in containerfile
+    check('deploy/Containerfile builds Caddy with x/crypto v0.62.0 (v0.59.0 until 2026-12-11, v0.60.0 until 2026-12-18, v0.61.0 until 2026-12-25; x/net 0.65.0 requires at least v0.61.0) and the OpenTelemetry 1.48.0 set (1.47.0 until 2026-12-18), both checked in caddy build-info (no openpgp linked, no otel module left behind)',
+          'ARG XCRYPTO_VERSION=v0.62.0' in containerfile and 'go get "golang.org/x/crypto@${XCRYPTO_VERSION}"' in containerfile and 'dep\\s+golang.org/x/crypto\\s+${XCRYPTO_VERSION}' in containerfile
           and '! /usr/bin/caddy build-info | grep -q "x/crypto/openpgp"' in containerfile
           and 'ARG OTEL_VERSION=v1.48.0' in containerfile and '"$O/sdk@${OTEL_VERSION}"' in containerfile and '"$O/sdk/log@${OTEL_VERSION}"' in containerfile and '"$O/trace@${OTEL_VERSION}"' in containerfile
           and 'dep\\s+go.opentelemetry.io/otel/sdk\\s+${OTEL_VERSION}' in containerfile and 'grep -cvE' in containerfile)

@@ -20,8 +20,8 @@ case "${1:-}" in
 esac
 
 if [ ! -d node_modules ]; then
-    echo "Installing dependencies..."
-    npm install
+    echo "Installing dependencies (npm ci: package-lock.json as it is)..."
+    npm ci
     echo ""
 fi
 

@@ -107,6 +107,12 @@ code, out, calls = run("--advisory", "RHSA-2026:12345", *PKGS)
 check("--advisory skips the CVE lookup and reads the erratum directly", code == 0 and "== RHSA-2026:12345:" in out and "== CVE" not in out, out)
 code, out, calls = run("--cve", "CVE-2026-8932", "--no-container", *PKGS)
 check("--no-container does the advisory checks only (no engine call)", code == 0 and calls == "" and "microdnf" not in out, out + calls)
+code, out, calls = run("--advisory", "RHSA-2026:12345", "--no-container", "shadow-utils-4.9-17.el9_9.1",
+                       csaf=csaf_doc(fixed=("shadow-utils-2:4.9-17.el9_9.1.aarch64", "shadow-utils-2:4.9-17.el9_9.1.x86_64", "shadow-utils-subid-2:4.9-17.el9_9.1.s390x")))
+check("a package with an epoch other than 0 is found in the erratum's fixed list (shadow-utils-2:4.9-17.el9_9.1), its sub-packages not counted as it",
+      code == 0 and "fixed: shadow-utils-4.9-17.el9_9.1: aarch64, x86_64\n" in out, out)
+code, out, calls = run("--advisory", "RHSA-2026:12345", "--no-container", "shadow-utils-4.9-17.el9_9.1", csaf=csaf_doc(fixed=("shadow-utils-2:4.9-17.el9_9.10.aarch64", "shadow-utils-2:14.9-17.el9_9.1.aarch64")))
+check("another build of the same package under an epoch is not taken for the requested one", code == 1 and "RED FLAG: shadow-utils-4.9-17.el9_9.1 is not among the erratum's fixed packages" in out, out)
 
 # the red flags
 code, out, _ = run("--cve", "CVE-2026-8932", *PKGS, csaf=csaf_doc(first="2026-10-30T01:23:52+00:00"))

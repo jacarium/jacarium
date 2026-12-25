@@ -211,12 +211,15 @@ build_backend() {
         # min-release-age=7): only versions uploaded to PyPI at least 7 days ago.
         # Needs pip >= 26.1; a bootstrapped pip older than that cannot express the
         # cooldown for its own upgrade, so probe for the option offline first.
+        # pip itself comes at the one version requirements-pip.txt pins, checked
+        # against the sha256 digests there (scripts/lock-build-requirements.py
+        # writes the file) - with or without the cooldown, never "the newest".
         local cooldown="--uploaded-prior-to=P7D"
         if "$python_bin" -m pip install "$cooldown" --help >/dev/null 2>&1; then
-            "$python_bin" -m pip install -q "$cooldown" --upgrade pip
+            "$python_bin" -m pip install -q --disable-pip-version-check "$cooldown" --require-hashes --no-deps --only-binary=:all: -r requirements-pip.txt
         else
-            echo "Bootstrapped pip predates 26.1 - upgrading it without the release cooldown"
-            "$python_bin" -m pip install -q --upgrade pip
+            echo "Bootstrapped pip predates 26.1 - installing the pinned pip without the release cooldown"
+            "$python_bin" -m pip install -q --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: -r requirements-pip.txt
         fi
         # Versions locked past the cooldown on the maintainer's request (cooldown-exceptions.txt):
         # installed first at exactly those versions, so the cooldown install below keeps them.
@@ -225,7 +228,10 @@ build_backend() {
             "$python_bin" -m pip install -q --disable-pip-version-check --no-deps -r cooldown-exceptions.txt -c requirements.lock
         fi
         "$python_bin" -m pip install -q --disable-pip-version-check "$cooldown" -r requirements.txt -c requirements.lock
-        "$python_bin" -m pip install -q --disable-pip-version-check "$cooldown" pyinstaller
+        # PyInstaller and what it needs: exact versions and sha256 digests
+        # (requirements-build.txt, the whole set but `packaging`, which the
+        # lock above installed - hence --no-deps)
+        "$python_bin" -m pip install -q --disable-pip-version-check "$cooldown" --require-hashes --no-deps --only-binary=:all: -r requirements-build.txt
 
         # the pages this backend serves itself need their vendored assets
         # (PyInstaller packages backend/static)
@@ -266,8 +272,13 @@ build_here() {
     log_info "cleaning previous builds"
     rm -rf dist/ dist-electron/
 
-    log_info "installing npm dependencies"
-    npm install
+    # npm ci, not npm install: exactly what package-lock.json holds (integrity
+    # hashes included), and a failure when package.json and the lock disagree
+    # rather than a rewritten lock. It empties node_modules first, so the
+    # test-only packages (jsdom, fake-indexeddb, playwright-core) go with it:
+    # tests/run-all.sh puts them back.
+    log_info "installing npm dependencies (npm ci: package-lock.json as it is)"
+    npm ci
 
     log_info "building the Python backend"
     build_backend

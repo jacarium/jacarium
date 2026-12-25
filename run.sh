@@ -92,7 +92,7 @@ echo ""
 
 if [ "$MODE" = dev ]; then
     need_cmd npm "install Node.js (see .nvmrc)"
-    [ -d node_modules ] || { log_info "node_modules missing - running npm install"; npm install; }
+    [ -d node_modules ] || { log_info "node_modules missing - running npm ci (package-lock.json as it is)"; npm ci; }
     [ "$TESTING" = true ] && export BUILD_MODE=testing
     log_info "starting the Vite dev server and Electron (Ctrl+C stops both)"
     # the same as `npm run electron:dev`, with the profile handed to Electron
