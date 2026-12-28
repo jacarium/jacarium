@@ -110,7 +110,7 @@ LABEL com.jacarium.image=deploy com.jacarium.stage=taskwarrior
 # reverse proxy among them). The image is golang:1.27.5-alpine, manifest list of 2026-12-11 10:23 UTC; its amd64
 # and arm64 images are the ones of 2026-12-08 18:25 UTC, unchanged - the list only gained riscv64 - taken
 # 2026-12-11 at 3.1 days through the security lane (docs/security/urgent-updates.md).
-FROM docker.io/library/golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS caddy
+FROM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS caddy
 ARG GO_VERSION=1.27.5
 # Caddy 2.11.9 (2026-11-05, the security lane at 2.1 days: FastCGI hardening and the fix of 2.11.8's PHP-index
 # regression - neither used by deploy/Caddyfile; docs/security/urgent-updates.md, 2026-11-07)
